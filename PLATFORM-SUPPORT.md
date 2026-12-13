@@ -1,0 +1,9 @@
+# Platform support (alpha)
+
+Windows: run `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\install.ps1 -Profile Benchmark -InstallDir D:\AI-Orchestra -Yes`. Requires winget, internet, adequate system drive space and permission to install MSVC. No WSL needed. Use scripts/start-engine.ps1 with a separately installed llama-server and local model. LibreHardwareMonitor must be installed and running separately. Windows sandboxing is not implemented; do not execute untrusted agent commands.
+
+Linux: `bash install.sh --profile benchmark --yes`. Package managers supported by installer paths: apt, pacman, dnf, zypper, xbps, emerge. Void and Gentoo are experimental. On Arch-family systems the installer performs a full package upgrade, not a partial upgrade. Gentoo may require interactive USE flag decisions. WSL checks physical host free space conservatively; unknown storage blocks installation. GUI may require WSLg or X11. No Linux GPU kernel driver should be installed inside WSL.
+
+NixOS: use a development shell with Rust/Cargo, Python, pkg-config, OpenSSL, X11/Wayland, Mesa and Bubblewrap; build with cargo using desktop/Cargo.toml. Alpine: musl compatibility of Rust GUI and inference dependencies needs separate testing; prefer a glibc distribution. Bazzite/Silverblue/SteamOS: use a supported mutable development container or native Windows; desktop integration and GPU access need separate verification. These are not automatic supported targets yet.
+
+All profiles currently install the same baseline. Full does not download models or install inference engines. --yes / -Yes approves dependency installation; package manager, sudo and UAC prompts can still occur. Dry runs do not install. No automatic stress testing or hardware power changes. Native Windows, all Linux families and WSL sensor readings require physical validation. No MSI or full Rust backend migration yet.

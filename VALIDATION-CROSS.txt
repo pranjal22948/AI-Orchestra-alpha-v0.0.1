@@ -1,0 +1,1 @@
+Linux environment: seven existing unit tests passed; Python compileall passed; Linux installer bash syntax and Debian dry-run passed. Windows PowerShell execution, Rust build, GUI rendering, WSL sensor bridge and physical GPU tests not performed. No claim of performance improvement.

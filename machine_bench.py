@@ -2,6 +2,7 @@
 """Bounded, opt-in Linux hardware benchmark; no privileged operations."""
 import argparse, concurrent.futures as cf, hashlib, json, os, pathlib, shutil, subprocess, tempfile, threading, time, urllib.request
 from preflight import assess
+from host import gpu_command, physical_free_gib
 
 def cpu(seconds):
     data=b'x'*1048576; end=time.monotonic()+seconds; n=0
@@ -31,7 +32,7 @@ def disk(directory):
 def sample():
     fields='temperature.gpu,power.draw,utilization.gpu,memory.used,clocks.sm'
     try:
-        r=subprocess.run(['nvidia-smi','-i','0','--query-gpu='+fields,'--format=csv,noheader,nounits'],capture_output=True,text=True,timeout=3,check=True)
+        r=subprocess.run(gpu_command(['-i','0','--query-gpu='+fields,'--format=csv,noheader,nounits']),capture_output=True,text=True,timeout=3,check=True)
         return dict(zip(fields.split(','),[x.strip() for x in r.stdout.strip().split(',')]))
     except (OSError,subprocess.SubprocessError): return {}
 
@@ -67,12 +68,12 @@ def main():
             test('cpu_single_sha256_mib_s',lambda:timed_cpu(1,2))
             test('cpu_parallel_sha256_mib_s',lambda:timed_cpu(min(16,r['hardware']['cpu_threads']),2))
             test('memory_copy_mib_s',memory)
-            if shutil.disk_usage(a.directory).free>2**30: test('storage',lambda:disk(a.directory))
+            if physical_free_gib(a.directory)>1: test('storage',lambda:disk(a.directory))
             if a.gpu:
                 for n in (1,2,4):
                     if n>r['slots']: break
                     s=sample()
-                    try: hot=float(s.get('temperature.gpu',0))>=80
+                    try: hot=float(s.get('temperature.gpu','unknown'))>=80
                     except ValueError: hot=True
                     if hot: out['errors']['gpu']='Temperature limit or unavailable reading'; break
                     def batch():

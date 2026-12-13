@@ -55,3 +55,8 @@ Run `python3 monitor.py` as the normal user and verify the local dashboard and `
 Read DESKTOP.md. Obtain approval for dependency installation, run cargo check and cargo test before launch, and report build or GUI failures. Do not claim a Rust backend migration or speedup.
 
 Run `./validate.sh` before deployment; distinguish skipped checks from passes. Do not change model selection as part of runtime refinement. Check the scheduler activity display during a real run and after resume. Do not assume stale running rows represent live inference.
+
+## Cross-platform setup override
+Use README cross-platform instructions first. On Windows use install.ps1 -DryRun then obtain approval for actual installation; prefer D: if C: is low. On Linux use install.sh --dry-run then approved install. Do not install models for GUI tests. Verify Windows CIM and optional LibreHardwareMonitor readings, distinguish guest and host memory, and do not bypass missing-sensor stress guards. Native Windows is review-only; Linux sandbox scripts are not Windows isolation. Report untested features explicitly.
+
+Read PLATFORM-SUPPORT.md before setup. Never claim unsupported distributions or native Windows sandboxing are validated. Use the dry run first, then obtain approval for package installation and full Arch-family upgrades. Do not bypass physical storage checks or thermal guards.

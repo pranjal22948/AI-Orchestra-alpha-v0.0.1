@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 import urllib.parse
 import argparse, concurrent.futures as cf, hashlib, json, os, pathlib, re, sqlite3, subprocess, time, urllib.request
+from host import memory_mib, gpu_command
 from runtime import local_open, run_lock, event, atomic_text
 ROOT=pathlib.Path(__file__).resolve().parent
 ROLES={'architect':'Design architecture','planner':'Plan dependencies','backend':'Propose backend changes','frontend':'Propose UI changes','database':'Review data design','debugger':'Diagnose defects','tester':'Design tests','security-auditor':'Review defensive security','security-lab':'Suggest authorized defensive lab validation','reviewer':'Review correctness','performance':'Review efficiency','devops':'Review deployment','docs':'Draft documentation','integration':'Review interfaces','refactor':'Suggest simplifications','researcher':'Identify questions and evidence gaps'}
 DAG={'architect':[], 'planner':['architect'],'backend':['planner'],'frontend':['planner'],'database':['planner'],'tester':['backend','frontend','database'],'integration':['backend','frontend','database'],'reviewer':['tester','integration'],'security-auditor':['reviewer'],'docs':['security-auditor']}
 def settings(): return json.loads((ROOT/'config/settings.json').read_text())
 def telemetry():
-    ram=int(next(x.split()[1] for x in pathlib.Path('/proc/meminfo').read_text().splitlines() if x.startswith('MemAvailable:')))//1024
+    ram=memory_mib()[1]
     try:
-        s=subprocess.check_output(['nvidia-smi','-i','0','--query-gpu=memory.free,temperature.gpu','--format=csv,noheader,nounits'],text=True,timeout=5); free,temp=map(int,s.strip().split(','))
+        s=subprocess.check_output(gpu_command(['-i','0','--query-gpu=memory.free,temperature.gpu','--format=csv,noheader,nounits']),text=True,timeout=5); free,temp=map(int,s.strip().split(','))
     except (OSError,ValueError,subprocess.SubprocessError): free=temp=None
     return dict(ram=ram,vram=free,temp=temp)
 def limit(c,profile,t):

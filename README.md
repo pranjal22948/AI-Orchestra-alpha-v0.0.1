@@ -154,3 +154,35 @@ See [DESKTOP.md](DESKTOP.md) for the experimental Rust native application, build
 
 ### Runtime refinement (Alpha v0.0.1)
 Run `./validate.sh` for local regression checks and Cargo checking when installed. Scheduler state now records waiting, running, failed and completed tasks in SQLite; the browser monitor displays them. Interrupted running states can remain stale until resume. A per-state-directory lock prevents concurrent orchestra runs from overwriting each other; separate state directories do not share admission control. Inference transport disables proxies and redirects. STATE.md is replaced atomically. The desktop can open the separately started browser monitor. Model registry and model selection are unchanged. Rust compilation, GUI rendering, hardware validation and full backend migration remain outstanding.
+
+## Cross-platform alpha: start here (supersedes older Linux-only setup)
+
+Native Windows is the preferred GUI test platform; WSL is optional. No model downloads are performed by either installer. Existing model registry is unchanged. Extract the complete archive first. On Windows, open PowerShell in the extracted folder:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\install.ps1 -Profile Benchmark -InstallDir D:\AI-Orchestra
+```
+
+Review the prompt before dependency installation. If Windows marks the downloaded script as blocked, inspect it and use `Unblock-File .\install.ps1` before retrying. Restart PowerShell and rerun if PATH changes require it. The installer checks disk space, installs missing Python/Git/Rust/MSVC via winget, builds the GUI, runs unit tests and creates a Start menu shortcut. MSVC may require more system space than the minimum guard; free additional space if necessary. No administrator bypass is attempted. Use `-DryRun` to preview. To launch from source: `powershell.exe -File .\launch-desktop.ps1`. The GUI is not a precompiled executable in this archive.
+
+Linux: `bash install.sh --profile benchmark` (or `--dry-run`). Detects Debian/Ubuntu derivatives, Arch/CachyOS/Manjaro, Fedora/RHEL and openSUSE families. Other distributions require manual dependency setup; see DESKTOP.md. Package names and actual installations are not validated across distributions. On Arch-family systems update normally before installing to avoid partial upgrades. WSL requires confirming host backing disk space; native Linux is preferred for physical benchmarks. GUI, benchmark, standard and developer labels currently install the same baseline; full inference setup remains manual. No automatic OS upgrades, GPU driver installs, stress tests or model downloads.
+
+### Sensors and benchmarks
+
+Windows and WSL use PowerShell CIM for physical RAM speed, CPU inventory, drive space and battery/AC state. For CPU temperature and additional hardware readings, optionally run LibreHardwareMonitor from its official releases (https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases), with appropriate privileges if required. The adapter reads its root/LibreHardwareMonitor WMI namespace when available; no remote server is needed. NVIDIA telemetry uses nvidia-smi; WSL prefers Windows nvidia-smi.exe if available, otherwise the WSL executable. Missing values remain unavailable. WSL disk guard conservatively uses the smallest reported fixed-drive free space, not an exact VHD location. Host RAM and WSL guest RAM are distinct. Total wall power, rated TDP/TGP and unsupported sensors are not inferred. Host sensor data is included in dashboard API and preflight JSON; the existing browser charts do not visualize every new field.
+
+Run from the installed folder (use python3 on Linux):
+
+```powershell
+python monitor.py
+# Open http://127.0.0.1:8765 in browser; separate terminal:
+python preflight.py --report machine-report.json
+python machine_bench.py --run
+python stress_bench.py --help
+```
+
+Advanced CUDA benchmarks require compatible PyTorch installed separately. Stress tests remain opt-in and may block if AC or thermal telemetry is missing. Do not bypass safety guards. Windows review-only orchestration uses a Windows file lock; Linux bubblewrap scripts do not provide native Windows isolation. Do not execute untrusted agent code on Windows. Engine installation, model downloads, full Rust migration, MSI packaging, automatic rollback/uninstall and Windows native sandboxing remain manual or unfinished. Existing Linux engine and model routing configurations are preserved, not automatically converted. Windows GUI compilation, PowerShell installer execution and physical sensors have not been tested in this build environment.
+
+## Expanded one-command setup
+
+See [PLATFORM-SUPPORT.md](PLATFORM-SUPPORT.md) for exact commands, platform limitations and storage requirements. Windows: `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\install.ps1 -Profile Benchmark -InstallDir D:\AI-Orchestra -Yes`. Linux: `bash install.sh --profile benchmark --yes`. Preview with `-DryRun` or `--dry-run`. These are source installers, not precompiled binaries. Run `python3 setup_plan.py` (Windows: `python setup_plan.py`) for a platform and storage report. Models are unchanged. Native Windows inference launcher: `scripts/start-engine.ps1 -Model D:\models\model.gguf` after installing llama-server. Full platform certification is pending.

@@ -1,5 +1,5 @@
 """Local transport and durable runtime events. No model selection changes."""
-import contextlib, fcntl, json, os, sqlite3, time, urllib.request, urllib.parse
+import contextlib, json, os, sqlite3, time, urllib.request, urllib.parse
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):
         raise ValueError('Inference redirects forbidden')
@@ -12,8 +12,14 @@ def local_open(req, timeout):
 def run_lock(state):
     state.mkdir(parents=True,exist_ok=True,mode=0o700)
     with open(state/'run.lock','a') as f:
-        try: fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        except BlockingIOError: raise RuntimeError('Another run owns this state directory') from None
+        try:
+            if os.name=='nt':
+                import msvcrt
+                f.seek(0); msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1)
+            else:
+                import fcntl
+                fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except OSError: raise RuntimeError('Another run owns this state directory') from None
         yield
 
 def event(db,run,role,status):

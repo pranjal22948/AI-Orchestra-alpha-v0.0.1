@@ -2,6 +2,7 @@
 """Opt-in bounded CUDA/CPU tests; never changes hardware power limits."""
 import argparse, json, os, pathlib, subprocess, sys, time, tempfile, statistics
 from preflight import assess, command, number
+from host import HOST, host_live, cpu_temps, ac_status
 ROOT=pathlib.Path(__file__).resolve().parent
 
 def read(p):
@@ -22,6 +23,9 @@ def sensors():
         try: kind=(p/'type').read_text().strip()
         except OSError: continue
         if kind in ('Mains','USB','USB_C','USB_PD') and (v:=read(p/'online')) is not None: ac.append(bool(v))
+    if HOST:
+        h=host_live(); temps+=cpu_temps(h); online=ac_status(h)
+        if online is not None: ac=[online]
     return dict(gpu_c=number(gpu[0]) if len(gpu)==3 else None,gpu_w=number(gpu[1]) if len(gpu)==3 else None,gpu_util=number(gpu[2]) if len(gpu)==3 else None,cpu_c=max(temps,default=None),energy=energy,ac=any(ac) if ac else None)
 
 def guard(s, combined=False):

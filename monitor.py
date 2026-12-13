@@ -3,6 +3,7 @@
 import argparse, csv, json, pathlib, shutil, sqlite3, subprocess, time, threading
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from host import HOST, WINDOWS, host_live, memory_mib, gpu_command, cpu_temps, physical_free_gib
 ROOT=pathlib.Path(__file__).resolve().parent
 FIELDS='index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit,clocks.sm'
 def read(p):
@@ -12,10 +13,11 @@ def number(s):
     try: return float(s)
     except (ValueError,TypeError): return None
 def cpu():
+    if WINDOWS: return (0,0)
     a=list(map(int,read('/proc/stat').splitlines()[0].split()[1:9])); return sum(a),a[3]+a[4]
 def gpu():
     try:
-        s=subprocess.check_output(['nvidia-smi','--query-gpu='+FIELDS,'--format=csv,noheader,nounits'],text=True,timeout=3)
+        s=subprocess.check_output(gpu_command(['--query-gpu='+FIELDS,'--format=csv,noheader,nounits']),text=True,timeout=3)
         return [dict(zip(FIELDS.split(','),[v.strip() if i<2 else number(v.strip()) for i,v in enumerate(row)])) for row in csv.reader(s.splitlines()) if len(row)==9]
     except (OSError,subprocess.SubprocessError): return []
 def tasks(state):
@@ -33,14 +35,15 @@ def activity(state):
     except sqlite3.Error: return []
 def sample(state,previous):
     now=cpu(); dt=now[0]-previous[0]; busy=100*(1-(now[1]-previous[1])/dt) if dt>0 else None
-    m={k:int(v.split()[0]) for k,v in (line.split(':',1) for line in read('/proc/meminfo').splitlines()) if v.strip() and v.split()[0].isdigit()}
+    total,available=memory_mib(); h=host_live()
+    if WINDOWS: busy=h.get('cpu')
     disk=shutil.disk_usage(state if state.exists() else ROOT)
     temps=[]
     for p in pathlib.Path('/sys/class/thermal').glob('thermal_zone*'):
         v=number(read(p/'temp'))
         if v is not None: temps.append({'sensor':read(p/'type'),'celsius':v/1000})
     power=[{'name':p.name,'online':read(p/'online'),'status':read(p/'status')} for p in pathlib.Path('/sys/class/power_supply').glob('*')]
-    return {'time':time.time(),'cpu':busy,'ram_used':(m['MemTotal']-m['MemAvailable'])/1024,'ram_total':m['MemTotal']/1024,'disk_free':disk.free/2**30,'gpus':gpu(),'temperatures':temps,'power':power,'tasks':tasks(state),'activity':activity(state)},now
+    return {'time':time.time(),'cpu':busy,'ram_used':total-available,'ram_total':total,'disk_free':physical_free_gib(state if state.exists() else ROOT),'host':h,'gpus':gpu(),'temperatures':temps+[{'sensor':'Host CPU','celsius':v} for v in cpu_temps(h)],'power':power,'tasks':tasks(state),'activity':activity(state)},now
 class Monitor:
     def __init__(self,state,interval): self.state=state; self.interval=interval; self.history=deque(maxlen=300); self.lock=threading.Lock(); self.error=None
     def loop(self):
