@@ -133,3 +133,24 @@ machine; the operator must verify provenance. No BIOS, TGP or TDP changes.
 Physical RTX 5080 validation requires running on the actual laptop; the report
 only flags a candidate pass, not certification. Existing preflight launch and
 OpenCode paths are not automatically tuned by this script.
+
+## Extended alpha revision
+
+The original hardware, stress and orchestration tools are retained. New optional commands:
+
+- `python3 diagnostics.py` inventories CPU, PCI devices, GPU and tools without installing anything.
+- `python3 diagnostics.py --model /path/model.gguf --sha256 EXPECTED_HASH` checks the local file against a trusted independently obtained digest. GGUF magic is not full format validation.
+- Copy `config/models.example.json` to `config/models.json`. Verify each checkpoint and license independently, set its actual served model alias and local endpoint, then enable it and mark provenance verified. Candidate names are hypotheses, not verified downloads. Run `python3 tournament.py config/models.json` to compare basic correctness and end-to-end latency. Run only after preflight and thermal checks; this is not a sustained stress test. The small suite is not a full coding benchmark. No generated code is executed.
+- `python3 -m unittest discover -s tests` runs offline tests.
+
+The scheduler now groups ready tasks by model to avoid simultaneous requests for different models. This is not a global router lock. Local endpoints only are accepted by the orchestration request function. Model selection remains manual after reviewing results. No automatic downloads, speculative decoding, semantic index, dashboard or new backend integration are implemented in this revision. Existing sandbox and hardware tests still require physical validation.
+
+## Local graphical monitoring dashboard
+
+Run `python3 monitor.py` from the project directory, then open `http://127.0.0.1:8765` in a browser. No extra Python packages or Node.js are required. Use `--state /path/to/data` if orchestra.py uses a custom state directory, `--port 8766` to avoid a port conflict, and `--interval 2` for sampling frequency. Stop with Ctrl+C. The dashboard is read-only, binds to loopback, and retains 300 samples in memory. It shows CPU utilization, RAM, disk, NVIDIA GPU utilization, VRAM, temperature, power and clocks, exposed Linux thermal and power-source sensors, and completed agent requests from SQLite. It does not expose prompts or agent outputs. It does not measure live agent queues, token streaming, CPU package power or total wall power; existing benchmark tools remain separate. Missing GPU sensors are normal on unsupported hardware. Do not expose the server through a public proxy; there is no authentication. No hardware controls are provided.
+
+## Native desktop edition
+See [DESKTOP.md](DESKTOP.md) for the experimental Rust native application, build instructions and limitations. All earlier CLI tools remain available.
+
+### Runtime refinement (Alpha v0.0.1)
+Run `./validate.sh` for local regression checks and Cargo checking when installed. Scheduler state now records waiting, running, failed and completed tasks in SQLite; the browser monitor displays them. Interrupted running states can remain stale until resume. A per-state-directory lock prevents concurrent orchestra runs from overwriting each other; separate state directories do not share admission control. Inference transport disables proxies and redirects. STATE.md is replaced atomically. The desktop can open the separately started browser monitor. Model registry and model selection are unchanged. Rust compilation, GUI rendering, hardware validation and full backend migration remain outstanding.

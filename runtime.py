@@ -1,0 +1,30 @@
+"""Local transport and durable runtime events. No model selection changes."""
+import contextlib, fcntl, json, os, sqlite3, time, urllib.request, urllib.parse
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):
+        raise ValueError('Inference redirects forbidden')
+def local_open(req, timeout):
+    u=urllib.parse.urlsplit(req.full_url)
+    if u.scheme!='http' or u.hostname not in ('127.0.0.1','::1','localhost') or u.username or u.password:
+        raise ValueError('Local inference only')
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect()).open(req,timeout=timeout)
+@contextlib.contextmanager
+def run_lock(state):
+    state.mkdir(parents=True,exist_ok=True,mode=0o700)
+    with open(state/'run.lock','a') as f:
+        try: fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError: raise RuntimeError('Another run owns this state directory') from None
+        yield
+
+def event(db,run,role,status):
+    db.execute('create table if not exists activity (run text, role text, status text, updated real, primary key(run,role))')
+    db.execute('insert or replace into activity values (?,?,?,?)',(run,role,status,time.time())); db.commit()
+
+def atomic_text(path,text):
+    import tempfile
+    fd,name=tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd,'w') as f: f.write(text); f.flush(); os.fsync(f.fileno())
+        os.replace(name,path)
+    finally:
+        if os.path.exists(name): os.unlink(name)

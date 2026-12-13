@@ -1,0 +1,1 @@
+{"base_url":"http://127.0.0.1:8080/v1","main":"local-main","deep":"local-main","slots":4,"context_pool":16384,"context_chars":6000,"output":1024,"min_ram_mib":8192,"min_vram_mib":512,"max_temp":85,"timeout":300,"profiles":{"eco":1,"balanced":2,"performance":4,"deep":1,"cyber-lab":1,"gaming":0}}

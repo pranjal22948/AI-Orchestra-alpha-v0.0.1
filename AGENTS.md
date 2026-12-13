@@ -44,3 +44,14 @@ combined tests on AC; stop on any sensor or thermal failure. Run inference
 benchmark on the same model and machine, stop engine, then use --apply only
 with verified results. Restart via scripts/start-engine.sh. Report missing
 telemetry and actual measurements; never label a candidate pass certification.
+
+## Extended revision checks
+Run diagnostics and offline tests first. Verify candidate model provenance, license, hashes and actual engine compatibility before enabling entries in the example registry. Run the tournament only on an approved local server after preflight. Treat its results as smoke tests, not a definitive model ranking. Do not enable automatic execution or change power limits.
+
+## GUI monitoring validation
+Run `python3 monitor.py` as the normal user and verify the local dashboard and `/api/status` on port 8765. Use the same state directory as the orchestra. Check that unavailable sensors remain unavailable, and that completed requests appear after a run. Do not expose this unauthenticated read-only service remotely. Report actual sensor availability and browser validation separately.
+
+## Native desktop setup
+Read DESKTOP.md. Obtain approval for dependency installation, run cargo check and cargo test before launch, and report build or GUI failures. Do not claim a Rust backend migration or speedup.
+
+Run `./validate.sh` before deployment; distinguish skipped checks from passes. Do not change model selection as part of runtime refinement. Check the scheduler activity display during a real run and after resume. Do not assume stale running rows represent live inference.

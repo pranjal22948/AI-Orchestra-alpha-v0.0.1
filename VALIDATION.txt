@@ -1,0 +1,13 @@
+test_graph (test_core.Core.test_graph) ... ok
+test_limits (test_core.Core.test_limits) ... ok
+test_events (test_runtime.Runtime.test_events) ... ok
+test_lock (test_runtime.Runtime.test_lock) ... ok
+test_transport (test_runtime.Runtime.test_transport) ... ok
+test_endpoint (test_upgrade.Upgrade.test_endpoint) ... ok
+test_rank (test_upgrade.Upgrade.test_rank) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.010s
+
+OK
+SKIP: Cargo unavailable

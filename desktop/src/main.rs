@@ -1,0 +1,50 @@
+use eframe::egui;
+use std::{path::PathBuf, process::{Command, Stdio, Child}, sync::mpsc, time::Duration};
+fn read(path: &str) -> String { std::fs::read_to_string(path).unwrap_or_else(|_| "Unavailable".into()) }
+fn telemetry() -> String {
+    let mem = read("/proc/meminfo");
+    let ram = mem.lines().filter(|l| l.starts_with("MemTotal:") || l.starts_with("MemAvailable:")).collect::<Vec<_>>().join("\n");
+    let gpu = Command::new("timeout").args(["3", "nvidia-smi", "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit", "--format=csv"]).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_else(|| "NVIDIA telemetry unavailable".into());
+    format!("RAM (kB)\n{ram}\n\nCPU load averages\n{}\nGPU telemetry\n{gpu}", read("/proc/loadavg"))
+}
+struct App { root: PathBuf, repo: String, task: String, profile: String, rx: mpsc::Receiver<String>, telemetry: String, child: Option<Child>, status: String }
+impl App {
+    fn launch(&mut self, args: Vec<String>) {
+        if self.child.is_some() { return; }
+        let log = self.root.join("desktop-run.log");
+        let result = (|| -> std::io::Result<Child> { let file = std::fs::File::create(&log)?; Command::new("python3").args(args).current_dir(&self.root).stdout(Stdio::from(file.try_clone()?)).stderr(Stdio::from(file)).spawn() })();
+        match result { Ok(c) => { self.child=Some(c); self.status="Running; see log below".into(); }, Err(e)=>self.status=e.to_string() }
+    }
+}
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        while let Ok(s)=self.rx.try_recv(){ self.telemetry=s; }
+        if let Some(c)=self.child.as_mut(){ match c.try_wait(){ Ok(Some(s))=>{self.status=format!("Finished: {s}"); self.child=None;}, Err(e)=>{self.status=e.to_string();}, _=>{} } }
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.heading("AI Orchestra | Alpha v0.0.1"); ui.label("Native desktop control and monitoring • experimental"); ui.separator();
+            ui.label(&self.telemetry); ui.separator();
+            ui.label("Repository path"); ui.text_edit_singleline(&mut self.repo); ui.label("Task (review only)"); ui.text_edit_multiline(&mut self.task);
+            egui::ComboBox::from_label("Profile").selected_text(&self.profile).show_ui(ui, |ui| { for p in ["eco","balanced","performance","deep","cyber-lab","gaming"] { ui.selectable_value(&mut self.profile,p.into(),p); } });
+            ui.add_enabled_ui(self.child.is_none(), |ui| {
+                if ui.button("Evaluate machine").clicked(){self.launch(vec!["preflight.py".into(),"--report".into(),"machine-report.json".into()]);}
+                if ui.button("Run short CPU / RAM / storage benchmark").clicked(){self.launch(vec!["machine_bench.py".into(),"--run".into()]);}
+                if ui.add_enabled(!self.repo.is_empty() && !self.task.is_empty(),egui::Button::new("Run orchestra review")).clicked(){self.launch(vec!["orchestra.py".into(),self.repo.clone(),self.task.clone(),"--profile".into(),self.profile.clone()]);}
+            });
+            if ui.button("Open live dashboard").clicked(){ let _=Command::new("xdg-open").arg("http://127.0.0.1:8765").spawn(); }
+            ui.label("Start monitor.py separately before opening dashboard.");
+            ui.label(&self.status); ui.label("Latest job log (last 16 KiB)");
+            let log=read_tail(self.root.join("desktop-run.log")); let tail=String::from_utf8_lossy(&log[log.len().saturating_sub(16384)..]); egui::ScrollArea::vertical().show(ui,|ui|{ui.monospace(tail.as_ref());});
+        }); ctx.request_repaint_after(Duration::from_secs(1));
+    }
+}
+fn main()->eframe::Result<()> {
+    let root=std::env::args_os().nth(1).map(PathBuf::from).unwrap_or_else(||std::env::current_dir().unwrap());
+    let (tx,rx)=mpsc::channel(); std::thread::spawn(move || loop {if tx.send(telemetry()).is_err(){break;} std::thread::sleep(Duration::from_secs(2));});
+    eframe::run_native("AI Orchestra",eframe::NativeOptions::default(),Box::new(move |_| Ok(Box::new(App{root,repo:String::new(),task:String::new(),profile:"balanced".into(),rx,telemetry:"Collecting telemetry…".into(),child:None,status:"Ready".into()}))))
+}
+fn read_tail(path: PathBuf) -> Vec<u8> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut out=Vec::new();
+    if let Ok(mut f)=std::fs::File::open(path) { if let Ok(m)=f.metadata(){ let _=f.seek(SeekFrom::Start(m.len().saturating_sub(16384))); let _=f.take(16384).read_to_end(&mut out); } }
+    out
+}
