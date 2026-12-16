@@ -1,3 +1,10 @@
+## Phase 3 reliability, security, and benchmark additions (Alpha v0.0.1)
+
+- **Cross-platform runtime consistency**: `runtime.run_lock()` accepts `pathlib.Path` or `str`; `local_open()` and `orchestra.request()` enforce local HTTP endpoints without credentials, redirects, queries, or fragments; `snapshot()` uses explicit UTF-8 reads and canonicalizes repository paths. Both Python and `rust-core` configure SQLite `busy_timeout=5000` and tolerate corrupted checkpoint rows during `--resume`.
+- **Process lifecycle & fault tolerance**: `adaptive.supervise()` and `rust-core supervise` support graceful termination, local health checks (`--health-url`), and bounded restart policies (`--max-restarts`, `--restart-window`) with restart-loop protection. Both Python and Rust backends perform bounded retries on HTTP `429` (respecting capped `Retry-After`) while preserving immediate checkpointed failure on `503`. The Rust desktop GUI cancels and cleans up child processes on stop or exit (`Drop`).
+- **Monitoring & security validation**: `monitor.py` and `rust-core monitor` expose `sampled_at` and `telemetry_age_seconds` without inventing missing GPU sensors, tolerate malformed SQLite rows, and keep `/api/*` restricted to loopback `Host` headers. `validate_release.py` tests Bubblewrap workspace, environment, outbound network, PID namespace isolation, and fail-closed behavior when `bwrap` is absent.
+- **Comparative benchmark**: Run `python3 benchmark_compare.py --trials 5` (Windows: `python benchmark_compare.py --trials 5`) for CPU-only and loopback-mock Rust vs Python comparisons (startup latency, scheduler overhead, JSON/SQLite/SHA-256/memory copy, 10-role mock DAG, `--resume` recovery, peak RSS, and idle monitor RSS). Never implies GPU inference speedups.
+
 ## Model recommendations (new)
 
 Run `python3 model_recommend.py` (Windows: `python model_recommend.py`) for a read-only hardware shortlist. Use `--scenario legion-32` for an explicitly simulated 32 GiB / RTX 5080 scenario and `--benchmark` for operator-attested comparable local evidence. See [MODEL-RECOMMENDATIONS.md](MODEL-RECOMMENDATIONS.md). The original registry is unchanged.

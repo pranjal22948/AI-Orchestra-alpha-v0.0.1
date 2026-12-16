@@ -1,3 +1,7 @@
+## Phase 3 runtime reliability & security handoff
+
+Run `python3 -m unittest discover -s tests -v` (45 tests including lifecycle, fault tolerance, monitoring, and security), `python3 validate_release.py --output validation`, and with built Rust binaries `python3 validate_release.py --rust --output validation` plus `python3 benchmark_compare.py --trials 5`. On GitHub Actions (`ci-validation`), run `cargo fmt --check`, `cargo clippy --locked -- -D warnings`, `cargo check --locked`, `cargo test --locked`, and `cargo build --release --locked` for both `rust-core` and `desktop`. Keep `config/models.example.json`, `config/model-recommendations.json`, all 16 `agents/*.md` profiles, and Alpha v0.0.1 resource/thermal guards intact. Explicitly report unsupported hardware, desktop GUI rendering, and native Windows Sandbox VM tests as `BLOCKED`, never `PASS`.
+
 ## Model-advisor validation
 
 Run `python3 model_recommend.py`, `python3 model_recommend.py --scenario legion-32`, and `python3 -m unittest discover -s tests -v`. Inspect MODEL-RECOMMENDATIONS.md for the benchmark evidence schema. Keep the existing model registry unchanged. Do not download weights or install NVIDIA tools for model-free testing. Mark publisher data, scenarios, and actual local measurements separately.

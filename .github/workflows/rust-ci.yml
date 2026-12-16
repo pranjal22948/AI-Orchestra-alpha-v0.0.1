@@ -85,6 +85,18 @@ jobs:
       - name: Python regression tests
         run: python -m unittest discover -s tests -v
 
+      - name: Format check Rust core
+        run: cargo fmt --check --manifest-path rust-core/Cargo.toml
+
+      - name: Format check desktop application
+        run: cargo fmt --check --manifest-path desktop/Cargo.toml
+
+      - name: Clippy Rust core
+        run: cargo clippy --locked --manifest-path rust-core/Cargo.toml -- -D warnings
+
+      - name: Clippy desktop application
+        run: cargo clippy --locked --manifest-path desktop/Cargo.toml -- -D warnings
+
       - name: Check Rust core
         run: cargo check --locked --manifest-path rust-core/Cargo.toml
 
@@ -105,6 +117,9 @@ jobs:
 
       - name: Runtime validation
         run: python validate_release.py --rust --output validation-ci
+
+      - name: Comparative Rust vs Python benchmarks
+        run: python benchmark_compare.py --trials 5 --output validation-ci/rust-vs-python-benchmarks.json
 
       - name: Upload validation reports
         if: always()

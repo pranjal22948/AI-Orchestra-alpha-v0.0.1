@@ -15,7 +15,11 @@ def number(s):
     except (ValueError,TypeError): return None
 def cpu():
     if WINDOWS: return (0,0)
-    a=list(map(int,read('/proc/stat').splitlines()[0].split()[1:9])); return sum(a),a[3]+a[4]
+    raw=read('/proc/stat')
+    if not raw: return (0,0)
+    parts=raw.splitlines()[0].split()[1:9]
+    if len(parts)<5: return (0,0)
+    a=list(map(int,parts)); return sum(a),a[3]+a[4]
 def gpu():
     try:
         s=subprocess.check_output(gpu_command(['--query-gpu='+FIELDS,'--format=csv,noheader,nounits']),text=True,timeout=3)
@@ -27,11 +31,19 @@ def tasks(state):
     try:
         with closing(sqlite3.connect(p.resolve().as_uri()+'?mode=ro',uri=True,timeout=1)) as db:
             rows=db.execute('select run,role,payload from results order by rowid desc limit 100').fetchall()
-        return [{'run':r[:12],'role':role,'seconds':json.loads(v).get('seconds'),'usage':json.loads(v).get('usage',{})} for r,role,v in rows]
-    except (sqlite3.Error,ValueError): return []
+        out=[]
+        for r,role,v in rows:
+            try:
+                obj=json.loads(v)
+                if isinstance(obj,dict): out.append({'run':r[:12],'role':role,'seconds':obj.get('seconds'),'usage':obj.get('usage',{})})
+            except (ValueError,TypeError): continue
+        return out
+    except sqlite3.Error: return []
 def activity(state):
+    p=state/'state.db'
+    if not p.is_file(): return []
     try:
-        with closing(sqlite3.connect((state/'state.db').resolve().as_uri()+'?mode=ro',uri=True,timeout=1)) as db:
+        with closing(sqlite3.connect(p.resolve().as_uri()+'?mode=ro',uri=True,timeout=1)) as db:
             return [dict(run=r[:12],role=a,status=s,updated=t) for r,a,s,t in db.execute('select run,role,status,updated from activity order by updated desc limit 100')]
     except sqlite3.Error: return []
 def sample(state,previous):
@@ -40,13 +52,17 @@ def sample(state,previous):
     now=cpu(); dt=now[0]-previous[0]; busy=100*(1-(now[1]-previous[1])/dt) if dt>0 else None
     total,available=memory_mib(); h=host_live()
     if WINDOWS: busy=h.get('cpu')
-    disk=shutil.disk_usage(state if state.exists() else ROOT)
     temps=[]
     for p in pathlib.Path('/sys/class/thermal').glob('thermal_zone*'):
         v=number(read(p/'temp'))
         if v is not None: temps.append({'sensor':read(p/'type'),'celsius':v/1000})
     power=[{'name':p.name,'online':read(p/'online'),'status':read(p/'status')} for p in pathlib.Path('/sys/class/power_supply').glob('*')]
-    return {'time':time.time(),'cpu':busy,'ram_used':total-available,'ram_total':total,'disk_free':physical_free_gib(state if state.exists() else ROOT),'host':h,'gpus':gpu(),'temperatures':temps+[{'sensor':'Host CPU','celsius':v} for v in cpu_temps(h)],'power':power,'memory_pressure':pressure,'tasks':(tasks(state)+tasks(state/'rust'))[:100],'activity':sorted(activity(state)+activity(state/'rust'),key=lambda x:x['updated'],reverse=True)[:100]},now
+    act=sorted(activity(state)+activity(state/'rust'),key=lambda x:x['updated'],reverse=True)[:100]
+    summary={}
+    for item in act:
+        st=item.get('status','unknown'); summary[st]=summary.get(st,0)+1
+    ts=time.time()
+    return {'time':ts,'sampled_at':ts,'cpu':busy,'ram_used':max(0,total-available),'ram_total':total,'disk_free':physical_free_gib(state if state.exists() else ROOT),'host':h,'gpus':gpu(),'temperatures':temps+[{'sensor':'Host CPU','celsius':v} for v in cpu_temps(h)],'power':power,'memory_pressure':pressure,'tasks':(tasks(state)+tasks(state/'rust'))[:100],'activity':act,'scheduler_summary':summary},now
 class Monitor:
     def __init__(self,state,interval): self.state=state; self.interval=interval; self.history=deque(maxlen=300); self.lock=threading.Lock(); self.error=None
     def loop(self):
@@ -63,7 +79,8 @@ class Monitor:
         if payload['history']:
             from model_recommend import hardware, recommend, system_disk_budget
             s=payload['history'][-1]; g=s['gpus'][0] if s['gpus'] else {}; gt,gu=g.get('memory.total'),g.get('memory.used')
-            h=hardware(s['ram_total'],s['ram_total']-s['ram_used'],system_disk_budget(s['disk_free'],WINDOWS),g.get('name'),max(0,gt-gu) if gt is not None and gu is not None else None,'wsl' if WSL else 'windows' if WINDOWS else 'linux',gpu_total=gt,host_available=s['host'].get('ram_free_mib'))
+            payload['telemetry_age_seconds']=round(max(0.0,time.time()-s.get('sampled_at',s['time'])),3)
+            h=hardware(s['ram_total'],s['ram_total']-s['ram_used'],system_disk_budget(s['disk_free'],WINDOWS),g.get('name'),max(0,gt-gu) if gt is not None and gu is not None else None,'wsl' if WSL else 'windows' if WINDOWS else 'linux',gpu_total=gt,host_available=(s.get('host') or {}).get('ram_free_mib'))
             try:
                 r=recommend(h);payload['model_advice']={'first_trial':r['suggested_first_trial'],'candidates':[{k:c[k] for k in ('name','quant','size_gb','fit_status','new_download_storage_ok')} for c in r['candidates']],'note':'Hardware estimates only; run model_recommend.py for benchmark comparison and sources.'}
             except (OSError,ValueError,KeyError) as e:payload['model_advice']={'note':'Model advice unavailable: '+str(e)}
@@ -72,10 +89,11 @@ def handler(m):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.headers.get('Host') not in (f'127.0.0.1:{self.server.server_port}',f'localhost:{self.server.server_port}'): self.send_error(403); return
-            if self.path=='/': body=(ROOT/'dashboard.html').read_bytes(); kind='text/html; charset=utf-8'
-            elif self.path=='/api/status': body=json.dumps(m.payload()).encode(); kind='application/json'
+            path=self.path.split('?',1)[0]
+            if path=='/': body=(ROOT/'dashboard.html').read_bytes(); kind='text/html; charset=utf-8'
+            elif path=='/api/status': body=json.dumps(m.payload()).encode(); kind='application/json'
             else: self.send_error(404); return
-            self.send_response(200); self.send_header('Content-Type',kind); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'"); self.end_headers(); self.wfile.write(body)
+            self.send_response(200); self.send_header('Content-Type',kind); self.send_header('Content-Length',str(len(body))); self.send_header('Connection','close'); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'"); self.end_headers(); self.wfile.write(body)
     return Handler
 if __name__=='__main__':
     p=argparse.ArgumentParser(); p.add_argument('--state',type=pathlib.Path,default=ROOT/'data'); p.add_argument('--port',type=int,default=8765); p.add_argument('--interval',type=float,default=2); a=p.parse_args()

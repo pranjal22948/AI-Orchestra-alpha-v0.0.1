@@ -1,37 +1,294 @@
 use super::*;
-use std::io::{Read,Write};
+use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, OnceLock,
+};
 
-pub fn hardware()->Value {
- let mut v=mem().unwrap_or_else(|e|json!({"error":e.to_string()}));
- v["os"]=json!(std::env::consts::OS);
- v["threads"]=json!(std::thread::available_parallelism().map(|n|n.get()).ok());
- v["wsl"]=json!(fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().to_lowercase().contains("microsoft"));
-
- v["gpu_detected"]=json!(v["vram_free"].is_number()); v
+#[derive(Clone, Default)]
+pub struct SuperviseOptions {
+    pub max_restarts: usize,
+    pub restart_window_secs: u64,
+    pub health_url: Option<String>,
 }
+
+fn stop_flag() -> Result<Arc<AtomicBool>> {
+    static HANDLER: OnceLock<std::result::Result<Arc<AtomicBool>, String>> = OnceLock::new();
+    let res = HANDLER.get_or_init(|| {
+        let flag = Arc::new(AtomicBool::new(false));
+        let f = flag.clone();
+        ctrlc::set_handler(move || {
+            f.store(true, Ordering::SeqCst);
+        })
+        .map(|()| flag)
+        .map_err(|e| e.to_string())
+    });
+    match res {
+        Ok(f) => {
+            f.store(false, Ordering::SeqCst);
+            Ok(f.clone())
+        }
+        Err(e) => Err(err(e)),
+    }
+}
+
+pub fn hardware() -> Value {
+    let mut v = mem().unwrap_or_else(|e| json!({"error": e.to_string()}));
+    v["os"] = json!(std::env::consts::OS);
+    v["threads"] = json!(std::thread::available_parallelism().map(|n| n.get()).ok());
+    v["wsl"] = json!(fs::read_to_string("/proc/sys/kernel/osrelease")
+        .unwrap_or_default()
+        .to_lowercase()
+        .contains("microsoft"));
+    v["gpu_detected"] = json!(v["vram_free"].is_number());
+    v
+}
+
 // Bounded, model-free CPU and memory workload proxies, not hardware certification.
-pub fn bench()->Value {
- let m=match mem(){Ok(v)=>v,Err(e)=>return json!({"error":e.to_string()})};
- if m["available"].as_u64().unwrap_or(0)<4096 || m["psi_full"].as_f64().unwrap_or(0.)>5. {return json!({"error":"memory reserve breached"})}
- let start=Instant::now(); let mut count=0u64; let mut digest=[0u8;32];
- while start.elapsed()<Duration::from_secs(1){for _ in 0..256 {digest=Sha256::digest(digest).into();count+=1;} }
- let rate=count as f64/start.elapsed().as_secs_f64();
- let a=vec![7u8;8*1024*1024];let mut b=vec![0u8;a.len()];let t=Instant::now();let mut bytes=0u64;
- while t.elapsed()<Duration::from_secs(1){b.copy_from_slice(std::hint::black_box(&a));std::hint::black_box(&b);bytes+=a.len() as u64;}
- json!({"sha256_operations_per_second":rate,"memory_copy_mib_s":bytes as f64/1048576./t.elapsed().as_secs_f64(),"hardware":hardware(),"scope":"short CPU and cached memory proxy; no GPU stress"})
+pub fn bench() -> Value {
+    let m = match mem() {
+        Ok(v) => v,
+        Err(e) => return json!({"error": e.to_string()}),
+    };
+    if m["available"].as_u64().unwrap_or(0) < 4096
+        || m["psi_full"].as_f64().unwrap_or(0.0) > 5.0
+    {
+        return json!({"error": "memory reserve breached"});
+    }
+    let start = Instant::now();
+    let mut count = 0u64;
+    let mut digest = [0u8; 32];
+    while start.elapsed() < Duration::from_secs(1) {
+        for _ in 0..256 {
+            digest = Sha256::digest(digest).into();
+            count += 1;
+        }
+    }
+    let rate = count as f64 / start.elapsed().as_secs_f64();
+    let a = vec![7u8; 8 * 1024 * 1024];
+    let mut b = vec![0u8; a.len()];
+    let t = Instant::now();
+    let mut bytes = 0u64;
+    while t.elapsed() < Duration::from_secs(1) {
+        b.copy_from_slice(std::hint::black_box(&a));
+        std::hint::black_box(&b);
+        bytes += a.len() as u64;
+    }
+    json!({
+        "sha256_operations_per_second": rate,
+        "memory_copy_mib_s": bytes as f64 / 1_048_576.0 / t.elapsed().as_secs_f64(),
+        "hardware": hardware(),
+        "scope": "short CPU and cached memory proxy; no GPU stress"
+    })
 }
+
+fn snapshot_payload() -> Value {
+    let mut v = hardware();
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    v["sampled_at"] = json!(ts);
+    v
+}
+
 // Read-only loopback dashboard; telemetry sampled independently of requests.
-pub fn serve(port:u16)->Result<()> {
- let listener=TcpListener::bind(("127.0.0.1",port))?;
- let cache=Arc::new(std::sync::Mutex::new(hardware()));let c=cache.clone();
- std::thread::spawn(move||loop{std::thread::sleep(Duration::from_secs(3));let v=hardware();if let Ok(mut x)=c.lock(){*x=v;}});
- for s in listener.incoming(){let mut s=s?;s.set_read_timeout(Some(Duration::from_secs(2)))?;s.set_write_timeout(Some(Duration::from_secs(2)))?;let mut buf=[0u8;4096];let Ok(n)=s.read(&mut buf) else{continue};let request=String::from_utf8_lossy(&buf[..n]);let path=request.lines().next().unwrap_or("");let allowed=request.lines().find_map(|l|{let (k,v)=l.split_once(':')?;if k.eq_ignore_ascii_case("host"){Some(v.trim())}else{None}}).is_some_and(|v|v==format!("127.0.0.1:{port}")||v==format!("localhost:{port}"));let (status,kind,body)=if !allowed{("403 Forbidden","text/plain","Forbidden".into())}else if path.starts_with("GET /api/telemetry "){("200 OK","application/json",cache.lock().map_err(|_|err("cache poisoned"))?.to_string())}else if path.starts_with("GET / "){("200 OK","text/html",include_str!("dashboard.html").to_string())}else{("404 Not Found","text/plain","Not found".into())};let _=write!(s,"HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'\r\n\r\n{body}",body.len());}Ok(())
+pub fn serve(port: u16) -> Result<()> {
+    let listener = TcpListener::bind(("127.0.0.1", port))?;
+    let cache = Arc::new(std::sync::Mutex::new(snapshot_payload()));
+    let c = cache.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(3));
+        let v = snapshot_payload();
+        if let Ok(mut x) = c.lock() {
+            *x = v;
+        }
+    });
+    for conn in listener.incoming() {
+        let Ok(mut s) = conn else { continue };
+        let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+        let _ = s.set_write_timeout(Some(Duration::from_secs(2)));
+        let mut buf = [0u8; 4096];
+        let Ok(n) = s.read(&mut buf) else { continue };
+        let request = String::from_utf8_lossy(&buf[..n]);
+        let req_line = request.lines().next().unwrap_or("");
+        let mut parts = req_line.split_whitespace();
+        let method = parts.next().unwrap_or("");
+        let target = parts.next().unwrap_or("").split('?').next().unwrap_or("");
+        let allowed = request
+            .lines()
+            .find_map(|l| {
+                let (k, v) = l.split_once(':')?;
+                if k.trim().eq_ignore_ascii_case("host") {
+                    Some(v.trim())
+                } else {
+                    None
+                }
+            })
+            .is_some_and(|v| {
+                v.eq_ignore_ascii_case(&format!("127.0.0.1:{port}"))
+                    || v.eq_ignore_ascii_case(&format!("localhost:{port}"))
+            });
+        let (status, kind, body) = if !allowed {
+            ("403 Forbidden", "text/plain", "Forbidden".into())
+        } else if method == "GET" && target == "/api/telemetry" {
+            let mut v = cache
+                .lock()
+                .map_err(|_| err("cache poisoned"))?
+                .clone();
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs_f64())
+                .unwrap_or(0.0);
+            if let Some(ts) = v["sampled_at"].as_f64() {
+                v["telemetry_age_seconds"] = json!((now - ts).max(0.0));
+            }
+            ("200 OK", "application/json", v.to_string())
+        } else if method == "GET" && target == "/" {
+            ("200 OK", "text/html", include_str!("dashboard.html").to_string())
+        } else {
+            ("404 Not Found", "text/plain", "Not found".into())
+        };
+        let _ = write!(
+            s,
+            "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'\r\n\r\n{body}",
+            body.len()
+        );
+    }
+    Ok(())
 }
+
+fn terminate_child(child: &mut std::process::Child) {
+    if child.try_wait().ok().flatten().is_some() {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        let _ = Command::new("kill")
+            .args(["-TERM", &child.id().to_string()])
+            .status();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if child.try_wait().ok().flatten().is_some() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn validate_local_health_url(s: &str) -> Result<String> {
+    let u = reqwest::Url::parse(s)?;
+    if u.scheme() != "http"
+        || !matches!(u.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"))
+        || !u.username().is_empty()
+        || u.password().is_some()
+        || u.query().is_some()
+        || u.fragment().is_some()
+    {
+        return Err(err("local HTTP health URL required"));
+    }
+    Ok(s.to_string())
+}
+
 // Explicit CPU mode permits absent GPU telemetry; GPU mode fails closed.
-pub fn supervise(reserve:u64,cpu:bool,program:&str,args:&[String])->Result<()> {
- let check=||->Result<()> {let m=mem()?;if num(&m,"available")?<reserve||m["psi_full"].as_f64().unwrap_or(0.)>5. {return Err(err("memory pressure"))}if !cpu && !m["temperature"].as_u64().is_some_and(|t|t<82){return Err(err("GPU temperature unavailable or unsafe"))}Ok(())};
- check()?;let mut child=Command::new(program).args(args).spawn()?;let stop=Arc::new(AtomicBool::new(false));let flag=stop.clone();ctrlc::set_handler(move||{flag.store(true,Ordering::SeqCst);}) .map_err(|e|{let _=child.kill();let _=child.wait();e})?;
- loop{if let Some(s)=child.try_wait()?{return if s.success(){Ok(())}else{Err(err("engine exited unsuccessfully"))}}let result=check();if stop.load(Ordering::SeqCst)||result.is_err(){let _=child.kill();let _=child.wait();return result}std::thread::sleep(Duration::from_secs(2));}
+#[allow(dead_code)]
+pub fn supervise(reserve: u64, cpu: bool, program: &str, args: &[String]) -> Result<()> {
+    supervise_with_options(reserve, cpu, program, args, SuperviseOptions::default())
+}
+
+pub fn supervise_with_options(
+    reserve: u64,
+    cpu: bool,
+    program: &str,
+    args: &[String],
+    opts: SuperviseOptions,
+) -> Result<()> {
+    let check = || -> Result<()> {
+        let m = mem()?;
+        if num(&m, "available")? < reserve || m["psi_full"].as_f64().unwrap_or(0.0) > 5.0 {
+            return Err(err("memory pressure"));
+        }
+        if !cpu && !m["temperature"].as_u64().is_some_and(|t| t < 82) {
+            return Err(err("GPU temperature unavailable or unsafe"));
+        }
+        Ok(())
+    };
+    let health = opts
+        .health_url
+        .as_deref()
+        .map(validate_local_health_url)
+        .transpose()?;
+    let client = if health.is_some() {
+        Some(
+            reqwest::blocking::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(2))
+                .build()?,
+        )
+    } else {
+        None
+    };
+    let stop = stop_flag()?;
+    let mut restarts: Vec<Instant> = Vec::new();
+    let window = Duration::from_secs(opts.restart_window_secs.max(1));
+
+    loop {
+        check()?;
+        let mut child = Command::new(program).args(args).spawn()?;
+        let mut health_seen = false;
+        let mut unhealthy = 0usize;
+        let mut polls = 0usize;
+        let mut forced_restart = false;
+        let exit_ok = loop {
+            if let Some(s) = child.try_wait()? {
+                break Ok(s.success());
+            }
+            if stop.load(Ordering::SeqCst) {
+                terminate_child(&mut child);
+                return Ok(());
+            }
+            if let Err(e) = check() {
+                terminate_child(&mut child);
+                return Err(e);
+            }
+            polls += 1;
+            if let (Some(url), Some(cli)) = (&health, &client) {
+                let ok = cli
+                    .get(url)
+                    .send()
+                    .is_ok_and(|r| r.status().as_u16() < 500);
+                if ok {
+                    health_seen = true;
+                    unhealthy = 0;
+                } else if health_seen || polls >= 5 {
+                    unhealthy += 1;
+                    if unhealthy >= 3 {
+                        forced_restart = true;
+                        terminate_child(&mut child);
+                        break Ok(false);
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }?;
+        if exit_ok && !forced_restart {
+            return Ok(());
+        }
+        if opts.max_restarts == 0 {
+            return Err(err("engine exited unsuccessfully"));
+        }
+        let now = Instant::now();
+        restarts.retain(|t| now.duration_since(*t) <= window);
+        if restarts.len() >= opts.max_restarts {
+            return Err(err("engine restart loop detected; stopping supervision"));
+        }
+        restarts.push(now);
+        let backoff_ms = (250u64 << (restarts.len() - 1).min(4)).min(4000);
+        std::thread::sleep(Duration::from_millis(backoff_ms));
+    }
 }
