@@ -138,7 +138,8 @@ impl AdaptiveScheduler {
             return self.current_concurrency;
         }
         self.stable_headroom_ticks += 1;
-        let cooled_down = self.tick.saturating_sub(self.last_change_tick) >= self.policy.cooldown_ticks;
+        let cooled_down =
+            self.tick.saturating_sub(self.last_change_tick) >= self.policy.cooldown_ticks;
         if cooled_down && self.stable_headroom_ticks >= self.policy.scale_up_stable_ticks {
             self.current_concurrency = (self.current_concurrency + 1).min(target);
             self.last_change_tick = self.tick;
@@ -160,9 +161,7 @@ impl AdaptiveScheduler {
         let mut ready_indices: Vec<usize> = tasks
             .iter()
             .enumerate()
-            .filter(|(_, t)| {
-                !done.contains(&t.role) && t.deps.iter().all(|d| done.contains(d))
-            })
+            .filter(|(_, t)| !done.contains(&t.role) && t.deps.iter().all(|d| done.contains(d)))
             .map(|(i, _)| i)
             .collect();
         if ready_indices.is_empty() {
@@ -201,13 +200,48 @@ pub fn simulate_schedule() -> Value {
     let mut hw = crate::resource::simulation_profile("legion-32").unwrap();
     let mut trace = Vec::new();
     let scenarios: &[(&str, OperatingProfile, Option<u64>, Option<u64>)] = &[
-        ("normal_1", OperatingProfile::Performance, Some(24576), Some(58)),
-        ("normal_2", OperatingProfile::Performance, Some(24576), Some(60)),
-        ("normal_3", OperatingProfile::Performance, Some(24576), Some(62)),
-        ("thermal_spike", OperatingProfile::Performance, Some(24576), Some(86)),
-        ("thermal_recover_1", OperatingProfile::Performance, Some(24576), Some(70)),
-        ("thermal_recover_2", OperatingProfile::Performance, Some(24576), Some(66)),
-        ("gaming_mode", OperatingProfile::Gaming, Some(24576), Some(55)),
+        (
+            "normal_1",
+            OperatingProfile::Performance,
+            Some(24576),
+            Some(58),
+        ),
+        (
+            "normal_2",
+            OperatingProfile::Performance,
+            Some(24576),
+            Some(60),
+        ),
+        (
+            "normal_3",
+            OperatingProfile::Performance,
+            Some(24576),
+            Some(62),
+        ),
+        (
+            "thermal_spike",
+            OperatingProfile::Performance,
+            Some(24576),
+            Some(86),
+        ),
+        (
+            "thermal_recover_1",
+            OperatingProfile::Performance,
+            Some(24576),
+            Some(70),
+        ),
+        (
+            "thermal_recover_2",
+            OperatingProfile::Performance,
+            Some(24576),
+            Some(66),
+        ),
+        (
+            "gaming_mode",
+            OperatingProfile::Gaming,
+            Some(24576),
+            Some(55),
+        ),
     ];
     for (label, profile, ram, temp) in scenarios {
         hw.available_ram_mib = *ram;

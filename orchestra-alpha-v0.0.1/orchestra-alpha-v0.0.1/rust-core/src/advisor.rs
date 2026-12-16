@@ -134,9 +134,8 @@ pub fn recommend_from_root(
     let catalog: Value = serde_json::from_str(&std::fs::read_to_string(
         root.join("config/model-recommendations.json"),
     )?)?;
-    let settings: Value = serde_json::from_str(&std::fs::read_to_string(
-        root.join("config/settings.json"),
-    )?)?;
+    let settings: Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("config/settings.json"))?)?;
     let configured = settings["min_ram_mib"].as_u64().unwrap_or(8192);
     let mut hw = match scenario_name {
         Some(name) => crate::resource::simulation_profile(name)

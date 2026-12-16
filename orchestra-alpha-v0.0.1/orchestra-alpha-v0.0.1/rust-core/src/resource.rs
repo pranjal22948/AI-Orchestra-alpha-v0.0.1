@@ -110,10 +110,10 @@ pub fn evaluate_budget(
     let telemetry_stale = hw
         .telemetry_age_secs
         .is_some_and(|age| age > max_telemetry_age_secs);
-    let thermal_blocked = hw.gpu_temp_c.is_some_and(|t| t >= max_temp_c)
-        || hw.cpu_temp_c.is_some_and(|t| t >= 90);
-    let memory_blocked = effective_avail.is_none_or(|a| a < ram_reserve_mib)
-        || hw.psi_full.is_some_and(|p| p > 5.0);
+    let thermal_blocked =
+        hw.gpu_temp_c.is_some_and(|t| t >= max_temp_c) || hw.cpu_temp_c.is_some_and(|t| t >= 90);
+    let memory_blocked =
+        effective_avail.is_none_or(|a| a < ram_reserve_mib) || hw.psi_full.is_some_and(|p| p > 5.0);
     let storage_blocked = hw.disk_free_gib.is_none_or(|d| !d.is_finite() || d < 10.0);
 
     ResourceBudget {
