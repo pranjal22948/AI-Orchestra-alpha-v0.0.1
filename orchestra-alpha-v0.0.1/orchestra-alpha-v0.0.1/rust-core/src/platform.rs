@@ -101,7 +101,16 @@ fn snapshot_payload() -> Value {
 // Read-only loopback dashboard; telemetry sampled independently of requests.
 pub fn serve(port: u16) -> Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", port))?;
-    let cache = Arc::new(std::sync::Mutex::new(snapshot_payload()));
+    let initial = snapshot_payload();
+    let initial_hw = hw_profile_from_telemetry(&initial);
+    // Probe engine binary availability once at startup instead of spawning subprocesses on every HTTP request.
+    let cached_engine = engine::select_engine(
+        &initial_hw,
+        engine::command_available("basalt"),
+        engine::command_available("llama-server"),
+    );
+    let cached_hw_key = optimizer::hardware_key_from_live(&initial);
+    let cache = Arc::new(std::sync::Mutex::new(initial));
     let c = cache.clone();
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(3));
@@ -158,15 +167,13 @@ pub fn serve(port: u16) -> Result<()> {
                 .map(|ts| (now - ts).max(0.0))
                 .unwrap_or(0.0);
             let hw_prof = hw_profile_from_telemetry(&hw_live);
-            let eng = engine::select_engine(
-                &hw_prof,
-                engine::command_available("basalt"),
-                engine::command_available("llama-server"),
-            );
-            let hw_key = optimizer::hardware_key_from_live(&hw_live);
-            let opt =
-                optimizer::propose_advisory(Path::new("data/benchmarks.db"), &hw_key, 85, 512)
-                    .unwrap_or_else(|e| json!({"advisory_only": true, "error": e.to_string()}));
+            let opt = optimizer::propose_advisory(
+                Path::new("data/benchmarks.db"),
+                &cached_hw_key,
+                85,
+                512,
+            )
+            .unwrap_or_else(|e| json!({"advisory_only": true, "error": e.to_string()}));
             let sched_trace = fs::read_to_string("data/rust/scheduler-trace.json")
                 .ok()
                 .and_then(|s| serde_json::from_str::<Value>(&s).ok());
@@ -175,7 +182,7 @@ pub fn serve(port: u16) -> Result<()> {
                 "hardware_mode": if hw_prof.simulated { "simulated" } else { "physical" },
                 "telemetry_age_seconds": age,
                 "hardware": hw_live,
-                "engine_advisor": eng,
+                "engine_advisor": cached_engine,
                 "optimizer_recommendation": opt,
                 "scheduler_trace": sched_trace
             });
@@ -248,7 +255,11 @@ pub fn supervise_with_options(
 ) -> Result<()> {
     let check = || -> Result<()> {
         let m = mem()?;
-        if num(&m, "available")? < reserve || m["psi_full"].as_f64().unwrap_or(0.0) > 5.0 {
+        if num(&m, "available")? < reserve
+            || m["psi_full"]
+                .as_f64()
+                .is_some_and(|p| !p.is_finite() || p < 0.0 || p > 5.0)
+        {
             return Err(err("memory pressure"));
         }
         if !cpu && m["temperature"].as_u64().is_none_or(|t| t >= 82) {

@@ -110,11 +110,13 @@ pub fn evaluate_budget(
     let max_slots_by_ram = hw.total_ram_mib.map_or(1, policy_slots);
     let telemetry_stale = hw
         .telemetry_age_secs
-        .is_some_and(|age| age > max_telemetry_age_secs);
+        .is_none_or(|age| !age.is_finite() || age < 0.0 || age > max_telemetry_age_secs);
     let thermal_blocked =
         hw.gpu_temp_c.is_some_and(|t| t >= max_temp_c) || hw.cpu_temp_c.is_some_and(|t| t >= 90);
-    let memory_blocked =
-        effective_avail.is_none_or(|a| a < ram_reserve_mib) || hw.psi_full.is_some_and(|p| p > 5.0);
+    let memory_blocked = effective_avail.is_none_or(|a| a < ram_reserve_mib)
+        || hw
+            .psi_full
+            .is_some_and(|p| !p.is_finite() || p < 0.0 || p > 5.0);
     let storage_blocked = hw.disk_free_gib.is_none_or(|d| !d.is_finite() || d < 10.0);
 
     ResourceBudget {
@@ -301,5 +303,21 @@ mod tests {
         let b = evaluate_budget(&p, 8192, 85, 10.0);
         assert_eq!(b.usable_ram_mib, 0);
         assert!(b.memory_blocked);
+    }
+
+    #[test]
+    fn missing_or_non_finite_telemetry_fails_closed() {
+        let mut p = simulation_profile("cpu-16").unwrap();
+        p.telemetry_age_secs = None;
+        assert!(evaluate_budget(&p, 6144, 85, 10.0).telemetry_stale);
+        p.telemetry_age_secs = Some(f64::NAN);
+        assert!(evaluate_budget(&p, 6144, 85, 10.0).telemetry_stale);
+        p.telemetry_age_secs = Some(-1.0);
+        assert!(evaluate_budget(&p, 6144, 85, 10.0).telemetry_stale);
+        p.telemetry_age_secs = Some(0.0);
+        p.psi_full = Some(f64::NAN);
+        assert!(evaluate_budget(&p, 6144, 85, 10.0).memory_blocked);
+        p.psi_full = Some(-0.5);
+        assert!(evaluate_budget(&p, 6144, 85, 10.0).memory_blocked);
     }
 }

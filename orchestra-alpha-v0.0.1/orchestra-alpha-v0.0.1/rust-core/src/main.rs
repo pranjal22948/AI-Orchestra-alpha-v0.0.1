@@ -66,25 +66,34 @@ fn linux_mem() -> Result<Value> {
                 .and_then(|v| v.strip_prefix("avg10="))
                 .and_then(|v| v.parse::<f64>().ok())
         });
-    let gpu_exe = if Path::new("/usr/lib/wsl/lib/nvidia-smi").exists() {
-        "/usr/lib/wsl/lib/nvidia-smi"
+    static NVIDIA_SMI_PATH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let gpu_exe = NVIDIA_SMI_PATH.get_or_init(|| {
+        if Path::new("/usr/lib/wsl/lib/nvidia-smi").exists() {
+            Some("/usr/lib/wsl/lib/nvidia-smi".to_string())
+        } else if engine::command_available("nvidia-smi") {
+            Some("nvidia-smi".to_string())
+        } else {
+            None
+        }
+    });
+    let gpu = if let Some(exe) = gpu_exe.as_deref() {
+        Command::new("timeout")
+            .args([
+                "3",
+                exe,
+                "-i",
+                "0",
+                "--query-gpu=memory.free,temperature.gpu",
+                "--format=csv,noheader,nounits",
+            ])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default()
     } else {
-        "nvidia-smi"
+        String::new()
     };
-    let gpu = Command::new("timeout")
-        .args([
-            "3",
-            gpu_exe,
-            "-i",
-            "0",
-            "--query-gpu=memory.free,temperature.gpu",
-            "--format=csv,noheader,nounits",
-        ])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
     let mut g = gpu.trim().split(',').map(|s| s.trim().parse::<u64>().ok());
     Ok(json!({
         "total": m.get("MemTotal").ok_or_else(|| err("missing MemTotal"))?,
@@ -2011,5 +2020,244 @@ mod tests {
         assert!(err.client_connection_cancelled);
         assert!(elapsed < Duration::from_millis(800));
         assert!(server_saw_disconnect.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn property_based_invariants_across_resource_kv_offload_scheduler_and_optimizer() {
+        // Deterministic reproducible xorshift64 PRNG (no external crate required)
+        let mut state: u64 = 0x5EED_C0DE_A100_0001;
+        let mut next_u64 = || -> u64 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+
+        let mut sched = scheduler::AdaptiveScheduler::new(scheduler::SchedulerPolicy::default());
+        for i in 0..250u64 {
+            let total_ram = (next_u64() % 131_072).max(1024);
+            let avail_ram = next_u64() % (total_ram + 1);
+            let vram_total = if i % 3 == 0 {
+                None
+            } else {
+                Some(((next_u64() % 49_152) + 2048).min(49_152))
+            };
+            let vram_free = vram_total.map(|vt| next_u64() % (vt + 1));
+            let gpu_temp = vram_total.map(|_| 35 + (next_u64() % 65));
+            let stale_or_missing = i % 7 == 0;
+            let age = if stale_or_missing {
+                if i % 14 == 0 {
+                    None
+                } else {
+                    Some(120.0)
+                }
+            } else {
+                Some((next_u64() % 10) as f64)
+            };
+            let hw = resource::HardwareProfile {
+                name: format!("prop-{i}"),
+                os: if i % 5 == 0 { "wsl" } else { "linux" }.into(),
+                cpu: Some("PropCPU".into()),
+                total_ram_mib: Some(total_ram),
+                available_ram_mib: Some(avail_ram),
+                disk_free_gib: Some((next_u64() % 200) as f64),
+                gpu_name: vram_total.map(|_| "PropGPU".into()),
+                gpu_total_vram_mib: vram_total,
+                gpu_free_vram_mib: vram_free,
+                gpu_temp_c: gpu_temp,
+                cpu_temp_c: Some(45 + (next_u64() % 50)),
+                psi_full: Some(((next_u64() % 100) as f64) / 10.0),
+                headless: i % 2 == 0,
+                host_available_mib: if i % 10 == 0 { None } else { Some(avail_ram) },
+                telemetry_age_secs: age,
+                simulated: true,
+            };
+            let budget = resource::evaluate_budget(&hw, 6144, 85, 60.0);
+            assert!(budget.usable_ram_mib <= avail_ram);
+            if stale_or_missing {
+                assert!(budget.telemetry_stale);
+            }
+            if hw.os == "wsl" && hw.host_available_mib.is_none() {
+                assert!(budget.memory_blocked);
+                assert_eq!(budget.usable_ram_mib, 0);
+            }
+
+            // Scheduler invariant: stale/missing telemetry NEVER grants admission > 0
+            let exec_mode = if vram_total.is_some() {
+                scheduler::ExecutionMode::Gpu
+            } else {
+                scheduler::ExecutionMode::CpuOnly
+            };
+            let dec = sched.decide_with_mode(
+                scheduler::OperatingProfile::Performance,
+                &hw,
+                exec_mode,
+                true,
+            );
+            if stale_or_missing {
+                assert_eq!(dec.admitted, 0);
+                assert!(dec.paused);
+            }
+
+            // KV budget monotonicity invariant
+            let ctx = 2048 + (next_u64() % 16384);
+            let w_mib = 2048 + (next_u64() % 24576);
+            let kv1 = kv_budget::estimate_fallback_kv_mib(w_mib, ctx, 1);
+            let kv4 = kv_budget::estimate_fallback_kv_mib(w_mib, ctx, 4);
+            assert!(kv4 >= kv1);
+
+            // Hybrid offload planner invariant: gpu_layers + ram_layers == total_layers when admitted
+            let layers = 8 + (next_u64() % 56);
+            let per_layer = 128 + (next_u64() % 512);
+            let plan = engine::plan_moe_offload_detailed(&engine::HybridOffloadInput {
+                os: hw.os.clone(),
+                total_layers: layers,
+                per_layer_expert_mib: per_layer,
+                layer_sizes_mib: None,
+                base_non_expert_mib: 2048,
+                available_ram_mib: hw.available_ram_mib,
+                wsl_host_available_mib: hw.host_available_mib,
+                os_reserve_mib: 6144,
+                existing_ram_alloc_mib: 0,
+                vram_free_mib: hw.gpu_free_vram_mib,
+                existing_vram_alloc_mib: 0,
+                kv_cache_mib: 512,
+                compute_buffer_mib: 512,
+                runtime_overhead_mib: 1024,
+                load_peak_extra_mib: 1024,
+                mmap_weights: true,
+                host_safety_margin_mib: 512,
+                gpu_safety_margin_mib: 512,
+            });
+            if plan["admitted"].as_bool() == Some(true) {
+                let gl = plan["gpu_layers"].as_u64().unwrap();
+                let rl = plan["ram_layers"].as_u64().unwrap();
+                assert_eq!(gl + rl, layers);
+            }
+        }
+
+        // Optimizer invariant: synthetic/mock evidence NEVER authorizes physical proposals
+        let tmp_db = std::env::temp_dir().join(format!(
+            "orch-prop-opt-{}.db",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let syn_rec = json!({
+            "hardware_key": "linux|PropGPU|arch12.0|vram16384|ram32768|cpu16",
+            "environment_label": "Synthetic",
+            "evidence_class": "synthetic",
+            "provenance": "prop-test",
+            "cpu_model": "PropCPU",
+            "gpu_arch": "sm_120",
+            "gpu_name": "PropGPU",
+            "ram_total_mib": 32768,
+            "vram_total_mib": 16384,
+            "driver_version": "580.00",
+            "engine": "llama.cpp",
+            "engine_version": "b5120",
+            "model": "m",
+            "model_format": "GGUF",
+            "model_sha256": "3b46d1066bc91cc2d613e3bc22ce691dd77e6f0d33c9060690d24ce6de494375",
+            "quant": "Q4_K_M",
+            "prompt_suite": "suite-prop",
+            "gpu_layers": 24,
+            "total_layers": 40,
+            "concurrency": 4,
+            "context_tokens": 16384,
+            "kv_quant": "q8_0",
+            "peak_vram_mib": 12000,
+            "end_vram_mib": 11900,
+            "peak_ram_mib": 10000,
+            "end_ram_mib": 9800,
+            "aggregate_tok_s": 80.0,
+            "per_agent_tok_s": 20.0,
+            "p95_latency_ms": 500.0,
+            "completed_answer_rate": 1.0,
+            "task_accuracy": 1.0,
+            "stability_score": 1.0,
+            "gpu_temp_c": 55,
+            "gpu_power_w": 80.0,
+            "status": "PASS"
+        });
+        optimizer::record_from_json(&tmp_db, &syn_rec).unwrap();
+        let adv = optimizer::propose_advisory(
+            &tmp_db,
+            "linux|PropGPU|arch12.0|vram16384|ram32768|cpu16",
+            85,
+            512,
+        )
+        .unwrap();
+        assert!(adv["proposed"].is_null());
+        let _ = fs::remove_file(&tmp_db);
+    }
+
+    #[test]
+    fn fault_injection_repeated_cancellation_and_malformed_http() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        };
+
+        // 1. Repeated cancellation (3 consecutive cycles) must leave zero leaked sockets/threads
+        for _ in 0..3 {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let srv = std::thread::spawn(move || {
+                if let Ok((mut s, _)) = listener.accept() {
+                    let mut b = [0u8; 512];
+                    let _ = s.read(&mut b);
+                    let _ = s.write_all(
+                        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n",
+                    );
+                    for _ in 0..20 {
+                        std::thread::sleep(Duration::from_millis(30));
+                        if s.write_all(b"1\r\n \r\n").is_err() {
+                            return;
+                        }
+                    }
+                }
+            });
+            let emg = Arc::new(AtomicBool::new(false));
+            let emg_t = Arc::clone(&emg);
+            let trig = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(80));
+                emg_t.store(true, Ordering::SeqCst);
+            });
+            let r = send_cancelable_post(
+                &format!("http://{addr}/v1/chat/completions"),
+                &json!({"x": 1}),
+                5,
+                &emg,
+            );
+            let _ = trig.join();
+            let _ = srv.join();
+            assert!(r.is_err());
+            assert!(r.err().unwrap().client_connection_cancelled);
+        }
+
+        // 2. Malformed HTTP response (abrupt server crash before headers) handled without panic
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let crash_srv = std::thread::spawn(move || {
+            if let Ok((mut s, _)) = listener.accept() {
+                let mut b = [0u8; 512];
+                let _ = s.read(&mut b);
+                drop(s);
+            }
+        });
+        let emg = AtomicBool::new(false);
+        let r = send_cancelable_post(
+            &format!("http://{addr}/v1/chat/completions"),
+            &json!({"x": 1}),
+            5,
+            &emg,
+        );
+        let _ = crash_srv.join();
+        assert!(r.is_err());
+        assert!(!r.err().unwrap().cancelled);
     }
 }

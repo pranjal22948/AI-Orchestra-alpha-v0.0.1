@@ -68,7 +68,12 @@ pub fn estimate_kv_cache_mib(
         * (context_tokens as f64)
         * (parallel_slots as f64);
     let bytes = elements * meta.kv_bytes_per_elem;
-    (bytes / 1_048_576.0).ceil() as u64
+    let mib = (bytes / 1_048_576.0).ceil();
+    if !mib.is_finite() || mib <= 0.0 || mib >= u64::MAX as f64 {
+        u64::MAX
+    } else {
+        mib as u64
+    }
 }
 
 /// Conservative fallback KV estimate when architecture metadata is unavailable.
@@ -85,7 +90,12 @@ pub fn estimate_fallback_kv_mib(weight_mib: u64, context_tokens: u64, parallel_s
         512.0
     };
     let factor = (context_tokens as f64 / 4096.0).max(0.25);
-    (base_per_4k * factor * (parallel_slots as f64)).ceil() as u64
+    let mib = (base_per_4k * factor * (parallel_slots as f64)).ceil();
+    if !mib.is_finite() || mib <= 0.0 || mib >= u64::MAX as f64 {
+        u64::MAX
+    } else {
+        mib as u64
+    }
 }
 
 pub fn evaluate_context_budget(
@@ -112,12 +122,16 @@ pub fn evaluate_context_budget(
             true,
         ),
     };
-    let total_estimated_mib = weight_mib
-        .saturating_add(kv_cache_mib)
-        .saturating_add(runtime_overhead_mib);
-    let fits_vram = usable_vram_mib >= weight_mib.saturating_add(kv_cache_mib)
+    let weight_plus_kv = weight_mib.checked_add(kv_cache_mib);
+    let total_checked = weight_plus_kv.and_then(|v| v.checked_add(runtime_overhead_mib));
+    let total_estimated_mib = total_checked.unwrap_or(u64::MAX);
+    let fits_vram = weight_plus_kv.is_some_and(|wk| usable_vram_mib >= wk)
         && usable_ram_mib >= runtime_overhead_mib;
-    let fits_combined = usable_vram_mib.saturating_add(usable_ram_mib) >= total_estimated_mib;
+    let fits_combined = total_checked.is_some_and(|tot| {
+        usable_vram_mib
+            .checked_add(usable_ram_mib)
+            .is_some_and(|avail| avail >= tot)
+    });
     let note = if conservative_fallback {
         "Conservative fallback estimate (no model architecture metadata); configured capacity does not guarantee successful loading."
     } else {
@@ -169,5 +183,12 @@ mod tests {
         assert_eq!(est.kv_cache_mib, 512);
         assert!(est.fits_vram);
         assert!(est.note.contains("does not guarantee"));
+    }
+
+    #[test]
+    fn kv_budget_overflow_never_reports_fit() {
+        let est = evaluate_context_budget(None, u64::MAX - 10, 8192, 4, u64::MAX, u64::MAX);
+        assert!(!est.fits_vram);
+        assert!(!est.fits_combined);
     }
 }

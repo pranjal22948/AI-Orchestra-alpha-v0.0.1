@@ -18,7 +18,7 @@ fn telemetry() -> String {
     let root = std::env::args_os()
         .nth(1)
         .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::current_dir().unwrap());
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     Command::new(core_path(&root))
         .arg("telemetry")
         .current_dir(root)
@@ -53,6 +53,8 @@ struct App {
     advisory: String,
     child: Option<Child>,
     status: String,
+    log_tail: String,
+    log_dirty: bool,
 }
 
 impl App {
@@ -89,6 +91,7 @@ impl App {
         match result {
             Ok(c) => {
                 self.child = Some(c);
+                self.log_dirty = true;
                 self.status = "Running; see log below".into();
             }
             Err(e) => self.status = e.to_string(),
@@ -99,6 +102,7 @@ impl App {
         if let Some(mut c) = self.child.take() {
             let _ = c.kill();
             let _ = c.wait();
+            self.log_dirty = true;
             self.status = "Stopped by user".into();
         }
     }
@@ -123,6 +127,7 @@ impl eframe::App for App {
                 Ok(Some(s)) => {
                     self.status = format!("Finished: {s}");
                     self.child = None;
+                    self.log_dirty = true;
                 }
                 Err(e) => {
                     self.status = e.to_string();
@@ -225,13 +230,17 @@ impl eframe::App for App {
             ui.label("Start monitor.py separately before opening dashboard.");
             ui.label(&self.status);
             ui.label("Latest job log (last 16 KiB)");
-            let log = read_tail(self.root.join("desktop-run.log"));
-            let tail = String::from_utf8_lossy(&log[log.len().saturating_sub(16384)..]);
+            if self.child.is_some() || self.log_dirty {
+                let log = read_tail(self.root.join("desktop-run.log"));
+                self.log_tail = String::from_utf8_lossy(&log).into_owned();
+                self.log_dirty = false;
+            }
             egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.monospace(tail.as_ref());
+                ui.monospace(&self.log_tail);
             });
         });
-        ctx.request_repaint_after(Duration::from_secs(1));
+        let repaint_secs = if self.child.is_some() { 1 } else { 3 };
+        ctx.request_repaint_after(Duration::from_secs(repaint_secs));
     }
 }
 
@@ -239,7 +248,7 @@ fn main() -> eframe::Result<()> {
     let root = std::env::args_os()
         .nth(1)
         .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::current_dir().unwrap());
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     let (tx, rx) = mpsc::sync_channel(1);
     std::thread::spawn(move || {
         while let Ok(()) | Err(mpsc::TrySendError::Full(_)) = tx.try_send(telemetry()) {
@@ -260,6 +269,8 @@ fn main() -> eframe::Result<()> {
                 advisory: String::new(),
                 child: None,
                 status: "Ready".into(),
+                log_tail: String::new(),
+                log_dirty: true,
             }))
         }),
     )
@@ -359,6 +370,8 @@ mod tests {
             advisory: String::new(),
             child: None,
             status: "Ready".into(),
+            log_tail: String::new(),
+            log_dirty: false,
         };
         app.launch_program(PathBuf::from("nonexistent-orchestra-bin-xyz"), vec![]);
         assert!(app.child.is_none());

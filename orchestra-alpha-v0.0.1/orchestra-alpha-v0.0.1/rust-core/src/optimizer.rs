@@ -149,6 +149,16 @@ pub fn validate_record(rec: &BenchmarkRecord) -> crate::Result<()> {
             return Err(crate::err("measured benchmark requires explicit cpu_model"));
         }
     }
+    if rec.vram_total_mib == 0 && rec.peak_vram_mib > 0 {
+        return Err(crate::err(
+            "peak_vram_mib must be 0 when vram_total_mib is 0",
+        ));
+    }
+    if let Some(pl) = rec.gpu_power_limit_w {
+        if !pl.is_finite() || pl <= 0.0 {
+            return Err(crate::err("gpu_power_limit_w must be finite and > 0"));
+        }
+    }
     if rec.vram_total_mib > 0 {
         if rec.peak_vram_mib > rec.vram_total_mib {
             return Err(crate::err("peak_vram_mib exceeds vram_total_mib"));
@@ -206,8 +216,10 @@ fn open_db(db_path: &Path) -> crate::Result<Connection> {
         std::fs::create_dir_all(parent)?;
     }
     let db = Connection::open(db_path)?;
+    db.busy_timeout(std::time::Duration::from_secs(5))?;
     db.execute_batch(
-        "create table if not exists benchmark_evidence_v2 (
+        "pragma journal_mode=WAL;
+         create table if not exists benchmark_evidence_v2 (
             id integer primary key autoincrement,
             recorded_at integer not null,
             hardware_key text not null,
@@ -401,9 +413,40 @@ pub fn record_from_json(db_path: &Path, v: &Value) -> crate::Result<()> {
     record_run(db_path, &rec)
 }
 
-/// Multi-factor score that NEVER substitutes completed_answer_rate for task_accuracy.
+/// Configurable multi-objective weights for advisory closed-loop ranking.
+#[derive(Clone, Copy, Debug)]
+pub struct ObjectiveWeights {
+    pub accuracy: f64,
+    pub completion: f64,
+    pub aggregate_throughput: f64,
+    pub per_agent_throughput: f64,
+    pub latency: f64,
+    pub memory_headroom: f64,
+    pub thermal_headroom: f64,
+    pub energy_efficiency: f64,
+    pub stability: f64,
+}
+
+impl Default for ObjectiveWeights {
+    fn default() -> Self {
+        Self {
+            accuracy: 0.20,
+            completion: 0.20,
+            aggregate_throughput: 0.16,
+            per_agent_throughput: 0.12,
+            latency: 0.06,
+            memory_headroom: 0.08,
+            thermal_headroom: 0.05,
+            energy_efficiency: 0.05,
+            stability: 0.08,
+        }
+    }
+}
+
+/// Multi-objective score that NEVER substitutes completed_answer_rate for task_accuracy
+/// and accounts for thermal headroom and energy efficiency when measured.
 #[allow(clippy::too_many_arguments)]
-fn composite_score(
+pub fn composite_score_multi_objective(
     aggregate_tok_s: f64,
     per_agent_tok_s: f64,
     p95_latency_ms: f64,
@@ -412,15 +455,38 @@ fn composite_score(
     stability_score: f64,
     vram_headroom_ratio: f64,
     ram_headroom_ratio: f64,
+    gpu_temp_c: Option<i64>,
+    max_temp_c: u64,
+    gpu_power_w: Option<f64>,
+    w: ObjectiveWeights,
 ) -> f64 {
-    let latency_factor = (5000.0 / p95_latency_ms.max(100.0)).min(1.5) * 0.05;
-    let throughput_factor =
-        (aggregate_tok_s / 50.0).min(1.5) * 0.20 + (per_agent_tok_s / 20.0).min(1.5) * 0.15;
-    let accuracy_bonus = task_accuracy.map_or(0.0, |a| a * 0.20);
-    let reliability_factor = completed_answer_rate * 0.20 + stability_score * 0.10;
-    let headroom_factor =
-        vram_headroom_ratio.clamp(0.0, 0.25) * 0.20 + ram_headroom_ratio.clamp(0.0, 0.25) * 0.20;
-    ((reliability_factor + accuracy_bonus + throughput_factor + headroom_factor + latency_factor)
+    let latency_factor = (5000.0 / p95_latency_ms.max(100.0)).min(1.5) * w.latency;
+    let throughput_factor = (aggregate_tok_s / 50.0).min(1.5) * w.aggregate_throughput
+        + (per_agent_tok_s / 20.0).min(1.5) * w.per_agent_throughput;
+    let accuracy_bonus = task_accuracy.map_or(0.0, |a| a * w.accuracy);
+    let reliability_factor =
+        completed_answer_rate * w.completion + stability_score * w.stability;
+    let headroom_factor = (vram_headroom_ratio.clamp(0.0, 0.25)
+        + ram_headroom_ratio.clamp(0.0, 0.25))
+        * 2.0
+        * w.memory_headroom;
+    let thermal_factor = gpu_temp_c
+        .map(|t| {
+            let margin = (max_temp_c as f64 - t as f64).clamp(0.0, 30.0) / 30.0;
+            margin * w.thermal_headroom
+        })
+        .unwrap_or(0.0);
+    let energy_factor = gpu_power_w
+        .filter(|&p| p.is_finite() && p > 0.0)
+        .map(|p| ((aggregate_tok_s / p) / 2.0).min(1.5) * w.energy_efficiency)
+        .unwrap_or(0.0);
+    ((reliability_factor
+        + accuracy_bonus
+        + throughput_factor
+        + headroom_factor
+        + latency_factor
+        + thermal_factor
+        + energy_factor)
         * 1000.0)
         .round()
         / 1000.0
@@ -516,10 +582,28 @@ pub fn propose_advisory_for_suite(
             } else {
                 0.0
             };
-            let score =
-                composite_score(agg, per_ag, p95, ans_rate, acc, stab, vram_ratio, ram_ratio);
+            let gpu_temp: Option<i64> = r.get(28)?;
+            let gpu_power: Option<f64> = r.get(29)?;
+            let score = composite_score_multi_objective(
+                agg,
+                per_ag,
+                p95,
+                ans_rate,
+                acc,
+                stab,
+                vram_ratio,
+                ram_ratio,
+                gpu_temp,
+                max_temp_c,
+                gpu_power,
+                ObjectiveWeights::default(),
+            );
+            let tok_per_watt = gpu_power
+                .filter(|&p| p.is_finite() && p > 0.0)
+                .map(|p| ((agg / p) * 1000.0).round() / 1000.0);
             let item = json!({
                 "composite_score": score,
+                "tok_per_watt": tok_per_watt,
                 "recorded_at": r.get::<_, i64>(0)?,
                 "environment_label": r.get::<_, String>(1)?,
                 "evidence_class": ev_class,
