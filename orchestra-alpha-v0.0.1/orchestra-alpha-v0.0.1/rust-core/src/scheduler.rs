@@ -203,7 +203,7 @@ impl AdaptiveScheduler {
                 reasons.push("missing_telemetry_age".into());
                 return (0, mode, PressureState::Pause, reasons);
             }
-            Some(age) if !age.is_finite() || age < 0.0 || age > 60.0 => {
+            Some(age) if !age.is_finite() || !(0.0..=60.0).contains(&age) => {
                 reasons.push("telemetry_stale_or_invalid".into());
                 return (0, mode, PressureState::Pause, reasons);
             }

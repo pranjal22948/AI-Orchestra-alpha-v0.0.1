@@ -402,6 +402,7 @@ pub fn record_from_json(db_path: &Path, v: &Value) -> crate::Result<()> {
 }
 
 /// Multi-factor score that NEVER substitutes completed_answer_rate for task_accuracy.
+#[allow(clippy::too_many_arguments)]
 fn composite_score(
     aggregate_tok_s: f64,
     per_agent_tok_s: f64,
