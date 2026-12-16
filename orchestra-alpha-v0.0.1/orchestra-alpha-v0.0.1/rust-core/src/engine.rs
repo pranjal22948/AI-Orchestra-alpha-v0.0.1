@@ -86,7 +86,12 @@ pub fn probe_engine_version(cmd: &str) -> Option<String> {
 
 pub fn probe_gpu_compute_cap() -> Option<String> {
     std::process::Command::new("nvidia-smi")
-        .args(["-i", "0", "--query-gpu=compute_cap", "--format=csv,noheader"])
+        .args([
+            "-i",
+            "0",
+            "--query-gpu=compute_cap",
+            "--format=csv,noheader",
+        ])
         .output()
         .ok()
         .filter(|o| o.status.success())
@@ -101,9 +106,7 @@ pub fn select_engine(hw: &HardwareProfile, basalt_available: bool, llama_availab
     } else {
         probe_gpu_compute_cap()
     };
-    let blackwell_arch_verified = compute_cap
-        .as_deref()
-        .is_some_and(|c| c.starts_with("12."));
+    let blackwell_arch_verified = compute_cap.as_deref().is_some_and(|c| c.starts_with("12."));
     let native_linux = hw.os == "linux";
     let basalt_eligible = native_linux && (blackwell_arch_verified || blackwell_name);
     let basalt_version = if basalt_available && !hw.simulated {
@@ -396,15 +399,15 @@ pub fn plan_moe_offload_detailed(inp: &HybridOffloadInput) -> Value {
         inp.load_peak_extra_mib
     };
 
-    let Some(steady_ram_required_mib) = checked_sum(&[
-        host_fixed_reserve_mib,
-        cpu_base_and_kv_mib,
-        cpu_expert_mib,
-    ]) else {
-        return reject_plan("integer overflow computing steady-state host RAM", json!({}));
+    let Some(steady_ram_required_mib) =
+        checked_sum(&[host_fixed_reserve_mib, cpu_base_and_kv_mib, cpu_expert_mib])
+    else {
+        return reject_plan(
+            "integer overflow computing steady-state host RAM",
+            json!({}),
+        );
     };
-    let Some(peak_ram_required_mib) =
-        steady_ram_required_mib.checked_add(load_peak_effective_mib)
+    let Some(peak_ram_required_mib) = steady_ram_required_mib.checked_add(load_peak_effective_mib)
     else {
         return reject_plan("integer overflow computing peak load host RAM", json!({}));
     };

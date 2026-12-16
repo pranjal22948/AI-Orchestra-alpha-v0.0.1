@@ -562,8 +562,8 @@ fn run(root: &Path, repo: &Path, task: &str, profile: &str, resume: bool) -> Res
     let rate_retries = c["rate_limit_retries"].as_u64().unwrap_or(2).min(5);
     let op_profile = scheduler::OperatingProfile::from_name(profile)
         .ok_or_else(|| err("invalid operating profile"))?;
-    let max_slots = (num(&c, "slots")? as usize)
-        .min(c["profiles"][profile].as_u64().unwrap_or(1) as usize);
+    let max_slots =
+        (num(&c, "slots")? as usize).min(c["profiles"][profile].as_u64().unwrap_or(1) as usize);
     let mut sched = scheduler::AdaptiveScheduler::new(scheduler::SchedulerPolicy {
         max_slots: max_slots.max(1),
         min_ram_mib: num(&c, "min_ram_mib")?,
@@ -1085,11 +1085,25 @@ mod tests {
 
         // reasoning_budget must NOT be sent unless supports_reasoning_budget is true
         let unsupported_cfg = json!({"reasoning_budget": 512, "supports_reasoning_budget": false});
-        let p1 = build_chat_payload(&unsupported_cfg, &json!("local-main"), "architect", "hi", 256, false);
+        let p1 = build_chat_payload(
+            &unsupported_cfg,
+            &json!("local-main"),
+            "architect",
+            "hi",
+            256,
+            false,
+        );
         assert!(p1.get("reasoning_budget").is_none());
 
         let supported_cfg = json!({"reasoning_budget": 512, "supports_reasoning_budget": true});
-        let p2 = build_chat_payload(&supported_cfg, &json!("local-main"), "architect", "hi", 256, true);
+        let p2 = build_chat_payload(
+            &supported_cfg,
+            &json!("local-main"),
+            "architect",
+            "hi",
+            256,
+            true,
+        );
         assert_eq!(p2["reasoning_budget"], 512);
     }
 }

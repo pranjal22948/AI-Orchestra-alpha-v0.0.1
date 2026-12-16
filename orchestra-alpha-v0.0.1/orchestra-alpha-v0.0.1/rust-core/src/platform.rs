@@ -164,8 +164,9 @@ pub fn serve(port: u16) -> Result<()> {
                 engine::command_available("llama-server"),
             );
             let hw_key = optimizer::hardware_key_from_live(&hw_live);
-            let opt = optimizer::propose_advisory(Path::new("data/benchmarks.db"), &hw_key, 85, 512)
-                .unwrap_or_else(|e| json!({"advisory_only": true, "error": e.to_string()}));
+            let opt =
+                optimizer::propose_advisory(Path::new("data/benchmarks.db"), &hw_key, 85, 512)
+                    .unwrap_or_else(|e| json!({"advisory_only": true, "error": e.to_string()}));
             let sched_trace = fs::read_to_string("data/rust/scheduler-trace.json")
                 .ok()
                 .and_then(|s| serde_json::from_str::<Value>(&s).ok());

@@ -72,7 +72,9 @@ pub fn validate_record(rec: &BenchmarkRecord) -> crate::Result<()> {
         return Err(crate::err("missing measurement provenance"));
     }
     if rec.status != "PASS" {
-        return Err(crate::err("only status='PASS' benchmark runs may be admitted"));
+        return Err(crate::err(
+            "only status='PASS' benchmark runs may be admitted",
+        ));
     }
     if rec.ram_total_mib == 0 || rec.concurrency == 0 || rec.context_tokens == 0 {
         return Err(crate::err(
@@ -344,10 +346,9 @@ fn composite_score(
 ) -> f64 {
     let acc = task_accuracy.unwrap_or(completed_answer_rate);
     let latency_factor = (5000.0 / p95_latency_ms.max(100.0)).min(1.5);
-    let throughput_factor = (aggregate_tok_s / 50.0).min(1.5) * 0.25
-        + (per_agent_tok_s / 20.0).min(1.5) * 0.15;
-    let quality_factor =
-        completed_answer_rate * 0.25 + acc * 0.15 + stability_score * 0.10;
+    let throughput_factor =
+        (aggregate_tok_s / 50.0).min(1.5) * 0.25 + (per_agent_tok_s / 20.0).min(1.5) * 0.15;
+    let quality_factor = completed_answer_rate * 0.25 + acc * 0.15 + stability_score * 0.10;
     let headroom_factor = vram_headroom_ratio.clamp(0.0, 0.25) * 0.40;
     ((quality_factor + throughput_factor + headroom_factor + latency_factor * 0.05) * 1000.0)
         .round()
@@ -507,8 +508,7 @@ mod tests {
             engine: "llama.cpp".into(),
             engine_version: "ggml-cuda-sm75".into(),
             model: "Qwen3.5-35B-A3B".into(),
-            model_sha256: "3b46d1066bc91cc2d613e3bc22ce691dd77e6f0d33c9060690d24ce6de494375"
-                .into(),
+            model_sha256: "3b46d1066bc91cc2d613e3bc22ce691dd77e6f0d33c9060690d24ce6de494375".into(),
             quant: "Q4_K_M".into(),
             prompt_suite: "multi-agent-4to8".into(),
             gpu_layers,
