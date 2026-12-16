@@ -245,7 +245,7 @@ pub fn supervise_with_options(
         let mut forced_restart = false;
         let exit_ok = loop {
             if let Some(s) = child.try_wait()? {
-                break Ok(s.success());
+                break s.success();
             }
             if stop.load(Ordering::SeqCst) {
                 terminate_child(&mut child);
@@ -266,12 +266,12 @@ pub fn supervise_with_options(
                     if unhealthy >= 3 {
                         forced_restart = true;
                         terminate_child(&mut child);
-                        break Ok(false);
+                        break false;
                     }
                 }
             }
             std::thread::sleep(Duration::from_secs(2));
-        }?;
+        };
         if exit_ok && !forced_restart {
             return Ok(());
         }
