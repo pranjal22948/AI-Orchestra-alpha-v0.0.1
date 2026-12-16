@@ -302,6 +302,13 @@ class ThinkingAndAdvisoryTests(unittest.TestCase):
                 self.assertEqual(good["status"], "PASS")
                 self.assertEqual(good["isolation"], "linux-bubblewrap")
 
+                # Adversarial integrity control: candidate printing 'PASS' with wrong result MUST fail
+                spoof = benchmark_quality._eval_code_sandboxed(
+                    "def fib(n):\n    print('PASS')\n    return 0"
+                )
+                self.assertEqual(spoof["status"], "FAIL")
+                self.assertEqual(spoof["correctness"], 0.0)
+
                 # Negative control A: cannot read host secret outside /workspace
                 with tempfile.NamedTemporaryFile("w", delete=False, encoding="utf-8") as sf:
                     sf.write("TOP_SECRET_CANARY_42")

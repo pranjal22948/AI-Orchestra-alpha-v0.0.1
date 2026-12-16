@@ -43,11 +43,31 @@ fn core_path(root: &std::path::Path) -> PathBuf {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ControlTab {
+    Overview,
+    RoutingScheduler,
+    Optimizer,
+    Diagnostics,
+}
+
+impl ControlTab {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Overview => "Overview & Run",
+            Self::RoutingScheduler => "Routing & Scheduler",
+            Self::Optimizer => "Optimizer & Pareto",
+            Self::Diagnostics => "Diagnostics & Safety",
+        }
+    }
+}
+
 struct App {
     root: PathBuf,
     repo: String,
     task: String,
     profile: String,
+    tab: ControlTab,
     rx: mpsc::Receiver<String>,
     telemetry: String,
     advisory: String,
@@ -136,26 +156,66 @@ impl eframe::App for App {
             }
         }
         egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading("AI Orchestra | Alpha v0.0.1");
-            ui.label("Native desktop control and monitoring • read-only advisory + live telemetry");
-            ui.separator();
-            ui.label("Live Physical Telemetry (loopback / local NVML)");
-            ui.monospace(&self.telemetry);
-            ui.separator();
+            ui.heading("AI Orchestra | Alpha v0.0.1 Control Center");
+            ui.label("First Ideology: Agents are not models • shared loaded model • read-only advisory");
             ui.horizontal(|ui| {
-                if ui.button("Engine advisor (read-only)").clicked() {
-                    self.run_advisory_cmd(&["engines"]);
-                }
-                if ui.button("Optimizer advice (read-only)").clicked() {
-                    let root_s = self.root.to_string_lossy().into_owned();
-                    self.run_advisory_cmd(&["optimize", &root_s]);
-                }
-                if ui.button("Scheduler trace").clicked() {
-                    let tp = self.root.join("data/rust/scheduler-trace.json");
-                    self.advisory = std::fs::read_to_string(tp)
-                        .unwrap_or_else(|_| "No scheduler trace recorded yet.".into());
+                for t in [
+                    ControlTab::Overview,
+                    ControlTab::RoutingScheduler,
+                    ControlTab::Optimizer,
+                    ControlTab::Diagnostics,
+                ] {
+                    ui.selectable_value(&mut self.tab, t, t.label());
                 }
             });
+            ui.separator();
+            match self.tab {
+                ControlTab::Overview => {
+                    ui.label("Live Physical Telemetry (loopback / local NVML)");
+                    ui.monospace(&self.telemetry);
+                }
+                ControlTab::RoutingScheduler => {
+                    ui.horizontal(|ui| {
+                        if ui.button("Preview Dynamic Route").clicked() {
+                            let t = if self.task.trim().is_empty() {
+                                "Audit backend API concurrency".to_string()
+                            } else {
+                                self.task.clone()
+                            };
+                            self.run_advisory_cmd(&["route", &t]);
+                        }
+                        if ui.button("Scheduler trace").clicked() {
+                            let tp = self.root.join("data/rust/scheduler-trace.json");
+                            self.advisory = std::fs::read_to_string(tp)
+                                .unwrap_or_else(|_| "No scheduler trace recorded yet.".into());
+                        }
+                        if ui.button("Simulate Scheduler").clicked() {
+                            self.run_advisory_cmd(&["simulate-scheduler"]);
+                        }
+                    });
+                }
+                ControlTab::Optimizer => {
+                    ui.horizontal(|ui| {
+                        if ui.button("Optimizer advice (read-only)").clicked() {
+                            let root_s = self.root.to_string_lossy().into_owned();
+                            self.run_advisory_cmd(&["optimize", &root_s]);
+                        }
+                        if ui.button("Engine advisor (read-only)").clicked() {
+                            self.run_advisory_cmd(&["engines"]);
+                        }
+                    });
+                }
+                ControlTab::Diagnostics => {
+                    ui.horizontal(|ui| {
+                        if ui.button("Hardware Diagnostics").clicked() {
+                            self.run_advisory_cmd(&["hardware"]);
+                        }
+                        if ui.button("KV Budget (5.6G / 8K / 2 slots)").clicked() {
+                            self.run_advisory_cmd(&["kv-budget", "5630", "8192", "2"]);
+                        }
+                    });
+                }
+            }
             if !self.advisory.is_empty() {
                 egui::ScrollArea::vertical()
                     .id_salt("advisory_scroll")
@@ -264,6 +324,7 @@ fn main() -> eframe::Result<()> {
                 repo: String::new(),
                 task: String::new(),
                 profile: "eco".into(),
+                tab: ControlTab::Overview,
                 rx,
                 telemetry: "Collecting telemetry…".into(),
                 advisory: String::new(),
@@ -365,6 +426,7 @@ mod tests {
             repo: String::new(),
             task: String::new(),
             profile: "eco".into(),
+            tab: ControlTab::Overview,
             rx,
             telemetry: String::new(),
             advisory: String::new(),
@@ -378,5 +440,17 @@ mod tests {
         assert_ne!(app.status, "Ready");
         assert_ne!(app.status, "Running; see log below");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn control_tabs_have_distinct_labels() {
+        let tabs = [
+            ControlTab::Overview,
+            ControlTab::RoutingScheduler,
+            ControlTab::Optimizer,
+            ControlTab::Diagnostics,
+        ];
+        let labels: std::collections::HashSet<&str> = tabs.iter().map(|t| t.label()).collect();
+        assert_eq!(labels.len(), 4);
     }
 }

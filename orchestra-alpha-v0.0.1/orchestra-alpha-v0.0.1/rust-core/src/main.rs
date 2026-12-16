@@ -4,7 +4,9 @@ mod kv_budget;
 mod nvml;
 mod optimizer;
 mod platform;
+mod residency;
 mod resource;
+mod routing;
 mod scheduler;
 
 use fs2::FileExt;
@@ -712,6 +714,9 @@ impl Drop for WaveMonitor {
     }
 }
 
+const MAX_HTTP_HEADER_BYTES: usize = 64 * 1024;
+const MAX_HTTP_BODY_BYTES: usize = 16 * 1024 * 1024;
+
 struct CancelableHttpResponse {
     status: u16,
     retry_after: Option<u64>,
@@ -732,8 +737,22 @@ fn parse_loopback_http_url(url: &str) -> std::result::Result<(String, String, St
         Some(idx) => (&rest[..idx], &rest[idx..]),
         None => (rest, "/"),
     };
-    if authority.is_empty() {
-        return Err("missing host in endpoint URL".into());
+    if authority.is_empty() || authority.contains('@') {
+        return Err("invalid or missing host in endpoint URL".into());
+    }
+    if path.contains('?') || path.contains('#') {
+        return Err("endpoint URL must not contain query or fragment".into());
+    }
+    let host_only = if authority.starts_with('[') {
+        authority
+            .find(']')
+            .map(|end| &authority[..=end])
+            .unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    if !matches!(host_only, "127.0.0.1" | "localhost" | "[::1]") {
+        return Err(format!("refusing non-loopback HTTP destination: {host_only}"));
     }
     let connect_addr = if authority.starts_with('[') {
         if authority.contains("]:") {
@@ -760,22 +779,110 @@ fn decode_chunked_body(raw: &[u8]) -> std::result::Result<Vec<u8>, String> {
         let Some(rel_crlf) = raw[pos..].windows(2).position(|w| w == b"\r\n") else {
             return Err("incomplete chunked transfer-encoding size line".into());
         };
+        if rel_crlf > 64 {
+            return Err("chunk size line exceeds maximum safe length".into());
+        }
         let size_line = std::str::from_utf8(&raw[pos..pos + rel_crlf])
             .map_err(|_| "invalid UTF-8 in chunk size".to_string())?;
         let hex_part = size_line.split(';').next().unwrap_or("").trim();
+        if hex_part.is_empty() || !hex_part.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(format!("invalid chunk size: {hex_part}"));
+        }
         let size = usize::from_str_radix(hex_part, 16)
-            .map_err(|_| format!("invalid chunk size: {hex_part}"))?;
-        pos += rel_crlf + 2;
+            .map_err(|_| format!("chunk size overflow: {hex_part}"))?;
+        if size > MAX_HTTP_BODY_BYTES {
+            return Err("chunk size exceeds MAX_HTTP_BODY_BYTES".into());
+        }
+        pos = pos
+            .checked_add(rel_crlf + 2)
+            .ok_or_else(|| "chunk offset overflow".to_string())?;
         if size == 0 {
             return Ok(out);
         }
-        if pos + size + 2 > raw.len() {
+        let next_total = out
+            .len()
+            .checked_add(size)
+            .ok_or_else(|| "chunked body length overflow".to_string())?;
+        if next_total > MAX_HTTP_BODY_BYTES {
+            return Err("decoded chunked body exceeds MAX_HTTP_BODY_BYTES".into());
+        }
+        let data_end = pos
+            .checked_add(size)
+            .ok_or_else(|| "chunk data end overflow".to_string())?;
+        let frame_end = data_end
+            .checked_add(2)
+            .ok_or_else(|| "chunk frame end overflow".to_string())?;
+        if frame_end > raw.len() {
             return Err("truncated chunked transfer-encoding body".into());
         }
-        out.extend_from_slice(&raw[pos..pos + size]);
-        pos += size + 2;
+        if &raw[data_end..frame_end] != b"\r\n" {
+            return Err("missing CRLF terminator after chunk payload".into());
+        }
+        out.extend_from_slice(&raw[pos..data_end]);
+        pos = frame_end;
     }
     Err("missing terminal zero chunk".into())
+}
+
+fn parse_http_headers(
+    hdr_bytes: &[u8],
+) -> std::result::Result<(u16, Option<usize>, Option<u64>, bool), String> {
+    if hdr_bytes.len() > MAX_HTTP_HEADER_BYTES {
+        return Err("HTTP response headers exceed MAX_HTTP_HEADER_BYTES".into());
+    }
+    let hdr_txt = std::str::from_utf8(hdr_bytes)
+        .map_err(|_| "HTTP response headers are not valid UTF-8".to_string())?;
+    let mut lines = hdr_txt.split("\r\n");
+    let status_line = lines.next().unwrap_or("");
+    let mut sp = status_line.split_whitespace();
+    let proto = sp.next().unwrap_or("");
+    if proto != "HTTP/1.1" && proto != "HTTP/1.0" {
+        return Err(format!("unsupported HTTP protocol version: {proto}"));
+    }
+    let status = sp
+        .next()
+        .and_then(|s| s.parse::<u16>().ok())
+        .filter(|&code| (100..=599).contains(&code))
+        .ok_or_else(|| format!("malformed HTTP status line: {status_line}"))?;
+
+    let mut content_length: Option<usize> = None;
+    let mut retry_after: Option<u64> = None;
+    let mut is_chunked = false;
+    for line in lines {
+        if line.is_empty() {
+            continue;
+        }
+        let Some((k, v)) = line.split_once(':') else {
+            return Err(format!("malformed HTTP header line: {line}"));
+        };
+        let kl = k.trim().to_ascii_lowercase();
+        let vl = v.trim();
+        if kl == "content-length" {
+            if !vl.bytes().all(|b| b.is_ascii_digit()) || vl.is_empty() {
+                return Err(format!("invalid Content-Length header: {vl}"));
+            }
+            let cl = vl
+                .parse::<usize>()
+                .map_err(|_| format!("Content-Length overflow: {vl}"))?;
+            if cl > MAX_HTTP_BODY_BYTES {
+                return Err("Content-Length exceeds MAX_HTTP_BODY_BYTES".into());
+            }
+            if let Some(prev) = content_length {
+                if prev != cl {
+                    return Err("conflicting duplicate Content-Length headers".into());
+                }
+            }
+            content_length = Some(cl);
+        } else if kl == "retry-after" {
+            retry_after = vl.parse::<u64>().ok();
+        } else if kl == "transfer-encoding" && vl.to_ascii_lowercase().contains("chunked") {
+            is_chunked = true;
+        }
+    }
+    if is_chunked && content_length.is_some() {
+        return Err("rejecting ambiguous response with both Content-Length and chunked Transfer-Encoding".into());
+    }
+    Ok((status, content_length, retry_after, is_chunked))
 }
 
 fn send_cancelable_post(
@@ -918,39 +1025,47 @@ fn send_cancelable_post(
                 buf.extend_from_slice(&chunk[..n]);
                 if header_end.is_none() {
                     if let Some(end) = find_header_end(&buf) {
-                        header_end = Some(end);
-                        let hdr_txt = String::from_utf8_lossy(&buf[..end - 4]);
-                        let mut lines = hdr_txt.lines();
-                        let status_line = lines.next().unwrap_or("");
-                        status = status_line
-                            .split_whitespace()
-                            .nth(1)
-                            .and_then(|s| s.parse::<u16>().ok())
-                            .ok_or_else(|| CancelablePostError {
-                                message: format!("malformed HTTP status line: {status_line}"),
-                                cancelled: false,
-                                client_connection_cancelled: false,
-                            })?;
-                        for line in lines {
-                            if let Some((k, v)) = line.split_once(':') {
-                                let kl = k.trim().to_ascii_lowercase();
-                                let vl = v.trim();
-                                if kl == "content-length" {
-                                    content_length = vl.parse::<usize>().ok();
-                                } else if kl == "retry-after" {
-                                    retry_after = vl.parse::<u64>().ok();
-                                } else if kl == "transfer-encoding"
-                                    && vl.to_ascii_lowercase().contains("chunked")
-                                {
-                                    is_chunked = true;
+                        let (st, cl, ra, ch) =
+                            parse_http_headers(&buf[..end - 4]).map_err(|e| {
+                                CancelablePostError {
+                                    message: e,
+                                    cancelled: false,
+                                    client_connection_cancelled: false,
                                 }
-                            }
-                        }
+                            })?;
+                        header_end = Some(end);
+                        status = st;
+                        content_length = cl;
+                        retry_after = ra;
+                        is_chunked = ch;
+                    } else if buf.len() > MAX_HTTP_HEADER_BYTES {
+                        let _ = stream.shutdown(Shutdown::Both);
+                        return Err(CancelablePostError {
+                            message: "HTTP response headers exceed MAX_HTTP_HEADER_BYTES".into(),
+                            cancelled: false,
+                            client_connection_cancelled: false,
+                        });
                     }
                 }
                 if let Some(end) = header_end {
+                    let body_so_far = buf.len().saturating_sub(end);
+                    if body_so_far > MAX_HTTP_BODY_BYTES {
+                        let _ = stream.shutdown(Shutdown::Both);
+                        return Err(CancelablePostError {
+                            message: "HTTP response body exceeds MAX_HTTP_BODY_BYTES".into(),
+                            cancelled: false,
+                            client_connection_cancelled: false,
+                        });
+                    }
                     if let Some(cl) = content_length {
-                        if buf.len() >= end + cl {
+                        let expected_total = end.checked_add(cl).ok_or_else(|| {
+                            CancelablePostError {
+                                message: "HTTP Content-Length total size overflow".into(),
+                                cancelled: false,
+                                client_connection_cancelled: false,
+                            }
+                        })?;
+                        if buf.len() >= expected_total {
                             break;
                         }
                     } else if is_chunked && buf[end..].ends_with(b"0\r\n\r\n") {
@@ -984,14 +1099,19 @@ fn send_cancelable_post(
         });
     };
     let raw_body = if let Some(cl) = content_length {
-        if buf.len() < end + cl {
+        let expected_end = end.checked_add(cl).ok_or_else(|| CancelablePostError {
+            message: "HTTP Content-Length offset overflow".into(),
+            cancelled: false,
+            client_connection_cancelled: false,
+        })?;
+        if buf.len() < expected_end {
             return Err(CancelablePostError {
                 message: "truncated HTTP response body".into(),
                 cancelled: false,
                 client_connection_cancelled: false,
             });
         }
-        &buf[end..end + cl]
+        &buf[end..expected_end]
     } else {
         &buf[end..]
     };
@@ -1727,6 +1847,16 @@ fn main() -> Result<()> {
                 )?)?
             );
         }
+        Some("route") if a.len() >= 2 => {
+            let base_out: u64 = a
+                .windows(2)
+                .find(|w| w[0] == "--output")
+                .and_then(|w| w[1].parse().ok())
+                .unwrap_or(512);
+            let supports_rb = a.iter().any(|s| s == "--supports-reasoning-budget");
+            let plan = routing::classify_and_plan(&a[1], base_out, supports_rb);
+            println!("{}", serde_json::to_string_pretty(&plan.to_json())?);
+        }
         Some("policy") => {
             let m = mem()?;
             let n = slots(num(&m, "total")?);
@@ -2257,5 +2387,26 @@ mod tests {
         let _ = crash_srv.join();
         assert!(r.is_err());
         assert!(!r.err().unwrap().cancelled);
+    }
+
+    #[test]
+    fn http_transport_rejects_smuggling_overflow_and_non_loopback() {
+        assert!(parse_loopback_http_url("http://example.com:8080/v1").is_err());
+        assert!(parse_loopback_http_url("http://127.0.0.1:8080/v1?q=1").is_err());
+        assert!(parse_loopback_http_url("http://127.0.0.1:8080/v1/chat/completions").is_ok());
+
+        // Conflicting duplicate Content-Length
+        assert!(parse_http_headers(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 9").is_err());
+        // Ambiguous Content-Length + Transfer-Encoding: chunked smuggling
+        assert!(parse_http_headers(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nTransfer-Encoding: chunked").is_err());
+        // Oversized Content-Length (> 16 MiB)
+        assert!(parse_http_headers(b"HTTP/1.1 200 OK\r\nContent-Length: 999999999").is_err());
+        // Oversized header block (> 64 KiB)
+        let big_hdr = format!("HTTP/1.1 200 OK\r\nX-Pad: {}", "a".repeat(70_000));
+        assert!(parse_http_headers(big_hdr.as_bytes()).is_err());
+        // Chunked overflow & malformed chunk terminator
+        assert!(decode_chunked_body(b"ffffffffffffffff\r\nabc\r\n0\r\n\r\n").is_err());
+        assert!(decode_chunked_body(b"3\r\nabcXX0\r\n\r\n").is_err());
+        assert_eq!(decode_chunked_body(b"3\r\nabc\r\n0\r\n\r\n").unwrap(), b"abc");
     }
 }

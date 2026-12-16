@@ -24,14 +24,12 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install pinned Rust toolchain
-        run: rustup toolchain install 1.88.0 --profile minimal
+        run: rustup toolchain install 1.89.0 --profile minimal
 
-      - name: Generate missing lockfiles
+      - name: Generate or refresh lockfiles
         run: |
           for crate in rust-core desktop; do
-            if [ ! -f "$crate/Cargo.lock" ]; then
-              cargo +1.88.0 generate-lockfile --manifest-path "$crate/Cargo.toml"
-            fi
+            cargo +1.89.0 fetch --manifest-path "$crate/Cargo.toml"
           done
 
       - name: Upload shared lockfiles
@@ -74,7 +72,7 @@ jobs:
           sudo apt-get install -y libgl1-mesa-dev libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev pkg-config bubblewrap
 
       - name: Install Rust
-        run: rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+        run: rustup toolchain install 1.89.0 --profile minimal --component rustfmt --component clippy
 
       - name: Verify toolchain
         run: |

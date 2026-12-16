@@ -14,6 +14,7 @@ import json
 import os
 import pathlib
 import re
+import secrets
 import shutil
 import signal
 import statistics
@@ -92,11 +93,42 @@ def _os_sandbox_available(sandbox_script=SANDBOX_SCRIPT):
     return True, "linux-bubblewrap"
 
 
-def _run_in_os_sandbox(code_source, timeout_s=2.0, sandbox_script=SANDBOX_SCRIPT):
+def _read_bounded_pipe(pipe, max_bytes):
+    chunks = []
+    total = 0
+    truncated = False
+    try:
+        while True:
+            data = pipe.read(4096)
+            if not data:
+                break
+            if total < max_bytes:
+                take = data[: max_bytes - total]
+                chunks.append(take)
+                total += len(take)
+            if len(data) > 0 and total >= max_bytes:
+                truncated = True
+    finally:
+        try:
+            pipe.close()
+        except OSError:
+            pass
+    return b"".join(chunks), truncated
+
+
+def _run_in_os_sandbox(
+    code_source,
+    timeout_s=2.0,
+    sandbox_script=SANDBOX_SCRIPT,
+    extra_files=None,
+    entrypoint="harness.py",
+):
     """Execute untrusted Python code strictly inside Bubblewrap OS isolation.
 
-    Never falls back to direct host subprocess execution. Returns status
-    PASS, FAIL, or BLOCKED with bounded output and process-group cleanup.
+    Never falls back to direct host subprocess execution. Enforces bounded
+    stdout/stderr collection (16 KiB cap during pipe reading), mandatory
+    resource limits (RLIMIT_AS, RLIMIT_CPU, RLIMIT_FSIZE, RLIMIT_NPROC),
+    disposable workspaces, and descendant process-group cleanup.
     """
     ok_env, reason = _os_sandbox_available(sandbox_script)
     if not ok_env:
@@ -109,44 +141,69 @@ def _run_in_os_sandbox(code_source, timeout_s=2.0, sandbox_script=SANDBOX_SCRIPT
         }
     td = pathlib.Path(tempfile.mkdtemp(prefix="orch-code-eval-"))
     try:
-        harness = (
+        rlimit_prelude = (
             "import resource\n"
-            "for lim, val in (\n"
-            "    (resource.RLIMIT_AS, 256 * 1024 * 1024),\n"
-            "    (resource.RLIMIT_CPU, 2),\n"
-            "    (resource.RLIMIT_FSIZE, 1024 * 1024),\n"
+            "for lim_name, val in (\n"
+            "    ('RLIMIT_AS', 256 * 1024 * 1024),\n"
+            "    ('RLIMIT_CPU', 2),\n"
+            "    ('RLIMIT_FSIZE', 1024 * 1024),\n"
+            "    ('RLIMIT_NPROC', 32),\n"
             "):\n"
-            "    try:\n"
-            "        resource.setrlimit(lim, (val, val))\n"
-            "    except (ValueError, OSError):\n"
-            "        pass\n"
-            + code_source
-            + "\n"
+            "    lim = getattr(resource, lim_name, None)\n"
+            "    if lim is not None:\n"
+            "        try:\n"
+            "            cur_soft, cur_hard = resource.getrlimit(lim)\n"
+            "            eff = val if cur_hard in (-1, resource.RLIM_INFINITY) else min(val, cur_hard)\n"
+            "            resource.setrlimit(lim, (eff, eff))\n"
+            "        except (ValueError, OSError):\n"
+            "            pass\n"
         )
-        (td / "harness.py").write_text(harness, encoding="utf-8")
+        if extra_files:
+            for fname, content in extra_files.items():
+                (td / fname).write_text(content, encoding="utf-8")
+        (td / entrypoint).write_text(rlimit_prelude + code_source + "\n", encoding="utf-8")
         proc = subprocess.Popen(
-            ["bash", str(sandbox_script), str(td), "python3", "-I", "/workspace/harness.py"],
+            ["bash", str(sandbox_script), str(td), "python3", "-I", f"/workspace/{entrypoint}"],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             start_new_session=True,
         )
+        out_box = [b"", False]
+        err_box = [b"", False]
+
+        def _drain_out():
+            out_box[0], out_box[1] = _read_bounded_pipe(proc.stdout, MAX_SANDBOX_OUTPUT_BYTES)
+
+        def _drain_err():
+            err_box[0], err_box[1] = _read_bounded_pipe(proc.stderr, MAX_SANDBOX_OUTPUT_BYTES)
+
+        t_out = threading.Thread(target=_drain_out, daemon=True)
+        t_err = threading.Thread(target=_drain_err, daemon=True)
+        t_out.start()
+        t_err.start()
+        timed_out = False
         try:
-            raw_out, raw_err = proc.communicate(timeout=timeout_s)
+            proc.wait(timeout=timeout_s)
         except subprocess.TimeoutExpired:
+            timed_out = True
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
             except OSError:
                 proc.kill()
-            raw_out, raw_err = proc.communicate()
+            proc.wait()
+        t_out.join(timeout=1.0)
+        t_err.join(timeout=1.0)
+        out_txt = out_box[0].decode("utf-8", errors="replace")
+        err_txt = err_box[0].decode("utf-8", errors="replace")
+        if timed_out:
             return {
                 "status": "FAIL",
                 "isolation": "linux-bubblewrap",
                 "reason": f"sandboxed execution exceeded {timeout_s}s timeout",
-                "stdout": raw_out[:MAX_SANDBOX_OUTPUT_BYTES].decode("utf-8", errors="replace"),
-                "stderr": raw_err[:MAX_SANDBOX_OUTPUT_BYTES].decode("utf-8", errors="replace"),
+                "stdout": out_txt,
+                "stderr": err_txt,
+                "stdout_truncated": out_box[1],
             }
-        out_txt = raw_out[:MAX_SANDBOX_OUTPUT_BYTES].decode("utf-8", errors="replace")
-        err_txt = raw_err[:MAX_SANDBOX_OUTPUT_BYTES].decode("utf-8", errors="replace")
         # If bwrap itself could not create user namespaces in a restricted container, report BLOCKED.
         if proc.returncode != 0 and (
             "bwrap:" in err_txt or "Bubblewrap unavailable" in err_txt
@@ -164,6 +221,7 @@ def _run_in_os_sandbox(code_source, timeout_s=2.0, sandbox_script=SANDBOX_SCRIPT
             "returncode": proc.returncode,
             "stdout": out_txt,
             "stderr": err_txt,
+            "stdout_truncated": out_box[1],
         }
     finally:
         shutil.rmtree(td, ignore_errors=True)
@@ -180,11 +238,34 @@ def _eval_code_sandboxed(ans, sandbox_script=SANDBOX_SCRIPT):
             "scoring_kind": "verified",
         }
     code = m.group(0).split("```")[0]
-    test_code = (
-        code
-        + "\nassert fib(0) == 0 and fib(1) == 1 and fib(6) == 8 and fib(10) == 55\nprint('PASS')\n"
+    nonce = secrets.token_hex(16)
+    # Trusted evaluation controller imports untrusted candidate.py with stdout captured
+    # and verifies hidden test cases before emitting a nonce-authenticated JSON verdict.
+    controller = (
+        "import contextlib, importlib.util, io, json, sys\n"
+        f"NONCE = {nonce!r}\n"
+        "real_out = sys.stdout\n"
+        "buf = io.StringIO()\n"
+        "try:\n"
+        "    with contextlib.redirect_stdout(buf):\n"
+        "        spec = importlib.util.spec_from_file_location('candidate', '/workspace/candidate.py')\n"
+        "        mod = importlib.util.module_from_spec(spec)\n"
+        "        spec.loader.exec_module(mod)\n"
+        "        fn = getattr(mod, 'fib')\n"
+        "        cases = [(0, 0), (1, 1), (6, 8), (10, 55), (15, 610), (20, 6765), (25, 75025)]\n"
+        "        ok = all(fn(n) == exp for n, exp in cases)\n"
+        "    real_out.write(json.dumps({'nonce': NONCE, 'passed': bool(ok), 'cases': len(cases)}) + '\\n')\n"
+        "except Exception as exc:\n"
+        "    real_out.write(json.dumps({'nonce': NONCE, 'passed': False, 'error': type(exc).__name__}) + '\\n')\n"
+        "    sys.exit(1)\n"
     )
-    res = _run_in_os_sandbox(test_code, timeout_s=2.0, sandbox_script=sandbox_script)
+    res = _run_in_os_sandbox(
+        controller,
+        timeout_s=2.0,
+        sandbox_script=sandbox_script,
+        extra_files={"candidate.py": code + "\n"},
+        entrypoint="evaluator.py",
+    )
     if res["status"] == "BLOCKED":
         return {
             "status": "BLOCKED",
@@ -194,7 +275,19 @@ def _eval_code_sandboxed(ans, sandbox_script=SANDBOX_SCRIPT):
             "reason": res.get("reason", "OS sandbox unavailable"),
             "scoring_kind": "verified",
         }
-    passed = res["status"] == "PASS" and res["stdout"].strip() == "PASS"
+    passed = False
+    lines = [ln.strip() for ln in res["stdout"].splitlines() if ln.strip()]
+    if res["status"] == "PASS" and lines:
+        try:
+            verdict = json.loads(lines[-1])
+            passed = (
+                isinstance(verdict, dict)
+                and verdict.get("nonce") == nonce
+                and verdict.get("passed") is True
+                and verdict.get("cases") == 7
+            )
+        except ValueError:
+            passed = False
     return {
         "status": "PASS" if passed else "FAIL",
         "correctness": 1.0 if passed else 0.0,

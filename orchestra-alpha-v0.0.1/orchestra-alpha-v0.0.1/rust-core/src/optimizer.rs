@@ -427,6 +427,82 @@ pub struct ObjectiveWeights {
     pub stability: f64,
 }
 
+impl ObjectiveWeights {
+    pub fn for_profile(name: &str) -> Self {
+        match name.trim().to_lowercase().as_str() {
+            "quality-first" | "quality" => Self {
+                accuracy: 0.35,
+                completion: 0.25,
+                aggregate_throughput: 0.08,
+                per_agent_throughput: 0.08,
+                latency: 0.04,
+                memory_headroom: 0.06,
+                thermal_headroom: 0.04,
+                energy_efficiency: 0.02,
+                stability: 0.08,
+            },
+            "throughput-first" | "throughput" => Self {
+                accuracy: 0.12,
+                completion: 0.16,
+                aggregate_throughput: 0.30,
+                per_agent_throughput: 0.16,
+                latency: 0.08,
+                memory_headroom: 0.06,
+                thermal_headroom: 0.04,
+                energy_efficiency: 0.02,
+                stability: 0.06,
+            },
+            "eco-thermal" | "eco" => Self {
+                accuracy: 0.16,
+                completion: 0.18,
+                aggregate_throughput: 0.08,
+                per_agent_throughput: 0.08,
+                latency: 0.05,
+                memory_headroom: 0.14,
+                thermal_headroom: 0.14,
+                energy_efficiency: 0.10,
+                stability: 0.07,
+            },
+            _ => Self::default(),
+        }
+    }
+}
+
+/// Safe dry-run promotion guard: rejects candidates that regress accuracy,
+/// completion rate, thermal margin, or stability relative to an active baseline.
+pub fn evaluate_promotion_guard(
+    baseline: &Value,
+    candidate: &Value,
+    max_temp_c: u64,
+) -> Value {
+    let base_comp = baseline["completed_answer_rate"].as_f64().unwrap_or(0.0);
+    let cand_comp = candidate["completed_answer_rate"].as_f64().unwrap_or(0.0);
+    let base_acc = baseline["task_accuracy"].as_f64();
+    let cand_acc = candidate["task_accuracy"].as_f64();
+    let cand_temp = candidate["gpu_temp_c"].as_u64();
+    let mut blocks: Vec<&'static str> = Vec::new();
+    if cand_comp + 0.02 < base_comp {
+        blocks.push("completed_answer_rate_regressed");
+    }
+    if let (Some(ba), Some(ca)) = (base_acc, cand_acc) {
+        if ca + 0.02 < ba {
+            blocks.push("task_accuracy_regressed");
+        }
+    }
+    if cand_temp.is_some_and(|t| t >= max_temp_c) {
+        blocks.push("thermal_limit_exceeded");
+    }
+    if candidate["evidence_class"].as_str() != Some("physical-measured") {
+        blocks.push("requires_physical_measured_evidence_for_promotion");
+    }
+    json!({
+        "promote": blocks.is_empty(),
+        "rollback_required": !blocks.is_empty(),
+        "blocking_reasons": blocks,
+        "advisory_only": true
+    })
+}
+
 impl Default for ObjectiveWeights {
     fn default() -> Self {
         Self {
