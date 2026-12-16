@@ -206,6 +206,8 @@ def main():
                 raise RuntimeError('Invalid kv-budget output')
             return {'parity':parity,'scheduler_sim_steps':len(sim['trace']),'kv_budget_mib':kv['kv_cache_mib']}
         def rust_phase4_batch3_checks(e):
+            from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+            import threading
             # 1. Engine routing & capability checks
             eng_legion=json.loads(subprocess.check_output([str(e),'engines','--scenario','legion-32'],timeout=30))
             if not eng_legion.get('blackwell_detected') or eng_legion.get('basalt_capabilities_verified') is not False:
