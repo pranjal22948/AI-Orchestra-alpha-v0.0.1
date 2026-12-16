@@ -470,11 +470,7 @@ impl ObjectiveWeights {
 
 /// Safe dry-run promotion guard: rejects candidates that regress accuracy,
 /// completion rate, thermal margin, or stability relative to an active baseline.
-pub fn evaluate_promotion_guard(
-    baseline: &Value,
-    candidate: &Value,
-    max_temp_c: u64,
-) -> Value {
+pub fn evaluate_promotion_guard(baseline: &Value, candidate: &Value, max_temp_c: u64) -> Value {
     let base_comp = baseline["completed_answer_rate"].as_f64().unwrap_or(0.0);
     let cand_comp = candidate["completed_answer_rate"].as_f64().unwrap_or(0.0);
     let base_acc = baseline["task_accuracy"].as_f64();

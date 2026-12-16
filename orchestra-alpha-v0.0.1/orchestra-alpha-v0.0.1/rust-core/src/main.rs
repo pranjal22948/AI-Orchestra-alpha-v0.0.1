@@ -752,7 +752,9 @@ fn parse_loopback_http_url(url: &str) -> std::result::Result<(String, String, St
         authority.split(':').next().unwrap_or("")
     };
     if !matches!(host_only, "127.0.0.1" | "localhost" | "[::1]") {
-        return Err(format!("refusing non-loopback HTTP destination: {host_only}"));
+        return Err(format!(
+            "refusing non-loopback HTTP destination: {host_only}"
+        ));
     }
     let connect_addr = if authority.starts_with('[') {
         if authority.contains("]:") {
@@ -880,7 +882,10 @@ fn parse_http_headers(
         }
     }
     if is_chunked && content_length.is_some() {
-        return Err("rejecting ambiguous response with both Content-Length and chunked Transfer-Encoding".into());
+        return Err(
+            "rejecting ambiguous response with both Content-Length and chunked Transfer-Encoding"
+                .into(),
+        );
     }
     Ok((status, content_length, retry_after, is_chunked))
 }
@@ -1058,13 +1063,12 @@ fn send_cancelable_post(
                         });
                     }
                     if let Some(cl) = content_length {
-                        let expected_total = end.checked_add(cl).ok_or_else(|| {
-                            CancelablePostError {
+                        let expected_total =
+                            end.checked_add(cl).ok_or_else(|| CancelablePostError {
                                 message: "HTTP Content-Length total size overflow".into(),
                                 cancelled: false,
                                 client_connection_cancelled: false,
-                            }
-                        })?;
+                            })?;
                         if buf.len() >= expected_total {
                             break;
                         }
@@ -2396,9 +2400,15 @@ mod tests {
         assert!(parse_loopback_http_url("http://127.0.0.1:8080/v1/chat/completions").is_ok());
 
         // Conflicting duplicate Content-Length
-        assert!(parse_http_headers(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 9").is_err());
+        assert!(
+            parse_http_headers(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 9")
+                .is_err()
+        );
         // Ambiguous Content-Length + Transfer-Encoding: chunked smuggling
-        assert!(parse_http_headers(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nTransfer-Encoding: chunked").is_err());
+        assert!(parse_http_headers(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nTransfer-Encoding: chunked"
+        )
+        .is_err());
         // Oversized Content-Length (> 16 MiB)
         assert!(parse_http_headers(b"HTTP/1.1 200 OK\r\nContent-Length: 999999999").is_err());
         // Oversized header block (> 64 KiB)
@@ -2407,6 +2417,9 @@ mod tests {
         // Chunked overflow & malformed chunk terminator
         assert!(decode_chunked_body(b"ffffffffffffffff\r\nabc\r\n0\r\n\r\n").is_err());
         assert!(decode_chunked_body(b"3\r\nabcXX0\r\n\r\n").is_err());
-        assert_eq!(decode_chunked_body(b"3\r\nabc\r\n0\r\n\r\n").unwrap(), b"abc");
+        assert_eq!(
+            decode_chunked_body(b"3\r\nabc\r\n0\r\n\r\n").unwrap(),
+            b"abc"
+        );
     }
 }

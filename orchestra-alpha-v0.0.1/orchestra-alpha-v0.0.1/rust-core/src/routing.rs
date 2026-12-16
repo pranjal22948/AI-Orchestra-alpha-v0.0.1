@@ -218,7 +218,10 @@ pub fn classify_and_plan(
     } else {
         // Planner/architect root only for complex/high-risk tasks
         let mut root_deps: Vec<&'static str> = Vec::new();
-        if matches!(difficulty, TaskDifficulty::Complex | TaskDifficulty::HighRisk) {
+        if matches!(
+            difficulty,
+            TaskDifficulty::Complex | TaskDifficulty::HighRisk
+        ) {
             add_node(&mut nodes, "architect", vec![], false);
             root_deps.push("architect");
         }
@@ -251,7 +254,10 @@ pub fn classify_and_plan(
             add_node(&mut nodes, "backend", root_deps.clone(), false);
             workers.push("backend");
         }
-        if matches!(difficulty, TaskDifficulty::Complex | TaskDifficulty::HighRisk) {
+        if matches!(
+            difficulty,
+            TaskDifficulty::Complex | TaskDifficulty::HighRisk
+        ) {
             add_node(&mut nodes, "tester", workers.clone(), true);
             add_node(&mut nodes, "reviewer", vec!["tester"], true);
         } else {

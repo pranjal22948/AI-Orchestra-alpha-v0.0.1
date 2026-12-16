@@ -183,8 +183,7 @@ impl ResidencyManager {
             true
         } else {
             avail_vram_mib.is_some_and(|v| {
-                v >= req_vram_mib
-                    && v.saturating_sub(req_vram_mib) >= self.policy.min_free_vram_mib
+                v >= req_vram_mib && v.saturating_sub(req_vram_mib) >= self.policy.min_free_vram_mib
             })
         };
         ram_ok && vram_ok
