@@ -1,0 +1,4 @@
+[
+ {"name":"llama-vulkan","model":"local-main","argv":["/absolute/path/llama-server","-m","/absolute/path/model.gguf","--alias","local-main","--host","127.0.0.1","--port","8080","-ngl","99","-c","8192"]},
+ {"name":"basalt-verified-config","model":"local-main","argv":["/absolute/path/basalt","serve","--config","/absolute/path/verified.json"]}
+]

@@ -1,0 +1,16 @@
+# Replace paths; validate against installed llama-swap version.
+healthCheckTimeout: 180
+models:
+  local-main:
+    cmd: /ABS/llama-server -m /ABS/main.gguf --alias local-main --host 127.0.0.1 --port ${PORT} -ngl 99 -c 16384 --parallel 4
+    proxy: http://127.0.0.1:${PORT}
+    ttl: 60
+  local-deep:
+    cmd: /ABS/llama-server -m /ABS/deep.gguf --alias local-deep --host 127.0.0.1 --port ${PORT} -ngl 99 -c 16384 --parallel 4
+    proxy: http://127.0.0.1:${PORT}
+    ttl: 60
+groups:
+  exclusive_gpu:
+    swap: true
+    exclusive: true
+    members: [local-main, local-deep]

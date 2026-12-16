@@ -1,0 +1,7 @@
+[package]
+name = "ai-orchestra-desktop"
+version = "0.0.1"
+edition = "2021"
+rust-version = "1.88"
+[dependencies]
+eframe = "0.31"

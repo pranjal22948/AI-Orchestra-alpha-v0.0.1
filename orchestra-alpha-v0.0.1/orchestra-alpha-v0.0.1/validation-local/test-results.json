@@ -1,0 +1,122 @@
+{
+  "environment": {
+    "os": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "python": "3.13.5",
+    "wsl": false
+  },
+  "results": [
+    {
+      "id": "python-regression",
+      "status": "PASS",
+      "duration_seconds": 4.601,
+      "evidence": {
+        "command": [
+          "/opt/pyvenv/bin/python",
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
+          "tests",
+          "-v"
+        ],
+        "exit_code": 0,
+        "log": "logs/python-regression.log"
+      }
+    },
+    {
+      "id": "shell-syntax",
+      "status": "PASS",
+      "duration_seconds": 0.031,
+      "evidence": {
+        "scripts": 16
+      }
+    },
+    {
+      "id": "linux-sandbox-probe",
+      "status": "BLOCKED",
+      "duration_seconds": 0.0,
+      "evidence": "Linux Bubblewrap runtime unavailable"
+    },
+    {
+      "id": "short-python-benchmark",
+      "status": "PASS",
+      "duration_seconds": 1.008,
+      "evidence": {
+        "sha256_mib_s": 1276.9847205290016,
+        "cached_copy_mib_s": 19833.10549685263,
+        "environment": "Linux-6.18.64-x86_64-with-glibc2.41",
+        "scope": "short Python proxy, not RTX 5080, GPU, disk or Rust comparison"
+      }
+    },
+    {
+      "id": "installer-dry-run",
+      "status": "PASS",
+      "duration_seconds": 0.005,
+      "evidence": {
+        "command": [
+          "bash",
+          "install.sh",
+          "--profile",
+          "headless",
+          "--dry-run"
+        ],
+        "exit_code": 0,
+        "log": "logs/installer-dry-run.log"
+      }
+    },
+    {
+      "id": "rust-cargo-tests",
+      "status": "BLOCKED",
+      "duration_seconds": 0.0,
+      "evidence": "Cargo unavailable"
+    },
+    {
+      "id": "rust-model-free-dag",
+      "status": "BLOCKED",
+      "duration_seconds": 0.0,
+      "evidence": "Compiled Rust core unavailable"
+    },
+    {
+      "id": "rust-monitor-http",
+      "status": "BLOCKED",
+      "duration_seconds": 0.0,
+      "evidence": "Compiled Rust core unavailable"
+    },
+    {
+      "id": "rust-nvml-fallback",
+      "status": "BLOCKED",
+      "duration_seconds": 0.0,
+      "evidence": "Compiled Rust core unavailable"
+    },
+    {
+      "id": "native-gui-rendering",
+      "status": "BLOCKED",
+      "evidence": "Requires interactive desktop"
+    },
+    {
+      "id": "native-windows-vm-isolation",
+      "status": "BLOCKED",
+      "evidence": "Requires actual enabled Windows Sandbox and approved disposable fixture"
+    },
+    {
+      "id": "nvml-physical-accuracy",
+      "status": "BLOCKED",
+      "evidence": "Requires NVIDIA GPU and driver"
+    },
+    {
+      "id": "basalt-real-inference",
+      "status": "BLOCKED",
+      "evidence": "Requires verified engine and user supplied compatible model"
+    },
+    {
+      "id": "llama-real-inference",
+      "status": "BLOCKED",
+      "evidence": "Requires verified engine and user supplied compatible model"
+    },
+    {
+      "id": "rtx5080-32gb-tuning",
+      "status": "BLOCKED",
+      "evidence": "Requires target physical hardware"
+    }
+  ]
+}

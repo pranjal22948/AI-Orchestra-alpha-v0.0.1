@@ -1,0 +1,40 @@
+test_pressure (test_adaptive.Adaptive.test_pressure) ... ok
+test_profiles (test_adaptive.Adaptive.test_profiles) ... ok
+test_graph (test_core.Core.test_graph) ... ok
+test_limits (test_core.Core.test_limits) ... ok
+test_bad_hash (test_download.DownloadTests.test_bad_hash) ... ok
+test_http (test_download.DownloadTests.test_http) ... ok
+test_dag_concurrency_and_resume (test_integration.Integration.test_dag_concurrency_and_resume) ... ok
+test_default_profile (test_integration.Integration.test_default_profile) ... ok
+test_invalid_response_and_pressure (test_integration.Integration.test_invalid_response_and_pressure) ... ok
+test_monitor_http_no_model (test_integration.Integration.test_monitor_http_no_model) ... 127.0.0.1 - - [16/Dec/2026 07:03:22] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [16/Dec/2026 07:03:22] "GET /api/status HTTP/1.1" 200 -
+127.0.0.1 - - [16/Dec/2026 07:03:22] code 403, message Forbidden
+127.0.0.1 - - [16/Dec/2026 07:03:22] "GET / HTTP/1.1" 403 -
+ok
+test_timeout (test_integration.Integration.test_timeout) ... ok
+test_benchmark_evidence (test_model_recommend.ModelAdviceTests.test_benchmark_evidence) ... ok
+test_cpu_and_disk (test_model_recommend.ModelAdviceTests.test_cpu_and_disk) ... ok
+test_gpu_benchmark_order_and_thermal_guard (test_model_recommend.ModelAdviceTests.test_gpu_benchmark_order_and_thermal_guard) ... ok
+test_gpu_target_and_basalt (test_model_recommend.ModelAdviceTests.test_gpu_target_and_basalt) ... ok
+test_simulated_and_unknown_gpu (test_model_recommend.ModelAdviceTests.test_simulated_and_unknown_gpu) ... ok
+test_wsl_unknown_host (test_model_recommend.ModelAdviceTests.test_wsl_unknown_host) ... ok
+test_cpu (test_readiness.Readiness.test_cpu) ... ok
+test_gpu (test_readiness.Readiness.test_gpu) ... ok
+test_mock (test_readiness.Readiness.test_mock) ... ok
+test_events (test_runtime.Runtime.test_events) ... ok
+test_lock (test_runtime.Runtime.test_lock) ... ok
+test_transport (test_runtime.Runtime.test_transport) ... ok
+test_endpoint (test_upgrade.Upgrade.test_endpoint) ... ok
+test_rank (test_upgrade.Upgrade.test_rank) ... ok
+test_disk_block (test_validation.Validation.test_disk_block) ... ok
+test_old_rust_rejected (test_validation.Validation.test_old_rust_rejected) ... ok
+test_tuning_plan (test_validation.Validation.test_tuning_plan) ... ok
+test_vm_config (test_validation.Validation.test_vm_config) ... ok
+test_vm_staging (test_validation.Validation.test_vm_staging) ... ok
+test_wsl_host_disk_block (test_validation.Validation.test_wsl_host_disk_block) ... ok
+
+----------------------------------------------------------------------
+Ran 31 tests in 3.262s
+
+OK
