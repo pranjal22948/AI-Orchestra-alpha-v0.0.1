@@ -258,7 +258,7 @@ pub fn supervise_with_options(
         if num(&m, "available")? < reserve
             || m["psi_full"]
                 .as_f64()
-                .is_some_and(|p| !p.is_finite() || p < 0.0 || p > 5.0)
+                .is_some_and(|p| !p.is_finite() || !(0.0..=5.0).contains(&p))
         {
             return Err(err("memory pressure"));
         }
