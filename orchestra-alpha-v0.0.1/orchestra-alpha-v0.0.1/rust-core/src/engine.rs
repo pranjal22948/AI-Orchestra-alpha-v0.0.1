@@ -410,7 +410,10 @@ pub fn plan_moe_offload_detailed(inp: &HybridOffloadInput) -> Value {
     let load_peak_effective_mib = inp.load_peak_extra_mib;
     let Some(already_reserved_ram_mib) = inp.os_reserve_mib.checked_add(inp.existing_ram_alloc_mib)
     else {
-        return reject_plan("integer overflow computing already-reserved host RAM", json!({}));
+        return reject_plan(
+            "integer overflow computing already-reserved host RAM",
+            json!({}),
+        );
     };
     let Some(projected_new_ram_steady_mib) = checked_sum(&[
         inp.runtime_overhead_mib,

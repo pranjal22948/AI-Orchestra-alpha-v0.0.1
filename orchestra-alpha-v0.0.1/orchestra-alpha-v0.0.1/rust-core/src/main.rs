@@ -1011,7 +1011,9 @@ fn run(
                 .collect::<String>(),
         )?;
         if failed {
-            return Err(err("task failed; partial checkpoints preserved; use --resume"));
+            return Err(err(
+                "task failed; partial checkpoints preserved; use --resume",
+            ));
         }
     }
     Ok(json!(done))
@@ -1338,15 +1340,29 @@ mod tests {
     #[test]
     fn synthetic_trace_validation_and_checkpoint_semantics() {
         assert!(validate_synthetic_trace(&[]).is_err());
-        assert!(validate_synthetic_trace(&[json!({"total": 16000, "available": 32000, "telemetry_age_secs": 0.0})]).is_err());
+        assert!(validate_synthetic_trace(&[
+            json!({"total": 16000, "available": 32000, "telemetry_age_secs": 0.0})
+        ])
+        .is_err());
         assert!(validate_synthetic_trace(&[json!({"total": 16000, "available": 8000})]).is_err());
-        assert!(validate_synthetic_trace(&[json!({"total": 16000, "available": 8000, "telemetry_age_secs": 0.0})]).is_ok());
+        assert!(validate_synthetic_trace(&[
+            json!({"total": 16000, "available": 8000, "telemetry_age_secs": 0.0})
+        ])
+        .is_ok());
 
-        assert!(is_valid_completed_checkpoint(&json!({"response_state": "completed", "answer": "ok"})));
-        assert!(!is_valid_completed_checkpoint(&json!({"response_state": "truncated", "answer": "partial"})));
-        assert!(!is_valid_completed_checkpoint(&json!({"response_state": "reasoning-only", "reasoning": "hmm"})));
+        assert!(is_valid_completed_checkpoint(
+            &json!({"response_state": "completed", "answer": "ok"})
+        ));
+        assert!(!is_valid_completed_checkpoint(
+            &json!({"response_state": "truncated", "answer": "partial"})
+        ));
+        assert!(!is_valid_completed_checkpoint(
+            &json!({"response_state": "reasoning-only", "reasoning": "hmm"})
+        ));
         assert!(is_valid_completed_checkpoint(&json!({"text": "legacy ok"})));
         assert!(!is_valid_completed_checkpoint(&json!({"text": "   "})));
-        assert!(!is_valid_completed_checkpoint(&json!({"text": "legacy trunc", "finish_reason": "length"})));
+        assert!(!is_valid_completed_checkpoint(
+            &json!({"text": "legacy trunc", "finish_reason": "length"})
+        ));
     }
 }

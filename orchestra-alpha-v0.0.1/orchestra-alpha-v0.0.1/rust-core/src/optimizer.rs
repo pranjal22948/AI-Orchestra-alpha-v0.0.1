@@ -330,7 +330,9 @@ pub fn record_run(db_path: &Path, rec: &BenchmarkRecord) -> crate::Result<()> {
             rec.completed_answer_rate,
             rec.task_accuracy,
             rec.stability_score,
-            rec.gpu_temp_c.map(|t| to_i64(t, "gpu_temp_c")).transpose()?,
+            rec.gpu_temp_c
+                .map(|t| to_i64(t, "gpu_temp_c"))
+                .transpose()?,
             rec.gpu_power_w,
             rec.status,
         ],
@@ -513,9 +515,8 @@ pub fn propose_advisory_for_suite(
             } else {
                 0.0
             };
-            let score = composite_score(
-                agg, per_ag, p95, ans_rate, acc, stab, vram_ratio, ram_ratio,
-            );
+            let score =
+                composite_score(agg, per_ag, p95, ans_rate, acc, stab, vram_ratio, ram_ratio);
             let item = json!({
                 "composite_score": score,
                 "recorded_at": r.get::<_, i64>(0)?,
@@ -702,13 +703,25 @@ mod tests {
         )
         .unwrap();
 
-        let prop_a = propose_advisory_for_suite(&tmp, t4_key, Some("suite-a"), 85, 512, 4096)
-            .unwrap();
+        let prop_a =
+            propose_advisory_for_suite(&tmp, t4_key, Some("suite-a"), 85, 512, 4096).unwrap();
         assert_eq!(prop_a["prompt_suite"], "suite-a");
         assert_eq!(prop_a["proposed"]["gpu_layers"], 25);
         assert!(prop_a["proposed"]["task_accuracy"].is_null());
-        assert_eq!(prop_a["physical_measured_candidates"].as_array().unwrap().len(), 1);
-        assert_eq!(prop_a["operator_attested_candidates"].as_array().unwrap().len(), 0);
+        assert_eq!(
+            prop_a["physical_measured_candidates"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            prop_a["operator_attested_candidates"]
+                .as_array()
+                .unwrap()
+                .len(),
+            0
+        );
 
         let _ = std::fs::remove_file(&tmp);
     }
