@@ -227,7 +227,10 @@ impl AdaptiveScheduler {
     ) -> (usize, HardwareMode, PressureState, Vec<String>) {
         let mut reasons = Vec::new();
         let mode = classify_hardware_mode(hw);
-        if matches!(exec_mode, ExecutionMode::Unknown | ExecutionMode::Unavailable) {
+        if matches!(
+            exec_mode,
+            ExecutionMode::Unknown | ExecutionMode::Unavailable
+        ) {
             reasons.push("execution_mode_unknown_or_unavailable".into());
             return (0, mode, PressureState::Pause, reasons);
         }
@@ -617,12 +620,8 @@ mod tests {
         // CPU-only mode remains independently functional without GPU sensors
         let cpu = simulation_profile("cpu-16").unwrap();
         let mut cpu_sched = AdaptiveScheduler::new(SchedulerPolicy::default());
-        let d_cpu = cpu_sched.decide_with_mode(
-            OperatingProfile::Eco,
-            &cpu,
-            ExecutionMode::CpuOnly,
-            true,
-        );
+        let d_cpu =
+            cpu_sched.decide_with_mode(OperatingProfile::Eco, &cpu, ExecutionMode::CpuOnly, true);
         assert_eq!(d_cpu.hardware_mode, HardwareMode::CpuOnly);
         assert_eq!(d_cpu.execution_mode, ExecutionMode::CpuOnly);
         assert_eq!(d_cpu.admitted, 1);
