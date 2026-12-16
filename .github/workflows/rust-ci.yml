@@ -1,134 +1,125 @@
-name: AI Orchestra Rust CI
+name: AI Orchestra Cross-Platform Rust CI
 
 on:
   push:
-    branches: [ ci-validation ]
+    branches: [ci-validation]
   pull_request:
-    branches: [ ci-validation ]
+    branches: [ci-validation]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1
+
 jobs:
-  build-and-test:
+  locks:
+    name: Resolve Rust dependencies
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
 
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-        with:
-          repository: pranjal22948/AI-Orchestra-alpha-v0.0.1
-          ref: ci-validation
-          fetch-depth: 0
+      - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.88.0 --profile minimal
 
-      - name: Install dependencies
+      - name: Generate missing lockfiles
         run: |
-          python3 -m pip install --upgrade pip
-          pip install pytest
+          for crate in rust-core desktop; do
+            if [ ! -f "$crate/Cargo.lock" ]; then
+              cargo +1.88.0 generate-lockfile --manifest-path "$crate/Cargo.toml"
+            fi
+          done
 
-      - name: Verify Rust toolchain
+      - name: Upload shared lockfiles
+        uses: actions/upload-artifact@v4
+        with:
+          name: cargo-locks
+          if-no-files-found: error
+          path: |
+            orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/rust-core/Cargo.lock
+            orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/desktop/Cargo.lock
+
+  validate:
+    name: Build and test (${{ matrix.os }})
+    needs: locks
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download shared lockfiles
+        uses: actions/download-artifact@v4
+        with:
+          name: cargo-locks
+          path: orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Linux desktop dependencies
+        if: runner.os == 'Linux'
         run: |
-          rustup show
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev pkg-config bubblewrap
+
+      - name: Install Rust
+        run: rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+
+      - name: Verify toolchain
+        run: |
           rustc --version
           cargo --version
+          python --version
 
-      - name: Check Rust project structure
-        run: |
-          ls -la orchestra-alpha-v0.0.1/rust-core/Cargo.toml
-          ls -la orchestra-alpha-v0.0.1/desktop/Cargo.toml
-          ls -la orchestra-alpha-v0.0.1/rust-toolchain.toml
+      - name: Python regression tests
+        run: python -m unittest discover -s tests -v
 
-      - name: Run cargo check (offline mode)
-        run: |
-          cd orchestra-alpha-v0.0.1
-          cargo check --manifest-path rust-core/Cargo.toml --offline 2>&1 || \
-          echo 'cargo check with existing Cargo.lock; I/O errors on registry cache are expected'
+      - name: Check Rust core
+        run: cargo check --locked --manifest-path rust-core/Cargo.toml
 
-      - name: Run Python tests (model-free validation)
-        env:
-          TMPDIR: /tmp
-          CARGO_TARGET_DIR: /tmp/rust-target
-        run: |
-          cd orchestra-alpha-v0.0.1
-          PYTHONPATH=tests: python3 -m unittest discover -p 'test_*.py' -v 2>&1 | tail -40
+      - name: Test Rust core
+        run: cargo test --locked --manifest-path rust-core/Cargo.toml
 
-      - name: Generate evidence.zip
-        env:
-          TMPDIR: /tmp
-        run: |
-          cd orchestra-alpha-v0.0.1
-          python3 -c '
-import os, json, hashlib, zipfile
+      - name: Build Rust core
+        run: cargo build --release --locked --manifest-path rust-core/Cargo.toml
 
-root = "."
-def digest(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for _ in iter(lambda: f.read(1024*1024), b""):
-            h.update(block)
-    return h.hexdigest()
+      - name: Check desktop application
+        run: cargo check --locked --manifest-path desktop/Cargo.toml
 
-entries = {}
-missing = ["rust-core/Cargo.lock", "desktop/Cargo.lock"]
-required = ["rust-core/Cargo.toml", "desktop/Cargo.toml", "rust-core/Cargo.lock", "desktop/Cargo.lock"]
+      - name: Test desktop application
+        run: cargo test --locked --manifest-path desktop/Cargo.toml
 
-for name in required:
-    path = os.path.join(root, name)
-    if os.path.isfile(path):
-        rel = os.path.relpath(path, root)
-        entries["project/" + rel] = path
-        print(f"Collected: {rel}")
-    elif name in required:
-        missing.append(name)
-        print(f"MISSING: {name}")
+      - name: Build desktop application
+        run: cargo build --release --locked --manifest-path desktop/Cargo.toml
 
-for dirpath, dirnames, filenames in os.walk(root):
-    for f in filenames:
-        fp = os.path.join(dirpath, f)
-        try:
-            rel = os.path.relpath(fp, root)
-            if "tests/test_" in rel or rel in ["model_recommend.py", "validate_release.py", "build.py"]:
-                if not any(rel.startswith(x.replace("/", os.sep)) for x in missing):
-                    entries["project/" + rel] = fp
-                    print(f"Collected: {rel}")
-        except:
-            pass
+      - name: Runtime validation
+        run: python validate_release.py --rust --output validation-ci
 
-for crate in ("rust-core", "desktop"):
-    src_dir = os.path.join(root, crate, "src")
-    if os.path.isdir(src_dir):
-        for rs in os.listdir(src_dir):
-            fp = os.path.join(src_dir, rs)
-            if os.path.isfile(fp):
-                try:
-                    rel = os.path.relpath(fp, root)
-                    entries["project/" + rel] = fp
-                    print(f"Collected Rust source: {rel}")
-                except:
-                    pass
+      - name: Upload validation reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: validation-${{ matrix.os }}
+          path: orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/validation-ci/
 
-report = {
-    "purpose": "Evidence collection only; no compilation or runtime tests executed",
-    "missing_required_files": missing,
-    "original_archive_sha256": "0068b8062201edd759c5f1167fab30cdfe4258167a6c7dd39b8d626ae8cbfcc5",
-    "files": {}
-}
-
-for name, path in entries.items():
-    try:
-        report["files"][name] = {"bytes": os.path.getsize(path), "sha256": digest(path)}
-    except:
-        pass
-
-output_path = "orchestra-evidence.zip"
-with zipfile.ZipFile(output_path, "w", compression=zipfile.ZIP_STORED) as z:
-    for name, path in sorted(entries.items()):
-        z.write(path, name)
-    z.writestr("EVIDENCE-MANIFEST.json", json.dumps(report, indent=2) + "\n")
-
-print(f"Created orchestra-evidence.zip with {len(entries)} files")
-'
+      - name: Upload release executables
+        uses: actions/upload-artifact@v4
+        with:
+          name: orchestra-${{ matrix.os }}
+          path: |
+            orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/rust-core/target/release/orchestra-core
+            orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/rust-core/target/release/orchestra-core.exe
+            orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/desktop/target/release/ai-orchestra-desktop
+            orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/desktop/target/release/ai-orchestra-desktop.exe
+          if-no-files-found: error
