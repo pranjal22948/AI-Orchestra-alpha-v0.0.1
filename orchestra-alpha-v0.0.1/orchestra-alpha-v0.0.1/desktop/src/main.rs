@@ -323,7 +323,10 @@ mod tests {
         } else {
             "orchestra-core"
         };
-        assert_eq!(core_path(&root), root.join("rust-core/target/release").join(name));
+        assert_eq!(
+            core_path(&root),
+            root.join("rust-core/target/release").join(name)
+        );
         let shared_dir = root.join("rust-target/release");
         std::fs::create_dir_all(&shared_dir).unwrap();
         std::fs::write(shared_dir.join(name), b"stub").unwrap();
