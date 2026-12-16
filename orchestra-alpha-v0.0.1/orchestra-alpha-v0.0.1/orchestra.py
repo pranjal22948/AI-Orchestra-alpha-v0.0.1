@@ -114,30 +114,44 @@ def request(c,role,task,context,prior,model):
         classified=classify_response(result)
         if classified['reasoning']:
             last_reasoning=classified['reasoning']
-        if classified['state']=='reasoning-only' and thinking_attempt<max_thinking_retries:
+        can_retry_truncated=(classified['state']=='truncated' and thinking_attempt<max_thinking_retries and req_tokens<max_output_cap)
+        if (classified['state']=='reasoning-only' and thinking_attempt<max_thinking_retries) or can_retry_truncated:
             thinking_attempt+=1
             continue
-        if classified['state'] in ('completed','truncated'):
+        if classified['state']=='completed':
             return {'role':role,'text':classified['answer'],'answer':classified['answer'],'reasoning':classified['reasoning'],'response_state':classified['state'],'finish_reason':classified['finish_reason'],'retries':thinking_attempt,'seconds':time.monotonic()-start,'usage':result.get('usage',{})}
-        raise ValueError(f"Incomplete specialist response ({classified['state']}); reasoning_chars={len(last_reasoning)}")
+        err=ValueError(f"Incomplete specialist response ({classified['state']}); reasoning_chars={len(last_reasoning)}")
+        if classified['state'] in ('truncated','reasoning-only'):
+            err.partial={'role':role,'partial_answer':classified['answer'],'reasoning':last_reasoning,'response_state':classified['state'],'finish_reason':classified['finish_reason'],'retries':thinking_attempt,'seconds':time.monotonic()-start,'usage':result.get('usage',{})}
+        raise err
+def is_valid_completed_checkpoint(obj):
+    if not isinstance(obj,dict): return False
+    st=obj.get('response_state')
+    if isinstance(st,str):
+        ans=obj.get('answer') if isinstance(obj.get('answer'),str) else obj.get('text','')
+        return st=='completed' and isinstance(ans,str) and bool(ans.strip())
+    return obj.get('finish_reason')!='length' and isinstance(obj.get('text'),str) and bool(obj['text'].strip())
 def run(repo,task,c,profile,state,resume=False):
     repo=pathlib.Path(repo).resolve(); state=pathlib.Path(state)
     with run_lock(state):
         return _run(repo,task,c,profile,state,resume)
 def _run(repo,task,c,profile,state,resume=False):
     if profile=='gaming': raise RuntimeError('Gaming profile: stop engine separately; no inference admitted')
-    state.mkdir(parents=True,exist_ok=True,mode=0o700); db=sqlite3.connect(state/'state.db',timeout=5.0); db.execute('pragma busy_timeout=5000'); db.execute('pragma journal_mode=WAL'); db.execute('create table if not exists results (run text, role text, payload text, primary key(run,role))')
+    state.mkdir(parents=True,exist_ok=True,mode=0o700); db=sqlite3.connect(state/'state.db',timeout=5.0); db.execute('pragma busy_timeout=5000'); db.execute('pragma journal_mode=WAL'); db.execute('create table if not exists results (run text, role text, payload text, primary key(run,role))'); db.execute('create table if not exists partial_results (run text, role text, payload text, primary key(run,role))')
     try:
         return _run_db(db,repo,task,c,profile,state,resume)
     finally: db.close()
 def _run_db(db,repo,task,c,profile,state,resume):
     context=snapshot(repo,task,c['context_chars']); key=hashlib.sha256(json.dumps([str(repo),task,context,c,profile],sort_keys=True).encode()).hexdigest()
-    if not resume: db.execute('delete from results where run=?',(key,)); db.commit()
+    if not resume:
+        db.execute('delete from results where run=?',(key,))
+        db.execute('delete from partial_results where run=?',(key,))
+        db.commit()
     done={}
     for r,p in db.execute('select role,payload from results where run=?',(key,)):
         try:
             obj=json.loads(p)
-            if isinstance(obj,dict) and isinstance(obj.get('text'),str): done[r]=obj
+            if is_valid_completed_checkpoint(obj): done[r]=obj
         except (ValueError,TypeError): continue
     for role in DAG: event(db,key,role,'completed' if role in done else 'waiting')
     while len(done)<len(DAG):
@@ -154,8 +168,15 @@ def _run_db(db,repo,task,c,profile,state,resume):
             for f in cf.as_completed(jobs):
                 r=jobs[f]
                 try: result=f.result()
-                except Exception as e: event(db,key,r,'failed'); errors.append(f'{r}: {e}'); continue
-                done[r]=result; db.execute('insert or replace into results values (?,?,?)',(key,r,json.dumps(result))); db.commit(); event(db,key,r,'completed')
+                except Exception as e:
+                    partial=getattr(e,'partial',None)
+                    if isinstance(partial,dict):
+                        db.execute('insert or replace into partial_results values (?,?,?)',(key,r,json.dumps(partial))); db.commit()
+                        event(db,key,r,f"partial:{partial.get('response_state','incomplete')}")
+                    else:
+                        event(db,key,r,'failed')
+                    errors.append(f'{r}: {e}'); continue
+                done[r]=result; db.execute('insert or replace into results values (?,?,?)',(key,r,json.dumps(result))); db.execute('delete from partial_results where run=? and role=?',(key,r)); db.commit(); event(db,key,r,'completed')
         except BaseException:
             pool.shutdown(wait=False,cancel_futures=True)
             interrupt_running(db,key,batch)

@@ -85,7 +85,7 @@ def advisory_snapshot(state,latest,age_s):
     if bp.is_file():
         try:
             with closing(sqlite3.connect(bp.resolve().as_uri()+'?mode=ro',uri=True,timeout=1)) as db:
-                row=db.execute("select environment_label,evidence_class,provenance,engine,model,quant,gpu_layers,total_layers,concurrency,aggregate_tok_s,gpu_temp_c from benchmark_evidence where status='PASS' and evidence_class in ('physical-measured','operator-attested') order by aggregate_tok_s desc limit 1").fetchone()
+                row=db.execute("select environment_label,evidence_class,provenance,engine,model,quant,gpu_layers,total_layers,concurrency,aggregate_tok_s,gpu_temp_c from benchmark_evidence_v2 where status='PASS' and evidence_class in ('physical-measured','operator-attested') order by aggregate_tok_s desc limit 1").fetchone()
             if row:
                 opt_rec={'advisory_only':True,'environment_label':row[0],'evidence_class':row[1],'provenance':row[2],'engine':row[3],'model':row[4],'quant':row[5],'gpu_layers':row[6],'total_layers':row[7],'concurrency':row[8],'aggregate_tok_s':row[9],'gpu_temp_c':row[10]}
         except sqlite3.Error: pass

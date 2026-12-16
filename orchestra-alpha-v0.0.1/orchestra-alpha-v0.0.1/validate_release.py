@@ -227,22 +227,23 @@ def main():
             if plan_low_vram.get('admitted') is not False:
                 raise RuntimeError(f'Expected low-VRAM rejection: {plan_low_vram}')
 
-            # 3. Optimizer evidence rejection & hardware isolation
+            # 3. Optimizer evidence rejection (incomplete physical fixture + invalid class) & hardware isolation
             with tempfile.TemporaryDirectory() as td:
                 tdp=pathlib.Path(td)
+                t4_key='linux|Tesla T4|arch7.5|vram15360|ram52214|cpu8'
                 bad_rec=tdp/'bad.json'
-                bad_rec.write_text(json.dumps({'hardware_key':'linux|Tesla T4|vram15360|ram52214','environment_label':'T4','evidence_class':'guessed','provenance':'test','ram_total_mib':52214,'vram_total_mib':15360,'engine':'llama.cpp','model':'m','quant':'Q4','gpu_layers':25,'total_layers':40,'concurrency':4,'context_tokens':16384,'kv_quant':'q8_0','peak_vram_mib':14311,'end_vram_mib':14300,'peak_ram_mib':9000,'end_ram_mib':8500,'aggregate_tok_s':43.0,'per_agent_tok_s':10.0,'p95_latency_ms':1000.0,'completed_answer_rate':1.0,'stability_score':0.99,'status':'PASS'}),encoding='utf-8')
+                bad_rec.write_text(json.dumps({'hardware_key':t4_key,'environment_label':'T4','evidence_class':'physical-measured','provenance':'test','cpu_model':'Intel Xeon','gpu_arch':'sm_75','driver_version':'580.82.07','ram_total_mib':52214,'vram_total_mib':15360,'engine':'llama.cpp','engine_version':'b5120','model':'m','model_format':'GGUF','model_sha256':'unknown','quant':'Q4_K_M','prompt_suite':'suite-a','gpu_layers':25,'total_layers':40,'concurrency':4,'context_tokens':16384,'kv_quant':'q8_0','peak_vram_mib':14311,'end_vram_mib':14300,'peak_ram_mib':9000,'end_ram_mib':8500,'aggregate_tok_s':43.0,'per_agent_tok_s':10.0,'p95_latency_ms':1000.0,'completed_answer_rate':1.0,'stability_score':0.99,'gpu_temp_c':61,'status':'PASS'}),encoding='utf-8')
                 bad_r=subprocess.run([str(e),'optimize',str(tdp),'--record',str(bad_rec)],capture_output=True,text=True,timeout=30)
                 if bad_r.returncode==0:
-                    raise RuntimeError('Optimizer accepted invalid evidence_class / missing gpu_temp_c')
+                    raise RuntimeError('Optimizer accepted incomplete physical fixture with placeholder model_sha256')
                 good_rec=tdp/'good.json'
-                good_rec.write_text(json.dumps({'hardware_key':'linux|Tesla T4|vram15360|ram52214','environment_label':'T4','evidence_class':'physical-measured','provenance':'colab-t4','ram_total_mib':52214,'vram_total_mib':15360,'engine':'llama.cpp','model':'Qwen3.5-35B-A3B','quant':'Q4_K_M','gpu_layers':25,'total_layers':40,'concurrency':4,'context_tokens':16384,'kv_quant':'q8_0','peak_vram_mib':14311,'end_vram_mib':14260,'peak_ram_mib':9200,'end_ram_mib':8800,'aggregate_tok_s':43.47,'per_agent_tok_s':10.87,'p95_latency_ms':12000.0,'completed_answer_rate':0.98,'task_accuracy':0.98,'stability_score':0.98,'gpu_temp_c':61,'gpu_power_w':42.14,'status':'PASS'}),encoding='utf-8')
-                t4_opt=json.loads(subprocess.check_output([str(e),'optimize',str(tdp),'--record',str(good_rec),'--hardware-key','linux|Tesla T4|vram15360|ram52214'],timeout=30))
-                rtx_opt=json.loads(subprocess.check_output([str(e),'optimize',str(tdp),'--hardware-key','linux|RTX 5080 Laptop|vram16384|ram32768'],timeout=30))
-                if not t4_opt.get('proposed') or rtx_opt.get('proposed') is not None:
-                    raise RuntimeError(f'Optimizer hardware scoping failed: t4={t4_opt} rtx={rtx_opt}')
+                good_rec.write_text(json.dumps({'hardware_key':t4_key,'environment_label':'Google Colab Tesla T4 High-RAM','evidence_class':'physical-measured','provenance':'colab-vram-sweetspot-report.json','cpu_model':'Intel Xeon 2.00GHz','gpu_arch':'sm_75','gpu_name':'Tesla T4','driver_version':'580.82.07','ram_total_mib':52214,'vram_total_mib':15360,'engine':'llama.cpp','engine_version':'ggml-cuda-sm75-b5120','model':'Qwen3.5-35B-A3B','model_format':'GGUF','model_sha256':'3b46d1066bc91cc2d613e3bc22ce691dd77e6f0d33c9060690d24ce6de494375','quant':'Q4_K_M','prompt_suite':'multi-agent-4to8','gpu_layers':25,'total_layers':40,'concurrency':4,'context_tokens':16384,'kv_quant':'q8_0','peak_vram_mib':14311,'end_vram_mib':14260,'peak_ram_mib':9200,'end_ram_mib':8800,'aggregate_tok_s':43.47,'per_agent_tok_s':10.87,'p95_latency_ms':12000.0,'completed_answer_rate':0.98,'task_accuracy':None,'stability_score':0.98,'gpu_temp_c':61,'gpu_power_w':42.14,'status':'PASS'}),encoding='utf-8')
+                t4_opt=json.loads(subprocess.check_output([str(e),'optimize',str(tdp),'--record',str(good_rec),'--hardware-key',t4_key],timeout=30))
+                rtx_opt=json.loads(subprocess.check_output([str(e),'optimize',str(tdp),'--hardware-key','linux|RTX 5080 Laptop|arch12.0|vram16384|ram32768|cpu24'],timeout=30))
+                if not t4_opt.get('proposed') or t4_opt['proposed'].get('task_accuracy') is not None or rtx_opt.get('proposed') is not None:
+                    raise RuntimeError(f'Optimizer hardware scoping or accuracy separation failed: t4={t4_opt} rtx={rtx_opt}')
 
-            # 4. Live AdaptiveScheduler trace + Thinking-model retry on real mock HTTP DAG
+            # 4. Synthetic telemetry guard + live AdaptiveScheduler + in-flight monitor + Thinking retry + Truncated DAG block
             with tempfile.TemporaryDirectory() as td:
                 tdp=pathlib.Path(td); cfg_dir=tdp/'config'; repo=tdp/'repo'; cfg_dir.mkdir(); repo.mkdir()
                 (repo/'app.py').write_text('def x(): return 1\n',encoding='utf-8')
@@ -251,14 +252,17 @@ def main():
                 subprocess.run(['git','config','user.name','T'],cwd=repo,check=True)
                 subprocess.run(['git','add','.'],cwd=repo,check=True)
                 subprocess.run(['git','commit','-q','-m','init'],cwd=repo,check=True)
-                calls={'n':0}
+                calls={'n':0,'mode':'think_retry'}
                 class ThinkHandler(BaseHTTPRequestHandler):
                     def log_message(self,*a): pass
                     def do_POST(self):
                         self.rfile.read(int(self.headers.get('Content-Length','0')))
                         calls['n']+=1
-                        if calls['n']==1:
+                        if calls['n']==1 and calls['mode']=='think_retry':
+                            time.sleep(0.25)
                             body=json.dumps({'choices':[{'finish_reason':'length','message':{'content':'','reasoning_content':'Thinking first...'}}],'usage':{'total_tokens':32}}).encode()
+                        elif calls['mode']=='always_truncated':
+                            body=json.dumps({'choices':[{'finish_reason':'length','message':{'content':'Cut off','reasoning_content':''}}],'usage':{'total_tokens':32}}).encode()
                         else:
                             body=json.dumps({'choices':[{'finish_reason':'stop','message':{'content':'Concise final review.','reasoning_content':'Thought'}}],'usage':{'total_tokens':40}}).encode()
                         self.send_response(200); self.send_header('Content-Type','application/json'); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)
@@ -269,23 +273,32 @@ def main():
                     settings_obj['base_url']=f'http://127.0.0.1:{srv.server_port}/v1'
                     (cfg_dir/'settings.json').write_text(json.dumps(settings_obj),encoding='utf-8')
                     trace_file=tdp/'telemetry-trace.json'
-                    trace_file.write_text(json.dumps([
-                        {'os':'linux','total':64000,'available':48000,'vram_free':12000,'temperature':60,'psi_full':0.0,'simulated':True},
-                        {'os':'linux','total':64000,'available':48000,'vram_free':12000,'temperature':88,'psi_full':0.0,'simulated':True},
-                        {'os':'linux','total':64000,'available':48000,'vram_free':12000,'temperature':62,'psi_full':0.0,'simulated':True},
-                        {'os':'linux','total':64000,'available':48000,'vram_free':12000,'temperature':62,'psi_full':0.0,'simulated':True},
-                    ]),encoding='utf-8')
-                    env=os.environ.copy(); env['ORCHESTRA_TELEMETRY_TRACE']=str(trace_file)
-                    dag_out=json.loads(subprocess.check_output([str(e),'run',str(tdp),str(repo),'Review app.py','performance'],env=env,timeout=60))
+                    normal_frame={'os':'linux','total':64000,'available':48000,'vram_free':12000,'temperature':60,'psi_full':0.0,'telemetry_age_secs':0.0,'simulated':True}
+                    hot_frame={'os':'linux','total':64000,'available':48000,'vram_free':12000,'temperature':88,'psi_full':0.0,'telemetry_age_secs':0.0,'simulated':True}
+                    trace_file.write_text(json.dumps([normal_frame,hot_frame]+[normal_frame]*14),encoding='utf-8')
+                    # 4a. Accidental synthetic telemetry injection WITHOUT test mode MUST fail closed
+                    env_prod=os.environ.copy(); env_prod['ORCHESTRA_TELEMETRY_TRACE']=str(trace_file); env_prod.pop('ORCHESTRA_TEST_MODE',None)
+                    prod_r=subprocess.run([str(e),'run',str(tdp),str(repo),'Review app.py','performance'],env=env_prod,capture_output=True,text=True,timeout=30)
+                    if prod_r.returncode==0 or 'rejected outside explicit test mode' not in prod_r.stderr:
+                        raise RuntimeError(f'Expected synthetic telemetry rejection in prod mode: rc={prod_r.returncode} stderr={prod_r.stderr!r}')
+                    # 4b. Explicit test mode: verify thermal pause + in-flight monitor + thinking retry + 10-role DAG completion
+                    env_test=os.environ.copy(); env_test['ORCHESTRA_TELEMETRY_TRACE']=str(trace_file); env_test['ORCHESTRA_TEST_MODE']='1'
+                    dag_out=json.loads(subprocess.check_output([str(e),'run',str(tdp),str(repo),'Review app.py','performance','--allow-synthetic-telemetry'],env=env_test,timeout=60))
                     if len(dag_out)!=10 or dag_out['architect'].get('response_state')!='completed' or dag_out['architect'].get('retries')!=1:
                         raise RuntimeError(f'Thinking retry or DAG failed: {dag_out.get("architect")}')
                     sched_trace=json.loads((tdp/'data/rust/scheduler-trace.json').read_text(encoding='utf-8'))
                     paused_steps=[s for s in sched_trace.get('trace',[]) if s.get('decision',{}).get('paused')]
-                    if not paused_steps or 'gpu_thermal_throttle' not in paused_steps[0]['decision'].get('reasons',[]):
-                        raise RuntimeError(f'Expected thermal pause in live scheduler trace: {sched_trace}')
+                    inflight_steps=[s for s in sched_trace.get('trace',[]) if s.get('phase')=='in_flight']
+                    if not paused_steps or 'gpu_thermal_throttle' not in paused_steps[0]['decision'].get('reasons',[]) or not inflight_steps:
+                        raise RuntimeError(f'Expected thermal pause and in-flight monitor trace: {sched_trace}')
+                    # 4c. Persistent truncated response MUST block downstream DAG roles and store partial_results
+                    calls['n']=0; calls['mode']='always_truncated'
+                    trunc_r=subprocess.run([str(e),'run',str(tdp),str(repo),'Truncated check','performance','--allow-synthetic-telemetry'],env=env_test,capture_output=True,text=True,timeout=30)
+                    if trunc_r.returncode==0 or calls['n']>2:
+                        raise RuntimeError(f'Truncated response should block downstream DAG: rc={trunc_r.returncode} calls={calls["n"]}')
                 finally:
                     srv.shutdown(); srv.server_close(); th.join()
-            return {'engines_checked':True,'hybrid_admission_checked':True,'optimizer_rejected_bad_evidence':True,'live_scheduler_paused_and_recovered':True,'thinking_model_retry_verified':True}
+            return {'engines_checked':True,'hybrid_admission_checked':True,'optimizer_rejected_incomplete_physical':True,'synthetic_guard_enforced':True,'live_scheduler_paused_and_inflight_monitored':True,'thinking_retry_and_truncated_dag_block_verified':True}
         record('rust-nvml-fallback',lambda:existing(nvml_probe))
         record('rust-fault-and-lifecycle',lambda:existing(rust_fault_and_lifecycle))
         record('rust-advisor-parity',lambda:existing(rust_advisor_parity))

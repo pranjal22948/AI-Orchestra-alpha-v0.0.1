@@ -1,10 +1,12 @@
-//! Adaptive concurrency scheduler with hysteresis, cooldowns, model grouping,
-//! and starvation prevention. Validated via deterministic telemetry simulation.
+//! Adaptive concurrency scheduler with fail-closed telemetry, hardware-mode
+//! classification, pressure states (normal/warning/throttle/pause/emergency),
+//! elapsed-time + tick cooldowns, model grouping, and starvation prevention.
 #![allow(dead_code)]
 
 use crate::resource::{policy_slots, HardwareProfile};
 use serde_json::{json, Value};
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OperatingProfile {
@@ -39,6 +41,62 @@ impl OperatingProfile {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HardwareMode {
+    CpuOnly,
+    GpuActive,
+    Unknown,
+    Unavailable,
+}
+
+impl HardwareMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::CpuOnly => "cpu-only",
+            Self::GpuActive => "gpu-active",
+            Self::Unknown => "unknown",
+            Self::Unavailable => "unavailable",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PressureState {
+    Normal,
+    Warning,
+    Throttle,
+    Pause,
+    EmergencyStop,
+}
+
+impl PressureState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Warning => "warning",
+            Self::Throttle => "throttle",
+            Self::Pause => "pause",
+            Self::EmergencyStop => "emergency-stop",
+        }
+    }
+}
+
+pub fn classify_hardware_mode(hw: &HardwareProfile) -> HardwareMode {
+    if hw.total_ram_mib.is_none() || hw.available_ram_mib.is_none() {
+        return HardwareMode::Unavailable;
+    }
+    if hw.gpu_name.is_some()
+        || hw.gpu_total_vram_mib.is_some_and(|v| v > 0)
+        || hw.gpu_free_vram_mib.is_some()
+    {
+        return HardwareMode::GpuActive;
+    }
+    if hw.os.is_empty() {
+        return HardwareMode::Unknown;
+    }
+    HardwareMode::CpuOnly
+}
+
 #[derive(Clone, Debug)]
 pub struct SchedulerPolicy {
     pub max_slots: usize,
@@ -46,6 +104,7 @@ pub struct SchedulerPolicy {
     pub min_vram_mib: u64,
     pub max_temp_c: u64,
     pub cooldown_ticks: u64,
+    pub cooldown_duration: Duration,
     pub scale_up_stable_ticks: u64,
     pub starvation_age_ticks: u64,
 }
@@ -58,6 +117,7 @@ impl Default for SchedulerPolicy {
             min_vram_mib: 512,
             max_temp_c: 85,
             cooldown_ticks: 2,
+            cooldown_duration: Duration::from_millis(0),
             scale_up_stable_ticks: 2,
             starvation_age_ticks: 4,
         }
@@ -74,20 +134,13 @@ pub struct ScheduledTask {
 }
 
 #[derive(Clone, Debug)]
-pub struct AdaptiveScheduler {
-    pub policy: SchedulerPolicy,
-    pub current_concurrency: usize,
-    pub tick: u64,
-    pub last_change_tick: u64,
-    pub stable_headroom_ticks: u64,
-}
-
-#[derive(Clone, Debug)]
 pub struct SchedulerDecision {
     pub tick: u64,
     pub admitted: usize,
     pub raw_target: usize,
     pub paused: bool,
+    pub hardware_mode: HardwareMode,
+    pub pressure_state: PressureState,
     pub reasons: Vec<String>,
 }
 
@@ -98,10 +151,22 @@ impl SchedulerDecision {
             "admitted_concurrency": self.admitted,
             "raw_target": self.raw_target,
             "paused": self.paused,
+            "hardware_mode": self.hardware_mode.as_str(),
+            "pressure_state": self.pressure_state.as_str(),
             "reasons": self.reasons,
             "kv_cache_note": "Reducing request concurrency does not automatically free preallocated engine KV-cache memory."
         })
     }
+}
+
+#[derive(Clone, Debug)]
+pub struct AdaptiveScheduler {
+    pub policy: SchedulerPolicy,
+    pub current_concurrency: usize,
+    pub tick: u64,
+    pub last_change_tick: u64,
+    pub last_change_at: Option<Instant>,
+    pub stable_headroom_ticks: u64,
 }
 
 impl AdaptiveScheduler {
@@ -111,6 +176,7 @@ impl AdaptiveScheduler {
             current_concurrency: 1,
             tick: 0,
             last_change_tick: 0,
+            last_change_at: None,
             stable_headroom_ticks: 0,
         }
     }
@@ -120,48 +186,84 @@ impl AdaptiveScheduler {
         profile: OperatingProfile,
         hw: &HardwareProfile,
         context_pool_ok: bool,
-    ) -> (usize, Vec<String>) {
+    ) -> (usize, HardwareMode, PressureState, Vec<String>) {
         let mut reasons = Vec::new();
+        let mode = classify_hardware_mode(hw);
         if profile == OperatingProfile::Gaming {
             reasons.push("gaming_profile".into());
-            return (0, reasons);
+            return (0, mode, PressureState::Pause, reasons);
         }
         if !context_pool_ok {
             reasons.push("context_pool_exceeded".into());
-            return (0, reasons);
+            return (0, mode, PressureState::Pause, reasons);
         }
-        if hw.telemetry_age_secs.is_some_and(|age| age > 60.0) {
-            reasons.push("telemetry_stale".into());
-            return (0, reasons);
+        // Fail closed on missing, negative, non-finite, or stale telemetry age.
+        match hw.telemetry_age_secs {
+            None => {
+                reasons.push("missing_telemetry_age".into());
+                return (0, mode, PressureState::Pause, reasons);
+            }
+            Some(age) if !age.is_finite() || age < 0.0 || age > 60.0 => {
+                reasons.push("telemetry_stale_or_invalid".into());
+                return (0, mode, PressureState::Pause, reasons);
+            }
+            Some(_) => {}
         }
-        let Some(total) = hw.total_ram_mib else {
+        let Some(total) = hw.total_ram_mib.filter(|&t| t > 0) else {
             reasons.push("missing_ram_telemetry".into());
-            return (0, reasons);
+            return (0, HardwareMode::Unavailable, PressureState::Pause, reasons);
         };
         let avail = if hw.os == "wsl" {
             match (hw.available_ram_mib, hw.host_available_mib) {
                 (Some(g), Some(h)) => g.min(h),
                 _ => {
                     reasons.push("wsl_host_ram_missing".into());
-                    return (0, reasons);
+                    return (0, HardwareMode::Unavailable, PressureState::Pause, reasons);
                 }
             }
         } else {
             let Some(a) = hw.available_ram_mib else {
                 reasons.push("missing_ram_telemetry".into());
-                return (0, reasons);
+                return (0, HardwareMode::Unavailable, PressureState::Pause, reasons);
             };
             a
         };
+        if avail > total {
+            reasons.push("inconsistent_ram_telemetry".into());
+            return (0, HardwareMode::Unknown, PressureState::Pause, reasons);
+        }
+
+        // Emergency conditions require immediate termination / abort.
+        let mut emergency = false;
+        if avail < self.policy.min_ram_mib / 2 {
+            reasons.push("critical_ram_exhaustion".into());
+            emergency = true;
+        }
+        if hw
+            .gpu_temp_c
+            .is_some_and(|t| t >= self.policy.max_temp_c.saturating_add(5))
+        {
+            reasons.push("critical_gpu_thermal_emergency".into());
+            emergency = true;
+        }
+        if hw.cpu_temp_c.is_some_and(|t| t >= 95) {
+            reasons.push("critical_cpu_thermal_emergency".into());
+            emergency = true;
+        }
+        if emergency {
+            return (0, mode, PressureState::EmergencyStop, reasons);
+        }
+
         let mut n = self
             .policy
             .max_slots
             .min(profile.max_concurrency())
             .min(policy_slots(total) as usize);
+
         if avail < self.policy.min_ram_mib {
             reasons.push("ram_below_reserve".into());
         }
-        if hw.psi_full.is_some_and(|p| p > 5.0) {
+        if hw.psi_full.is_some_and(|p| !p.is_finite() || p > 5.0) {
             reasons.push("psi_memory_pressure".into());
         }
         if hw.gpu_temp_c.is_some_and(|t| t >= self.policy.max_temp_c) {
@@ -170,30 +272,49 @@ impl AdaptiveScheduler {
         if hw.cpu_temp_c.is_some_and(|t| t >= 90) {
             reasons.push("cpu_thermal_throttle".into());
         }
-        if !reasons.is_empty() {
-            return (0, reasons);
+        // In GPU-active mode, missing GPU temp or insufficient VRAM fails closed (0),
+        // never assuming concurrency=1 is safe under insufficient GPU memory.
+        if mode == HardwareMode::GpuActive {
+            if hw.gpu_temp_c.is_none() {
+                reasons.push("gpu_temp_unavailable".into());
+            }
+            if hw
+                .gpu_free_vram_mib
+                .is_none_or(|v| v < self.policy.min_vram_mib)
+            {
+                reasons.push("gpu_vram_below_minimum".into());
+            }
         }
+        if !reasons.is_empty() {
+            return (0, mode, PressureState::Pause, reasons);
+        }
+
+        let mut pressure = PressureState::Normal;
         if avail < self.policy.min_ram_mib.saturating_add(2048) {
             reasons.push("ram_headroom_tight_cap_1".into());
             n = n.min(1);
+            pressure = PressureState::Throttle;
         }
-        if hw
-            .gpu_free_vram_mib
-            .is_none_or(|v| v < self.policy.min_vram_mib)
-        {
-            reasons.push("vram_headroom_low_cap_1".into());
+        if mode == HardwareMode::CpuOnly {
+            reasons.push("cpu_only_mode".into());
             n = n.min(1);
+        } else if hw
+            .gpu_temp_c
+            .is_some_and(|t| t >= self.policy.max_temp_c.saturating_sub(5))
+        {
+            reasons.push("gpu_thermal_warning".into());
+            if pressure == PressureState::Normal {
+                pressure = PressureState::Warning;
+            }
         }
-        (n, reasons)
+        (n, mode, pressure, reasons)
     }
 
-    /// Compute instantaneous raw concurrency limit from hardware telemetry.
     pub fn raw_limit(&self, profile: OperatingProfile, hw: &HardwareProfile) -> usize {
         self.raw_limit_with_reasons(profile, hw, true).0
     }
 
-    /// Apply immediate scale-down on pressure and hysteresis + cooldown on scale-up,
-    /// returning full decision diagnostics for live DAG traces.
+    /// Apply immediate scale-down on pressure and tick + elapsed-time cooldown on scale-up.
     pub fn decide_detailed(
         &mut self,
         profile: OperatingProfile,
@@ -201,11 +322,14 @@ impl AdaptiveScheduler {
         context_pool_ok: bool,
     ) -> SchedulerDecision {
         self.tick += 1;
-        let (target, mut reasons) = self.raw_limit_with_reasons(profile, hw, context_pool_ok);
+        let now = Instant::now();
+        let (target, mode, pressure, mut reasons) =
+            self.raw_limit_with_reasons(profile, hw, context_pool_ok);
         if target <= self.current_concurrency {
             if target < self.current_concurrency {
                 self.current_concurrency = target;
                 self.last_change_tick = self.tick;
+                self.last_change_at = Some(now);
             }
             self.stable_headroom_ticks = 0;
             return SchedulerDecision {
@@ -213,15 +337,24 @@ impl AdaptiveScheduler {
                 admitted: self.current_concurrency,
                 raw_target: target,
                 paused: self.current_concurrency == 0,
+                hardware_mode: mode,
+                pressure_state: pressure,
                 reasons,
             };
         }
         self.stable_headroom_ticks += 1;
-        let cooled_down =
+        let ticks_cooled =
             self.tick.saturating_sub(self.last_change_tick) >= self.policy.cooldown_ticks;
-        if cooled_down && self.stable_headroom_ticks >= self.policy.scale_up_stable_ticks {
+        let time_cooled = self
+            .last_change_at
+            .is_none_or(|t| now.duration_since(t) >= self.policy.cooldown_duration);
+        if ticks_cooled
+            && time_cooled
+            && self.stable_headroom_ticks >= self.policy.scale_up_stable_ticks
+        {
             self.current_concurrency = (self.current_concurrency + 1).min(target);
             self.last_change_tick = self.tick;
+            self.last_change_at = Some(now);
             self.stable_headroom_ticks = 0;
         } else {
             reasons.push("cooldown_holding_scale_up".into());
@@ -231,11 +364,12 @@ impl AdaptiveScheduler {
             admitted: self.current_concurrency,
             raw_target: target,
             paused: self.current_concurrency == 0,
+            hardware_mode: mode,
+            pressure_state: pressure,
             reasons,
         }
     }
 
-    /// Apply immediate scale-down on pressure and hysteresis + cooldown on scale-up.
     pub fn decide(&mut self, profile: OperatingProfile, hw: &HardwareProfile) -> usize {
         self.decide_detailed(profile, hw, true).admitted
     }
@@ -338,13 +472,15 @@ pub fn simulate_schedule() -> Value {
     for (label, profile, ram, temp) in scenarios {
         hw.available_ram_mib = *ram;
         hw.gpu_temp_c = *temp;
-        let admitted = sched.decide(*profile, &hw);
+        let dec = sched.decide_detailed(*profile, &hw, true);
         trace.push(json!({
             "step": label,
             "profile": format!("{profile:?}").to_lowercase(),
             "available_ram_mib": ram,
             "gpu_temp_c": temp,
-            "admitted_concurrency": admitted
+            "admitted_concurrency": dec.admitted,
+            "pressure_state": dec.pressure_state.as_str(),
+            "hardware_mode": dec.hardware_mode.as_str()
         }));
     }
     json!({
@@ -362,17 +498,50 @@ mod tests {
     #[test]
     fn hysteresis_and_immediate_thermal_throttle() {
         let mut sched = AdaptiveScheduler::new(SchedulerPolicy::default());
-        let mut hw = simulation_profile("workstation-64gb").unwrap();
-        // Starts at 1, requires 2 stable ticks before stepping up to 2.
+        let mut hw = simulation_profile("legion-32").unwrap();
         assert_eq!(sched.decide(OperatingProfile::Performance, &hw), 1);
         assert_eq!(sched.decide(OperatingProfile::Performance, &hw), 2);
-        // Thermal spike drops immediately to 0 with no cooldown delay.
         hw.gpu_temp_c = Some(86);
         assert_eq!(sched.decide(OperatingProfile::Performance, &hw), 0);
-        // Recovery steps up gradually after stability ticks.
-        hw.gpu_temp_c = Some(60);
+        hw.gpu_temp_c = Some(65);
         assert_eq!(sched.decide(OperatingProfile::Performance, &hw), 0);
         assert_eq!(sched.decide(OperatingProfile::Performance, &hw), 1);
+    }
+
+    #[test]
+    fn fail_closed_missing_age_gpu_vram_and_emergency_states() {
+        let mut sched = AdaptiveScheduler::new(SchedulerPolicy::default());
+        let mut hw = simulation_profile("legion-32").unwrap();
+
+        // Missing telemetry age must fail closed
+        hw.telemetry_age_secs = None;
+        let d_age = sched.decide_detailed(OperatingProfile::Performance, &hw, true);
+        assert_eq!(d_age.admitted, 0);
+        assert!(d_age.reasons.contains(&"missing_telemetry_age".to_string()));
+
+        // GPU-active with insufficient VRAM must fail closed (0), NOT cap at 1
+        hw.telemetry_age_secs = Some(1.0);
+        hw.gpu_free_vram_mib = Some(128);
+        let d_vram = sched.decide_detailed(OperatingProfile::Performance, &hw, true);
+        assert_eq!(d_vram.admitted, 0);
+        assert_eq!(d_vram.hardware_mode, HardwareMode::GpuActive);
+        assert!(d_vram
+            .reasons
+            .contains(&"gpu_vram_below_minimum".to_string()));
+
+        // Emergency thermal spike triggers EmergencyStop
+        hw.gpu_free_vram_mib = Some(12000);
+        hw.gpu_temp_c = Some(92);
+        let d_emg = sched.decide_detailed(OperatingProfile::Performance, &hw, true);
+        assert_eq!(d_emg.admitted, 0);
+        assert_eq!(d_emg.pressure_state, PressureState::EmergencyStop);
+
+        // CPU-only mode remains independently functional without GPU sensors
+        let cpu = simulation_profile("cpu-16").unwrap();
+        let mut cpu_sched = AdaptiveScheduler::new(SchedulerPolicy::default());
+        let d_cpu = cpu_sched.decide_detailed(OperatingProfile::Eco, &cpu, true);
+        assert_eq!(d_cpu.hardware_mode, HardwareMode::CpuOnly);
+        assert_eq!(d_cpu.admitted, 1);
     }
 
     #[test]
@@ -384,35 +553,31 @@ mod tests {
 
     #[test]
     fn model_grouping_and_starvation_promotion() {
-        let sched = AdaptiveScheduler::new(SchedulerPolicy {
-            starvation_age_ticks: 2,
-            ..SchedulerPolicy::default()
-        });
+        let sched = AdaptiveScheduler::new(SchedulerPolicy::default());
+        let done = HashSet::new();
         let mut tasks = vec![
             ScheduledTask {
                 role: "backend".into(),
-                model: "local-main".into(),
+                model: "main".into(),
                 deps: vec![],
-                priority: 5,
+                priority: 2,
                 waiting_ticks: 0,
             },
             ScheduledTask {
                 role: "frontend".into(),
-                model: "local-main".into(),
+                model: "main".into(),
                 deps: vec![],
-                priority: 5,
+                priority: 2,
                 waiting_ticks: 0,
             },
             ScheduledTask {
                 role: "security-auditor".into(),
-                model: "local-deep".into(),
+                model: "deep".into(),
                 deps: vec![],
                 priority: 1,
-                waiting_ticks: 2,
+                waiting_ticks: 4,
             },
         ];
-        let done = HashSet::new();
-        // Starved deep task is promoted and runs alone (not mixed with local-main).
         let batch = sched.select_batch(&mut tasks, &done, 2);
         assert_eq!(batch, vec!["security-auditor"]);
     }

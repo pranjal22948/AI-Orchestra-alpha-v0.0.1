@@ -65,7 +65,7 @@ impl App {
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
             .unwrap_or_else(|| "Advisory command unavailable (build orchestra-core first)".into());
-        self.advisory = out;
+        self.advisory = format_advisory_output(&out);
     }
 
     fn launch(&mut self, args: Vec<String>) {
@@ -265,6 +265,17 @@ fn main() -> eframe::Result<()> {
     )
 }
 
+fn format_advisory_output(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return "Advisory output empty.".into();
+    }
+    if !(trimmed.starts_with('{') || trimmed.starts_with('[')) {
+        return format!("Non-JSON advisory output: {trimmed}");
+    }
+    trimmed.to_string()
+}
+
 fn read_tail(path: PathBuf) -> Vec<u8> {
     use std::io::{Read, Seek, SeekFrom};
     let mut out = Vec::new();
@@ -275,4 +286,81 @@ fn read_tail(path: PathBuf) -> Vec<u8> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn unique_tmp_dir(tag: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!(
+            "orchestra-desktop-test-{tag}-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn advisory_output_formatting_handles_json_empty_and_errors() {
+        assert_eq!(format_advisory_output("   "), "Advisory output empty.");
+        assert_eq!(
+            format_advisory_output("{\"selected_engine\":\"llama.cpp\"}"),
+            "{\"selected_engine\":\"llama.cpp\"}"
+        );
+        assert!(format_advisory_output("error text").starts_with("Non-JSON advisory output:"));
+    }
+
+    #[test]
+    fn core_path_prefers_shared_release_target() {
+        let root = unique_tmp_dir("core-path");
+        let name = if cfg!(windows) {
+            "orchestra-core.exe"
+        } else {
+            "orchestra-core"
+        };
+        assert_eq!(core_path(&root), root.join("rust-core/target/release").join(name));
+        let shared_dir = root.join("rust-target/release");
+        std::fs::create_dir_all(&shared_dir).unwrap();
+        std::fs::write(shared_dir.join(name), b"stub").unwrap();
+        assert_eq!(core_path(&root), shared_dir.join(name));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn read_tail_bounds_output_at_16kib() {
+        let root = unique_tmp_dir("tail");
+        let log = root.join("sample.log");
+        let data = vec![b'A'; 20_000];
+        std::fs::write(&log, &data).unwrap();
+        let tail = read_tail(log);
+        assert_eq!(tail.len(), 16384);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn job_lifecycle_handles_missing_binary_cleanly() {
+        let root = unique_tmp_dir("lifecycle");
+        let (_tx, rx) = mpsc::sync_channel(1);
+        let mut app = App {
+            root: root.clone(),
+            repo: String::new(),
+            task: String::new(),
+            profile: "eco".into(),
+            rx,
+            telemetry: String::new(),
+            advisory: String::new(),
+            child: None,
+            status: "Ready".into(),
+        };
+        app.launch_program(PathBuf::from("nonexistent-orchestra-bin-xyz"), vec![]);
+        assert!(app.child.is_none());
+        assert_ne!(app.status, "Ready");
+        assert_ne!(app.status, "Running; see log below");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

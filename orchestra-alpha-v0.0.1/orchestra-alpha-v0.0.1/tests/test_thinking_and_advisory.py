@@ -165,6 +165,80 @@ class ThinkingAndAdvisoryTests(unittest.TestCase):
                 srv.server_close()
                 th.join()
 
+    def test_truncated_response_blocks_downstream_dag_and_stores_partial(self):
+        import sqlite3
+        import subprocess
+        from unittest import mock
+
+        srv, th, state = _start_mock_server(
+            [
+                {"choices": [{"finish_reason": "length", "message": {"content": "Cut off answer", "reasoning_content": ""}}], "usage": {}},
+                {"choices": [{"finish_reason": "length", "message": {"content": "Still cut off", "reasoning_content": ""}}], "usage": {}},
+            ]
+        )
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                tdp = pathlib.Path(td)
+                repo = tdp / "repo"
+                st = tdp / "state"
+                repo.mkdir()
+                (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+                subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+                subprocess.run(["git", "config", "user.email", "t@local"], cwd=repo, check=True)
+                subprocess.run(["git", "config", "user.name", "T"], cwd=repo, check=True)
+                subprocess.run(["git", "add", "."], cwd=repo, check=True)
+                subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=repo, check=True)
+                cfg = {
+                    "base_url": f"http://127.0.0.1:{srv.server_port}/v1",
+                    "main": "local-main",
+                    "deep": "local-main",
+                    "slots": 4,
+                    "context_pool": 16384,
+                    "context_chars": 2000,
+                    "output": 256,
+                    "min_ram_mib": 1024,
+                    "min_vram_mib": 512,
+                    "max_temp": 85,
+                    "timeout": 10,
+                    "profiles": {"eco": 1, "gaming": 0},
+                }
+                fake_tel = {"ram": 32000, "vram": 8000, "temp": 55, "total": 32000, "psi": 0.0}
+                with mock.patch.object(orchestra, "telemetry", return_value=fake_tel):
+                    with self.assertRaises(RuntimeError):
+                        orchestra.run(repo, "Review app", cfg, "eco", st)
+                # Architect retried once (2 calls total); planner (downstream) was NEVER invoked!
+                self.assertEqual(state["calls"], 2)
+                db = sqlite3.connect(st / "state.db")
+                try:
+                    done_rows = db.execute("select role from results").fetchall()
+                    partial_rows = db.execute("select role, payload from partial_results").fetchall()
+                finally:
+                    db.close()
+                self.assertEqual(done_rows, [])
+                self.assertEqual(len(partial_rows), 1)
+                self.assertEqual(partial_rows[0][0], "architect")
+                self.assertEqual(json.loads(partial_rows[0][1])["response_state"], "truncated")
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            th.join()
+
+    def test_quality_benchmark_mock(self):
+        import benchmark_quality
+
+        srv, th = benchmark_quality._start_mock_quality_server()
+        try:
+            rep = benchmark_quality.run_quality_benchmark(
+                f"http://127.0.0.1:{srv.server_port}/v1", "local-main", 4, "mock"
+            )
+            self.assertEqual(rep["evidence_class"], "mock")
+            self.assertEqual(rep["completed_answer_rate"], 1.0)
+            self.assertEqual(rep["task_accuracy"], 1.0)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            th.join()
+
 
 if __name__ == "__main__":
     unittest.main()

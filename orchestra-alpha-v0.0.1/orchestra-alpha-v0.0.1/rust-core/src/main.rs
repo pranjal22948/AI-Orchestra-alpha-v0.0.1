@@ -92,7 +92,8 @@ fn linux_mem() -> Result<Value> {
         "swap_used": m.get("SwapTotal").unwrap_or(&0).saturating_sub(*m.get("SwapFree").unwrap_or(&0)),
         "psi_full": psi,
         "vram_free": g.next().flatten(),
-        "temperature": g.next().flatten()
+        "temperature": g.next().flatten(),
+        "telemetry_age_secs": 0.0
     }))
 }
 
@@ -134,7 +135,8 @@ fn windows_mem() -> Result<Value> {
         "swap_used": null,
         "psi_full": null,
         "vram_free": null,
-        "temperature": null
+        "temperature": null,
+        "telemetry_age_secs": 0.0
     }))
 }
 
@@ -465,18 +467,92 @@ fn hw_profile_from_telemetry(m: &Value) -> resource::HardwareProfile {
         psi_full: m["psi_full"].as_f64(),
         headless: false,
         host_available_mib: m["host_available_mib"].as_u64(),
-        telemetry_age_secs: m["telemetry_age_secs"].as_f64().or(Some(0.0)),
+        telemetry_age_secs: m["telemetry_age_secs"].as_f64(),
         simulated: m["simulated"].as_bool().unwrap_or(false),
     }
 }
 
-fn load_telemetry_trace() -> Option<Vec<Value>> {
-    let path = std::env::var("ORCHESTRA_TELEMETRY_TRACE").ok()?;
-    let raw = fs::read_to_string(path).ok()?;
-    serde_json::from_str::<Vec<Value>>(&raw).ok()
+fn validate_synthetic_trace(frames: &[Value]) -> Result<()> {
+    if frames.is_empty() {
+        return Err(err("synthetic telemetry trace must not be empty"));
+    }
+    for (idx, f) in frames.iter().enumerate() {
+        if !f.is_object() {
+            return Err(err(&format!(
+                "synthetic trace frame {idx} is not an object"
+            )));
+        }
+        let Some(total) = f["total"].as_u64().filter(|&t| t > 0) else {
+            return Err(err(&format!(
+                "synthetic trace frame {idx} missing valid total RAM"
+            )));
+        };
+        let Some(avail) = f["available"].as_u64() else {
+            return Err(err(&format!(
+                "synthetic trace frame {idx} missing valid available RAM"
+            )));
+        };
+        if avail > total {
+            return Err(err(&format!(
+                "synthetic trace frame {idx} has available > total RAM"
+            )));
+        }
+        if let Some(p) = f["psi_full"].as_f64() {
+            if !p.is_finite() || p < 0.0 {
+                return Err(err(&format!(
+                    "synthetic trace frame {idx} has invalid psi_full"
+                )));
+            }
+        }
+        match f["telemetry_age_secs"].as_f64() {
+            Some(age) if age.is_finite() && age >= 0.0 => {}
+            _ => {
+                return Err(err(&format!(
+                    "synthetic trace frame {idx} missing valid non-negative telemetry_age_secs"
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
-fn run(root: &Path, repo: &Path, task: &str, profile: &str, resume: bool) -> Result<Value> {
+fn load_telemetry_trace(allow_synthetic: bool) -> Result<Option<Vec<Value>>> {
+    let Ok(path) = std::env::var("ORCHESTRA_TELEMETRY_TRACE") else {
+        return Ok(None);
+    };
+    if !allow_synthetic {
+        return Err(err(
+            "synthetic telemetry (ORCHESTRA_TELEMETRY_TRACE) rejected outside explicit test mode",
+        ));
+    }
+    let raw = fs::read_to_string(&path)?;
+    let frames: Vec<Value> = serde_json::from_str(&raw)?;
+    validate_synthetic_trace(&frames)?;
+    Ok(Some(frames))
+}
+
+fn is_valid_completed_checkpoint(v: &Value) -> bool {
+    if let Some(state) = v["response_state"].as_str() {
+        return state == "completed"
+            && v["answer"]
+                .as_str()
+                .or_else(|| v["text"].as_str())
+                .is_some_and(|s| !s.trim().is_empty());
+    }
+    // Safe compatibility for historical checkpoints lacking response_state:
+    // accept only non-empty non-whitespace text that was not truncated.
+    v["finish_reason"].as_str() != Some("length")
+        && v["text"].as_str().is_some_and(|s| !s.trim().is_empty())
+}
+
+fn run(
+    root: &Path,
+    repo: &Path,
+    task: &str,
+    profile: &str,
+    resume: bool,
+    allow_synthetic: bool,
+) -> Result<Value> {
     let repo = repo.canonicalize()?;
     let c: Value = serde_json::from_str(&fs::read_to_string(root.join("config/settings.json"))?)?;
     validate_config(&c)?;
@@ -499,7 +575,7 @@ fn run(root: &Path, repo: &Path, task: &str, profile: &str, resume: bool) -> Res
     let db = Connection::open(state.join("state.db"))?;
     db.busy_timeout(Duration::from_secs(5))?;
     db.execute_batch(
-        "pragma journal_mode=WAL; create table if not exists results(run text,role text,payload text,primary key(run,role)); create table if not exists activity(run text,role text,status text,updated real,primary key(run,role));",
+        "pragma journal_mode=WAL; create table if not exists results(run text,role text,payload text,primary key(run,role)); create table if not exists partial_results(run text,role text,payload text,primary key(run,role)); create table if not exists activity(run text,role text,status text,updated real,primary key(run,role));",
     )?;
     let context = snapshot(&repo, task, num(&c, "context_chars")? as usize)?;
     let key = format!(
@@ -517,13 +593,14 @@ fn run(root: &Path, repo: &Path, task: &str, profile: &str, resume: bool) -> Res
         })? {
             let (r, p) = row?;
             if let Ok(v) = serde_json::from_str::<Value>(&p) {
-                if v["text"].is_string() {
+                if is_valid_completed_checkpoint(&v) {
                     done.insert(r, v);
                 }
             }
         }
     } else {
         db.execute("delete from results where run=?", [&key])?;
+        db.execute("delete from partial_results where run=?", [&key])?;
     }
     {
         db.execute_batch("BEGIN")?;
@@ -590,7 +667,7 @@ fn run(root: &Path, repo: &Path, task: &str, profile: &str, resume: bool) -> Res
             waiting_ticks: 0,
         })
         .collect();
-    let injected_trace = load_telemetry_trace();
+    let injected_trace = load_telemetry_trace(allow_synthetic)?;
     let mut trace_idx = 0usize;
     let mut scheduler_trace: Vec<Value> = Vec::new();
     let base_output = num(&c, "output")?;
@@ -598,9 +675,14 @@ fn run(root: &Path, repo: &Path, task: &str, profile: &str, resume: bool) -> Res
 
     while done.len() < DAG.len() {
         let sample_m = if let Some(ref frames) = injected_trace {
-            let idx = trace_idx.min(frames.len().saturating_sub(1));
+            if trace_idx >= frames.len() {
+                return Err(err(
+                    "synthetic telemetry trace exhausted; refusing to reuse stale frames",
+                ));
+            }
+            let frame = frames[trace_idx].clone();
             trace_idx += 1;
-            frames[idx].clone()
+            frame
         } else {
             mem()?
         };
@@ -614,6 +696,7 @@ fn run(root: &Path, repo: &Path, task: &str, profile: &str, resume: bool) -> Res
             .map(|t| t.role.clone())
             .collect();
         scheduler_trace.push(json!({
+            "phase": "admission",
             "decision": decision.to_json(),
             "active_batch": batch,
             "waiting_count": waiting_roles.len(),
@@ -627,6 +710,11 @@ fn run(root: &Path, repo: &Path, task: &str, profile: &str, resume: bool) -> Res
                 "run_key": key,
                 "profile": profile,
                 "simulated_telemetry": injected_trace.is_some(),
+                "scope": if injected_trace.is_some() {
+                    "synthetic-in-flight-mock-not-physical-thermal-proof"
+                } else {
+                    "physical-live-telemetry"
+                },
                 "trace": scheduler_trace
             }))?,
         );
@@ -634,6 +722,11 @@ fn run(root: &Path, repo: &Path, task: &str, profile: &str, resume: bool) -> Res
             let reason_str = decision.reasons.join(",");
             for r in &waiting_roles {
                 let _ = event(&db, &key, r, &format!("paused:{reason_str}"));
+            }
+            if decision.pressure_state == scheduler::PressureState::EmergencyStop {
+                return Err(err(&format!(
+                    "emergency stop ({reason_str}); checkpoints preserved; manual --resume required"
+                )));
             }
             if let Some(ref frames) = injected_trace {
                 if trace_idx < frames.len() {
@@ -667,6 +760,54 @@ fn run(root: &Path, repo: &Path, task: &str, profile: &str, resume: bool) -> Res
         for r in &batch {
             event(&db, &key, r, "running")?;
         }
+        let wave_done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let emergency_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let in_flight_events: std::sync::Arc<std::sync::Mutex<Vec<Value>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let policy_copy = sched.policy.clone();
+        let wd_mon = wave_done.clone();
+        let emg_mon = emergency_flag.clone();
+        let ev_mon = in_flight_events.clone();
+        let synthetic_in_flight = injected_trace.is_some();
+        let mon_thread = std::thread::spawn(move || {
+            let mon_sched = scheduler::AdaptiveScheduler::new(policy_copy);
+            while !wd_mon.load(std::sync::atomic::Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(150));
+                if wd_mon.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+                if !synthetic_in_flight {
+                    if let Ok(m_live) = mem() {
+                        let hw_live = hw_profile_from_telemetry(&m_live);
+                        let (lim, mode, pressure, reasons) =
+                            mon_sched.raw_limit_with_reasons(op_profile, &hw_live, true);
+                        if pressure == scheduler::PressureState::EmergencyStop {
+                            emg_mon.store(true, std::sync::atomic::Ordering::SeqCst);
+                        }
+                        if let Ok(mut guard) = ev_mon.lock() {
+                            if guard.len() < 32 {
+                                guard.push(json!({
+                                    "phase": "in_flight",
+                                    "admitted_limit": lim,
+                                    "hardware_mode": mode.as_str(),
+                                    "pressure_state": pressure.as_str(),
+                                    "reasons": reasons
+                                }));
+                            }
+                        }
+                    }
+                } else if let Ok(mut guard) = ev_mon.lock() {
+                    if guard.len() < 8 {
+                        guard.push(json!({
+                            "phase": "in_flight",
+                            "scope": "synthetic-in-flight-mock-not-physical-thermal-proof",
+                            "pressure_state": "monitored"
+                        }));
+                    }
+                }
+            }
+        });
+
         let results = std::thread::scope(|scope| {
             let mut jobs = Vec::new();
             for r in batch {
@@ -674,6 +815,7 @@ fn run(root: &Path, repo: &Path, task: &str, profile: &str, resume: bool) -> Res
                 let url = &url;
                 let prompt = &prompt;
                 let c_ref = &c;
+                let emg_worker = &emergency_flag;
                 let m = if r == "security-auditor" {
                     c["deep"].clone()
                 } else {
@@ -681,85 +823,141 @@ fn run(root: &Path, repo: &Path, task: &str, profile: &str, resume: bool) -> Res
                 };
                 jobs.push((
                     r.clone(),
-                    scope.spawn(move || -> Result<Value> {
-                        let start = Instant::now();
-                        let mut thinking_attempt = 0u64;
-                        let mut last_classified: Option<ClassifiedResponse> = None;
-                        loop {
-                            let req_tokens = if thinking_attempt == 0 {
-                                base_output
-                            } else {
-                                base_output.saturating_mul(2).min(max_output_cap.max(base_output))
-                            };
-                            let body = build_chat_payload(
-                                c_ref,
-                                &m,
-                                &r,
-                                prompt,
-                                req_tokens,
-                                thinking_attempt > 0,
-                            );
-                            let mut attempt = 0u64;
-                            let resp = loop {
-                                let res = client.post(url).bearer_auth("local").json(&body).send()?;
-                                if res.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
-                                    && attempt < rate_retries
-                                {
-                                    let retry_after = res
-                                        .headers()
-                                        .get("retry-after")
-                                        .and_then(|h| h.to_str().ok())
-                                        .and_then(|s| s.trim().parse::<u64>().ok())
-                                        .unwrap_or(1);
-                                    let wait_ms = (retry_after.saturating_mul(1000))
-                                        .min(2000)
-                                        .min(timeout_secs.saturating_mul(1000));
-                                    std::thread::sleep(Duration::from_millis(wait_ms.max(50)));
-                                    attempt += 1;
+                    scope.spawn(
+                        move || -> std::result::Result<Value, (String, Option<Value>)> {
+                            let start = Instant::now();
+                            let mut thinking_attempt = 0u64;
+                            let mut last_classified: Option<ClassifiedResponse> = None;
+                            loop {
+                                if emg_worker.load(std::sync::atomic::Ordering::SeqCst) {
+                                    return Err((
+                                        "aborted due to in-flight emergency resource pressure"
+                                            .into(),
+                                        None,
+                                    ));
+                                }
+                                let req_tokens = if thinking_attempt == 0 {
+                                    base_output
+                                } else {
+                                    base_output
+                                        .saturating_mul(2)
+                                        .min(max_output_cap.max(base_output))
+                                };
+                                let body = build_chat_payload(
+                                    c_ref,
+                                    &m,
+                                    &r,
+                                    prompt,
+                                    req_tokens,
+                                    thinking_attempt > 0,
+                                );
+                                let mut attempt = 0u64;
+                                let resp = loop {
+                                    let res = client
+                                        .post(url)
+                                        .bearer_auth("local")
+                                        .json(&body)
+                                        .send()
+                                        .map_err(|e| (e.to_string(), None))?;
+                                    if res.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
+                                        && attempt < rate_retries
+                                    {
+                                        let retry_after = res
+                                            .headers()
+                                            .get("retry-after")
+                                            .and_then(|h| h.to_str().ok())
+                                            .and_then(|s| s.trim().parse::<u64>().ok())
+                                            .unwrap_or(1);
+                                        let wait_ms = (retry_after.saturating_mul(1000))
+                                            .min(2000)
+                                            .min(timeout_secs.saturating_mul(1000));
+                                        std::thread::sleep(Duration::from_millis(wait_ms.max(50)));
+                                        attempt += 1;
+                                        continue;
+                                    }
+                                    break res
+                                        .error_for_status()
+                                        .map_err(|e| (e.to_string(), None))?;
+                                };
+                                let v: Value = resp.json().map_err(|e| (e.to_string(), None))?;
+                                let classified = classify_response(&v);
+                                let can_retry_truncated = classified.state == "truncated"
+                                    && thinking_attempt == 0
+                                    && req_tokens < max_output_cap;
+                                let can_retry_reasoning =
+                                    classified.state == "reasoning-only" && thinking_attempt == 0;
+                                if can_retry_reasoning || can_retry_truncated {
+                                    last_classified = Some(classified);
+                                    thinking_attempt += 1;
                                     continue;
                                 }
-                                break res.error_for_status()?;
-                            };
-                            let v: Value = resp.json()?;
-                            let classified = classify_response(&v);
-                            if classified.state == "reasoning-only" && thinking_attempt == 0 {
-                                last_classified = Some(classified);
-                                thinking_attempt += 1;
-                                continue;
+                                if classified.state == "completed" {
+                                    return Ok(json!({
+                                        "role": r,
+                                        "text": classified.answer,
+                                        "answer": classified.answer,
+                                        "reasoning": classified.reasoning,
+                                        "response_state": classified.state,
+                                        "finish_reason": classified.finish_reason,
+                                        "retries": thinking_attempt,
+                                        "seconds": start.elapsed().as_secs_f64(),
+                                        "usage": v["usage"]
+                                    }));
+                                }
+                                let final_state = classified.state;
+                                let partial_reasoning = if !classified.reasoning.is_empty() {
+                                    classified.reasoning.clone()
+                                } else {
+                                    last_classified
+                                        .as_ref()
+                                        .map(|x| x.reasoning.clone())
+                                        .unwrap_or_default()
+                                };
+                                let partial_payload = if matches!(
+                                    final_state,
+                                    "truncated" | "reasoning-only"
+                                ) {
+                                    Some(json!({
+                                        "role": r,
+                                        "partial_answer": classified.answer,
+                                        "reasoning": partial_reasoning,
+                                        "response_state": final_state,
+                                        "finish_reason": classified.finish_reason,
+                                        "retries": thinking_attempt,
+                                        "seconds": start.elapsed().as_secs_f64(),
+                                        "usage": v["usage"]
+                                    }))
+                                } else {
+                                    None
+                                };
+                                return Err((
+                                    format!(
+                                        "incomplete specialist response ({final_state}); reasoning_chars={}",
+                                        partial_reasoning.len()
+                                    ),
+                                    partial_payload,
+                                ));
                             }
-                            if matches!(classified.state, "completed" | "truncated") {
-                                return Ok(json!({
-                                    "role": r,
-                                    "text": classified.answer,
-                                    "answer": classified.answer,
-                                    "reasoning": classified.reasoning,
-                                    "response_state": classified.state,
-                                    "finish_reason": classified.finish_reason,
-                                    "retries": thinking_attempt,
-                                    "seconds": start.elapsed().as_secs_f64(),
-                                    "usage": v["usage"]
-                                }));
-                            }
-                            let final_state = classified.state;
-                            let partial_reasoning = if !classified.reasoning.is_empty() {
-                                classified.reasoning
-                            } else {
-                                last_classified
-                                    .map(|x| x.reasoning)
-                                    .unwrap_or_default()
-                            };
-                            return Err(err(&format!(
-                                "incomplete specialist response ({final_state}); reasoning_chars={}",
-                                partial_reasoning.len()
-                            )));
-                        }
-                    }),
+                        },
+                    ),
                 ));
             }
             jobs.into_iter()
-                .map(|(r, j)| (r, j.join().unwrap_or_else(|_| Err(err("worker panic")))))
+                .map(|(r, j)| {
+                    (
+                        r,
+                        j.join()
+                            .unwrap_or_else(|_| Err(("worker panic".into(), None))),
+                    )
+                })
                 .collect::<Vec<_>>()
         });
+        wave_done.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = mon_thread.join();
+        if let Ok(mut guard) = in_flight_events.lock() {
+            scheduler_trace.append(&mut *guard);
+        }
+
         let mut failed = false;
         for (r, v) in results {
             match v {
@@ -768,16 +966,43 @@ fn run(root: &Path, repo: &Path, task: &str, profile: &str, resume: bool) -> Res
                         "insert or replace into results values (?,?,?)",
                         params![key, r, v.to_string()],
                     )?;
+                    db.execute(
+                        "delete from partial_results where run=? and role=?",
+                        params![key, r],
+                    )?;
                     event(&db, &key, &r, "completed")?;
                     done.insert(r, v);
                 }
-                Err(e) => {
-                    eprintln!("{r}: {e}");
-                    event(&db, &key, &r, "failed")?;
+                Err((msg, partial_opt)) => {
+                    eprintln!("{r}: {msg}");
+                    if let Some(partial) = partial_opt {
+                        let st = partial["response_state"].as_str().unwrap_or("partial");
+                        db.execute(
+                            "insert or replace into partial_results values (?,?,?)",
+                            params![key, r, partial.to_string()],
+                        )?;
+                        event(&db, &key, &r, &format!("partial:{st}"))?;
+                    } else {
+                        event(&db, &key, &r, "failed")?;
+                    }
                     failed = true;
                 }
             }
         }
+        let _ = atomic(
+            &state.join("scheduler-trace.json"),
+            &serde_json::to_string_pretty(&json!({
+                "run_key": key,
+                "profile": profile,
+                "simulated_telemetry": injected_trace.is_some(),
+                "scope": if injected_trace.is_some() {
+                    "synthetic-in-flight-mock-not-physical-thermal-proof"
+                } else {
+                    "physical-live-telemetry"
+                },
+                "trace": scheduler_trace
+            }))?,
+        );
         atomic(
             &state.join("STATE.md"),
             &done
@@ -786,10 +1011,9 @@ fn run(root: &Path, repo: &Path, task: &str, profile: &str, resume: bool) -> Res
                 .collect::<String>(),
         )?;
         if failed {
-            return Err(err("task failed; use --resume"));
+            return Err(err("task failed; partial checkpoints preserved; use --resume"));
         }
     }
-    let _ = injected_trace;
     Ok(json!(done))
 }
 
@@ -977,16 +1201,21 @@ fn main() -> Result<()> {
             );
         }
         Some("telemetry") => println!("{}", serde_json::to_string_pretty(&mem()?)?),
-        Some("run") if a.len() >= 5 => println!(
-            "{}",
-            serde_json::to_string_pretty(&run(
-                Path::new(&a[1]),
-                &PathBuf::from(&a[2]).canonicalize()?,
-                &a[3],
-                &a[4],
-                a.iter().any(|s| s == "--resume")
-            )?)?
-        ),
+        Some("run") if a.len() >= 5 => {
+            let allow_synthetic = a.iter().any(|s| s == "--allow-synthetic-telemetry")
+                && std::env::var("ORCHESTRA_TEST_MODE").ok().as_deref() == Some("1");
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&run(
+                    Path::new(&a[1]),
+                    &PathBuf::from(&a[2]).canonicalize()?,
+                    &a[3],
+                    &a[4],
+                    a.iter().any(|s| s == "--resume"),
+                    allow_synthetic
+                )?)?
+            );
+        }
         _ => {
             return Err(err(
                 "usage: orchestra-core telemetry | hardware | bench | recommend ROOT [--scenario NAME] | engines [--scenario NAME] | plan-offload LAYERS PER_LAYER_MIB BASE_MIB VRAM_FREE_MIB KV_MIB [HEADROOM_MIB] | optimize ROOT [--record JSON] [--hardware-key KEY] | simulate-scheduler | kv-budget WEIGHT CTX SLOTS | monitor [PORT] | supervise RESERVE cpu|gpu CMD... | run ROOT REPO TASK PROFILE [--resume]",
@@ -1104,5 +1333,20 @@ mod tests {
             true,
         );
         assert_eq!(p2["reasoning_budget"], 512);
+    }
+
+    #[test]
+    fn synthetic_trace_validation_and_checkpoint_semantics() {
+        assert!(validate_synthetic_trace(&[]).is_err());
+        assert!(validate_synthetic_trace(&[json!({"total": 16000, "available": 32000, "telemetry_age_secs": 0.0})]).is_err());
+        assert!(validate_synthetic_trace(&[json!({"total": 16000, "available": 8000})]).is_err());
+        assert!(validate_synthetic_trace(&[json!({"total": 16000, "available": 8000, "telemetry_age_secs": 0.0})]).is_ok());
+
+        assert!(is_valid_completed_checkpoint(&json!({"response_state": "completed", "answer": "ok"})));
+        assert!(!is_valid_completed_checkpoint(&json!({"response_state": "truncated", "answer": "partial"})));
+        assert!(!is_valid_completed_checkpoint(&json!({"response_state": "reasoning-only", "reasoning": "hmm"})));
+        assert!(is_valid_completed_checkpoint(&json!({"text": "legacy ok"})));
+        assert!(!is_valid_completed_checkpoint(&json!({"text": "   "})));
+        assert!(!is_valid_completed_checkpoint(&json!({"text": "legacy trunc", "finish_reason": "length"})));
     }
 }

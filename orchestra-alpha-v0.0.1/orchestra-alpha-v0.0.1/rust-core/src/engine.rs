@@ -245,8 +245,22 @@ fn reject_plan(reason: &str, details: Value) -> Value {
 /// weights, and per-layer architecture sizes where available.
 pub fn plan_moe_offload_detailed(inp: &HybridOffloadInput) -> Value {
     let layer_sizes: Vec<u64> = match &inp.layer_sizes_mib {
-        Some(v) if !v.is_empty() => v.clone(),
-        _ => {
+        Some(v) => {
+            if v.is_empty() || v.len() > 4096 {
+                return reject_plan(
+                    "heterogeneous layer_sizes_mib must contain 1..=4096 entries",
+                    json!({"layer_count": v.len()}),
+                );
+            }
+            if v.contains(&0) {
+                return reject_plan(
+                    "heterogeneous layer_sizes_mib contains a zero-size layer",
+                    json!({"layer_count": v.len()}),
+                );
+            }
+            v.clone()
+        }
+        None => {
             if inp.total_layers == 0 || inp.per_layer_expert_mib == 0 {
                 return reject_plan(
                     "total_layers and per_layer_expert_mib must be > 0",
@@ -391,23 +405,39 @@ pub fn plan_moe_offload_detailed(inp: &HybridOffloadInput) -> Value {
         0
     };
 
-    // Model loading peak memory accounts for transient buffer overhead during GGUF load;
-    // mmap reduces eager anonymous RAM duplication but still requires resident working set.
-    let load_peak_effective_mib = if inp.mmap_weights {
-        inp.load_peak_extra_mib / 2
-    } else {
-        inp.load_peak_extra_mib
+    // Always use full conservative upper bound for load_peak_extra_mib unless
+    // engine-specific physical measurements justify lower peak allocations.
+    let load_peak_effective_mib = inp.load_peak_extra_mib;
+    let Some(already_reserved_ram_mib) = inp.os_reserve_mib.checked_add(inp.existing_ram_alloc_mib)
+    else {
+        return reject_plan("integer overflow computing already-reserved host RAM", json!({}));
     };
-
+    let Some(projected_new_ram_steady_mib) = checked_sum(&[
+        inp.runtime_overhead_mib,
+        inp.host_safety_margin_mib,
+        cpu_base_and_kv_mib,
+        cpu_expert_mib,
+    ]) else {
+        return reject_plan(
+            "integer overflow computing projected steady-state RAM allocation",
+            json!({}),
+        );
+    };
     let Some(steady_ram_required_mib) =
-        checked_sum(&[host_fixed_reserve_mib, cpu_base_and_kv_mib, cpu_expert_mib])
+        already_reserved_ram_mib.checked_add(projected_new_ram_steady_mib)
     else {
         return reject_plan(
             "integer overflow computing steady-state host RAM",
             json!({}),
         );
     };
-    let Some(peak_ram_required_mib) = steady_ram_required_mib.checked_add(load_peak_effective_mib)
+    let Some(projected_new_ram_peak_mib) =
+        projected_new_ram_steady_mib.checked_add(load_peak_effective_mib)
+    else {
+        return reject_plan("integer overflow computing projected peak RAM", json!({}));
+    };
+    let Some(peak_ram_required_mib) =
+        already_reserved_ram_mib.checked_add(projected_new_ram_peak_mib)
     else {
         return reject_plan("integer overflow computing peak load host RAM", json!({}));
     };
@@ -452,8 +482,12 @@ pub fn plan_moe_offload_detailed(inp: &HybridOffloadInput) -> Value {
         "ram_layers": ram_layers,
         "heterogeneous_layer_metadata_used": inp.layer_sizes_mib.is_some(),
         "mmap_weights": inp.mmap_weights,
+        "mmap_load_peak_policy": "conservative_upper_bound_not_halved",
         "memory_accounting_mib": {
             "effective_ram_mib": effective_ram_mib,
+            "already_reserved_ram_mib": already_reserved_ram_mib,
+            "projected_new_ram_steady_mib": projected_new_ram_steady_mib,
+            "projected_new_ram_peak_mib": projected_new_ram_peak_mib,
             "os_reserve_mib": inp.os_reserve_mib,
             "existing_ram_alloc_mib": inp.existing_ram_alloc_mib,
             "runtime_overhead_mib": inp.runtime_overhead_mib,
@@ -622,13 +656,21 @@ mod tests {
         low_vram.vram_free_mib = Some(2000);
         assert_eq!(plan_moe_offload_detailed(&low_vram)["admitted"], false);
 
-        // Heterogeneous layer sizes
+        // Heterogeneous layer sizes (valid + invalid zero-size rejected)
         let mut hetero = base_input();
         hetero.layer_sizes_mib = Some(vec![200, 800, 400, 600]);
         let h_plan = plan_moe_offload_detailed(&hetero);
         assert_eq!(h_plan["admitted"], true);
         assert_eq!(h_plan["heterogeneous_layer_metadata_used"], true);
         assert_eq!(h_plan["gpu_layers"], 4);
+        assert_eq!(
+            h_plan["mmap_load_peak_policy"],
+            "conservative_upper_bound_not_halved"
+        );
+
+        let mut bad_hetero = base_input();
+        bad_hetero.layer_sizes_mib = Some(vec![400, 0, 400]);
+        assert_eq!(plan_moe_offload_detailed(&bad_hetero)["admitted"], false);
 
         // Integer overflow rejected cleanly
         let mut ovf = base_input();
