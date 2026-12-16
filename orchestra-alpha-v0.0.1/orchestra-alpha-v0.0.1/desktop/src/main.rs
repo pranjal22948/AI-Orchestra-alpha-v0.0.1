@@ -204,12 +204,10 @@ fn main() -> eframe::Result<()> {
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::current_dir().unwrap());
     let (tx, rx) = mpsc::sync_channel(1);
-    std::thread::spawn(move || loop {
-        match tx.try_send(telemetry()) {
-            Ok(()) | Err(mpsc::TrySendError::Full(_)) => {}
-            Err(mpsc::TrySendError::Disconnected(_)) => break,
+    std::thread::spawn(move || {
+        while let Ok(()) | Err(mpsc::TrySendError::Full(_)) = tx.try_send(telemetry()) {
+            std::thread::sleep(Duration::from_secs(2));
         }
-        std::thread::sleep(Duration::from_secs(2));
     });
     eframe::run_native(
         "AI Orchestra",
