@@ -147,6 +147,38 @@ pub fn serve(port: u16) -> Result<()> {
                 v["telemetry_age_seconds"] = json!((now - ts).max(0.0));
             }
             ("200 OK", "application/json", v.to_string())
+        } else if method == "GET" && target == "/api/advisory" {
+            let hw_live = cache.lock().map_err(|_| err("cache poisoned"))?.clone();
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs_f64())
+                .unwrap_or(0.0);
+            let age = hw_live["sampled_at"]
+                .as_f64()
+                .map(|ts| (now - ts).max(0.0))
+                .unwrap_or(0.0);
+            let hw_prof = hw_profile_from_telemetry(&hw_live);
+            let eng = engine::select_engine(
+                &hw_prof,
+                engine::command_available("basalt"),
+                engine::command_available("llama-server"),
+            );
+            let hw_key = optimizer::hardware_key_from_live(&hw_live);
+            let opt = optimizer::propose_advisory(Path::new("data/benchmarks.db"), &hw_key, 85, 512)
+                .unwrap_or_else(|e| json!({"advisory_only": true, "error": e.to_string()}));
+            let sched_trace = fs::read_to_string("data/rust/scheduler-trace.json")
+                .ok()
+                .and_then(|s| serde_json::from_str::<Value>(&s).ok());
+            let adv = json!({
+                "read_only": true,
+                "hardware_mode": if hw_prof.simulated { "simulated" } else { "physical" },
+                "telemetry_age_seconds": age,
+                "hardware": hw_live,
+                "engine_advisor": eng,
+                "optimizer_recommendation": opt,
+                "scheduler_trace": sched_trace
+            });
+            ("200 OK", "application/json", adv.to_string())
         } else if method == "GET" && target == "/" {
             (
                 "200 OK",

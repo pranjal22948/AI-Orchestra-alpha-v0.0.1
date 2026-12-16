@@ -50,11 +50,24 @@ struct App {
     profile: String,
     rx: mpsc::Receiver<String>,
     telemetry: String,
+    advisory: String,
     child: Option<Child>,
     status: String,
 }
 
 impl App {
+    fn run_advisory_cmd(&mut self, args: &[&str]) {
+        let out = Command::new(core_path(&self.root))
+            .args(args)
+            .current_dir(&self.root)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_else(|| "Advisory command unavailable (build orchestra-core first)".into());
+        self.advisory = out;
+    }
+
     fn launch(&mut self, args: Vec<String>) {
         self.launch_program(PathBuf::from(python()), args);
     }
@@ -119,9 +132,33 @@ impl eframe::App for App {
         }
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.heading("AI Orchestra | Alpha v0.0.1");
-            ui.label("Native desktop control and monitoring • experimental");
+            ui.label("Native desktop control and monitoring • read-only advisory + live telemetry");
             ui.separator();
-            ui.label(&self.telemetry);
+            ui.label("Live Physical Telemetry (loopback / local NVML)");
+            ui.monospace(&self.telemetry);
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button("Engine advisor (read-only)").clicked() {
+                    self.run_advisory_cmd(&["engines"]);
+                }
+                if ui.button("Optimizer advice (read-only)").clicked() {
+                    let root_s = self.root.to_string_lossy().into_owned();
+                    self.run_advisory_cmd(&["optimize", &root_s]);
+                }
+                if ui.button("Scheduler trace").clicked() {
+                    let tp = self.root.join("data/rust/scheduler-trace.json");
+                    self.advisory = std::fs::read_to_string(tp)
+                        .unwrap_or_else(|_| "No scheduler trace recorded yet.".into());
+                }
+            });
+            if !self.advisory.is_empty() {
+                egui::ScrollArea::vertical()
+                    .id_salt("advisory_scroll")
+                    .max_height(140.0)
+                    .show(ui, |ui| {
+                        ui.monospace(&self.advisory);
+                    });
+            }
             ui.separator();
             ui.label("Repository path");
             ui.text_edit_singleline(&mut self.repo);
@@ -220,6 +257,7 @@ fn main() -> eframe::Result<()> {
                 profile: "eco".into(),
                 rx,
                 telemetry: "Collecting telemetry…".into(),
+                advisory: String::new(),
                 child: None,
                 status: "Ready".into(),
             }))

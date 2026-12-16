@@ -205,11 +205,91 @@ def main():
             if not kv.get('conservative_fallback') or kv.get('kv_cache_mib',0)<=0:
                 raise RuntimeError('Invalid kv-budget output')
             return {'parity':parity,'scheduler_sim_steps':len(sim['trace']),'kv_budget_mib':kv['kv_cache_mib']}
+        def rust_phase4_batch3_checks(e):
+            # 1. Engine routing & capability checks
+            eng_legion=json.loads(subprocess.check_output([str(e),'engines','--scenario','legion-32'],timeout=30))
+            if not eng_legion.get('blackwell_detected') or eng_legion.get('basalt_capabilities_verified') is not False:
+                raise RuntimeError(f'Unexpected legion-32 engine check: {eng_legion}')
+            eng_cpu=json.loads(subprocess.check_output([str(e),'engines','--scenario','cpu-16'],timeout=30))
+            if eng_cpu.get('blackwell_detected'):
+                raise RuntimeError(f'Unexpected cpu-16 engine check: {eng_cpu}')
+
+            # 2. Hybrid RAM+VRAM admission & rejection checks
+            plan_ok=json.loads(subprocess.check_output([str(e),'plan-offload','40','455','2650','14912','600','600','48000'],timeout=30))
+            if not plan_ok.get('admitted') or plan_ok.get('fit_classification')!='estimated':
+                raise RuntimeError(f'Expected admitted hybrid plan: {plan_ok}')
+            plan_low_ram=json.loads(subprocess.check_output([str(e),'plan-offload','40','455','2650','14912','600','600','8000'],timeout=30))
+            if plan_low_ram.get('admitted') is not False:
+                raise RuntimeError(f'Expected low-RAM rejection: {plan_low_ram}')
+            plan_low_vram=json.loads(subprocess.check_output([str(e),'plan-offload','40','455','2650','2000','600','600','48000'],timeout=30))
+            if plan_low_vram.get('admitted') is not False:
+                raise RuntimeError(f'Expected low-VRAM rejection: {plan_low_vram}')
+
+            # 3. Optimizer evidence rejection & hardware isolation
+            with tempfile.TemporaryDirectory() as td:
+                tdp=pathlib.Path(td)
+                bad_rec=tdp/'bad.json'
+                bad_rec.write_text(json.dumps({'hardware_key':'linux|Tesla T4|vram15360|ram52214','environment_label':'T4','evidence_class':'guessed','provenance':'test','ram_total_mib':52214,'vram_total_mib':15360,'engine':'llama.cpp','model':'m','quant':'Q4','gpu_layers':25,'total_layers':40,'concurrency':4,'context_tokens':16384,'kv_quant':'q8_0','peak_vram_mib':14311,'end_vram_mib':14300,'peak_ram_mib':9000,'end_ram_mib':8500,'aggregate_tok_s':43.0,'per_agent_tok_s':10.0,'p95_latency_ms':1000.0,'completed_answer_rate':1.0,'stability_score':0.99,'status':'PASS'}),encoding='utf-8')
+                bad_r=subprocess.run([str(e),'optimize',str(tdp),'--record',str(bad_rec)],capture_output=True,text=True,timeout=30)
+                if bad_r.returncode==0:
+                    raise RuntimeError('Optimizer accepted invalid evidence_class / missing gpu_temp_c')
+                good_rec=tdp/'good.json'
+                good_rec.write_text(json.dumps({'hardware_key':'linux|Tesla T4|vram15360|ram52214','environment_label':'T4','evidence_class':'physical-measured','provenance':'colab-t4','ram_total_mib':52214,'vram_total_mib':15360,'engine':'llama.cpp','model':'Qwen3.5-35B-A3B','quant':'Q4_K_M','gpu_layers':25,'total_layers':40,'concurrency':4,'context_tokens':16384,'kv_quant':'q8_0','peak_vram_mib':14311,'end_vram_mib':14260,'peak_ram_mib':9200,'end_ram_mib':8800,'aggregate_tok_s':43.47,'per_agent_tok_s':10.87,'p95_latency_ms':12000.0,'completed_answer_rate':0.98,'task_accuracy':0.98,'stability_score':0.98,'gpu_temp_c':61,'gpu_power_w':42.14,'status':'PASS'}),encoding='utf-8')
+                t4_opt=json.loads(subprocess.check_output([str(e),'optimize',str(tdp),'--record',str(good_rec),'--hardware-key','linux|Tesla T4|vram15360|ram52214'],timeout=30))
+                rtx_opt=json.loads(subprocess.check_output([str(e),'optimize',str(tdp),'--hardware-key','linux|RTX 5080 Laptop|vram16384|ram32768'],timeout=30))
+                if not t4_opt.get('proposed') or rtx_opt.get('proposed') is not None:
+                    raise RuntimeError(f'Optimizer hardware scoping failed: t4={t4_opt} rtx={rtx_opt}')
+
+            # 4. Live AdaptiveScheduler trace + Thinking-model retry on real mock HTTP DAG
+            with tempfile.TemporaryDirectory() as td:
+                tdp=pathlib.Path(td); cfg_dir=tdp/'config'; repo=tdp/'repo'; cfg_dir.mkdir(); repo.mkdir()
+                (repo/'app.py').write_text('def x(): return 1\n',encoding='utf-8')
+                subprocess.run(['git','init','-q'],cwd=repo,check=True)
+                subprocess.run(['git','config','user.email','t@local'],cwd=repo,check=True)
+                subprocess.run(['git','config','user.name','T'],cwd=repo,check=True)
+                subprocess.run(['git','add','.'],cwd=repo,check=True)
+                subprocess.run(['git','commit','-q','-m','init'],cwd=repo,check=True)
+                calls={'n':0}
+                class ThinkHandler(BaseHTTPRequestHandler):
+                    def log_message(self,*a): pass
+                    def do_POST(self):
+                        self.rfile.read(int(self.headers.get('Content-Length','0')))
+                        calls['n']+=1
+                        if calls['n']==1:
+                            body=json.dumps({'choices':[{'finish_reason':'length','message':{'content':'','reasoning_content':'Thinking first...'}}],'usage':{'total_tokens':32}}).encode()
+                        else:
+                            body=json.dumps({'choices':[{'finish_reason':'stop','message':{'content':'Concise final review.','reasoning_content':'Thought'}}],'usage':{'total_tokens':40}}).encode()
+                        self.send_response(200); self.send_header('Content-Type','application/json'); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)
+                srv=ThreadingHTTPServer(('127.0.0.1',0),ThinkHandler)
+                th=threading.Thread(target=srv.serve_forever,daemon=True); th.start()
+                try:
+                    settings_obj=json.loads((ROOT/'config/settings.json').read_text(encoding='utf-8'))
+                    settings_obj['base_url']=f'http://127.0.0.1:{srv.server_port}/v1'
+                    (cfg_dir/'settings.json').write_text(json.dumps(settings_obj),encoding='utf-8')
+                    trace_file=tdp/'telemetry-trace.json'
+                    trace_file.write_text(json.dumps([
+                        {'os':'linux','total':64000,'available':48000,'vram_free':12000,'temperature':60,'psi_full':0.0,'simulated':True},
+                        {'os':'linux','total':64000,'available':48000,'vram_free':12000,'temperature':88,'psi_full':0.0,'simulated':True},
+                        {'os':'linux','total':64000,'available':48000,'vram_free':12000,'temperature':62,'psi_full':0.0,'simulated':True},
+                        {'os':'linux','total':64000,'available':48000,'vram_free':12000,'temperature':62,'psi_full':0.0,'simulated':True},
+                    ]),encoding='utf-8')
+                    env=os.environ.copy(); env['ORCHESTRA_TELEMETRY_TRACE']=str(trace_file)
+                    dag_out=json.loads(subprocess.check_output([str(e),'run',str(tdp),str(repo),'Review app.py','performance'],env=env,timeout=60))
+                    if len(dag_out)!=10 or dag_out['architect'].get('response_state')!='completed' or dag_out['architect'].get('retries')!=1:
+                        raise RuntimeError(f'Thinking retry or DAG failed: {dag_out.get("architect")}')
+                    sched_trace=json.loads((tdp/'data/rust/scheduler-trace.json').read_text(encoding='utf-8'))
+                    paused_steps=[s for s in sched_trace.get('trace',[]) if s.get('decision',{}).get('paused')]
+                    if not paused_steps or 'gpu_thermal_throttle' not in paused_steps[0]['decision'].get('reasons',[]):
+                        raise RuntimeError(f'Expected thermal pause in live scheduler trace: {sched_trace}')
+                finally:
+                    srv.shutdown(); srv.server_close(); th.join()
+            return {'engines_checked':True,'hybrid_admission_checked':True,'optimizer_rejected_bad_evidence':True,'live_scheduler_paused_and_recovered':True,'thinking_model_retry_verified':True}
         record('rust-nvml-fallback',lambda:existing(nvml_probe))
         record('rust-fault-and-lifecycle',lambda:existing(rust_fault_and_lifecycle))
         record('rust-advisor-parity',lambda:existing(rust_advisor_parity))
+        record('rust-phase4-batch3-checks',lambda:existing(rust_phase4_batch3_checks))
     else:
-        for name in ('rust-cargo-tests','rust-model-free-dag','rust-monitor-http','rust-nvml-fallback','rust-fault-and-lifecycle','rust-advisor-parity'):results.append(dict(id=name,status='SKIPPED',evidence='Use --rust with prebuilt binaries and lockfiles'))
+        for name in ('rust-cargo-tests','rust-model-free-dag','rust-monitor-http','rust-nvml-fallback','rust-fault-and-lifecycle','rust-advisor-parity','rust-phase4-batch3-checks'):results.append(dict(id=name,status='SKIPPED',evidence='Use --rust with prebuilt binaries and lockfiles'))
     for name,why in [('native-gui-rendering','Requires interactive desktop'),('native-windows-vm-isolation','Requires actual enabled Windows Sandbox and approved disposable fixture'),('nvml-physical-accuracy','Requires NVIDIA GPU and driver'),('basalt-real-inference','Requires verified engine and user supplied compatible model'),('llama-real-inference','Requires verified engine and user supplied compatible model'),('rtx5080-32gb-tuning','Requires target physical hardware')]:results.append(dict(id=name,status='BLOCKED',evidence=why))
     report={'environment':{'os':platform.platform(),'python':platform.python_version(),'wsl':WSL},'results':results}
     (out/'test-results.json').write_text(json.dumps(report,indent=2),encoding='utf-8')

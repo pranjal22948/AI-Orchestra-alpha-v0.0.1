@@ -82,6 +82,28 @@ pub struct AdaptiveScheduler {
     pub stable_headroom_ticks: u64,
 }
 
+#[derive(Clone, Debug)]
+pub struct SchedulerDecision {
+    pub tick: u64,
+    pub admitted: usize,
+    pub raw_target: usize,
+    pub paused: bool,
+    pub reasons: Vec<String>,
+}
+
+impl SchedulerDecision {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "tick": self.tick,
+            "admitted_concurrency": self.admitted,
+            "raw_target": self.raw_target,
+            "paused": self.paused,
+            "reasons": self.reasons,
+            "kv_cache_note": "Reducing request concurrency does not automatically free preallocated engine KV-cache memory."
+        })
+    }
+}
+
 impl AdaptiveScheduler {
     pub fn new(policy: SchedulerPolicy) -> Self {
         Self {
@@ -93,50 +115,106 @@ impl AdaptiveScheduler {
         }
     }
 
-    /// Compute instantaneous raw concurrency limit from hardware telemetry.
-    pub fn raw_limit(&self, profile: OperatingProfile, hw: &HardwareProfile) -> usize {
+    pub fn raw_limit_with_reasons(
+        &self,
+        profile: OperatingProfile,
+        hw: &HardwareProfile,
+        context_pool_ok: bool,
+    ) -> (usize, Vec<String>) {
+        let mut reasons = Vec::new();
         if profile == OperatingProfile::Gaming {
-            return 0;
+            reasons.push("gaming_profile".into());
+            return (0, reasons);
+        }
+        if !context_pool_ok {
+            reasons.push("context_pool_exceeded".into());
+            return (0, reasons);
+        }
+        if hw.telemetry_age_secs.is_some_and(|age| age > 60.0) {
+            reasons.push("telemetry_stale".into());
+            return (0, reasons);
         }
         let Some(total) = hw.total_ram_mib else {
-            return 0;
+            reasons.push("missing_ram_telemetry".into());
+            return (0, reasons);
         };
-        let Some(avail) = hw.available_ram_mib else {
-            return 0;
+        let avail = if hw.os == "wsl" {
+            match (hw.available_ram_mib, hw.host_available_mib) {
+                (Some(g), Some(h)) => g.min(h),
+                _ => {
+                    reasons.push("wsl_host_ram_missing".into());
+                    return (0, reasons);
+                }
+            }
+        } else {
+            let Some(a) = hw.available_ram_mib else {
+                reasons.push("missing_ram_telemetry".into());
+                return (0, reasons);
+            };
+            a
         };
         let mut n = self
             .policy
             .max_slots
             .min(profile.max_concurrency())
             .min(policy_slots(total) as usize);
-        if avail < self.policy.min_ram_mib
-            || hw.psi_full.is_some_and(|p| p > 5.0)
-            || hw.gpu_temp_c.is_some_and(|t| t >= self.policy.max_temp_c)
-            || hw.cpu_temp_c.is_some_and(|t| t >= 90)
-        {
-            return 0;
+        if avail < self.policy.min_ram_mib {
+            reasons.push("ram_below_reserve".into());
         }
-        if avail < self.policy.min_ram_mib.saturating_add(2048)
-            || hw
-                .gpu_free_vram_mib
-                .is_none_or(|v| v < self.policy.min_vram_mib)
-        {
+        if hw.psi_full.is_some_and(|p| p > 5.0) {
+            reasons.push("psi_memory_pressure".into());
+        }
+        if hw.gpu_temp_c.is_some_and(|t| t >= self.policy.max_temp_c) {
+            reasons.push("gpu_thermal_throttle".into());
+        }
+        if hw.cpu_temp_c.is_some_and(|t| t >= 90) {
+            reasons.push("cpu_thermal_throttle".into());
+        }
+        if !reasons.is_empty() {
+            return (0, reasons);
+        }
+        if avail < self.policy.min_ram_mib.saturating_add(2048) {
+            reasons.push("ram_headroom_tight_cap_1".into());
             n = n.min(1);
         }
-        n
+        if hw
+            .gpu_free_vram_mib
+            .is_none_or(|v| v < self.policy.min_vram_mib)
+        {
+            reasons.push("vram_headroom_low_cap_1".into());
+            n = n.min(1);
+        }
+        (n, reasons)
     }
 
-    /// Apply immediate scale-down on pressure and hysteresis + cooldown on scale-up.
-    pub fn decide(&mut self, profile: OperatingProfile, hw: &HardwareProfile) -> usize {
+    /// Compute instantaneous raw concurrency limit from hardware telemetry.
+    pub fn raw_limit(&self, profile: OperatingProfile, hw: &HardwareProfile) -> usize {
+        self.raw_limit_with_reasons(profile, hw, true).0
+    }
+
+    /// Apply immediate scale-down on pressure and hysteresis + cooldown on scale-up,
+    /// returning full decision diagnostics for live DAG traces.
+    pub fn decide_detailed(
+        &mut self,
+        profile: OperatingProfile,
+        hw: &HardwareProfile,
+        context_pool_ok: bool,
+    ) -> SchedulerDecision {
         self.tick += 1;
-        let target = self.raw_limit(profile, hw);
+        let (target, mut reasons) = self.raw_limit_with_reasons(profile, hw, context_pool_ok);
         if target <= self.current_concurrency {
             if target < self.current_concurrency {
                 self.current_concurrency = target;
                 self.last_change_tick = self.tick;
             }
             self.stable_headroom_ticks = 0;
-            return self.current_concurrency;
+            return SchedulerDecision {
+                tick: self.tick,
+                admitted: self.current_concurrency,
+                raw_target: target,
+                paused: self.current_concurrency == 0,
+                reasons,
+            };
         }
         self.stable_headroom_ticks += 1;
         let cooled_down =
@@ -145,8 +223,21 @@ impl AdaptiveScheduler {
             self.current_concurrency = (self.current_concurrency + 1).min(target);
             self.last_change_tick = self.tick;
             self.stable_headroom_ticks = 0;
+        } else {
+            reasons.push("cooldown_holding_scale_up".into());
         }
-        self.current_concurrency
+        SchedulerDecision {
+            tick: self.tick,
+            admitted: self.current_concurrency,
+            raw_target: target,
+            paused: self.current_concurrency == 0,
+            reasons,
+        }
+    }
+
+    /// Apply immediate scale-down on pressure and hysteresis + cooldown on scale-up.
+    pub fn decide(&mut self, profile: OperatingProfile, hw: &HardwareProfile) -> usize {
+        self.decide_detailed(profile, hw, true).admitted
     }
 
     /// Select up to `admitted` ready tasks grouped by a single model, with starvation promotion.
