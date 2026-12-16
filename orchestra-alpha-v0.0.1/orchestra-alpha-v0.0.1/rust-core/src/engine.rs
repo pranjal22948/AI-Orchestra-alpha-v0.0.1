@@ -426,9 +426,7 @@ pub fn plan_moe_offload_detailed(inp: &HybridOffloadInput) -> Value {
         );
     }
 
-    let offload_pattern = if cpu_only {
-        None
-    } else if ram_layers == 0 {
+    let offload_pattern = if cpu_only || ram_layers == 0 {
         None
     } else if gpu_layers == 0 {
         Some(".ffn_.*_exps.=CPU".to_string())

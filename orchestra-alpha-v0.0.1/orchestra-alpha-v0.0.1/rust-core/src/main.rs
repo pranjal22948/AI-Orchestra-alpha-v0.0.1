@@ -182,6 +182,7 @@ fn slots(total: u64) -> u64 {
     }
 }
 
+#[cfg(test)]
 fn limit(c: &Value, p: &str, m: &Value) -> Result<usize> {
     let mut n = num(c, "slots")?
         .min(num(&c["profiles"], p)?)
@@ -684,7 +685,6 @@ fn run(root: &Path, repo: &Path, task: &str, profile: &str, resume: bool) -> Res
                         let start = Instant::now();
                         let mut thinking_attempt = 0u64;
                         let mut last_classified: Option<ClassifiedResponse> = None;
-                        let mut last_usage = Value::Null;
                         loop {
                             let req_tokens = if thinking_attempt == 0 {
                                 base_output
@@ -721,7 +721,6 @@ fn run(root: &Path, repo: &Path, task: &str, profile: &str, resume: bool) -> Res
                                 break res.error_for_status()?;
                             };
                             let v: Value = resp.json()?;
-                            last_usage = v["usage"].clone();
                             let classified = classify_response(&v);
                             if classified.state == "reasoning-only" && thinking_attempt == 0 {
                                 last_classified = Some(classified);
@@ -738,7 +737,7 @@ fn run(root: &Path, repo: &Path, task: &str, profile: &str, resume: bool) -> Res
                                     "finish_reason": classified.finish_reason,
                                     "retries": thinking_attempt,
                                     "seconds": start.elapsed().as_secs_f64(),
-                                    "usage": last_usage
+                                    "usage": v["usage"]
                                 }));
                             }
                             let final_state = classified.state;
