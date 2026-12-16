@@ -552,6 +552,7 @@ mod tests {
         let mut nan_tok = sample_t4_record(25, 14311, f64::NAN, 1.0, "physical-measured");
         assert!(validate_record(&nan_tok).is_err());
         nan_tok.aggregate_tok_s = 40.0;
+        nan_tok.per_agent_tok_s = 10.0;
         assert!(validate_record(&nan_tok).is_ok());
     }
 
