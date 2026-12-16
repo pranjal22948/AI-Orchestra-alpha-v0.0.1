@@ -152,7 +152,7 @@ pub fn recommend_from_root(
                 cpu: None,
                 total_ram_mib: live["total"].as_u64(),
                 available_ram_mib: live["available"].as_u64(),
-                disk_free_gib: None,
+                disk_free_gib: crate::platform::disk_free_gib(root),
                 gpu_name: live["native_nvml"]
                     .as_array()
                     .and_then(|a| a.first())
@@ -202,5 +202,13 @@ mod tests {
         let legion = simulation_profile("legion-32").unwrap();
         let legion_res = recommend(&legion, &catalog, 8192).unwrap();
         assert_eq!(legion_res["suggested_first_trial"], "rana-9b-q4");
+
+        let mut no_disk = legion.clone();
+        no_disk.disk_free_gib = None;
+        let no_disk_res = recommend(&no_disk, &catalog, 8192).unwrap();
+        assert!(no_disk_res["suggested_first_trial"].is_null());
+
+        let live_disk = crate::platform::disk_free_gib(Path::new("."));
+        assert!(live_disk.is_some_and(|d| d.is_finite() && d >= 0.0));
     }
 }

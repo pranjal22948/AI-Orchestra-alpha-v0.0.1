@@ -33,6 +33,12 @@ fn stop_flag() -> Result<Arc<AtomicBool>> {
     }
 }
 
+pub fn disk_free_gib(path: &Path) -> Option<f64> {
+    fs2::available_space(path)
+        .ok()
+        .map(|bytes| bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+}
+
 pub fn hardware() -> Value {
     let mut v = mem().unwrap_or_else(|e| json!({"error": e.to_string()}));
     v["os"] = json!(std::env::consts::OS);
@@ -42,6 +48,7 @@ pub fn hardware() -> Value {
         .to_lowercase()
         .contains("microsoft"));
     v["gpu_detected"] = json!(v["vram_free"].is_number());
+    v["disk_free_gib"] = json!(disk_free_gib(Path::new(".")));
     v
 }
 
