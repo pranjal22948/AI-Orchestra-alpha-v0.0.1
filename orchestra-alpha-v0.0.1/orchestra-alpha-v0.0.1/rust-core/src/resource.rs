@@ -1,6 +1,7 @@
 //! Unified Rust-native resource accounting and simulation hardware profiles.
 //! Unknown measurements are never treated as unlimited capacity, and RAM and VRAM
 //! are tracked separately.
+#![allow(dead_code)]
 
 use serde_json::{json, Value};
 

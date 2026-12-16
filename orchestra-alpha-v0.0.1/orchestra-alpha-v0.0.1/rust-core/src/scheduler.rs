@@ -1,5 +1,6 @@
 //! Adaptive concurrency scheduler with hysteresis, cooldowns, model grouping,
 //! and starvation prevention. Validated via deterministic telemetry simulation.
+#![allow(dead_code)]
 
 use crate::resource::{policy_slots, HardwareProfile};
 use serde_json::{json, Value};

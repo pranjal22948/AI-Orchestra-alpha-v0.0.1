@@ -1,5 +1,6 @@
 //! Architecture-aware KV-cache and context memory budgeting.
 //! Estimates are conservative planning bounds, not guarantees of successful loading.
+#![allow(dead_code)]
 
 use serde_json::{json, Value};
 
