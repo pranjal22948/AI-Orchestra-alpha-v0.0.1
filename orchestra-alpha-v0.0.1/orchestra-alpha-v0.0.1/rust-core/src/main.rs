@@ -2210,9 +2210,7 @@ mod tests {
                 if let Ok((mut s, _)) = listener.accept() {
                     let mut b = [0u8; 512];
                     let _ = s.read(&mut b);
-                    let _ = s.write_all(
-                        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n",
-                    );
+                    let _ = s.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n");
                     for _ in 0..20 {
                         std::thread::sleep(Duration::from_millis(30));
                         if s.write_all(b"1\r\n \r\n").is_err() {

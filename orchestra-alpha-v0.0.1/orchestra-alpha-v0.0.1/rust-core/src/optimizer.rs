@@ -464,8 +464,7 @@ pub fn composite_score_multi_objective(
     let throughput_factor = (aggregate_tok_s / 50.0).min(1.5) * w.aggregate_throughput
         + (per_agent_tok_s / 20.0).min(1.5) * w.per_agent_throughput;
     let accuracy_bonus = task_accuracy.map_or(0.0, |a| a * w.accuracy);
-    let reliability_factor =
-        completed_answer_rate * w.completion + stability_score * w.stability;
+    let reliability_factor = completed_answer_rate * w.completion + stability_score * w.stability;
     let headroom_factor = (vram_headroom_ratio.clamp(0.0, 0.25)
         + ram_headroom_ratio.clamp(0.0, 0.25))
         * 2.0
