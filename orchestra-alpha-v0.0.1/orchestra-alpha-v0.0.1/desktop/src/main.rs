@@ -152,7 +152,10 @@ impl eframe::App for App {
                         "machine-report.json".into(),
                     ]);
                 }
-                if ui.button("Run short CPU / RAM / storage benchmark").clicked() {
+                if ui
+                    .button("Run short CPU / RAM / storage benchmark")
+                    .clicked()
+                {
                     self.launch(vec!["machine_bench.py".into(), "--run".into()]);
                 }
                 if ui
