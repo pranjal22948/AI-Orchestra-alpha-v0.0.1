@@ -1,26 +1,30 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "version": 1,
+  "version": 2,
   "metadata": {
     "component": {
       "type": "application",
-      "name": "ai-orchestra",
-      "version": "0.0.1-alpha"
+      "name": "AI-Orchestra",
+      "version": "0.0.1"
     }
   },
   "components": [
+    {
+      "type": "application",
+      "name": "orchestra-core",
+      "version": "0.0.1"
+    },
+    {
+      "type": "application",
+      "name": "ai-orchestra-desktop",
+      "version": "0.0.1"
+    },
     {
       "type": "library",
       "name": "ab_glyph",
       "version": "0.2.33",
       "purl": "pkg:cargo/ab_glyph@0.2.33",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -33,12 +37,6 @@
       "name": "ab_glyph_rasterizer",
       "version": "0.1.10",
       "purl": "pkg:cargo/ab_glyph_rasterizer@0.1.10",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -51,12 +49,6 @@
       "name": "accesskit",
       "version": "0.17.1",
       "purl": "pkg:cargo/accesskit@0.17.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -69,12 +61,6 @@
       "name": "accesskit_atspi_common",
       "version": "0.10.1",
       "purl": "pkg:cargo/accesskit_atspi_common@0.10.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -87,12 +73,6 @@
       "name": "accesskit_consumer",
       "version": "0.26.0",
       "purl": "pkg:cargo/accesskit_consumer@0.26.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -105,12 +85,6 @@
       "name": "accesskit_macos",
       "version": "0.18.1",
       "purl": "pkg:cargo/accesskit_macos@0.18.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -123,12 +97,6 @@
       "name": "accesskit_unix",
       "version": "0.13.1",
       "purl": "pkg:cargo/accesskit_unix@0.13.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -141,12 +109,6 @@
       "name": "accesskit_windows",
       "version": "0.24.1",
       "purl": "pkg:cargo/accesskit_windows@0.24.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -159,12 +121,6 @@
       "name": "accesskit_winit",
       "version": "0.23.1",
       "purl": "pkg:cargo/accesskit_winit@0.23.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -177,12 +133,6 @@
       "name": "adler2",
       "version": "2.0.1",
       "purl": "pkg:cargo/adler2@2.0.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -195,12 +145,6 @@
       "name": "ahash",
       "version": "0.8.17",
       "purl": "pkg:cargo/ahash@0.8.17",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -213,12 +157,6 @@
       "name": "aho-corasick",
       "version": "1.1.5",
       "purl": "pkg:cargo/aho-corasick@1.1.5",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -228,27 +166,9 @@
     },
     {
       "type": "library",
-      "name": "ai-orchestra-desktop",
-      "version": "0.0.1",
-      "purl": "pkg:cargo/ai-orchestra-desktop@0.0.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ]
-    },
-    {
-      "type": "library",
       "name": "android-activity",
       "version": "0.6.1",
       "purl": "pkg:cargo/android-activity@0.6.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -261,12 +181,6 @@
       "name": "android-properties",
       "version": "0.2.2",
       "purl": "pkg:cargo/android-properties@0.2.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -279,12 +193,6 @@
       "name": "android_system_properties",
       "version": "0.1.7",
       "purl": "pkg:cargo/android_system_properties@0.1.7",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -297,12 +205,6 @@
       "name": "arboard",
       "version": "3.7.0",
       "purl": "pkg:cargo/arboard@3.7.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -315,12 +217,6 @@
       "name": "arrayref",
       "version": "0.3.9",
       "purl": "pkg:cargo/arrayref@0.3.9",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -333,12 +229,6 @@
       "name": "arrayvec",
       "version": "0.7.9",
       "purl": "pkg:cargo/arrayvec@0.7.9",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -351,12 +241,6 @@
       "name": "as-raw-xcb-connection",
       "version": "1.0.1",
       "purl": "pkg:cargo/as-raw-xcb-connection@1.0.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -369,12 +253,6 @@
       "name": "ash",
       "version": "0.38.0+1.3.281",
       "purl": "pkg:cargo/ash@0.38.0+1.3.281",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -387,12 +265,6 @@
       "name": "async-broadcast",
       "version": "0.7.2",
       "purl": "pkg:cargo/async-broadcast@0.7.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -405,12 +277,6 @@
       "name": "async-channel",
       "version": "2.5.0",
       "purl": "pkg:cargo/async-channel@2.5.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -423,12 +289,6 @@
       "name": "async-executor",
       "version": "1.14.1",
       "purl": "pkg:cargo/async-executor@1.14.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -441,12 +301,6 @@
       "name": "async-fs",
       "version": "2.3.0",
       "purl": "pkg:cargo/async-fs@2.3.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -459,12 +313,6 @@
       "name": "async-io",
       "version": "2.6.0",
       "purl": "pkg:cargo/async-io@2.6.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -477,12 +325,6 @@
       "name": "async-lock",
       "version": "3.5.0",
       "purl": "pkg:cargo/async-lock@3.5.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -495,12 +337,6 @@
       "name": "async-process",
       "version": "2.6.0",
       "purl": "pkg:cargo/async-process@2.6.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -513,12 +349,6 @@
       "name": "async-recursion",
       "version": "1.2.0",
       "purl": "pkg:cargo/async-recursion@1.2.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -531,12 +361,6 @@
       "name": "async-signal",
       "version": "0.2.15",
       "purl": "pkg:cargo/async-signal@0.2.15",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -549,12 +373,6 @@
       "name": "async-task",
       "version": "4.8.0",
       "purl": "pkg:cargo/async-task@4.8.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -567,12 +385,6 @@
       "name": "async-trait",
       "version": "0.1.92",
       "purl": "pkg:cargo/async-trait@0.1.92",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -585,12 +397,6 @@
       "name": "atomic-waker",
       "version": "1.1.2",
       "purl": "pkg:cargo/atomic-waker@1.1.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -603,12 +409,6 @@
       "name": "atspi",
       "version": "0.22.0",
       "purl": "pkg:cargo/atspi@0.22.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -621,12 +421,6 @@
       "name": "atspi-common",
       "version": "0.6.0",
       "purl": "pkg:cargo/atspi-common@0.6.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -639,12 +433,6 @@
       "name": "atspi-connection",
       "version": "0.6.0",
       "purl": "pkg:cargo/atspi-connection@0.6.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -657,12 +445,6 @@
       "name": "atspi-proxies",
       "version": "0.6.0",
       "purl": "pkg:cargo/atspi-proxies@0.6.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -675,12 +457,6 @@
       "name": "autocfg",
       "version": "1.5.2",
       "purl": "pkg:cargo/autocfg@1.5.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -693,12 +469,6 @@
       "name": "base64",
       "version": "0.22.1",
       "purl": "pkg:cargo/base64@0.22.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -711,12 +481,6 @@
       "name": "base64",
       "version": "0.23.1",
       "purl": "pkg:cargo/base64@0.23.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -729,12 +493,6 @@
       "name": "bit-set",
       "version": "0.8.0",
       "purl": "pkg:cargo/bit-set@0.8.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -747,12 +505,6 @@
       "name": "bit-vec",
       "version": "0.8.0",
       "purl": "pkg:cargo/bit-vec@0.8.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -765,12 +517,6 @@
       "name": "bitflags",
       "version": "1.3.2",
       "purl": "pkg:cargo/bitflags@1.3.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -783,12 +529,6 @@
       "name": "bitflags",
       "version": "2.13.2",
       "purl": "pkg:cargo/bitflags@2.13.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -801,12 +541,6 @@
       "name": "block",
       "version": "0.1.6",
       "purl": "pkg:cargo/block@0.1.6",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -819,12 +553,6 @@
       "name": "block-buffer",
       "version": "0.10.4",
       "purl": "pkg:cargo/block-buffer@0.10.4",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -837,12 +565,6 @@
       "name": "block2",
       "version": "0.5.1",
       "purl": "pkg:cargo/block2@0.5.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -855,12 +577,6 @@
       "name": "block2",
       "version": "0.6.2",
       "purl": "pkg:cargo/block2@0.6.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -873,12 +589,6 @@
       "name": "blocking",
       "version": "1.7.0",
       "purl": "pkg:cargo/blocking@1.7.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -891,12 +601,6 @@
       "name": "bumpalo",
       "version": "3.20.4",
       "purl": "pkg:cargo/bumpalo@3.20.4",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -909,12 +613,6 @@
       "name": "bytemuck",
       "version": "1.25.2",
       "purl": "pkg:cargo/bytemuck@1.25.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -927,12 +625,6 @@
       "name": "bytemuck_derive",
       "version": "1.12.1",
       "purl": "pkg:cargo/bytemuck_derive@1.12.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -945,12 +637,6 @@
       "name": "byteorder-lite",
       "version": "0.1.0",
       "purl": "pkg:cargo/byteorder-lite@0.1.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -963,12 +649,6 @@
       "name": "bytes",
       "version": "1.12.2",
       "purl": "pkg:cargo/bytes@1.12.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -981,12 +661,6 @@
       "name": "calloop",
       "version": "0.13.0",
       "purl": "pkg:cargo/calloop@0.13.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -999,12 +673,6 @@
       "name": "calloop",
       "version": "0.14.5",
       "purl": "pkg:cargo/calloop@0.14.5",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1017,12 +685,6 @@
       "name": "calloop-wayland-source",
       "version": "0.3.0",
       "purl": "pkg:cargo/calloop-wayland-source@0.3.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1035,12 +697,6 @@
       "name": "calloop-wayland-source",
       "version": "0.4.2",
       "purl": "pkg:cargo/calloop-wayland-source@0.4.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1053,12 +709,6 @@
       "name": "cc",
       "version": "1.14.0",
       "purl": "pkg:cargo/cc@1.14.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1071,12 +721,6 @@
       "name": "cfg-if",
       "version": "1.0.5",
       "purl": "pkg:cargo/cfg-if@1.0.5",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1089,12 +733,6 @@
       "name": "cfg_aliases",
       "version": "0.2.2",
       "purl": "pkg:cargo/cfg_aliases@0.2.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1107,12 +745,6 @@
       "name": "cgl",
       "version": "0.3.2",
       "purl": "pkg:cargo/cgl@0.3.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1125,12 +757,6 @@
       "name": "clipboard-win",
       "version": "5.5.0",
       "purl": "pkg:cargo/clipboard-win@5.5.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1143,12 +769,6 @@
       "name": "codespan-reporting",
       "version": "0.11.1",
       "purl": "pkg:cargo/codespan-reporting@0.11.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1161,12 +781,6 @@
       "name": "concurrent-queue",
       "version": "2.5.0",
       "purl": "pkg:cargo/concurrent-queue@2.5.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1179,12 +793,6 @@
       "name": "core-foundation",
       "version": "0.9.4",
       "purl": "pkg:cargo/core-foundation@0.9.4",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1197,12 +805,6 @@
       "name": "core-foundation-sys",
       "version": "0.8.7",
       "purl": "pkg:cargo/core-foundation-sys@0.8.7",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1215,12 +817,6 @@
       "name": "core-graphics",
       "version": "0.23.2",
       "purl": "pkg:cargo/core-graphics@0.23.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1233,12 +829,6 @@
       "name": "core-graphics-types",
       "version": "0.1.3",
       "purl": "pkg:cargo/core-graphics-types@0.1.3",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1251,12 +841,6 @@
       "name": "cpufeatures",
       "version": "0.2.17",
       "purl": "pkg:cargo/cpufeatures@0.2.17",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1269,12 +853,6 @@
       "name": "crc32fast",
       "version": "1.5.6",
       "purl": "pkg:cargo/crc32fast@1.5.6",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1287,12 +865,6 @@
       "name": "crossbeam-utils",
       "version": "0.8.23",
       "purl": "pkg:cargo/crossbeam-utils@0.8.23",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1305,12 +877,6 @@
       "name": "crunchy",
       "version": "0.2.4",
       "purl": "pkg:cargo/crunchy@0.2.4",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1323,12 +889,6 @@
       "name": "crypto-common",
       "version": "0.1.7",
       "purl": "pkg:cargo/crypto-common@0.1.7",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1341,12 +901,6 @@
       "name": "ctrlc",
       "version": "3.5.4",
       "purl": "pkg:cargo/ctrlc@3.5.4",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1359,12 +913,6 @@
       "name": "cursor-icon",
       "version": "1.2.0",
       "purl": "pkg:cargo/cursor-icon@1.2.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1377,12 +925,6 @@
       "name": "digest",
       "version": "0.10.7",
       "purl": "pkg:cargo/digest@0.10.7",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1395,12 +937,6 @@
       "name": "dispatch",
       "version": "0.2.0",
       "purl": "pkg:cargo/dispatch@0.2.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1413,12 +949,6 @@
       "name": "dispatch2",
       "version": "0.3.1",
       "purl": "pkg:cargo/dispatch2@0.3.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1431,12 +961,6 @@
       "name": "displaydoc",
       "version": "0.2.7",
       "purl": "pkg:cargo/displaydoc@0.2.7",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1449,12 +973,6 @@
       "name": "dlib",
       "version": "0.5.3",
       "purl": "pkg:cargo/dlib@0.5.3",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1467,12 +985,6 @@
       "name": "document-features",
       "version": "0.2.12",
       "purl": "pkg:cargo/document-features@0.2.12",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1485,12 +997,6 @@
       "name": "downcast-rs",
       "version": "1.2.1",
       "purl": "pkg:cargo/downcast-rs@1.2.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1503,12 +1009,6 @@
       "name": "dpi",
       "version": "0.1.2",
       "purl": "pkg:cargo/dpi@0.1.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1521,12 +1021,6 @@
       "name": "ecolor",
       "version": "0.31.1",
       "purl": "pkg:cargo/ecolor@0.31.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1539,12 +1033,6 @@
       "name": "eframe",
       "version": "0.31.1",
       "purl": "pkg:cargo/eframe@0.31.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1557,12 +1045,6 @@
       "name": "egui",
       "version": "0.31.1",
       "purl": "pkg:cargo/egui@0.31.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1575,12 +1057,6 @@
       "name": "egui-wgpu",
       "version": "0.31.1",
       "purl": "pkg:cargo/egui-wgpu@0.31.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1593,12 +1069,6 @@
       "name": "egui-winit",
       "version": "0.31.1",
       "purl": "pkg:cargo/egui-winit@0.31.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1611,12 +1081,6 @@
       "name": "egui_glow",
       "version": "0.31.1",
       "purl": "pkg:cargo/egui_glow@0.31.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1629,12 +1093,6 @@
       "name": "emath",
       "version": "0.31.1",
       "purl": "pkg:cargo/emath@0.31.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1647,12 +1105,6 @@
       "name": "endi",
       "version": "1.1.1",
       "purl": "pkg:cargo/endi@1.1.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1665,12 +1117,6 @@
       "name": "enumflags2",
       "version": "0.7.12",
       "purl": "pkg:cargo/enumflags2@0.7.12",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1683,12 +1129,6 @@
       "name": "enumflags2_derive",
       "version": "0.7.12",
       "purl": "pkg:cargo/enumflags2_derive@0.7.12",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1701,12 +1141,6 @@
       "name": "epaint",
       "version": "0.31.1",
       "purl": "pkg:cargo/epaint@0.31.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1719,12 +1153,6 @@
       "name": "epaint_default_fonts",
       "version": "0.31.1",
       "purl": "pkg:cargo/epaint_default_fonts@0.31.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1737,12 +1165,6 @@
       "name": "equivalent",
       "version": "1.0.3",
       "purl": "pkg:cargo/equivalent@1.0.3",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1755,12 +1177,6 @@
       "name": "errno",
       "version": "0.3.15",
       "purl": "pkg:cargo/errno@0.3.15",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1773,12 +1189,6 @@
       "name": "error-code",
       "version": "3.4.0",
       "purl": "pkg:cargo/error-code@3.4.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1791,12 +1201,6 @@
       "name": "event-listener",
       "version": "5.4.2",
       "purl": "pkg:cargo/event-listener@5.4.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1809,12 +1213,6 @@
       "name": "event-listener-strategy",
       "version": "0.5.4",
       "purl": "pkg:cargo/event-listener-strategy@0.5.4",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1827,12 +1225,6 @@
       "name": "fallible-iterator",
       "version": "0.3.0",
       "purl": "pkg:cargo/fallible-iterator@0.3.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1845,12 +1237,6 @@
       "name": "fallible-streaming-iterator",
       "version": "0.1.9",
       "purl": "pkg:cargo/fallible-streaming-iterator@0.1.9",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1863,12 +1249,6 @@
       "name": "fastrand",
       "version": "2.5.0",
       "purl": "pkg:cargo/fastrand@2.5.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1881,12 +1261,6 @@
       "name": "fax",
       "version": "0.2.7",
       "purl": "pkg:cargo/fax@0.2.7",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1899,12 +1273,6 @@
       "name": "fdeflate",
       "version": "0.3.7",
       "purl": "pkg:cargo/fdeflate@0.3.7",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1917,12 +1285,6 @@
       "name": "find-msvc-tools",
       "version": "0.1.18",
       "purl": "pkg:cargo/find-msvc-tools@0.1.18",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1935,12 +1297,6 @@
       "name": "flate2",
       "version": "1.1.11",
       "purl": "pkg:cargo/flate2@1.1.11",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1953,12 +1309,6 @@
       "name": "foldhash",
       "version": "0.1.5",
       "purl": "pkg:cargo/foldhash@0.1.5",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1968,15 +1318,21 @@
     },
     {
       "type": "library",
+      "name": "foldhash",
+      "version": "0.2.0",
+      "purl": "pkg:cargo/foldhash@0.2.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "foreign-types",
       "version": "0.5.0",
       "purl": "pkg:cargo/foreign-types@0.5.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -1989,12 +1345,6 @@
       "name": "foreign-types-macros",
       "version": "0.2.4",
       "purl": "pkg:cargo/foreign-types-macros@0.2.4",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2007,12 +1357,6 @@
       "name": "foreign-types-shared",
       "version": "0.3.1",
       "purl": "pkg:cargo/foreign-types-shared@0.3.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2025,12 +1369,6 @@
       "name": "form_urlencoded",
       "version": "1.2.3",
       "purl": "pkg:cargo/form_urlencoded@1.2.3",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2043,12 +1381,6 @@
       "name": "fs2",
       "version": "0.4.3",
       "purl": "pkg:cargo/fs2@0.4.3",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2061,12 +1393,6 @@
       "name": "futures-channel",
       "version": "0.3.34",
       "purl": "pkg:cargo/futures-channel@0.3.34",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2079,12 +1405,6 @@
       "name": "futures-core",
       "version": "0.3.34",
       "purl": "pkg:cargo/futures-core@0.3.34",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2097,12 +1417,6 @@
       "name": "futures-io",
       "version": "0.3.34",
       "purl": "pkg:cargo/futures-io@0.3.34",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2115,12 +1429,6 @@
       "name": "futures-lite",
       "version": "2.7.0",
       "purl": "pkg:cargo/futures-lite@2.7.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2133,12 +1441,6 @@
       "name": "futures-macro",
       "version": "0.3.34",
       "purl": "pkg:cargo/futures-macro@0.3.34",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2151,12 +1453,6 @@
       "name": "futures-sink",
       "version": "0.3.34",
       "purl": "pkg:cargo/futures-sink@0.3.34",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2169,12 +1465,6 @@
       "name": "futures-task",
       "version": "0.3.34",
       "purl": "pkg:cargo/futures-task@0.3.34",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2187,12 +1477,6 @@
       "name": "futures-util",
       "version": "0.3.34",
       "purl": "pkg:cargo/futures-util@0.3.34",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2205,12 +1489,6 @@
       "name": "generic-array",
       "version": "0.14.7",
       "purl": "pkg:cargo/generic-array@0.14.7",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2223,12 +1501,6 @@
       "name": "gethostname",
       "version": "1.1.0",
       "purl": "pkg:cargo/gethostname@1.1.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2241,12 +1513,6 @@
       "name": "getrandom",
       "version": "0.2.17",
       "purl": "pkg:cargo/getrandom@0.2.17",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2259,12 +1525,6 @@
       "name": "getrandom",
       "version": "0.4.4",
       "purl": "pkg:cargo/getrandom@0.4.4",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2277,12 +1537,6 @@
       "name": "gl_generator",
       "version": "0.14.0",
       "purl": "pkg:cargo/gl_generator@0.14.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2295,12 +1549,6 @@
       "name": "glow",
       "version": "0.16.0",
       "purl": "pkg:cargo/glow@0.16.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2313,12 +1561,6 @@
       "name": "glutin",
       "version": "0.32.3",
       "purl": "pkg:cargo/glutin@0.32.3",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2331,12 +1573,6 @@
       "name": "glutin-winit",
       "version": "0.5.0",
       "purl": "pkg:cargo/glutin-winit@0.5.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2349,12 +1585,6 @@
       "name": "glutin_egl_sys",
       "version": "0.7.1",
       "purl": "pkg:cargo/glutin_egl_sys@0.7.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2367,12 +1597,6 @@
       "name": "glutin_glx_sys",
       "version": "0.6.1",
       "purl": "pkg:cargo/glutin_glx_sys@0.6.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2385,12 +1609,6 @@
       "name": "glutin_wgl_sys",
       "version": "0.6.1",
       "purl": "pkg:cargo/glutin_wgl_sys@0.6.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2403,12 +1621,6 @@
       "name": "gpu-alloc",
       "version": "0.6.2",
       "purl": "pkg:cargo/gpu-alloc@0.6.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2421,12 +1633,6 @@
       "name": "gpu-alloc-types",
       "version": "0.3.1",
       "purl": "pkg:cargo/gpu-alloc-types@0.3.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2439,12 +1645,6 @@
       "name": "gpu-descriptor",
       "version": "0.3.2",
       "purl": "pkg:cargo/gpu-descriptor@0.3.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2457,12 +1657,6 @@
       "name": "gpu-descriptor-types",
       "version": "0.2.0",
       "purl": "pkg:cargo/gpu-descriptor-types@0.2.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2475,12 +1669,6 @@
       "name": "half",
       "version": "2.7.1",
       "purl": "pkg:cargo/half@2.7.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2491,32 +1679,8 @@
     {
       "type": "library",
       "name": "hashbrown",
-      "version": "0.14.5",
-      "purl": "pkg:cargo/hashbrown@0.14.5",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "e5274423e17b7c9fc20b6e7e208532f9b19825d82dfd615708b70edd83df41f1"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "hashbrown",
       "version": "0.15.5",
       "purl": "pkg:cargo/hashbrown@0.15.5",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2529,12 +1693,6 @@
       "name": "hashbrown",
       "version": "0.17.2",
       "purl": "pkg:cargo/hashbrown@0.17.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2545,18 +1703,12 @@
     {
       "type": "library",
       "name": "hashlink",
-      "version": "0.9.1",
-      "purl": "pkg:cargo/hashlink@0.9.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
+      "version": "0.12.3",
+      "purl": "pkg:cargo/hashlink@0.12.3",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "6ba4ff7128dee98c7dc9794b6a411377e1404dba1c97deb8d1a55297bd25d8af"
+          "content": "8fe4badf6aa94b0c8888a01da97c6c5b5757556ca683880f3bc77ff3ca3d2aae"
         }
       ]
     },
@@ -2565,12 +1717,6 @@
       "name": "heck",
       "version": "0.5.0",
       "purl": "pkg:cargo/heck@0.5.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2583,12 +1729,6 @@
       "name": "hermit-abi",
       "version": "0.5.3",
       "purl": "pkg:cargo/hermit-abi@0.5.3",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2601,12 +1741,6 @@
       "name": "hex",
       "version": "0.4.3",
       "purl": "pkg:cargo/hex@0.4.3",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2619,12 +1753,6 @@
       "name": "hexf-parse",
       "version": "0.2.1",
       "purl": "pkg:cargo/hexf-parse@0.2.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2637,12 +1765,6 @@
       "name": "http",
       "version": "1.6.0",
       "purl": "pkg:cargo/http@1.6.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2655,12 +1777,6 @@
       "name": "http-body",
       "version": "1.1.0",
       "purl": "pkg:cargo/http-body@1.1.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2673,12 +1789,6 @@
       "name": "http-body-util",
       "version": "0.1.5",
       "purl": "pkg:cargo/http-body-util@0.1.5",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2691,12 +1801,6 @@
       "name": "httparse",
       "version": "1.10.1",
       "purl": "pkg:cargo/httparse@1.10.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2709,12 +1813,6 @@
       "name": "hyper",
       "version": "1.13.1",
       "purl": "pkg:cargo/hyper@1.13.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2727,12 +1825,6 @@
       "name": "hyper-util",
       "version": "0.1.22",
       "purl": "pkg:cargo/hyper-util@0.1.22",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2745,12 +1837,6 @@
       "name": "icu_collections",
       "version": "2.4.0",
       "purl": "pkg:cargo/icu_collections@2.4.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2763,12 +1849,6 @@
       "name": "icu_locale_core",
       "version": "2.4.0",
       "purl": "pkg:cargo/icu_locale_core@2.4.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2781,12 +1861,6 @@
       "name": "icu_normalizer",
       "version": "2.4.0",
       "purl": "pkg:cargo/icu_normalizer@2.4.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2799,12 +1873,6 @@
       "name": "icu_normalizer_data",
       "version": "2.4.0",
       "purl": "pkg:cargo/icu_normalizer_data@2.4.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2817,12 +1885,6 @@
       "name": "icu_properties",
       "version": "2.4.0",
       "purl": "pkg:cargo/icu_properties@2.4.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2835,12 +1897,6 @@
       "name": "icu_properties_data",
       "version": "2.4.0",
       "purl": "pkg:cargo/icu_properties_data@2.4.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2853,12 +1909,6 @@
       "name": "icu_provider",
       "version": "2.4.0",
       "purl": "pkg:cargo/icu_provider@2.4.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2871,12 +1921,6 @@
       "name": "idna",
       "version": "1.1.0",
       "purl": "pkg:cargo/idna@1.1.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2889,12 +1933,6 @@
       "name": "idna_adapter",
       "version": "1.2.2",
       "purl": "pkg:cargo/idna_adapter@1.2.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2907,12 +1945,6 @@
       "name": "image",
       "version": "0.25.10",
       "purl": "pkg:cargo/image@0.25.10",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2925,12 +1957,6 @@
       "name": "immutable-chunkmap",
       "version": "2.1.8",
       "purl": "pkg:cargo/immutable-chunkmap@2.1.8",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2943,12 +1969,6 @@
       "name": "indexmap",
       "version": "2.15.0",
       "purl": "pkg:cargo/indexmap@2.15.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2961,12 +1981,6 @@
       "name": "ipnet",
       "version": "2.12.3",
       "purl": "pkg:cargo/ipnet@2.12.3",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2979,12 +1993,6 @@
       "name": "itoa",
       "version": "1.0.19",
       "purl": "pkg:cargo/itoa@1.0.19",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -2997,12 +2005,6 @@
       "name": "jni",
       "version": "0.22.5",
       "purl": "pkg:cargo/jni@0.22.5",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3015,12 +2017,6 @@
       "name": "jni-macros",
       "version": "0.22.5",
       "purl": "pkg:cargo/jni-macros@0.22.5",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3033,12 +2029,6 @@
       "name": "jni-sys",
       "version": "0.3.1",
       "purl": "pkg:cargo/jni-sys@0.3.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3051,12 +2041,6 @@
       "name": "jni-sys",
       "version": "0.4.1",
       "purl": "pkg:cargo/jni-sys@0.4.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3069,12 +2053,6 @@
       "name": "jni-sys-macros",
       "version": "0.4.1",
       "purl": "pkg:cargo/jni-sys-macros@0.4.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3087,12 +2065,6 @@
       "name": "jobserver",
       "version": "0.1.36",
       "purl": "pkg:cargo/jobserver@0.1.36",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3105,12 +2077,6 @@
       "name": "js-sys",
       "version": "0.3.107",
       "purl": "pkg:cargo/js-sys@0.3.107",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3123,12 +2089,6 @@
       "name": "khronos-egl",
       "version": "6.0.0",
       "purl": "pkg:cargo/khronos-egl@6.0.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3141,12 +2101,6 @@
       "name": "khronos_api",
       "version": "3.1.0",
       "purl": "pkg:cargo/khronos_api@3.1.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3159,12 +2113,6 @@
       "name": "libc",
       "version": "0.2.191",
       "purl": "pkg:cargo/libc@0.2.191",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3177,12 +2125,6 @@
       "name": "libloading",
       "version": "0.8.9",
       "purl": "pkg:cargo/libloading@0.8.9",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3195,12 +2137,6 @@
       "name": "libredox",
       "version": "0.1.25",
       "purl": "pkg:cargo/libredox@0.1.25",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3211,18 +2147,12 @@
     {
       "type": "library",
       "name": "libsqlite3-sys",
-      "version": "0.30.1",
-      "purl": "pkg:cargo/libsqlite3-sys@0.30.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
+      "version": "0.41.0",
+      "purl": "pkg:cargo/libsqlite3-sys@0.41.0",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "2e99fb7a497b1e3339bc746195567ed8d3e24945ecd636e3619d20b9de9e9149"
+          "content": "7afda52a0fe64b054cb7027592478e1121f85e3a81cb767e9920eeb4578572aa"
         }
       ]
     },
@@ -3231,12 +2161,6 @@
       "name": "linux-raw-sys",
       "version": "0.12.1",
       "purl": "pkg:cargo/linux-raw-sys@0.12.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3249,12 +2173,6 @@
       "name": "linux-raw-sys",
       "version": "0.4.15",
       "purl": "pkg:cargo/linux-raw-sys@0.4.15",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3267,12 +2185,6 @@
       "name": "litemap",
       "version": "0.8.3",
       "purl": "pkg:cargo/litemap@0.8.3",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3285,12 +2197,6 @@
       "name": "litrs",
       "version": "1.1.0",
       "purl": "pkg:cargo/litrs@1.1.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3303,12 +2209,6 @@
       "name": "lock_api",
       "version": "0.4.14",
       "purl": "pkg:cargo/lock_api@0.4.14",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3321,12 +2221,6 @@
       "name": "log",
       "version": "0.4.35",
       "purl": "pkg:cargo/log@0.4.35",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3339,12 +2233,6 @@
       "name": "malloc_buf",
       "version": "0.0.6",
       "purl": "pkg:cargo/malloc_buf@0.0.6",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3357,12 +2245,6 @@
       "name": "memchr",
       "version": "2.8.4",
       "purl": "pkg:cargo/memchr@2.8.4",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3375,12 +2257,6 @@
       "name": "memmap2",
       "version": "0.9.12",
       "purl": "pkg:cargo/memmap2@0.9.12",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3393,12 +2269,6 @@
       "name": "memoffset",
       "version": "0.9.1",
       "purl": "pkg:cargo/memoffset@0.9.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3411,12 +2281,6 @@
       "name": "metal",
       "version": "0.31.0",
       "purl": "pkg:cargo/metal@0.31.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3429,12 +2293,6 @@
       "name": "miniz_oxide",
       "version": "0.8.9",
       "purl": "pkg:cargo/miniz_oxide@0.8.9",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3447,12 +2305,6 @@
       "name": "miniz_oxide",
       "version": "0.9.1",
       "purl": "pkg:cargo/miniz_oxide@0.9.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3465,12 +2317,6 @@
       "name": "mio",
       "version": "1.2.6",
       "purl": "pkg:cargo/mio@1.2.6",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3483,12 +2329,6 @@
       "name": "moxcms",
       "version": "0.8.2",
       "purl": "pkg:cargo/moxcms@0.8.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3501,12 +2341,6 @@
       "name": "naga",
       "version": "24.0.0",
       "purl": "pkg:cargo/naga@24.0.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3519,12 +2353,6 @@
       "name": "ndk",
       "version": "0.9.0",
       "purl": "pkg:cargo/ndk@0.9.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3537,12 +2365,6 @@
       "name": "ndk-context",
       "version": "0.1.1",
       "purl": "pkg:cargo/ndk-context@0.1.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3555,12 +2377,6 @@
       "name": "ndk-sys",
       "version": "0.5.0+25.2.9519653",
       "purl": "pkg:cargo/ndk-sys@0.5.0+25.2.9519653",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3573,12 +2389,6 @@
       "name": "ndk-sys",
       "version": "0.6.0+11769913",
       "purl": "pkg:cargo/ndk-sys@0.6.0+11769913",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3591,12 +2401,6 @@
       "name": "nix",
       "version": "0.29.0",
       "purl": "pkg:cargo/nix@0.29.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3609,12 +2413,6 @@
       "name": "nix",
       "version": "0.32.0",
       "purl": "pkg:cargo/nix@0.32.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3627,12 +2425,6 @@
       "name": "nohash-hasher",
       "version": "0.2.0",
       "purl": "pkg:cargo/nohash-hasher@0.2.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3645,12 +2437,6 @@
       "name": "num-traits",
       "version": "0.2.19",
       "purl": "pkg:cargo/num-traits@0.2.19",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3663,12 +2449,6 @@
       "name": "num_enum",
       "version": "0.7.6",
       "purl": "pkg:cargo/num_enum@0.7.6",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3681,12 +2461,6 @@
       "name": "num_enum_derive",
       "version": "0.7.6",
       "purl": "pkg:cargo/num_enum_derive@0.7.6",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3699,12 +2473,6 @@
       "name": "objc",
       "version": "0.2.7",
       "purl": "pkg:cargo/objc@0.2.7",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3717,12 +2485,6 @@
       "name": "objc-sys",
       "version": "0.3.5",
       "purl": "pkg:cargo/objc-sys@0.3.5",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3735,12 +2497,6 @@
       "name": "objc2",
       "version": "0.5.3",
       "purl": "pkg:cargo/objc2@0.5.3",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3753,12 +2509,6 @@
       "name": "objc2",
       "version": "0.6.5",
       "purl": "pkg:cargo/objc2@0.6.5",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3771,12 +2521,6 @@
       "name": "objc2-app-kit",
       "version": "0.2.2",
       "purl": "pkg:cargo/objc2-app-kit@0.2.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3789,12 +2533,6 @@
       "name": "objc2-app-kit",
       "version": "0.3.2",
       "purl": "pkg:cargo/objc2-app-kit@0.3.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3807,12 +2545,6 @@
       "name": "objc2-cloud-kit",
       "version": "0.2.2",
       "purl": "pkg:cargo/objc2-cloud-kit@0.2.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3825,12 +2557,6 @@
       "name": "objc2-contacts",
       "version": "0.2.2",
       "purl": "pkg:cargo/objc2-contacts@0.2.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3843,12 +2569,6 @@
       "name": "objc2-core-data",
       "version": "0.2.2",
       "purl": "pkg:cargo/objc2-core-data@0.2.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3861,12 +2581,6 @@
       "name": "objc2-core-foundation",
       "version": "0.3.2",
       "purl": "pkg:cargo/objc2-core-foundation@0.3.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3879,12 +2593,6 @@
       "name": "objc2-core-graphics",
       "version": "0.3.2",
       "purl": "pkg:cargo/objc2-core-graphics@0.3.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3897,12 +2605,6 @@
       "name": "objc2-core-image",
       "version": "0.2.2",
       "purl": "pkg:cargo/objc2-core-image@0.2.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3915,12 +2617,6 @@
       "name": "objc2-core-location",
       "version": "0.2.2",
       "purl": "pkg:cargo/objc2-core-location@0.2.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3933,12 +2629,6 @@
       "name": "objc2-encode",
       "version": "4.1.0",
       "purl": "pkg:cargo/objc2-encode@4.1.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3951,12 +2641,6 @@
       "name": "objc2-foundation",
       "version": "0.2.2",
       "purl": "pkg:cargo/objc2-foundation@0.2.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3969,12 +2653,6 @@
       "name": "objc2-foundation",
       "version": "0.3.2",
       "purl": "pkg:cargo/objc2-foundation@0.3.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -3987,12 +2665,6 @@
       "name": "objc2-io-surface",
       "version": "0.3.2",
       "purl": "pkg:cargo/objc2-io-surface@0.3.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4005,12 +2677,6 @@
       "name": "objc2-link-presentation",
       "version": "0.2.2",
       "purl": "pkg:cargo/objc2-link-presentation@0.2.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4023,12 +2689,6 @@
       "name": "objc2-metal",
       "version": "0.2.2",
       "purl": "pkg:cargo/objc2-metal@0.2.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4041,12 +2701,6 @@
       "name": "objc2-quartz-core",
       "version": "0.2.2",
       "purl": "pkg:cargo/objc2-quartz-core@0.2.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4059,12 +2713,6 @@
       "name": "objc2-symbols",
       "version": "0.2.2",
       "purl": "pkg:cargo/objc2-symbols@0.2.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4077,12 +2725,6 @@
       "name": "objc2-ui-kit",
       "version": "0.2.2",
       "purl": "pkg:cargo/objc2-ui-kit@0.2.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4095,12 +2737,6 @@
       "name": "objc2-uniform-type-identifiers",
       "version": "0.2.2",
       "purl": "pkg:cargo/objc2-uniform-type-identifiers@0.2.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4113,12 +2749,6 @@
       "name": "objc2-user-notifications",
       "version": "0.2.2",
       "purl": "pkg:cargo/objc2-user-notifications@0.2.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4131,12 +2761,6 @@
       "name": "once_cell",
       "version": "1.21.4",
       "purl": "pkg:cargo/once_cell@1.21.4",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4149,12 +2773,6 @@
       "name": "orbclient",
       "version": "0.3.55",
       "purl": "pkg:cargo/orbclient@0.3.55",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4164,27 +2782,9 @@
     },
     {
       "type": "library",
-      "name": "orchestra-core",
-      "version": "0.0.1",
-      "purl": "pkg:cargo/orchestra-core@0.0.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ]
-    },
-    {
-      "type": "library",
       "name": "ordered-float",
       "version": "4.6.0",
       "purl": "pkg:cargo/ordered-float@4.6.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4197,12 +2797,6 @@
       "name": "ordered-stream",
       "version": "0.2.0",
       "purl": "pkg:cargo/ordered-stream@0.2.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4215,12 +2809,6 @@
       "name": "owned_ttf_parser",
       "version": "0.25.3",
       "purl": "pkg:cargo/owned_ttf_parser@0.25.3",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4233,12 +2821,6 @@
       "name": "parking",
       "version": "2.2.1",
       "purl": "pkg:cargo/parking@2.2.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4251,12 +2833,6 @@
       "name": "parking_lot",
       "version": "0.12.5",
       "purl": "pkg:cargo/parking_lot@0.12.5",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4269,12 +2845,6 @@
       "name": "parking_lot_core",
       "version": "0.9.12",
       "purl": "pkg:cargo/parking_lot_core@0.9.12",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4287,12 +2857,6 @@
       "name": "paste",
       "version": "1.0.15",
       "purl": "pkg:cargo/paste@1.0.15",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4305,12 +2869,6 @@
       "name": "percent-encoding",
       "version": "2.3.2",
       "purl": "pkg:cargo/percent-encoding@2.3.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4323,12 +2881,6 @@
       "name": "pin-project",
       "version": "1.2.0",
       "purl": "pkg:cargo/pin-project@1.2.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4341,12 +2893,6 @@
       "name": "pin-project-internal",
       "version": "1.2.0",
       "purl": "pkg:cargo/pin-project-internal@1.2.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4359,12 +2905,6 @@
       "name": "pin-project-lite",
       "version": "0.2.19",
       "purl": "pkg:cargo/pin-project-lite@0.2.19",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4377,12 +2917,6 @@
       "name": "piper",
       "version": "0.2.5",
       "purl": "pkg:cargo/piper@0.2.5",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4395,12 +2929,6 @@
       "name": "pkg-config",
       "version": "0.3.34",
       "purl": "pkg:cargo/pkg-config@0.3.34",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4413,12 +2941,6 @@
       "name": "plain",
       "version": "0.2.3",
       "purl": "pkg:cargo/plain@0.2.3",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4431,12 +2953,6 @@
       "name": "png",
       "version": "0.18.1",
       "purl": "pkg:cargo/png@0.18.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4449,12 +2965,6 @@
       "name": "polling",
       "version": "3.12.0",
       "purl": "pkg:cargo/polling@3.12.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4467,12 +2977,6 @@
       "name": "potential_utf",
       "version": "0.1.6",
       "purl": "pkg:cargo/potential_utf@0.1.6",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4485,12 +2989,6 @@
       "name": "ppv-lite86",
       "version": "0.2.21",
       "purl": "pkg:cargo/ppv-lite86@0.2.21",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4503,12 +3001,6 @@
       "name": "proc-macro-crate",
       "version": "3.5.0",
       "purl": "pkg:cargo/proc-macro-crate@3.5.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4521,12 +3013,6 @@
       "name": "proc-macro2",
       "version": "1.0.107",
       "purl": "pkg:cargo/proc-macro2@1.0.107",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4539,12 +3025,6 @@
       "name": "profiling",
       "version": "1.0.18",
       "purl": "pkg:cargo/profiling@1.0.18",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4557,12 +3037,6 @@
       "name": "pxfm",
       "version": "0.2.2",
       "purl": "pkg:cargo/pxfm@0.2.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4575,12 +3049,6 @@
       "name": "quick-error",
       "version": "2.0.1",
       "purl": "pkg:cargo/quick-error@2.0.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4593,12 +3061,6 @@
       "name": "quick-xml",
       "version": "0.30.0",
       "purl": "pkg:cargo/quick-xml@0.30.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4611,12 +3073,6 @@
       "name": "quick-xml",
       "version": "0.41.0",
       "purl": "pkg:cargo/quick-xml@0.41.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4629,12 +3085,6 @@
       "name": "quote",
       "version": "1.0.47",
       "purl": "pkg:cargo/quote@1.0.47",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4647,12 +3097,6 @@
       "name": "r-efi",
       "version": "7.2.0",
       "purl": "pkg:cargo/r-efi@7.2.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4665,12 +3109,6 @@
       "name": "rand",
       "version": "0.8.8",
       "purl": "pkg:cargo/rand@0.8.8",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4683,12 +3121,6 @@
       "name": "rand_chacha",
       "version": "0.3.1",
       "purl": "pkg:cargo/rand_chacha@0.3.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4701,12 +3133,6 @@
       "name": "rand_core",
       "version": "0.6.4",
       "purl": "pkg:cargo/rand_core@0.6.4",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4719,12 +3145,6 @@
       "name": "raw-window-handle",
       "version": "0.6.2",
       "purl": "pkg:cargo/raw-window-handle@0.6.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4737,12 +3157,6 @@
       "name": "redox_syscall",
       "version": "0.4.1",
       "purl": "pkg:cargo/redox_syscall@0.4.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4755,12 +3169,6 @@
       "name": "redox_syscall",
       "version": "0.5.18",
       "purl": "pkg:cargo/redox_syscall@0.5.18",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4773,12 +3181,6 @@
       "name": "redox_syscall",
       "version": "0.9.5",
       "purl": "pkg:cargo/redox_syscall@0.9.5",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4791,12 +3193,6 @@
       "name": "regex",
       "version": "1.13.2",
       "purl": "pkg:cargo/regex@1.13.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4809,12 +3205,6 @@
       "name": "regex-automata",
       "version": "0.4.19",
       "purl": "pkg:cargo/regex-automata@0.4.19",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4827,12 +3217,6 @@
       "name": "regex-syntax",
       "version": "0.8.12",
       "purl": "pkg:cargo/regex-syntax@0.8.12",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4845,12 +3229,6 @@
       "name": "renderdoc-sys",
       "version": "1.1.0",
       "purl": "pkg:cargo/renderdoc-sys@1.1.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4863,12 +3241,6 @@
       "name": "reqwest",
       "version": "0.12.28",
       "purl": "pkg:cargo/reqwest@0.12.28",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4878,19 +3250,25 @@
     },
     {
       "type": "library",
-      "name": "rusqlite",
-      "version": "0.32.1",
-      "purl": "pkg:cargo/rusqlite@0.32.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
+      "name": "rsqlite-vfs",
+      "version": "0.2.0",
+      "purl": "pkg:cargo/rsqlite-vfs@0.2.0",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "7753b721174eb8ff87a9a0e799e2d7bc3749323e773db92e0984debb00019d6e"
+          "content": "353b74f9810d5b085b6c42c9d86a5f0fdb795553235cdd48753b32e3809d18a7"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "rusqlite",
+      "version": "0.44.0",
+      "purl": "pkg:cargo/rusqlite@0.44.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "18c59678a9392184cbb205d0b162dd5a96950101ed44679c7afbe676dd6e2cb9"
         }
       ]
     },
@@ -4899,12 +3277,6 @@
       "name": "rustc-hash",
       "version": "1.1.0",
       "purl": "pkg:cargo/rustc-hash@1.1.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4917,12 +3289,6 @@
       "name": "rustc-hash",
       "version": "2.1.5",
       "purl": "pkg:cargo/rustc-hash@2.1.5",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4935,12 +3301,6 @@
       "name": "rustc_version",
       "version": "0.4.1",
       "purl": "pkg:cargo/rustc_version@0.4.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4953,12 +3313,6 @@
       "name": "rustix",
       "version": "0.38.44",
       "purl": "pkg:cargo/rustix@0.38.44",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4971,12 +3325,6 @@
       "name": "rustix",
       "version": "1.1.6",
       "purl": "pkg:cargo/rustix@1.1.6",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -4989,12 +3337,6 @@
       "name": "rustversion",
       "version": "1.0.23",
       "purl": "pkg:cargo/rustversion@1.0.23",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5007,12 +3349,6 @@
       "name": "ryu",
       "version": "1.0.23",
       "purl": "pkg:cargo/ryu@1.0.23",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5025,12 +3361,6 @@
       "name": "scoped-tls",
       "version": "1.0.1",
       "purl": "pkg:cargo/scoped-tls@1.0.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5043,12 +3373,6 @@
       "name": "scopeguard",
       "version": "1.2.0",
       "purl": "pkg:cargo/scopeguard@1.2.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5061,12 +3385,6 @@
       "name": "sctk-adwaita",
       "version": "0.10.1",
       "purl": "pkg:cargo/sctk-adwaita@0.10.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5079,12 +3397,6 @@
       "name": "semver",
       "version": "1.0.28",
       "purl": "pkg:cargo/semver@1.0.28",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5097,12 +3409,6 @@
       "name": "serde",
       "version": "1.0.230",
       "purl": "pkg:cargo/serde@1.0.230",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5115,12 +3421,6 @@
       "name": "serde_core",
       "version": "1.0.230",
       "purl": "pkg:cargo/serde_core@1.0.230",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5133,12 +3433,6 @@
       "name": "serde_derive",
       "version": "1.0.230",
       "purl": "pkg:cargo/serde_derive@1.0.230",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5151,12 +3445,6 @@
       "name": "serde_json",
       "version": "1.0.157",
       "purl": "pkg:cargo/serde_json@1.0.157",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5169,12 +3457,6 @@
       "name": "serde_repr",
       "version": "0.1.21",
       "purl": "pkg:cargo/serde_repr@0.1.21",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5187,12 +3469,6 @@
       "name": "serde_urlencoded",
       "version": "0.7.1",
       "purl": "pkg:cargo/serde_urlencoded@0.7.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5205,12 +3481,6 @@
       "name": "sha1",
       "version": "0.10.7",
       "purl": "pkg:cargo/sha1@0.10.7",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5223,12 +3493,6 @@
       "name": "sha2",
       "version": "0.10.9",
       "purl": "pkg:cargo/sha2@0.10.9",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5241,12 +3505,6 @@
       "name": "shlex",
       "version": "2.0.1",
       "purl": "pkg:cargo/shlex@2.0.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5259,12 +3517,6 @@
       "name": "signal-hook-registry",
       "version": "1.4.9",
       "purl": "pkg:cargo/signal-hook-registry@1.4.9",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5277,12 +3529,6 @@
       "name": "simd-adler32",
       "version": "0.3.10",
       "purl": "pkg:cargo/simd-adler32@0.3.10",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5295,12 +3541,6 @@
       "name": "simd_cesu8",
       "version": "1.2.1",
       "purl": "pkg:cargo/simd_cesu8@1.2.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5313,12 +3553,6 @@
       "name": "simdutf8",
       "version": "0.1.5",
       "purl": "pkg:cargo/simdutf8@0.1.5",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5331,12 +3565,6 @@
       "name": "slab",
       "version": "0.4.12",
       "purl": "pkg:cargo/slab@0.4.12",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5349,12 +3577,6 @@
       "name": "slotmap",
       "version": "1.1.1",
       "purl": "pkg:cargo/slotmap@1.1.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5367,12 +3589,6 @@
       "name": "smallvec",
       "version": "1.16.6",
       "purl": "pkg:cargo/smallvec@1.16.6",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5385,12 +3601,6 @@
       "name": "smithay-client-toolkit",
       "version": "0.19.2",
       "purl": "pkg:cargo/smithay-client-toolkit@0.19.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5403,12 +3613,6 @@
       "name": "smithay-client-toolkit",
       "version": "0.20.0",
       "purl": "pkg:cargo/smithay-client-toolkit@0.20.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5421,12 +3625,6 @@
       "name": "smithay-clipboard",
       "version": "0.7.3",
       "purl": "pkg:cargo/smithay-clipboard@0.7.3",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5439,12 +3637,6 @@
       "name": "smol_str",
       "version": "0.2.2",
       "purl": "pkg:cargo/smol_str@0.2.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5457,12 +3649,6 @@
       "name": "socket2",
       "version": "0.6.7",
       "purl": "pkg:cargo/socket2@0.6.7",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5475,12 +3661,6 @@
       "name": "spirv",
       "version": "0.3.0+sdk-1.3.268.0",
       "purl": "pkg:cargo/spirv@0.3.0+sdk-1.3.268.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5490,15 +3670,21 @@
     },
     {
       "type": "library",
+      "name": "sqlite-wasm-rs",
+      "version": "0.7.0",
+      "purl": "pkg:cargo/sqlite-wasm-rs@0.7.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "041d3b724dec5e8a8d664028967a027b9a02b304101e83f4db79af17efc8d860"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "stable_deref_trait",
       "version": "1.2.1",
       "purl": "pkg:cargo/stable_deref_trait@1.2.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5511,12 +3697,6 @@
       "name": "static_assertions",
       "version": "1.1.0",
       "purl": "pkg:cargo/static_assertions@1.1.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5529,12 +3709,6 @@
       "name": "strict-num",
       "version": "0.1.1",
       "purl": "pkg:cargo/strict-num@0.1.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5547,12 +3721,6 @@
       "name": "strum",
       "version": "0.26.3",
       "purl": "pkg:cargo/strum@0.26.3",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5565,12 +3733,6 @@
       "name": "strum_macros",
       "version": "0.26.4",
       "purl": "pkg:cargo/strum_macros@0.26.4",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5583,12 +3745,6 @@
       "name": "syn",
       "version": "2.0.119",
       "purl": "pkg:cargo/syn@2.0.119",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5601,12 +3757,6 @@
       "name": "syn",
       "version": "3.0.10",
       "purl": "pkg:cargo/syn@3.0.10",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5619,12 +3769,6 @@
       "name": "sync_wrapper",
       "version": "1.0.3",
       "purl": "pkg:cargo/sync_wrapper@1.0.3",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5637,12 +3781,6 @@
       "name": "synstructure",
       "version": "0.14.0",
       "purl": "pkg:cargo/synstructure@0.14.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5655,12 +3793,6 @@
       "name": "tempfile",
       "version": "3.27.0",
       "purl": "pkg:cargo/tempfile@3.27.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5673,12 +3805,6 @@
       "name": "termcolor",
       "version": "1.4.1",
       "purl": "pkg:cargo/termcolor@1.4.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5691,12 +3817,6 @@
       "name": "thiserror",
       "version": "1.0.69",
       "purl": "pkg:cargo/thiserror@1.0.69",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5709,12 +3829,6 @@
       "name": "thiserror",
       "version": "2.0.21",
       "purl": "pkg:cargo/thiserror@2.0.21",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5727,12 +3841,6 @@
       "name": "thiserror-impl",
       "version": "1.0.69",
       "purl": "pkg:cargo/thiserror-impl@1.0.69",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5745,12 +3853,6 @@
       "name": "thiserror-impl",
       "version": "2.0.21",
       "purl": "pkg:cargo/thiserror-impl@2.0.21",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5763,12 +3865,6 @@
       "name": "tiff",
       "version": "0.11.3",
       "purl": "pkg:cargo/tiff@0.11.3",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5781,12 +3877,6 @@
       "name": "tiny-skia",
       "version": "0.11.4",
       "purl": "pkg:cargo/tiny-skia@0.11.4",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5799,12 +3889,6 @@
       "name": "tiny-skia-path",
       "version": "0.11.4",
       "purl": "pkg:cargo/tiny-skia-path@0.11.4",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5817,12 +3901,6 @@
       "name": "tinystr",
       "version": "0.8.5",
       "purl": "pkg:cargo/tinystr@0.8.5",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5835,12 +3913,6 @@
       "name": "tokio",
       "version": "1.54.2",
       "purl": "pkg:cargo/tokio@1.54.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5853,12 +3925,6 @@
       "name": "toml_datetime",
       "version": "1.1.3+spec-1.1.0",
       "purl": "pkg:cargo/toml_datetime@1.1.3+spec-1.1.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5871,12 +3937,6 @@
       "name": "toml_edit",
       "version": "0.25.21+spec-1.1.0",
       "purl": "pkg:cargo/toml_edit@0.25.21+spec-1.1.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5889,12 +3949,6 @@
       "name": "toml_parser",
       "version": "1.1.7+spec-1.1.0",
       "purl": "pkg:cargo/toml_parser@1.1.7+spec-1.1.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5907,12 +3961,6 @@
       "name": "tower",
       "version": "0.5.3",
       "purl": "pkg:cargo/tower@0.5.3",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5925,12 +3973,6 @@
       "name": "tower-http",
       "version": "0.6.11",
       "purl": "pkg:cargo/tower-http@0.6.11",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5943,12 +3985,6 @@
       "name": "tower-layer",
       "version": "0.3.3",
       "purl": "pkg:cargo/tower-layer@0.3.3",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5961,12 +3997,6 @@
       "name": "tower-service",
       "version": "0.3.3",
       "purl": "pkg:cargo/tower-service@0.3.3",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5979,12 +4009,6 @@
       "name": "tracing",
       "version": "0.1.45",
       "purl": "pkg:cargo/tracing@0.1.45",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -5997,12 +4021,6 @@
       "name": "tracing-attributes",
       "version": "0.1.32",
       "purl": "pkg:cargo/tracing-attributes@0.1.32",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6015,12 +4033,6 @@
       "name": "tracing-core",
       "version": "0.1.37",
       "purl": "pkg:cargo/tracing-core@0.1.37",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6033,12 +4045,6 @@
       "name": "try-lock",
       "version": "0.2.5",
       "purl": "pkg:cargo/try-lock@0.2.5",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6051,12 +4057,6 @@
       "name": "ttf-parser",
       "version": "0.25.1",
       "purl": "pkg:cargo/ttf-parser@0.25.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6069,12 +4069,6 @@
       "name": "type-map",
       "version": "0.5.1",
       "purl": "pkg:cargo/type-map@0.5.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6087,12 +4081,6 @@
       "name": "typenum",
       "version": "1.20.1",
       "purl": "pkg:cargo/typenum@1.20.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6105,12 +4093,6 @@
       "name": "uds_windows",
       "version": "1.2.1",
       "purl": "pkg:cargo/uds_windows@1.2.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6123,12 +4105,6 @@
       "name": "unicode-ident",
       "version": "1.0.27",
       "purl": "pkg:cargo/unicode-ident@1.0.27",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6141,12 +4117,6 @@
       "name": "unicode-segmentation",
       "version": "1.14.0",
       "purl": "pkg:cargo/unicode-segmentation@1.14.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6159,12 +4129,6 @@
       "name": "unicode-width",
       "version": "0.1.14",
       "purl": "pkg:cargo/unicode-width@0.1.14",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6177,12 +4141,6 @@
       "name": "unicode-xid",
       "version": "0.2.6",
       "purl": "pkg:cargo/unicode-xid@0.2.6",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6195,12 +4153,6 @@
       "name": "url",
       "version": "2.5.9",
       "purl": "pkg:cargo/url@2.5.9",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6213,12 +4165,6 @@
       "name": "utf8_iter",
       "version": "1.1.0",
       "purl": "pkg:cargo/utf8_iter@1.1.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6231,12 +4177,6 @@
       "name": "utf_types",
       "version": "1.0.0",
       "purl": "pkg:cargo/utf_types@1.0.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6249,12 +4189,6 @@
       "name": "vcpkg",
       "version": "0.2.15",
       "purl": "pkg:cargo/vcpkg@0.2.15",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6267,12 +4201,6 @@
       "name": "version_check",
       "version": "0.9.5",
       "purl": "pkg:cargo/version_check@0.9.5",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6285,12 +4213,6 @@
       "name": "want",
       "version": "0.3.2",
       "purl": "pkg:cargo/want@0.3.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6303,12 +4225,6 @@
       "name": "wasi",
       "version": "0.11.1+wasi-snapshot-preview1",
       "purl": "pkg:cargo/wasi@0.11.1+wasi-snapshot-preview1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6321,12 +4237,6 @@
       "name": "wasm-bindgen",
       "version": "0.2.130",
       "purl": "pkg:cargo/wasm-bindgen@0.2.130",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6339,12 +4249,6 @@
       "name": "wasm-bindgen-futures",
       "version": "0.4.80",
       "purl": "pkg:cargo/wasm-bindgen-futures@0.4.80",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6357,12 +4261,6 @@
       "name": "wasm-bindgen-macro",
       "version": "0.2.130",
       "purl": "pkg:cargo/wasm-bindgen-macro@0.2.130",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6375,12 +4273,6 @@
       "name": "wasm-bindgen-macro-support",
       "version": "0.2.130",
       "purl": "pkg:cargo/wasm-bindgen-macro-support@0.2.130",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6393,12 +4285,6 @@
       "name": "wasm-bindgen-shared",
       "version": "0.2.130",
       "purl": "pkg:cargo/wasm-bindgen-shared@0.2.130",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6411,12 +4297,6 @@
       "name": "wayland-backend",
       "version": "0.3.17",
       "purl": "pkg:cargo/wayland-backend@0.3.17",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6429,12 +4309,6 @@
       "name": "wayland-client",
       "version": "0.31.15",
       "purl": "pkg:cargo/wayland-client@0.31.15",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6447,12 +4321,6 @@
       "name": "wayland-csd-frame",
       "version": "0.3.0",
       "purl": "pkg:cargo/wayland-csd-frame@0.3.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6465,12 +4333,6 @@
       "name": "wayland-cursor",
       "version": "0.31.14",
       "purl": "pkg:cargo/wayland-cursor@0.31.14",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6483,12 +4345,6 @@
       "name": "wayland-protocols",
       "version": "0.32.13",
       "purl": "pkg:cargo/wayland-protocols@0.32.13",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6501,12 +4357,6 @@
       "name": "wayland-protocols-experimental",
       "version": "20250721.0.1",
       "purl": "pkg:cargo/wayland-protocols-experimental@20250721.0.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6519,12 +4369,6 @@
       "name": "wayland-protocols-misc",
       "version": "0.3.12",
       "purl": "pkg:cargo/wayland-protocols-misc@0.3.12",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6537,12 +4381,6 @@
       "name": "wayland-protocols-plasma",
       "version": "0.3.12",
       "purl": "pkg:cargo/wayland-protocols-plasma@0.3.12",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6555,12 +4393,6 @@
       "name": "wayland-protocols-wlr",
       "version": "0.3.12",
       "purl": "pkg:cargo/wayland-protocols-wlr@0.3.12",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6573,12 +4405,6 @@
       "name": "wayland-scanner",
       "version": "0.31.11",
       "purl": "pkg:cargo/wayland-scanner@0.31.11",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6591,12 +4417,6 @@
       "name": "wayland-sys",
       "version": "0.31.11",
       "purl": "pkg:cargo/wayland-sys@0.31.11",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6609,12 +4429,6 @@
       "name": "web-sys",
       "version": "0.3.107",
       "purl": "pkg:cargo/web-sys@0.3.107",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6627,12 +4441,6 @@
       "name": "web-time",
       "version": "1.1.0",
       "purl": "pkg:cargo/web-time@1.1.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6645,12 +4453,6 @@
       "name": "webbrowser",
       "version": "1.2.8",
       "purl": "pkg:cargo/webbrowser@1.2.8",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6663,12 +4465,6 @@
       "name": "weezl",
       "version": "0.1.12",
       "purl": "pkg:cargo/weezl@0.1.12",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6681,12 +4477,6 @@
       "name": "wgpu",
       "version": "24.0.5",
       "purl": "pkg:cargo/wgpu@24.0.5",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6699,12 +4489,6 @@
       "name": "wgpu-core",
       "version": "24.0.5",
       "purl": "pkg:cargo/wgpu-core@24.0.5",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6717,12 +4501,6 @@
       "name": "wgpu-hal",
       "version": "24.0.4",
       "purl": "pkg:cargo/wgpu-hal@24.0.4",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6735,12 +4513,6 @@
       "name": "wgpu-types",
       "version": "24.0.0",
       "purl": "pkg:cargo/wgpu-types@24.0.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6753,12 +4525,6 @@
       "name": "winapi",
       "version": "0.3.9",
       "purl": "pkg:cargo/winapi@0.3.9",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6771,12 +4537,6 @@
       "name": "winapi-i686-pc-windows-gnu",
       "version": "0.4.0",
       "purl": "pkg:cargo/winapi-i686-pc-windows-gnu@0.4.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6789,12 +4549,6 @@
       "name": "winapi-util",
       "version": "0.1.11",
       "purl": "pkg:cargo/winapi-util@0.1.11",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6807,12 +4561,6 @@
       "name": "winapi-x86_64-pc-windows-gnu",
       "version": "0.4.0",
       "purl": "pkg:cargo/winapi-x86_64-pc-windows-gnu@0.4.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6825,12 +4573,6 @@
       "name": "windows",
       "version": "0.58.0",
       "purl": "pkg:cargo/windows@0.58.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6843,12 +4585,6 @@
       "name": "windows-core",
       "version": "0.58.0",
       "purl": "pkg:cargo/windows-core@0.58.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6861,12 +4597,6 @@
       "name": "windows-implement",
       "version": "0.58.0",
       "purl": "pkg:cargo/windows-implement@0.58.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6879,12 +4609,6 @@
       "name": "windows-interface",
       "version": "0.58.0",
       "purl": "pkg:cargo/windows-interface@0.58.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6897,12 +4621,6 @@
       "name": "windows-link",
       "version": "0.100.0",
       "purl": "pkg:cargo/windows-link@0.100.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6915,12 +4633,6 @@
       "name": "windows-link",
       "version": "0.101.0",
       "purl": "pkg:cargo/windows-link@0.101.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6933,12 +4645,6 @@
       "name": "windows-link",
       "version": "0.2.1",
       "purl": "pkg:cargo/windows-link@0.2.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6951,12 +4657,6 @@
       "name": "windows-result",
       "version": "0.2.0",
       "purl": "pkg:cargo/windows-result@0.2.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6969,12 +4669,6 @@
       "name": "windows-strings",
       "version": "0.1.0",
       "purl": "pkg:cargo/windows-strings@0.1.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -6987,12 +4681,6 @@
       "name": "windows-sys",
       "version": "0.101.0",
       "purl": "pkg:cargo/windows-sys@0.101.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7005,12 +4693,6 @@
       "name": "windows-sys",
       "version": "0.52.0",
       "purl": "pkg:cargo/windows-sys@0.52.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7023,12 +4705,6 @@
       "name": "windows-sys",
       "version": "0.59.0",
       "purl": "pkg:cargo/windows-sys@0.59.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7041,12 +4717,6 @@
       "name": "windows-sys",
       "version": "0.61.2",
       "purl": "pkg:cargo/windows-sys@0.61.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7059,12 +4729,6 @@
       "name": "windows-targets",
       "version": "0.52.6",
       "purl": "pkg:cargo/windows-targets@0.52.6",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7077,12 +4741,6 @@
       "name": "windows_aarch64_gnullvm",
       "version": "0.52.6",
       "purl": "pkg:cargo/windows_aarch64_gnullvm@0.52.6",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7095,12 +4753,6 @@
       "name": "windows_aarch64_msvc",
       "version": "0.52.6",
       "purl": "pkg:cargo/windows_aarch64_msvc@0.52.6",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7113,12 +4765,6 @@
       "name": "windows_i686_gnu",
       "version": "0.52.6",
       "purl": "pkg:cargo/windows_i686_gnu@0.52.6",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7131,12 +4777,6 @@
       "name": "windows_i686_gnullvm",
       "version": "0.52.6",
       "purl": "pkg:cargo/windows_i686_gnullvm@0.52.6",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7149,12 +4789,6 @@
       "name": "windows_i686_msvc",
       "version": "0.52.6",
       "purl": "pkg:cargo/windows_i686_msvc@0.52.6",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7167,12 +4801,6 @@
       "name": "windows_x86_64_gnu",
       "version": "0.52.6",
       "purl": "pkg:cargo/windows_x86_64_gnu@0.52.6",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7185,12 +4813,6 @@
       "name": "windows_x86_64_gnullvm",
       "version": "0.52.6",
       "purl": "pkg:cargo/windows_x86_64_gnullvm@0.52.6",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7203,12 +4825,6 @@
       "name": "windows_x86_64_msvc",
       "version": "0.52.6",
       "purl": "pkg:cargo/windows_x86_64_msvc@0.52.6",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7221,12 +4837,6 @@
       "name": "winit",
       "version": "0.30.13",
       "purl": "pkg:cargo/winit@0.30.13",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7239,12 +4849,6 @@
       "name": "winnow",
       "version": "1.0.5",
       "purl": "pkg:cargo/winnow@1.0.5",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7257,12 +4861,6 @@
       "name": "writeable",
       "version": "0.6.4",
       "purl": "pkg:cargo/writeable@0.6.4",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7275,12 +4873,6 @@
       "name": "x11-dl",
       "version": "2.21.0",
       "purl": "pkg:cargo/x11-dl@2.21.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7293,12 +4885,6 @@
       "name": "x11rb",
       "version": "0.13.2",
       "purl": "pkg:cargo/x11rb@0.13.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7311,12 +4897,6 @@
       "name": "x11rb-protocol",
       "version": "0.13.2",
       "purl": "pkg:cargo/x11rb-protocol@0.13.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7329,12 +4909,6 @@
       "name": "xcursor",
       "version": "0.3.12",
       "purl": "pkg:cargo/xcursor@0.3.12",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7347,12 +4921,6 @@
       "name": "xdg-home",
       "version": "1.3.0",
       "purl": "pkg:cargo/xdg-home@1.3.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7365,12 +4933,6 @@
       "name": "xkbcommon-dl",
       "version": "0.4.2",
       "purl": "pkg:cargo/xkbcommon-dl@0.4.2",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7383,12 +4945,6 @@
       "name": "xkeysym",
       "version": "0.2.1",
       "purl": "pkg:cargo/xkeysym@0.2.1",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7401,12 +4957,6 @@
       "name": "xml-rs",
       "version": "0.8.29",
       "purl": "pkg:cargo/xml-rs@0.8.29",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7419,12 +4969,6 @@
       "name": "yoke",
       "version": "0.8.4",
       "purl": "pkg:cargo/yoke@0.8.4",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7437,12 +4981,6 @@
       "name": "yoke-derive",
       "version": "0.8.4",
       "purl": "pkg:cargo/yoke-derive@0.8.4",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7455,12 +4993,6 @@
       "name": "zbus",
       "version": "4.4.0",
       "purl": "pkg:cargo/zbus@4.4.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7473,12 +5005,6 @@
       "name": "zbus-lockstep",
       "version": "0.4.4",
       "purl": "pkg:cargo/zbus-lockstep@0.4.4",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7491,12 +5017,6 @@
       "name": "zbus-lockstep-macros",
       "version": "0.4.4",
       "purl": "pkg:cargo/zbus-lockstep-macros@0.4.4",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7509,12 +5029,6 @@
       "name": "zbus_macros",
       "version": "4.4.0",
       "purl": "pkg:cargo/zbus_macros@4.4.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7527,12 +5041,6 @@
       "name": "zbus_names",
       "version": "3.0.0",
       "purl": "pkg:cargo/zbus_names@3.0.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7545,12 +5053,6 @@
       "name": "zbus_xml",
       "version": "4.0.0",
       "purl": "pkg:cargo/zbus_xml@4.0.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7563,12 +5065,6 @@
       "name": "zerocopy",
       "version": "0.8.66",
       "purl": "pkg:cargo/zerocopy@0.8.66",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7581,12 +5077,6 @@
       "name": "zerocopy-derive",
       "version": "0.8.66",
       "purl": "pkg:cargo/zerocopy-derive@0.8.66",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7599,12 +5089,6 @@
       "name": "zerofrom",
       "version": "0.1.8",
       "purl": "pkg:cargo/zerofrom@0.1.8",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7617,12 +5101,6 @@
       "name": "zerofrom-derive",
       "version": "0.1.8",
       "purl": "pkg:cargo/zerofrom-derive@0.1.8",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7635,12 +5113,6 @@
       "name": "zerotrie",
       "version": "0.2.5",
       "purl": "pkg:cargo/zerotrie@0.2.5",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7653,12 +5125,6 @@
       "name": "zerovec",
       "version": "0.11.9",
       "purl": "pkg:cargo/zerovec@0.11.9",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7671,12 +5137,6 @@
       "name": "zerovec-derive",
       "version": "0.11.7",
       "purl": "pkg:cargo/zerovec-derive@0.11.7",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core,desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7689,12 +5149,6 @@
       "name": "zlib-rs",
       "version": "0.6.10",
       "purl": "pkg:cargo/zlib-rs@0.6.10",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7707,12 +5161,6 @@
       "name": "zmij",
       "version": "1.0.23",
       "purl": "pkg:cargo/zmij@1.0.23",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "rust-core"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7725,12 +5173,6 @@
       "name": "zune-core",
       "version": "0.5.5",
       "purl": "pkg:cargo/zune-core@0.5.5",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7743,12 +5185,6 @@
       "name": "zune-jpeg",
       "version": "0.5.17",
       "purl": "pkg:cargo/zune-jpeg@0.5.17",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7761,12 +5197,6 @@
       "name": "zvariant",
       "version": "4.2.0",
       "purl": "pkg:cargo/zvariant@4.2.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7779,12 +5209,6 @@
       "name": "zvariant_derive",
       "version": "4.2.0",
       "purl": "pkg:cargo/zvariant_derive@4.2.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
@@ -7797,12 +5221,6 @@
       "name": "zvariant_utils",
       "version": "2.1.0",
       "purl": "pkg:cargo/zvariant_utils@2.1.0",
-      "properties": [
-        {
-          "name": "orchestra:crates",
-          "value": "desktop"
-        }
-      ],
       "hashes": [
         {
           "alg": "SHA-256",
