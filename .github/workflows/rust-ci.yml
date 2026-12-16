@@ -121,6 +121,13 @@ jobs:
       - name: Comparative Rust vs Python benchmarks
         run: python benchmark_compare.py --trials 5 --output validation-ci/rust-vs-python-benchmarks.json
 
+      - name: Quality benchmark harness (mock sweep 1/2/4/6/8)
+        run: python benchmark_quality.py --mock --concurrency-sweep 1 2 4 6 8 --output validation-ci/quality-benchmark-mock.json
+
+      - name: Verify standalone archive layout (extracted outside repo)
+        run: |
+          python -c "import pathlib, shutil, subprocess, sys, tempfile; src=pathlib.Path('.').resolve(); td=pathlib.Path(tempfile.mkdtemp(prefix='orch-standalone-')); dst=td/'orchestra-alpha-v0.0.1'; shutil.copytree(src, dst, ignore=shutil.ignore_patterns('target','rust-target','validation-ci','__pycache__','data','*.zip')); wf=dst/'.github/workflows/rust-ci.yml'; wf.parent.mkdir(parents=True, exist_ok=True); txt=(src.parent.parent/'.github/workflows/rust-ci.yml').read_text(encoding='utf-8').replace('orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/','').replace('orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1','.'); wf.write_text(txt, encoding='utf-8'); subprocess.run(['cargo','check','--locked','--manifest-path','rust-core/Cargo.toml'], cwd=dst, check=True); subprocess.run(['cargo','test','--locked','--manifest-path','rust-core/Cargo.toml'], cwd=dst, check=True); subprocess.run(['cargo','test','--locked','--manifest-path','desktop/Cargo.toml'], cwd=dst, check=True); subprocess.run([sys.executable,'-m','unittest','discover','-s','tests'], cwd=dst, check=True); shutil.rmtree(td); print('STANDALONE_LAYOUT_VERIFIED_OK')"
+
       - name: Upload validation reports
         if: always()
         uses: actions/upload-artifact@v4

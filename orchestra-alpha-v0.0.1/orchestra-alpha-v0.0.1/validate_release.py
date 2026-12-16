@@ -261,6 +261,9 @@ def main():
                         if calls['n']==1 and calls['mode']=='think_retry':
                             time.sleep(0.25)
                             body=json.dumps({'choices':[{'finish_reason':'length','message':{'content':'','reasoning_content':'Thinking first...'}}],'usage':{'total_tokens':32}}).encode()
+                        elif calls['mode']=='slow_3s':
+                            time.sleep(3.0)
+                            body=json.dumps({'choices':[{'finish_reason':'stop','message':{'content':'Too late.','reasoning_content':''}}],'usage':{'total_tokens':16}}).encode()
                         elif calls['mode']=='always_truncated':
                             body=json.dumps({'choices':[{'finish_reason':'length','message':{'content':'Cut off','reasoning_content':''}}],'usage':{'total_tokens':32}}).encode()
                         else:
@@ -296,9 +299,17 @@ def main():
                     trunc_r=subprocess.run([str(e),'run',str(tdp),str(repo),'Truncated check','performance','--allow-synthetic-telemetry'],env=env_test,capture_output=True,text=True,timeout=30)
                     if trunc_r.returncode==0 or calls['n']>2:
                         raise RuntimeError(f'Truncated response should block downstream DAG: rc={trunc_r.returncode} calls={calls["n"]}')
+                    # 4d. Long-running 3s mock request with injected in-flight emergency MUST cancel in <1.5s
+                    calls['n']=0; calls['mode']='slow_3s'
+                    env_emg=env_test.copy(); env_emg['ORCHESTRA_EMERGENCY_INJECT_MS']='150'
+                    t_emg0=time.monotonic()
+                    emg_r=subprocess.run([str(e),'run',str(tdp),str(repo),'Emergency cancel check','performance','--allow-synthetic-telemetry'],env=env_emg,capture_output=True,text=True,timeout=30)
+                    emg_s=round(time.monotonic()-t_emg0,3)
+                    if emg_r.returncode==0 or 'emergency abort' not in emg_r.stderr.lower() or emg_s>=1.5:
+                        raise RuntimeError(f'Bounded emergency cancellation failed: rc={emg_r.returncode} elapsed={emg_s}s stderr={emg_r.stderr!r}')
                 finally:
                     srv.shutdown(); srv.server_close(); th.join()
-            return {'engines_checked':True,'hybrid_admission_checked':True,'optimizer_rejected_incomplete_physical':True,'synthetic_guard_enforced':True,'live_scheduler_paused_and_inflight_monitored':True,'thinking_retry_and_truncated_dag_block_verified':True}
+            return {'engines_checked':True,'hybrid_admission_checked':True,'optimizer_rejected_incomplete_physical':True,'synthetic_guard_enforced':True,'live_scheduler_paused_and_inflight_monitored':True,'thinking_retry_and_truncated_dag_block_verified':True,'bounded_emergency_cancel_seconds':emg_s}
         record('rust-nvml-fallback',lambda:existing(nvml_probe))
         record('rust-fault-and-lifecycle',lambda:existing(rust_fault_and_lifecycle))
         record('rust-advisor-parity',lambda:existing(rust_advisor_parity))

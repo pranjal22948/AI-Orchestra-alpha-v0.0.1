@@ -226,18 +226,43 @@ class ThinkingAndAdvisoryTests(unittest.TestCase):
     def test_quality_benchmark_mock(self):
         import benchmark_quality
 
-        srv, th = benchmark_quality._start_mock_quality_server()
+        srv, th = benchmark_quality._start_mock_eval_server(delay_s=0.03)
         try:
-            rep = benchmark_quality.run_quality_benchmark(
+            r1 = benchmark_quality.run_quality_benchmark(
+                f"http://127.0.0.1:{srv.server_port}/v1", "local-main", 1, "mock"
+            )
+            r4 = benchmark_quality.run_quality_benchmark(
                 f"http://127.0.0.1:{srv.server_port}/v1", "local-main", 4, "mock"
             )
-            self.assertEqual(rep["evidence_class"], "mock")
-            self.assertEqual(rep["completed_answer_rate"], 1.0)
-            self.assertEqual(rep["task_accuracy"], 1.0)
+            self.assertEqual(r1["workload_size"], 8)
+            self.assertEqual(r4["workload_size"], 8)
+            self.assertEqual(r1["observed_peak_concurrency"], 1)
+            self.assertGreaterEqual(r4["observed_peak_concurrency"], 2)
+            self.assertEqual(r4["completed_answer_rate"], 1.0)
+            self.assertEqual(r4["correctness"], 1.0)
+            self.assertIsNone(r4["peak_vram_mib"])
+            self.assertIsNone(r4["energy_joules_per_correct_task"])
+            with self.assertRaises(ValueError):
+                benchmark_quality.run_quality_benchmark(
+                    f"http://127.0.0.1:{srv.server_port}/v1", "local-main", 1, "physical-measured", {}
+                )
         finally:
             srv.shutdown()
             srv.server_close()
             th.join()
+
+        # Negative control: reasoning-only failure recorded honestly
+        srv2, th2 = benchmark_quality._start_mock_eval_server(delay_s=0.0, fail_category="47 * 13")
+        try:
+            rf = benchmark_quality.run_quality_benchmark(
+                f"http://127.0.0.1:{srv2.server_port}/v1", "local-main", 2, "mock"
+            )
+            self.assertLess(rf["completed_answer_rate"], 1.0)
+            self.assertIsNotNone(rf["failed_latency_median_ms"])
+        finally:
+            srv2.shutdown()
+            srv2.server_close()
+            th2.join()
 
 
 if __name__ == "__main__":

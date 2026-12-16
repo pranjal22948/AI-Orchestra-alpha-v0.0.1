@@ -545,6 +545,199 @@ fn is_valid_completed_checkpoint(v: &Value) -> bool {
         && v["text"].as_str().is_some_and(|s| !s.trim().is_empty())
 }
 
+enum MonitorCmd {
+    StartWave,
+    StopWave,
+    Shutdown,
+}
+
+struct WaveMonitor {
+    tx: std::sync::mpsc::Sender<MonitorCmd>,
+    emergency: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    events: std::sync::Arc<std::sync::Mutex<Vec<Value>>>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl WaveMonitor {
+    fn spawn(
+        policy: scheduler::SchedulerPolicy,
+        profile: scheduler::OperatingProfile,
+        exec_mode: scheduler::ExecutionMode,
+        allow_synthetic: bool,
+    ) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let emergency = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let emg = emergency.clone();
+        let ev = events.clone();
+        let inject_emg_ms: Option<u64> = if allow_synthetic {
+            std::env::var("ORCHESTRA_EMERGENCY_INJECT_MS")
+                .ok()
+                .and_then(|s| s.parse::<u64>().ok())
+        } else {
+            None
+        };
+        let handle = std::thread::spawn(move || {
+            let mon_sched = scheduler::AdaptiveScheduler::new(policy);
+            let mut active = false;
+            let mut wave_started = Instant::now();
+            loop {
+                let cmd = if active {
+                    match rx.recv_timeout(Duration::from_millis(150)) {
+                        Ok(c) => Some(c),
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    }
+                } else {
+                    match rx.recv() {
+                        Ok(c) => Some(c),
+                        Err(_) => break,
+                    }
+                };
+                match cmd {
+                    Some(MonitorCmd::StartWave) => {
+                        active = true;
+                        wave_started = Instant::now();
+                        continue;
+                    }
+                    Some(MonitorCmd::StopWave) => {
+                        active = false;
+                        continue;
+                    }
+                    Some(MonitorCmd::Shutdown) => break,
+                    None => {}
+                }
+                if !active {
+                    continue;
+                }
+                // Always run independent physical safety telemetry even in synthetic test mode.
+                match mem() {
+                    Ok(m_live) => {
+                        let hw_live = hw_profile_from_telemetry(&m_live);
+                        let (lim, mode, pressure, reasons) =
+                            mon_sched.raw_limit_with_mode(profile, &hw_live, exec_mode, true);
+                        if pressure == scheduler::PressureState::EmergencyStop {
+                            emg.store(true, std::sync::atomic::Ordering::SeqCst);
+                        }
+                        if let Ok(mut guard) = ev.lock() {
+                            if guard.len() < 32 {
+                                guard.push(json!({
+                                    "phase": "in_flight",
+                                    "telemetry_source": "physical",
+                                    "admitted_limit": lim,
+                                    "hardware_mode": mode.as_str(),
+                                    "execution_mode": exec_mode.as_str(),
+                                    "pressure_state": pressure.as_str(),
+                                    "reasons": reasons
+                                }));
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        emg.store(true, std::sync::atomic::Ordering::SeqCst);
+                        if let Ok(mut guard) = ev.lock() {
+                            if guard.len() < 32 {
+                                guard.push(json!({
+                                    "phase": "in_flight",
+                                    "telemetry_source": "physical",
+                                    "pressure_state": "emergency-stop",
+                                    "reasons": ["physical_telemetry_sampling_failed"],
+                                    "error": e.to_string()
+                                }));
+                            }
+                        }
+                    }
+                }
+                if let Some(delay_ms) = inject_emg_ms {
+                    if wave_started.elapsed() >= Duration::from_millis(delay_ms) {
+                        emg.store(true, std::sync::atomic::Ordering::SeqCst);
+                        if let Ok(mut guard) = ev.lock() {
+                            if guard.len() < 32 {
+                                guard.push(json!({
+                                    "phase": "in_flight",
+                                    "telemetry_source": "synthetic-emergency-test",
+                                    "scope": "synthetic-in-flight-mock-not-physical-thermal-proof",
+                                    "pressure_state": "emergency-stop",
+                                    "reasons": ["injected_emergency_test_trigger"]
+                                }));
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        Self {
+            tx,
+            emergency,
+            events,
+            handle: Some(handle),
+        }
+    }
+
+    fn start_wave(&self) {
+        let _ = self.tx.send(MonitorCmd::StartWave);
+    }
+
+    fn stop_wave(&self) {
+        let _ = self.tx.send(MonitorCmd::StopWave);
+    }
+
+    fn drain_events(&self) -> Vec<Value> {
+        self.events
+            .lock()
+            .map(|mut g| std::mem::take(&mut *g))
+            .unwrap_or_default()
+    }
+
+    fn shutdown(&mut self) {
+        let _ = self.tx.send(MonitorCmd::Shutdown);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+impl Drop for WaveMonitor {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn send_cancelable_post(
+    client: &reqwest::blocking::Client,
+    url: &str,
+    body: &Value,
+    emergency: &std::sync::atomic::AtomicBool,
+) -> std::result::Result<reqwest::blocking::Response, (String, bool)> {
+    if emergency.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err(("emergency cancellation requested before send".into(), true));
+    }
+    let cli = client.clone();
+    let target = url.to_string();
+    let payload = body.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let res = cli.post(&target).bearer_auth("local").json(&payload).send();
+        let _ = tx.send(res);
+    });
+    loop {
+        if emergency.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err((
+                "client request cancelled due to emergency condition (server-side cancellation unverified)".into(),
+                true,
+            ));
+        }
+        match rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(Ok(resp)) => return Ok(resp),
+            Ok(Err(e)) => return Err((e.to_string(), false)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(("HTTP worker channel disconnected".into(), false));
+            }
+        }
+    }
+}
+
 fn run(
     root: &Path,
     repo: &Path,
@@ -672,6 +865,16 @@ fn run(
     let mut scheduler_trace: Vec<Value> = Vec::new();
     let base_output = num(&c, "output")?;
     let max_output_cap = (num(&c, "context_pool")? / num(&c, "slots")?).saturating_sub(512);
+    let configured_exec_mode = c["execution_mode"]
+        .as_str()
+        .map(scheduler::ExecutionMode::from_name);
+    let monitor_exec_mode = configured_exec_mode.unwrap_or(scheduler::ExecutionMode::CpuOnly);
+    let mut wave_monitor = WaveMonitor::spawn(
+        sched.policy.clone(),
+        op_profile,
+        monitor_exec_mode,
+        allow_synthetic,
+    );
 
     while done.len() < DAG.len() {
         let sample_m = if let Some(ref frames) = injected_trace {
@@ -687,7 +890,15 @@ fn run(
             mem()?
         };
         let hw_snap = hw_profile_from_telemetry(&sample_m);
-        let decision = sched.decide_detailed(op_profile, &hw_snap, true);
+        let active_exec_mode = configured_exec_mode.unwrap_or_else(|| {
+            match scheduler::classify_hardware_mode(&hw_snap) {
+                scheduler::HardwareMode::GpuActive => scheduler::ExecutionMode::Gpu,
+                scheduler::HardwareMode::CpuOnly => scheduler::ExecutionMode::CpuOnly,
+                scheduler::HardwareMode::Unknown => scheduler::ExecutionMode::Unknown,
+                scheduler::HardwareMode::Unavailable => scheduler::ExecutionMode::Unavailable,
+            }
+        });
+        let decision = sched.decide_with_mode(op_profile, &hw_snap, active_exec_mode, true);
         let done_set: HashSet<String> = done.keys().cloned().collect();
         let batch = sched.select_batch(&mut tasks_state, &done_set, decision.admitted);
         let waiting_roles: Vec<String> = tasks_state
@@ -710,6 +921,13 @@ fn run(
                 "run_key": key,
                 "profile": profile,
                 "simulated_telemetry": injected_trace.is_some(),
+                "cancellation_capabilities": {
+                    "stop_new_admission": true,
+                    "cancel_active_client_request": true,
+                    "server_side_cancellation_verified": false,
+                    "owned_process_graceful_stop": "supervisor_only",
+                    "external_processes_untouched": true
+                },
                 "scope": if injected_trace.is_some() {
                     "synthetic-in-flight-mock-not-physical-thermal-proof"
                 } else {
@@ -760,53 +978,7 @@ fn run(
         for r in &batch {
             event(&db, &key, r, "running")?;
         }
-        let wave_done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let emergency_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let in_flight_events: std::sync::Arc<std::sync::Mutex<Vec<Value>>> =
-            std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let policy_copy = sched.policy.clone();
-        let wd_mon = wave_done.clone();
-        let emg_mon = emergency_flag.clone();
-        let ev_mon = in_flight_events.clone();
-        let synthetic_in_flight = injected_trace.is_some();
-        let mon_thread = std::thread::spawn(move || {
-            let mon_sched = scheduler::AdaptiveScheduler::new(policy_copy);
-            while !wd_mon.load(std::sync::atomic::Ordering::SeqCst) {
-                std::thread::sleep(Duration::from_millis(150));
-                if wd_mon.load(std::sync::atomic::Ordering::SeqCst) {
-                    break;
-                }
-                if !synthetic_in_flight {
-                    if let Ok(m_live) = mem() {
-                        let hw_live = hw_profile_from_telemetry(&m_live);
-                        let (lim, mode, pressure, reasons) =
-                            mon_sched.raw_limit_with_reasons(op_profile, &hw_live, true);
-                        if pressure == scheduler::PressureState::EmergencyStop {
-                            emg_mon.store(true, std::sync::atomic::Ordering::SeqCst);
-                        }
-                        if let Ok(mut guard) = ev_mon.lock() {
-                            if guard.len() < 32 {
-                                guard.push(json!({
-                                    "phase": "in_flight",
-                                    "admitted_limit": lim,
-                                    "hardware_mode": mode.as_str(),
-                                    "pressure_state": pressure.as_str(),
-                                    "reasons": reasons
-                                }));
-                            }
-                        }
-                    }
-                } else if let Ok(mut guard) = ev_mon.lock() {
-                    if guard.len() < 8 {
-                        guard.push(json!({
-                            "phase": "in_flight",
-                            "scope": "synthetic-in-flight-mock-not-physical-thermal-proof",
-                            "pressure_state": "monitored"
-                        }));
-                    }
-                }
-            }
-        });
+        wave_monitor.start_wave();
 
         let results = std::thread::scope(|scope| {
             let mut jobs = Vec::new();
@@ -815,7 +987,7 @@ fn run(
                 let url = &url;
                 let prompt = &prompt;
                 let c_ref = &c;
-                let emg_worker = &emergency_flag;
+                let emg_worker = &wave_monitor.emergency;
                 let m = if r == "security-auditor" {
                     c["deep"].clone()
                 } else {
@@ -824,7 +996,7 @@ fn run(
                 jobs.push((
                     r.clone(),
                     scope.spawn(
-                        move || -> std::result::Result<Value, (String, Option<Value>)> {
+                        move || -> std::result::Result<Value, (String, Option<Value>, bool)> {
                             let start = Instant::now();
                             let mut thinking_attempt = 0u64;
                             let mut last_classified: Option<ClassifiedResponse> = None;
@@ -834,6 +1006,7 @@ fn run(
                                         "aborted due to in-flight emergency resource pressure"
                                             .into(),
                                         None,
+                                        true,
                                     ));
                                 }
                                 let req_tokens = if thinking_attempt == 0 {
@@ -853,15 +1026,19 @@ fn run(
                                 );
                                 let mut attempt = 0u64;
                                 let resp = loop {
-                                    let res = client
-                                        .post(url)
-                                        .bearer_auth("local")
-                                        .json(&body)
-                                        .send()
-                                        .map_err(|e| (e.to_string(), None))?;
+                                    let res = send_cancelable_post(client, url, &body, emg_worker)
+                                        .map_err(|(msg, is_cancel)| (msg, None, is_cancel))?;
                                     if res.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
                                         && attempt < rate_retries
                                     {
+                                        if emg_worker.load(std::sync::atomic::Ordering::SeqCst) {
+                                            return Err((
+                                                "aborted during retry backoff due to emergency"
+                                                    .into(),
+                                                None,
+                                                true,
+                                            ));
+                                        }
                                         let retry_after = res
                                             .headers()
                                             .get("retry-after")
@@ -877,9 +1054,17 @@ fn run(
                                     }
                                     break res
                                         .error_for_status()
-                                        .map_err(|e| (e.to_string(), None))?;
+                                        .map_err(|e| (e.to_string(), None, false))?;
                                 };
-                                let v: Value = resp.json().map_err(|e| (e.to_string(), None))?;
+                                if emg_worker.load(std::sync::atomic::Ordering::SeqCst) {
+                                    return Err((
+                                        "emergency triggered after response arrival".into(),
+                                        None,
+                                        true,
+                                    ));
+                                }
+                                let v: Value =
+                                    resp.json().map_err(|e| (e.to_string(), None, false))?;
                                 let classified = classify_response(&v);
                                 let can_retry_truncated = classified.state == "truncated"
                                     && thinking_attempt == 0
@@ -936,6 +1121,7 @@ fn run(
                                         partial_reasoning.len()
                                     ),
                                     partial_payload,
+                                    false,
                                 ));
                             }
                         },
@@ -947,18 +1133,16 @@ fn run(
                     (
                         r,
                         j.join()
-                            .unwrap_or_else(|_| Err(("worker panic".into(), None))),
+                            .unwrap_or_else(|_| Err(("worker panic".into(), None, false))),
                     )
                 })
                 .collect::<Vec<_>>()
         });
-        wave_done.store(true, std::sync::atomic::Ordering::SeqCst);
-        let _ = mon_thread.join();
-        if let Ok(mut guard) = in_flight_events.lock() {
-            scheduler_trace.append(&mut *guard);
-        }
+        wave_monitor.stop_wave();
+        scheduler_trace.extend(wave_monitor.drain_events());
 
         let mut failed = false;
+        let mut emergency_aborted = false;
         for (r, v) in results {
             match v {
                 Ok(v) => {
@@ -973,9 +1157,23 @@ fn run(
                     event(&db, &key, &r, "completed")?;
                     done.insert(r, v);
                 }
-                Err((msg, partial_opt)) => {
+                Err((msg, partial_opt, is_cancel)) => {
                     eprintln!("{r}: {msg}");
-                    if let Some(partial) = partial_opt {
+                    if is_cancel {
+                        emergency_aborted = true;
+                        let cancel_payload = json!({
+                            "role": r,
+                            "response_state": "cancelled",
+                            "client_connection_cancelled": true,
+                            "server_side_cancellation_verified": false,
+                            "reason": msg
+                        });
+                        db.execute(
+                            "insert or replace into partial_results values (?,?,?)",
+                            params![key, r, cancel_payload.to_string()],
+                        )?;
+                        event(&db, &key, &r, "cancelled:emergency")?;
+                    } else if let Some(partial) = partial_opt {
                         let st = partial["response_state"].as_str().unwrap_or("partial");
                         db.execute(
                             "insert or replace into partial_results values (?,?,?)",
@@ -995,6 +1193,13 @@ fn run(
                 "run_key": key,
                 "profile": profile,
                 "simulated_telemetry": injected_trace.is_some(),
+                "cancellation_capabilities": {
+                    "stop_new_admission": true,
+                    "cancel_active_client_request": true,
+                    "server_side_cancellation_verified": false,
+                    "owned_process_graceful_stop": "supervisor_only",
+                    "external_processes_untouched": true
+                },
                 "scope": if injected_trace.is_some() {
                     "synthetic-in-flight-mock-not-physical-thermal-proof"
                 } else {
@@ -1010,12 +1215,20 @@ fn run(
                 .map(|(r, v)| format!("## {r}\n{}\n", v["text"].as_str().unwrap_or("")))
                 .collect::<String>(),
         )?;
+        if emergency_aborted {
+            wave_monitor.shutdown();
+            return Err(err(
+                "emergency abort triggered during active inference; checkpoints preserved; manual --resume required",
+            ));
+        }
         if failed {
+            wave_monitor.shutdown();
             return Err(err(
                 "task failed; partial checkpoints preserved; use --resume",
             ));
         }
     }
+    wave_monitor.shutdown();
     Ok(json!(done))
 }
 
@@ -1364,5 +1577,23 @@ mod tests {
         assert!(!is_valid_completed_checkpoint(
             &json!({"text": "legacy trunc", "finish_reason": "length"})
         ));
+    }
+
+    #[test]
+    fn interruptible_monitor_shuts_down_well_under_150ms() {
+        let mut mon = WaveMonitor::spawn(
+            scheduler::SchedulerPolicy::default(),
+            scheduler::OperatingProfile::Performance,
+            scheduler::ExecutionMode::CpuOnly,
+            false,
+        );
+        let t0 = Instant::now();
+        for _ in 0..5 {
+            mon.start_wave();
+            mon.stop_wave();
+        }
+        mon.shutdown();
+        // Previously 5 waves imposed ~750ms of fixed 150ms sleep; interruptible wait must be < 100ms.
+        assert!(t0.elapsed() < Duration::from_millis(100));
     }
 }

@@ -42,6 +42,41 @@ impl OperatingProfile {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExecutionMode {
+    CpuOnly,
+    Gpu,
+    HybridCpuGpu,
+    Unknown,
+    Unavailable,
+}
+
+impl ExecutionMode {
+    pub fn from_name(name: &str) -> Self {
+        match name.trim().to_lowercase().as_str() {
+            "cpu" | "cpu-only" => Self::CpuOnly,
+            "gpu" | "gpu-only" => Self::Gpu,
+            "hybrid" | "hybrid-cpu-gpu" => Self::HybridCpuGpu,
+            "unavailable" => Self::Unavailable,
+            _ => Self::Unknown,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::CpuOnly => "cpu-only",
+            Self::Gpu => "gpu",
+            Self::HybridCpuGpu => "hybrid-cpu-gpu",
+            Self::Unknown => "unknown",
+            Self::Unavailable => "unavailable",
+        }
+    }
+
+    pub fn requires_gpu_telemetry(self) -> bool {
+        matches!(self, Self::Gpu | Self::HybridCpuGpu)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HardwareMode {
     CpuOnly,
     GpuActive,
@@ -140,6 +175,7 @@ pub struct SchedulerDecision {
     pub raw_target: usize,
     pub paused: bool,
     pub hardware_mode: HardwareMode,
+    pub execution_mode: ExecutionMode,
     pub pressure_state: PressureState,
     pub reasons: Vec<String>,
 }
@@ -152,6 +188,7 @@ impl SchedulerDecision {
             "raw_target": self.raw_target,
             "paused": self.paused,
             "hardware_mode": self.hardware_mode.as_str(),
+            "execution_mode": self.execution_mode.as_str(),
             "pressure_state": self.pressure_state.as_str(),
             "reasons": self.reasons,
             "kv_cache_note": "Reducing request concurrency does not automatically free preallocated engine KV-cache memory."
@@ -181,14 +218,19 @@ impl AdaptiveScheduler {
         }
     }
 
-    pub fn raw_limit_with_reasons(
+    pub fn raw_limit_with_mode(
         &self,
         profile: OperatingProfile,
         hw: &HardwareProfile,
+        exec_mode: ExecutionMode,
         context_pool_ok: bool,
     ) -> (usize, HardwareMode, PressureState, Vec<String>) {
         let mut reasons = Vec::new();
         let mode = classify_hardware_mode(hw);
+        if matches!(exec_mode, ExecutionMode::Unknown | ExecutionMode::Unavailable) {
+            reasons.push("execution_mode_unknown_or_unavailable".into());
+            return (0, mode, PressureState::Pause, reasons);
+        }
         if profile == OperatingProfile::Gaming {
             reasons.push("gaming_profile".into());
             return (0, mode, PressureState::Pause, reasons);
@@ -272,9 +314,12 @@ impl AdaptiveScheduler {
         if hw.cpu_temp_c.is_some_and(|t| t >= 90) {
             reasons.push("cpu_thermal_throttle".into());
         }
-        // In GPU-active mode, missing GPU temp or insufficient VRAM fails closed (0),
-        // never assuming concurrency=1 is safe under insufficient GPU memory.
-        if mode == HardwareMode::GpuActive {
+        // When active execution mode requires GPU (Gpu or HybridCpuGpu), missing GPU
+        // telemetry MUST fail closed rather than silently downgrading to CPU-only.
+        if exec_mode.requires_gpu_telemetry() {
+            if mode != HardwareMode::GpuActive {
+                reasons.push("gpu_telemetry_missing_for_gpu_workload".into());
+            }
             if hw.gpu_temp_c.is_none() {
                 reasons.push("gpu_temp_unavailable".into());
             }
@@ -295,8 +340,8 @@ impl AdaptiveScheduler {
             n = n.min(1);
             pressure = PressureState::Throttle;
         }
-        if mode == HardwareMode::CpuOnly {
-            reasons.push("cpu_only_mode".into());
+        if exec_mode == ExecutionMode::CpuOnly {
+            reasons.push("cpu_only_execution_mode".into());
             n = n.min(1);
         } else if hw
             .gpu_temp_c
@@ -310,21 +355,37 @@ impl AdaptiveScheduler {
         (n, mode, pressure, reasons)
     }
 
+    pub fn raw_limit_with_reasons(
+        &self,
+        profile: OperatingProfile,
+        hw: &HardwareProfile,
+        context_pool_ok: bool,
+    ) -> (usize, HardwareMode, PressureState, Vec<String>) {
+        let inferred = match classify_hardware_mode(hw) {
+            HardwareMode::GpuActive => ExecutionMode::Gpu,
+            HardwareMode::CpuOnly => ExecutionMode::CpuOnly,
+            HardwareMode::Unknown => ExecutionMode::Unknown,
+            HardwareMode::Unavailable => ExecutionMode::Unavailable,
+        };
+        self.raw_limit_with_mode(profile, hw, inferred, context_pool_ok)
+    }
+
     pub fn raw_limit(&self, profile: OperatingProfile, hw: &HardwareProfile) -> usize {
         self.raw_limit_with_reasons(profile, hw, true).0
     }
 
     /// Apply immediate scale-down on pressure and tick + elapsed-time cooldown on scale-up.
-    pub fn decide_detailed(
+    pub fn decide_with_mode(
         &mut self,
         profile: OperatingProfile,
         hw: &HardwareProfile,
+        exec_mode: ExecutionMode,
         context_pool_ok: bool,
     ) -> SchedulerDecision {
         self.tick += 1;
         let now = Instant::now();
         let (target, mode, pressure, mut reasons) =
-            self.raw_limit_with_reasons(profile, hw, context_pool_ok);
+            self.raw_limit_with_mode(profile, hw, exec_mode, context_pool_ok);
         if target <= self.current_concurrency {
             if target < self.current_concurrency {
                 self.current_concurrency = target;
@@ -338,6 +399,7 @@ impl AdaptiveScheduler {
                 raw_target: target,
                 paused: self.current_concurrency == 0,
                 hardware_mode: mode,
+                execution_mode: exec_mode,
                 pressure_state: pressure,
                 reasons,
             };
@@ -365,9 +427,25 @@ impl AdaptiveScheduler {
             raw_target: target,
             paused: self.current_concurrency == 0,
             hardware_mode: mode,
+            execution_mode: exec_mode,
             pressure_state: pressure,
             reasons,
         }
+    }
+
+    pub fn decide_detailed(
+        &mut self,
+        profile: OperatingProfile,
+        hw: &HardwareProfile,
+        context_pool_ok: bool,
+    ) -> SchedulerDecision {
+        let inferred = match classify_hardware_mode(hw) {
+            HardwareMode::GpuActive => ExecutionMode::Gpu,
+            HardwareMode::CpuOnly => ExecutionMode::CpuOnly,
+            HardwareMode::Unknown => ExecutionMode::Unknown,
+            HardwareMode::Unavailable => ExecutionMode::Unavailable,
+        };
+        self.decide_with_mode(profile, hw, inferred, context_pool_ok)
     }
 
     pub fn decide(&mut self, profile: OperatingProfile, hw: &HardwareProfile) -> usize {
@@ -539,9 +617,23 @@ mod tests {
         // CPU-only mode remains independently functional without GPU sensors
         let cpu = simulation_profile("cpu-16").unwrap();
         let mut cpu_sched = AdaptiveScheduler::new(SchedulerPolicy::default());
-        let d_cpu = cpu_sched.decide_detailed(OperatingProfile::Eco, &cpu, true);
+        let d_cpu = cpu_sched.decide_with_mode(
+            OperatingProfile::Eco,
+            &cpu,
+            ExecutionMode::CpuOnly,
+            true,
+        );
         assert_eq!(d_cpu.hardware_mode, HardwareMode::CpuOnly);
+        assert_eq!(d_cpu.execution_mode, ExecutionMode::CpuOnly);
         assert_eq!(d_cpu.admitted, 1);
+
+        // Active GPU execution mode with missing GPU sensors MUST fail closed (never downgrade to CPU-only)
+        let d_gpu_missing =
+            cpu_sched.decide_with_mode(OperatingProfile::Eco, &cpu, ExecutionMode::Gpu, true);
+        assert_eq!(d_gpu_missing.admitted, 0);
+        assert!(d_gpu_missing
+            .reasons
+            .contains(&"gpu_telemetry_missing_for_gpu_workload".to_string()));
     }
 
     #[test]
