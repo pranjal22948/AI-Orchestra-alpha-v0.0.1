@@ -48,10 +48,7 @@ fn linux_mem() -> Result<Value> {
         .lines()
         .filter_map(|l| {
             let (k, v) = l.split_once(':')?;
-            Some((
-                k,
-                v.split_whitespace().next()?.parse::<u64>().ok()? / 1024,
-            ))
+            Some((k, v.split_whitespace().next()?.parse::<u64>().ok()? / 1024))
         })
         .collect();
     let psi = fs::read_to_string("/proc/pressure/memory")
@@ -232,11 +229,7 @@ fn snapshot(repo: &Path, task: &str, budget: usize) -> Result<String> {
     for name in String::from_utf8_lossy(&o.stdout).split('\0') {
         if name.is_empty()
             || name.split(['/', '\\']).any(|s| {
-                s.is_empty()
-                    || s == "."
-                    || s == ".."
-                    || s.starts_with('.')
-                    || secret.is_match(s)
+                s.is_empty() || s == "." || s == ".." || s.starts_with('.') || secret.is_match(s)
             })
         {
             continue;
@@ -244,7 +237,19 @@ fn snapshot(repo: &Path, task: &str, budget: usize) -> Result<String> {
         let p = repo.join(name);
         if !matches!(
             p.extension().and_then(|x| x.to_str()),
-            Some("py" | "js" | "ts" | "go" | "rs" | "java" | "c" | "h" | "cpp" | "md" | "html" | "css")
+            Some(
+                "py" | "js"
+                    | "ts"
+                    | "go"
+                    | "rs"
+                    | "java"
+                    | "c"
+                    | "h"
+                    | "cpp"
+                    | "md"
+                    | "html"
+                    | "css"
+            )
         ) {
             continue;
         }
@@ -363,12 +368,17 @@ fn run(root: &Path, repo: &Path, task: &str, profile: &str, resume: bool) -> Res
     let context = snapshot(&repo, task, num(&c, "context_chars")? as usize)?;
     let key = format!(
         "rust-{:x}",
-        Sha256::digest(format!("{}\0{task}\0{context}\0{c}\0{profile}", repo.display()))
+        Sha256::digest(format!(
+            "{}\0{task}\0{context}\0{c}\0{profile}",
+            repo.display()
+        ))
     );
     let mut done: BTreeMap<String, Value> = BTreeMap::new();
     if resume {
         let mut q = db.prepare("select role,payload from results where run=?")?;
-        for row in q.query_map([&key], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+        for row in q.query_map([&key], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })? {
             let (r, p) = row?;
             if let Ok(v) = serde_json::from_str::<Value>(&p) {
                 if v["text"].is_string() {
@@ -380,9 +390,22 @@ fn run(root: &Path, repo: &Path, task: &str, profile: &str, resume: bool) -> Res
         db.execute("delete from results where run=?", [&key])?;
     }
     for (r, _) in DAG {
-        event(&db, &key, r, if done.contains_key(*r) { "completed" } else { "waiting" })?;
+        event(
+            &db,
+            &key,
+            r,
+            if done.contains_key(*r) {
+                "completed"
+            } else {
+                "waiting"
+            },
+        )?;
     }
-    let url = endpoint(c["base_url"].as_str().ok_or_else(|| err("missing endpoint"))?)?;
+    let url = endpoint(
+        c["base_url"]
+            .as_str()
+            .ok_or_else(|| err("missing endpoint"))?,
+    )?;
     let timeout_secs = num(&c, "timeout")?;
     let client = reqwest::blocking::Client::builder()
         .no_proxy()

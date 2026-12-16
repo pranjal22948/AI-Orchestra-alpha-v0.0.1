@@ -51,9 +51,7 @@ pub fn bench() -> Value {
         Ok(v) => v,
         Err(e) => return json!({"error": e.to_string()}),
     };
-    if m["available"].as_u64().unwrap_or(0) < 4096
-        || m["psi_full"].as_f64().unwrap_or(0.0) > 5.0
-    {
+    if m["available"].as_u64().unwrap_or(0) < 4096 || m["psi_full"].as_f64().unwrap_or(0.0) > 5.0 {
         return json!({"error": "memory reserve breached"});
     }
     let start = Instant::now();
@@ -133,10 +131,7 @@ pub fn serve(port: u16) -> Result<()> {
         let (status, kind, body) = if !allowed {
             ("403 Forbidden", "text/plain", "Forbidden".into())
         } else if method == "GET" && target == "/api/telemetry" {
-            let mut v = cache
-                .lock()
-                .map_err(|_| err("cache poisoned"))?
-                .clone();
+            let mut v = cache.lock().map_err(|_| err("cache poisoned"))?.clone();
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_secs_f64())
@@ -146,7 +141,11 @@ pub fn serve(port: u16) -> Result<()> {
             }
             ("200 OK", "application/json", v.to_string())
         } else if method == "GET" && target == "/" {
-            ("200 OK", "text/html", include_str!("dashboard.html").to_string())
+            (
+                "200 OK",
+                "text/html",
+                include_str!("dashboard.html").to_string(),
+            )
         } else {
             ("404 Not Found", "text/plain", "Not found".into())
         };
@@ -258,10 +257,7 @@ pub fn supervise_with_options(
             }
             polls += 1;
             if let (Some(url), Some(cli)) = (&health, &client) {
-                let ok = cli
-                    .get(url)
-                    .send()
-                    .is_ok_and(|r| r.status().as_u16() < 500);
+                let ok = cli.get(url).send().is_ok_and(|r| r.status().as_u16() < 500);
                 if ok {
                     health_seen = true;
                     unhealthy = 0;
