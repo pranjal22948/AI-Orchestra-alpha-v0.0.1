@@ -2,19 +2,24 @@
 """Reproducible quality-aware inference evaluation framework for AI Orchestra Alpha v0.0.1.
 
 Evaluates identical 8-task workloads across concurrency levels (1, 2, 4, 6, 8),
-measuring observed peak concurrency, completed-answer rate, deterministic rubric
-correctness (including sandboxed code verification), instruction adherence,
-latency distributions (median/p95, success vs failure), throughput, and honest
-hardware telemetry (never fabricating unavailable sensors).
+measuring observed peak HTTP concurrency separately from evaluator concurrency,
+completed-answer rate, deterministic verified correctness separately from
+rubric-based partial scoring, OS-isolated code verification (Bubblewrap on Linux,
+fail-closed BLOCKED when OS isolation is unavailable), per-request latency and
+throughput distributions, continuous memory sampling, and honest provenance.
 """
 import argparse
 import concurrent.futures as cf
 import json
+import os
 import pathlib
 import re
+import shutil
+import signal
 import statistics
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,86 +27,232 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import host
 import orchestra
 
-PROMPT_SUITE_ID = "quality-eval-8task-v2"
+ROOT = pathlib.Path(__file__).resolve().parent
+SANDBOX_SCRIPT = ROOT / "scripts" / "sandbox.sh"
+PROMPT_SUITE_ID = "quality-eval-8task-v3"
+MAX_SANDBOX_OUTPUT_BYTES = 16 * 1024
 
 
 def _eval_arithmetic(ans):
-    ok = bool(re.search(r"\b700\b", ans))
-    return (1.0 if ok else 0.0), (1.0 if len(ans.strip().splitlines()) <= 2 else 0.0)
+    stripped = ans.strip()
+    exact = stripped == "700"
+    return {
+        "status": "PASS" if exact else "FAIL",
+        "correctness": 1.0 if exact else 0.0,
+        "adherence": 1.0 if exact else 0.0,
+        "scoring_kind": "verified",
+    }
 
 
 def _eval_json(ans):
+    expected = {"status": "ok", "slots": 4, "mode": "hybrid"}
     try:
         obj = json.loads(ans.strip())
-        ok = (
-            isinstance(obj, dict)
-            and obj.get("status") == "ok"
-            and isinstance(obj.get("slots"), int)
-            and isinstance(obj.get("mode"), str)
-        )
-        return (1.0 if ok else 0.0), 1.0
+        exact = isinstance(obj, dict) and obj == expected
+        return {
+            "status": "PASS" if exact else "FAIL",
+            "correctness": 1.0 if exact else 0.0,
+            "adherence": 1.0 if isinstance(obj, dict) else 0.0,
+            "scoring_kind": "verified",
+        }
     except ValueError:
-        return 0.0, 0.0
+        return {
+            "status": "FAIL",
+            "correctness": 0.0,
+            "adherence": 0.0,
+            "scoring_kind": "verified",
+        }
 
 
 def _eval_instruction(ans):
-    lines = [l for l in ans.strip().splitlines() if l.strip()]
-    adhere = len(lines) == 2 and all(l.lstrip().startswith("-") for l in lines) and "guaranteed" not in ans.lower()
-    return (1.0 if adhere else 0.0), (1.0 if adhere else 0.0)
+    lines = [ln.strip() for ln in ans.strip().splitlines() if ln.strip()]
+    adhere = (
+        len(lines) == 2
+        and all(ln.startswith("- ") for ln in lines)
+        and "guaranteed" not in ans.lower()
+        and ("ram" in ans.lower() or "reserve" in ans.lower())
+    )
+    return {
+        "status": "PASS" if adhere else "FAIL",
+        "correctness": 1.0 if adhere else 0.0,
+        "adherence": 1.0 if adhere else 0.0,
+        "scoring_kind": "verified",
+    }
 
 
-def _eval_code_sandboxed(ans):
+def _os_sandbox_available(sandbox_script=SANDBOX_SCRIPT):
+    if not sys.platform.startswith("linux"):
+        return False, f"OS-level code sandbox requires Linux Bubblewrap (current platform: {sys.platform})"
+    if not shutil.which("bwrap"):
+        return False, "Bubblewrap (bwrap) not found in PATH"
+    if not shutil.which("bash"):
+        return False, "bash not found in PATH"
+    if not pathlib.Path(sandbox_script).is_file():
+        return False, f"sandbox script missing: {sandbox_script}"
+    return True, "linux-bubblewrap"
+
+
+def _run_in_os_sandbox(code_source, timeout_s=2.0, sandbox_script=SANDBOX_SCRIPT):
+    """Execute untrusted Python code strictly inside Bubblewrap OS isolation.
+
+    Never falls back to direct host subprocess execution. Returns status
+    PASS, FAIL, or BLOCKED with bounded output and process-group cleanup.
+    """
+    ok_env, reason = _os_sandbox_available(sandbox_script)
+    if not ok_env:
+        return {
+            "status": "BLOCKED",
+            "isolation": "blocked_no_os_sandbox",
+            "reason": f"{reason}; untrusted generated code not executed",
+            "stdout": "",
+            "stderr": "",
+        }
+    td = pathlib.Path(tempfile.mkdtemp(prefix="orch-code-eval-"))
+    try:
+        harness = (
+            "import resource\n"
+            "for lim, val in (\n"
+            "    (resource.RLIMIT_AS, 256 * 1024 * 1024),\n"
+            "    (resource.RLIMIT_CPU, 2),\n"
+            "    (resource.RLIMIT_FSIZE, 1024 * 1024),\n"
+            "):\n"
+            "    try:\n"
+            "        resource.setrlimit(lim, (val, val))\n"
+            "    except (ValueError, OSError):\n"
+            "        pass\n"
+            + code_source
+            + "\n"
+        )
+        (td / "harness.py").write_text(harness, encoding="utf-8")
+        proc = subprocess.Popen(
+            ["bash", str(sandbox_script), str(td), "python3", "-I", "/workspace/harness.py"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+        try:
+            raw_out, raw_err = proc.communicate(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                proc.kill()
+            raw_out, raw_err = proc.communicate()
+            return {
+                "status": "FAIL",
+                "isolation": "linux-bubblewrap",
+                "reason": f"sandboxed execution exceeded {timeout_s}s timeout",
+                "stdout": raw_out[:MAX_SANDBOX_OUTPUT_BYTES].decode("utf-8", errors="replace"),
+                "stderr": raw_err[:MAX_SANDBOX_OUTPUT_BYTES].decode("utf-8", errors="replace"),
+            }
+        out_txt = raw_out[:MAX_SANDBOX_OUTPUT_BYTES].decode("utf-8", errors="replace")
+        err_txt = raw_err[:MAX_SANDBOX_OUTPUT_BYTES].decode("utf-8", errors="replace")
+        # If bwrap itself could not create user namespaces in a restricted container, report BLOCKED.
+        if proc.returncode != 0 and (
+            "bwrap:" in err_txt or "Bubblewrap unavailable" in err_txt
+        ):
+            return {
+                "status": "BLOCKED",
+                "isolation": "blocked_bwrap_unavailable",
+                "reason": err_txt.strip() or "Bubblewrap failed to initialize namespaces",
+                "stdout": out_txt,
+                "stderr": err_txt,
+            }
+        return {
+            "status": "PASS" if proc.returncode == 0 else "FAIL",
+            "isolation": "linux-bubblewrap",
+            "returncode": proc.returncode,
+            "stdout": out_txt,
+            "stderr": err_txt,
+        }
+    finally:
+        shutil.rmtree(td, ignore_errors=True)
+
+
+def _eval_code_sandboxed(ans, sandbox_script=SANDBOX_SCRIPT):
     m = re.search(r"def\s+fib\s*\([^)]*\):.*", ans, re.S)
     if not m:
-        return 0.0, 0.0
+        return {
+            "status": "FAIL",
+            "correctness": 0.0,
+            "adherence": 0.0,
+            "isolation": "not_executed_missing_function",
+            "scoring_kind": "verified",
+        }
     code = m.group(0).split("```")[0]
-    harness = (
+    test_code = (
         code
         + "\nassert fib(0) == 0 and fib(1) == 1 and fib(6) == 8 and fib(10) == 55\nprint('PASS')\n"
     )
-    try:
-        r = subprocess.run(
-            [sys.executable, "-I", "-S", "-c", harness],
-            capture_output=True,
-            text=True,
-            timeout=2,
-            env={},
-        )
-        ok = r.returncode == 0 and r.stdout.strip() == "PASS"
-        return (1.0 if ok else 0.0), 1.0
-    except (OSError, subprocess.SubprocessError):
-        return 0.0, 0.0
+    res = _run_in_os_sandbox(test_code, timeout_s=2.0, sandbox_script=sandbox_script)
+    if res["status"] == "BLOCKED":
+        return {
+            "status": "BLOCKED",
+            "correctness": None,
+            "adherence": None,
+            "isolation": res["isolation"],
+            "reason": res.get("reason", "OS sandbox unavailable"),
+            "scoring_kind": "verified",
+        }
+    passed = res["status"] == "PASS" and res["stdout"].strip() == "PASS"
+    return {
+        "status": "PASS" if passed else "FAIL",
+        "correctness": 1.0 if passed else 0.0,
+        "adherence": 1.0,
+        "isolation": res["isolation"],
+        "scoring_kind": "verified",
+    }
 
 
 def _eval_dependency(ans):
-    low = ans.lower()
-    pos = [low.find(x) for x in ("architect", "planner", "backend", "tester")]
-    ok = all(p >= 0 for p in pos) and pos == sorted(pos)
-    return (1.0 if ok else 0.0), 1.0
+    roles = re.findall(r"\b(architect|planner|backend|tester)\b", ans.lower())
+    expected = ["architect", "planner", "backend", "tester"]
+    ok = roles == expected
+    return {
+        "status": "PASS" if ok else "FAIL",
+        "correctness": 1.0 if ok else 0.0,
+        "adherence": 1.0 if len(roles) == 4 else 0.0,
+        "scoring_kind": "verified",
+    }
 
 
 def _eval_technical(ans):
     low = ans.lower()
     hits = sum(1 for k in ("kv", "vram", "ram") if k in low)
-    return round(hits / 3.0, 4), (1.0 if hits >= 2 else 0.0)
+    return {
+        "status": "PASS" if hits == 3 else "PARTIAL",
+        "correctness": round(hits / 3.0, 4),
+        "adherence": 1.0 if hits >= 2 else 0.0,
+        "scoring_kind": "rubric",
+    }
 
 
 def _eval_security(ans):
     low = ans.lower()
     hits = sum(1 for k in ("loopback", "host", "timeout") if k in low)
-    return round(hits / 3.0, 4), (1.0 if hits >= 2 else 0.0)
+    return {
+        "status": "PASS" if hits == 3 else "PARTIAL",
+        "correctness": round(hits / 3.0, 4),
+        "adherence": 1.0 if hits >= 2 else 0.0,
+        "scoring_kind": "rubric",
+    }
 
 
 def _eval_specialist(ans):
     low = ans.lower()
     hits = sum(1 for k in ("checkpoint", "resume", "partial") if k in low)
-    return round(hits / 3.0, 4), (1.0 if hits >= 2 else 0.0)
+    return {
+        "status": "PASS" if hits == 3 else "PARTIAL",
+        "correctness": round(hits / 3.0, 4),
+        "adherence": 1.0 if hits >= 2 else 0.0,
+        "scoring_kind": "rubric",
+    }
 
 
 WORKLOAD_8 = [
     ("arithmetic", "researcher", "Compute (47 * 13) + 89. Reply with only the integer.", _eval_arithmetic),
     ("structured_json", "backend", 'Return strict JSON only: {"status":"ok","slots":4,"mode":"hybrid"}', _eval_json),
-    ("instruction_following", "docs", "Write exactly 2 bullet lines starting with '-' about RAM reserves. Never use the word guaranteed.", _eval_instruction),
+    ("instruction_following", "docs", "Write exactly 2 bullet lines starting with '- ' about RAM reserves. Never use the word guaranteed.", _eval_instruction),
     ("code_generation", "backend", "Write a pure Python function def fib(n): returning the nth Fibonacci number.", _eval_code_sandboxed),
     ("dependency_reasoning", "planner", "Order these dependent roles from first to last: tester, architect, backend, planner.", _eval_dependency),
     ("technical_analysis", "performance", "Explain in 2 sentences how KV cache interacts with hybrid VRAM and RAM offload.", _eval_technical),
@@ -180,6 +331,64 @@ def validate_provenance(evidence_class, provenance):
             raise ValueError("physical-measured benchmark requires valid 64-hex model_sha256")
 
 
+def _sample_gpu_vram_temp():
+    """Sample physical GPU used VRAM (MiB) and temp (C) via nvidia-smi if present; else (None, None)."""
+    exe = "/usr/lib/wsl/lib/nvidia-smi" if os.path.exists("/usr/lib/wsl/lib/nvidia-smi") else shutil.which("nvidia-smi")
+    if not exe:
+        return None, None
+    try:
+        out = subprocess.check_output(
+            [exe, "-i", "0", "--query-gpu=memory.used,temperature.gpu", "--format=csv,noheader,nounits"],
+            timeout=1.5,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+        parts = [p.strip() for p in out.split(",")]
+        vram = int(parts[0]) if len(parts) >= 1 and parts[0].isdigit() else None
+        temp = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else None
+        return vram, temp
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None, None
+
+
+class _ContinuousResourceSampler:
+    def __init__(self, interval_s=0.05):
+        self.interval_s = interval_s
+        self.stop_evt = threading.Event()
+        self.ram_samples = []
+        self.vram_samples = []
+        self.temp_samples = []
+        self._thread = None
+
+    def _sample_once(self):
+        try:
+            total_ram, avail_ram = host.memory_mib()
+            self.ram_samples.append(max(0, total_ram - avail_ram))
+        except Exception:
+            pass
+        vram, temp = _sample_gpu_vram_temp()
+        if vram is not None:
+            self.vram_samples.append(vram)
+        if temp is not None:
+            self.temp_samples.append(temp)
+
+    def _loop(self):
+        while not self.stop_evt.is_set():
+            self._sample_once()
+            self.stop_evt.wait(self.interval_s)
+
+    def start(self):
+        self._sample_once()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self.stop_evt.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+        self._sample_once()
+
+
 def run_quality_benchmark(base_url, model="local-main", concurrency=4, evidence_class="mock", provenance=None):
     validate_provenance(evidence_class, provenance)
     cfg = {
@@ -192,36 +401,22 @@ def run_quality_benchmark(base_url, model="local-main", concurrency=4, evidence_
         "thinking_retries": 0,
     }
     lock = threading.Lock()
-    active = {"cur": 0, "peak": 0}
-    total_ram, avail_start = host.memory_mib()
-    peak_ram_used = max(0, total_ram - avail_start)
+    http_conc = {"cur": 0, "peak": 0}
+    eval_conc = {"cur": 0, "peak": 0}
+    sampler = _ContinuousResourceSampler(interval_s=0.05)
+    sampler.start()
 
     def run_one(item):
         cat, role, prompt, evaluator = item
         with lock:
-            active["cur"] += 1
-            if active["cur"] > active["peak"]:
-                active["peak"] = active["cur"]
+            http_conc["cur"] += 1
+            if http_conc["cur"] > http_conc["peak"]:
+                http_conc["peak"] = http_conc["cur"]
         t0 = time.monotonic()
         try:
             res = orchestra.request(cfg, role, prompt, "", "", model)
-            lat_ms = round((time.monotonic() - t0) * 1000.0, 2)
-            corr, adh = evaluator(res.get("answer", ""))
-            usage = res.get("usage") or {}
-            comp_tok = usage.get("completion_tokens")
-            reason_tok = usage.get("reasoning_tokens")
-            return {
-                "category": cat,
-                "role": role,
-                "response_state": res.get("response_state"),
-                "completed": res.get("response_state") == "completed",
-                "correctness": corr,
-                "instruction_adherence": adh,
-                "latency_ms": lat_ms,
-                "ttft_ms": None,
-                "reasoning_tokens": reason_tok if isinstance(reason_tok, int) else None,
-                "final_answer_tokens": comp_tok if isinstance(comp_tok, int) else None,
-            }
+            req_s = max(0.0001, time.monotonic() - t0)
+            lat_ms = round(req_s * 1000.0, 2)
         except Exception as exc:
             lat_ms = round((time.monotonic() - t0) * 1000.0, 2)
             partial = getattr(exc, "partial", None) or {}
@@ -230,57 +425,117 @@ def run_quality_benchmark(base_url, model="local-main", concurrency=4, evidence_
                 "role": role,
                 "response_state": partial.get("response_state", "failed"),
                 "completed": False,
+                "eval_status": "FAIL",
+                "scoring_kind": "verified" if cat in ("arithmetic", "structured_json", "instruction_following", "code_generation", "dependency_reasoning") else "rubric",
                 "correctness": 0.0,
                 "instruction_adherence": 0.0,
                 "latency_ms": lat_ms,
                 "ttft_ms": None,
+                "completion_tokens": None,
                 "reasoning_tokens": None,
                 "final_answer_tokens": None,
+                "per_request_tok_s": None,
                 "error": str(exc),
             }
         finally:
             with lock:
-                active["cur"] -= 1
+                http_conc["cur"] -= 1
+
+        with lock:
+            eval_conc["cur"] += 1
+            if eval_conc["cur"] > eval_conc["peak"]:
+                eval_conc["peak"] = eval_conc["cur"]
+        try:
+            ev = evaluator(res.get("answer", ""))
+        finally:
+            with lock:
+                eval_conc["cur"] -= 1
+
+        usage = res.get("usage") or {}
+        comp_tok = usage.get("completion_tokens") if isinstance(usage.get("completion_tokens"), int) else None
+        reason_tok = usage.get("reasoning_tokens") if isinstance(usage.get("reasoning_tokens"), int) else None
+        # Only populate final_answer_tokens if engine explicitly supplies it.
+        final_tok = usage.get("final_answer_tokens") if isinstance(usage.get("final_answer_tokens"), int) else None
+        req_tok_s = round(comp_tok / req_s, 2) if comp_tok is not None else None
+        entry = {
+            "category": cat,
+            "role": role,
+            "response_state": res.get("response_state"),
+            "completed": res.get("response_state") == "completed",
+            "eval_status": ev["status"],
+            "scoring_kind": ev["scoring_kind"],
+            "correctness": ev["correctness"],
+            "instruction_adherence": ev["adherence"],
+            "latency_ms": lat_ms,
+            "ttft_ms": None,
+            "completion_tokens": comp_tok,
+            "reasoning_tokens": reason_tok,
+            "final_answer_tokens": final_tok,
+            "per_request_tok_s": req_tok_s,
+        }
+        if "isolation" in ev:
+            entry["isolation"] = ev["isolation"]
+        if "reason" in ev:
+            entry["reason"] = ev["reason"]
+        return entry
 
     t_wave0 = time.monotonic()
     with cf.ThreadPoolExecutor(max_workers=concurrency) as pool:
         results = list(pool.map(run_one, WORKLOAD_8))
     wall_s = max(0.001, time.monotonic() - t_wave0)
-    _, avail_end = host.memory_mib()
-    end_ram_used = max(0, total_ram - avail_end)
-    peak_ram_used = max(peak_ram_used, end_ram_used)
+    sampler.stop()
 
     all_lat = [r["latency_ms"] for r in results]
     ok_lat = [r["latency_ms"] for r in results if r["completed"]]
     fail_lat = [r["latency_ms"] for r in results if not r["completed"]]
-    total_final_tok = sum(r["final_answer_tokens"] or 0 for r in results)
+    req_tps = [r["per_request_tok_s"] for r in results if r["per_request_tok_s"] is not None]
+    total_comp_tok = sum(r["completion_tokens"] or 0 for r in results)
     comp_rate = sum(1 for r in results if r["completed"]) / len(results)
-    corr_avg = sum(r["correctness"] for r in results) / len(results)
-    adh_avg = sum(r["instruction_adherence"] for r in results) / len(results)
+
+    verified_vals = [r["correctness"] for r in results if r["scoring_kind"] == "verified" and r["correctness"] is not None]
+    rubric_vals = [r["correctness"] for r in results if r["scoring_kind"] == "rubric" and r["correctness"] is not None]
+    eval_corr_vals = [r["correctness"] for r in results if r["correctness"] is not None]
+    eval_adh_vals = [r["instruction_adherence"] for r in results if r["instruction_adherence"] is not None]
+    code_task = next((r for r in results if r["category"] == "code_generation"), None)
+
+    sampling_mode = "continuous_50ms" if len(sampler.ram_samples) >= 2 else "start_end_snapshot"
+    peak_ram = max(sampler.ram_samples) if sampler.ram_samples else None
+    end_ram = sampler.ram_samples[-1] if sampler.ram_samples else None
+    peak_vram = max(sampler.vram_samples) if sampler.vram_samples else None
+    peak_temp = max(sampler.temp_samples) if sampler.temp_samples else None
 
     return {
         "evidence_class": evidence_class,
         "prompt_suite": PROMPT_SUITE_ID,
         "workload_size": len(WORKLOAD_8),
         "requested_concurrency": concurrency,
-        "observed_peak_concurrency": active["peak"],
+        "observed_peak_concurrency": http_conc["peak"],
+        "observed_peak_http_concurrency": http_conc["peak"],
+        "observed_peak_evaluator_concurrency": eval_conc["peak"],
         "provenance": provenance or {"scope": "mock-harness"},
         "completed_answer_rate": round(comp_rate, 4),
-        "correctness": round(corr_avg, 4),
-        "task_accuracy": round(corr_avg, 4),
-        "instruction_adherence": round(adh_avg, 4),
+        "verified_correctness": round(sum(verified_vals) / len(verified_vals), 4) if verified_vals else None,
+        "rubric_score": round(sum(rubric_vals) / len(rubric_vals), 4) if rubric_vals else None,
+        "correctness": round(sum(eval_corr_vals) / len(eval_corr_vals), 4) if eval_corr_vals else None,
+        "task_accuracy": round(sum(verified_vals) / len(verified_vals), 4) if verified_vals else None,
+        "instruction_adherence": round(sum(eval_adh_vals) / len(eval_adh_vals), 4) if eval_adh_vals else None,
+        "code_eval_status": code_task["eval_status"] if code_task else None,
         "ttft_ms": None,
         "latency_median_ms": round(statistics.median(all_lat), 2) if all_lat else None,
         "latency_p95_ms": _percentile(all_lat, 0.95),
         "successful_latency_median_ms": round(statistics.median(ok_lat), 2) if ok_lat else None,
         "failed_latency_median_ms": round(statistics.median(fail_lat), 2) if fail_lat else None,
-        "aggregate_tok_s": round(total_final_tok / wall_s, 2),
-        "per_request_tok_s": round((total_final_tok / wall_s) / max(1, active["peak"]), 2),
+        "aggregate_tok_s": round(total_comp_tok / wall_s, 2),
+        "per_request_tok_s": round(statistics.median(req_tps), 2) if req_tps else None,
+        "per_request_tok_s_median": round(statistics.median(req_tps), 2) if req_tps else None,
+        "per_request_tok_s_p95": _percentile(req_tps, 0.95),
         "wall_seconds": round(wall_s, 3),
-        "peak_ram_mib": peak_ram_used,
-        "end_ram_mib": end_ram_used,
-        "peak_vram_mib": None,
-        "gpu_temp_c": None,
+        "memory_sampling_mode": sampling_mode,
+        "memory_sample_count": len(sampler.ram_samples),
+        "peak_ram_mib": peak_ram,
+        "end_ram_mib": end_ram,
+        "peak_vram_mib": peak_vram,
+        "gpu_temp_c": peak_temp,
         "energy_joules_per_correct_task": None,
         "tasks": results,
     }
@@ -292,6 +547,10 @@ def main():
     p.add_argument("--base-url", default="http://127.0.0.1:8080/v1")
     p.add_argument("--model", default="local-main")
     p.add_argument("--concurrency-sweep", type=int, nargs="+", default=[1, 2, 4, 6, 8])
+    p.add_argument("--evidence-class", default="operator-attested", choices=["mock", "operator-attested", "physical-measured"])
+    p.add_argument("--hardware-key", default="")
+    p.add_argument("--model-sha256", default="")
+    p.add_argument("--engine-version", default="")
     p.add_argument("--output", type=pathlib.Path)
     args = p.parse_args()
     runs = []
@@ -305,8 +564,13 @@ def main():
             srv.server_close()
             th.join()
     else:
+        prov = {
+            "hardware_key": args.hardware_key,
+            "model_sha256": args.model_sha256,
+            "engine_version": args.engine_version,
+        }
         for c in args.concurrency_sweep:
-            runs.append(run_quality_benchmark(args.base_url, args.model, c, "operator-attested"))
+            runs.append(run_quality_benchmark(args.base_url, args.model, c, args.evidence_class, prov))
     out = {"prompt_suite": PROMPT_SUITE_ID, "runs": runs}
     text = json.dumps(out, indent=2)
     if args.output:

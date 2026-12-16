@@ -225,6 +225,7 @@ class ThinkingAndAdvisoryTests(unittest.TestCase):
 
     def test_quality_benchmark_mock(self):
         import benchmark_quality
+        from unittest import mock
 
         srv, th = benchmark_quality._start_mock_eval_server(delay_s=0.03)
         try:
@@ -236,11 +237,19 @@ class ThinkingAndAdvisoryTests(unittest.TestCase):
             )
             self.assertEqual(r1["workload_size"], 8)
             self.assertEqual(r4["workload_size"], 8)
-            self.assertEqual(r1["observed_peak_concurrency"], 1)
-            self.assertGreaterEqual(r4["observed_peak_concurrency"], 2)
+            self.assertEqual(r1["observed_peak_http_concurrency"], 1)
+            self.assertGreaterEqual(r4["observed_peak_http_concurrency"], 2)
+            self.assertIn("observed_peak_evaluator_concurrency", r4)
             self.assertEqual(r4["completed_answer_rate"], 1.0)
-            self.assertEqual(r4["correctness"], 1.0)
-            self.assertIsNone(r4["peak_vram_mib"])
+            self.assertEqual(r4["verified_correctness"], 1.0)
+            self.assertEqual(r4["rubric_score"], 1.0)
+            self.assertEqual(r4["memory_sampling_mode"], "continuous_50ms")
+            self.assertGreaterEqual(r4["memory_sample_count"], 2)
+            # final_answer_tokens must remain None when engine does not supply it
+            for t in r4["tasks"]:
+                self.assertIsNone(t["final_answer_tokens"])
+                self.assertIsNotNone(t["completion_tokens"])
+                self.assertIsNotNone(t["per_request_tok_s"])
             self.assertIsNone(r4["energy_joules_per_correct_task"])
             with self.assertRaises(ValueError):
                 benchmark_quality.run_quality_benchmark(
@@ -250,6 +259,14 @@ class ThinkingAndAdvisoryTests(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
             th.join()
+
+        # Strict deterministic evaluators
+        self.assertEqual(benchmark_quality._eval_arithmetic("700")["correctness"], 1.0)
+        self.assertEqual(benchmark_quality._eval_arithmetic("The answer is 700")["correctness"], 0.0)
+        self.assertEqual(benchmark_quality._eval_json('{"status":"ok","slots":4,"mode":"hybrid"}')["correctness"], 1.0)
+        self.assertEqual(benchmark_quality._eval_json('{"status":"ok","slots":99,"mode":"cpu"}')["correctness"], 0.0)
+        self.assertEqual(benchmark_quality._eval_dependency("architect -> planner -> backend -> tester")["correctness"], 1.0)
+        self.assertEqual(benchmark_quality._eval_dependency("tester -> architect -> planner -> backend")["correctness"], 0.0)
 
         # Negative control: reasoning-only failure recorded honestly
         srv2, th2 = benchmark_quality._start_mock_eval_server(delay_s=0.0, fail_category="47 * 13")
@@ -263,6 +280,56 @@ class ThinkingAndAdvisoryTests(unittest.TestCase):
             srv2.shutdown()
             srv2.server_close()
             th2.join()
+
+        # Security regression 1: fail closed (BLOCKED, never spawns subprocess) when OS sandbox unavailable
+        with mock.patch.object(benchmark_quality.shutil, "which", return_value=None):
+            with mock.patch.object(benchmark_quality.subprocess, "Popen") as popen_mock:
+                blocked = benchmark_quality._eval_code_sandboxed("def fib(n): return n")
+                self.assertEqual(blocked["status"], "BLOCKED")
+                self.assertIsNone(blocked["correctness"])
+                self.assertEqual(blocked["isolation"], "blocked_no_os_sandbox")
+                popen_mock.assert_not_called()
+
+        # Security regression 2 (Linux Bubblewrap positive + negative controls when bwrap works)
+        ok_env, _ = benchmark_quality._os_sandbox_available()
+        if ok_env:
+            probe = benchmark_quality._run_in_os_sandbox("print('PROBE_OK')")
+            if probe["status"] != "BLOCKED":
+                self.assertEqual(probe["status"], "PASS")
+                good = benchmark_quality._eval_code_sandboxed(
+                    "def fib(n):\n    a, b = 0, 1\n    for _ in range(n):\n        a, b = b, a + b\n    return a"
+                )
+                self.assertEqual(good["status"], "PASS")
+                self.assertEqual(good["isolation"], "linux-bubblewrap")
+
+                # Negative control A: cannot read host secret outside /workspace
+                with tempfile.NamedTemporaryFile("w", delete=False, encoding="utf-8") as sf:
+                    sf.write("TOP_SECRET_CANARY_42")
+                    secret_path = sf.name
+                try:
+                    exfil = benchmark_quality._run_in_os_sandbox(
+                        f"print(open({secret_path!r}).read())"
+                    )
+                    self.assertEqual(exfil["status"], "FAIL")
+                    self.assertNotIn("TOP_SECRET_CANARY_42", exfil["stdout"])
+                finally:
+                    pathlib.Path(secret_path).unlink(missing_ok=True)
+
+                # Negative control B: cannot connect to host loopback TCP socket
+                import socket
+
+                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                sock.bind(("127.0.0.1", 0))
+                sock.listen(1)
+                port = sock.getsockname()[1]
+                try:
+                    net = benchmark_quality._run_in_os_sandbox(
+                        f"import socket; s=socket.create_connection(('127.0.0.1', {port}), timeout=1); print('CONNECTED')"
+                    )
+                    self.assertEqual(net["status"], "FAIL")
+                    self.assertNotIn("CONNECTED", net["stdout"])
+                finally:
+                    sock.close()
 
 
 if __name__ == "__main__":

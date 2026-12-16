@@ -252,7 +252,7 @@ def main():
                 subprocess.run(['git','config','user.name','T'],cwd=repo,check=True)
                 subprocess.run(['git','add','.'],cwd=repo,check=True)
                 subprocess.run(['git','commit','-q','-m','init'],cwd=repo,check=True)
-                calls={'n':0,'mode':'think_retry'}
+                calls={'n':0,'mode':'think_retry','server_saw_disconnect':False}
                 class ThinkHandler(BaseHTTPRequestHandler):
                     def log_message(self,*a): pass
                     def do_POST(self):
@@ -262,8 +262,21 @@ def main():
                             time.sleep(0.25)
                             body=json.dumps({'choices':[{'finish_reason':'length','message':{'content':'','reasoning_content':'Thinking first...'}}],'usage':{'total_tokens':32}}).encode()
                         elif calls['mode']=='slow_3s':
-                            time.sleep(3.0)
-                            body=json.dumps({'choices':[{'finish_reason':'stop','message':{'content':'Too late.','reasoning_content':''}}],'usage':{'total_tokens':16}}).encode()
+                            try:
+                                self.send_response(200)
+                                self.send_header('Content-Type','application/json')
+                                self.send_header('Transfer-Encoding','chunked')
+                                self.end_headers()
+                                for _ in range(30):
+                                    time.sleep(0.1)
+                                    self.wfile.write(b'1\r\n \r\n')
+                                    self.wfile.flush()
+                                final_b=json.dumps({'choices':[{'finish_reason':'stop','message':{'content':'Too late.','reasoning_content':''}}],'usage':{'total_tokens':16}}).encode()
+                                self.wfile.write(f'{len(final_b):x}\r\n'.encode()+final_b+b'\r\n0\r\n\r\n')
+                                self.wfile.flush()
+                            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                                calls['server_saw_disconnect']=True
+                            return
                         elif calls['mode']=='always_truncated':
                             body=json.dumps({'choices':[{'finish_reason':'length','message':{'content':'Cut off','reasoning_content':''}}],'usage':{'total_tokens':32}}).encode()
                         else:
@@ -299,17 +312,18 @@ def main():
                     trunc_r=subprocess.run([str(e),'run',str(tdp),str(repo),'Truncated check','performance','--allow-synthetic-telemetry'],env=env_test,capture_output=True,text=True,timeout=30)
                     if trunc_r.returncode==0 or calls['n']>2:
                         raise RuntimeError(f'Truncated response should block downstream DAG: rc={trunc_r.returncode} calls={calls["n"]}')
-                    # 4d. Long-running 3s mock request with injected in-flight emergency MUST cancel in <1.5s
-                    calls['n']=0; calls['mode']='slow_3s'
+                    # 4d. Long-running 3s mock request with injected in-flight emergency MUST close TCP socket in <1.5s
+                    calls['n']=0; calls['mode']='slow_3s'; calls['server_saw_disconnect']=False
                     env_emg=env_test.copy(); env_emg['ORCHESTRA_EMERGENCY_INJECT_MS']='150'
                     t_emg0=time.monotonic()
                     emg_r=subprocess.run([str(e),'run',str(tdp),str(repo),'Emergency cancel check','performance','--allow-synthetic-telemetry'],env=env_emg,capture_output=True,text=True,timeout=30)
                     emg_s=round(time.monotonic()-t_emg0,3)
-                    if emg_r.returncode==0 or 'emergency abort' not in emg_r.stderr.lower() or emg_s>=1.5:
-                        raise RuntimeError(f'Bounded emergency cancellation failed: rc={emg_r.returncode} elapsed={emg_s}s stderr={emg_r.stderr!r}')
+                    time.sleep(0.25)
+                    if emg_r.returncode==0 or 'emergency abort' not in emg_r.stderr.lower() or emg_s>=1.5 or not calls['server_saw_disconnect']:
+                        raise RuntimeError(f'Bounded TCP emergency cancellation failed: rc={emg_r.returncode} elapsed={emg_s}s disconnect={calls["server_saw_disconnect"]} stderr={emg_r.stderr!r}')
                 finally:
                     srv.shutdown(); srv.server_close(); th.join()
-            return {'engines_checked':True,'hybrid_admission_checked':True,'optimizer_rejected_incomplete_physical':True,'synthetic_guard_enforced':True,'live_scheduler_paused_and_inflight_monitored':True,'thinking_retry_and_truncated_dag_block_verified':True,'bounded_emergency_cancel_seconds':emg_s}
+            return {'engines_checked':True,'hybrid_admission_checked':True,'optimizer_rejected_incomplete_physical':True,'synthetic_guard_enforced':True,'live_scheduler_paused_and_inflight_monitored':True,'thinking_retry_and_truncated_dag_block_verified':True,'bounded_emergency_cancel_seconds':emg_s,'server_saw_client_disconnect':True,'server_side_cancellation_verified':False}
         record('rust-nvml-fallback',lambda:existing(nvml_probe))
         record('rust-fault-and-lifecycle',lambda:existing(rust_fault_and_lifecycle))
         record('rust-advisor-parity',lambda:existing(rust_advisor_parity))

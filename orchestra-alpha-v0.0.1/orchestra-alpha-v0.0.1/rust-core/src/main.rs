@@ -703,39 +703,337 @@ impl Drop for WaveMonitor {
     }
 }
 
+struct CancelableHttpResponse {
+    status: u16,
+    retry_after: Option<u64>,
+    body: Vec<u8>,
+}
+
+struct CancelablePostError {
+    message: String,
+    cancelled: bool,
+    client_connection_cancelled: bool,
+}
+
+fn parse_loopback_http_url(url: &str) -> std::result::Result<(String, String, String), String> {
+    let rest = url
+        .strip_prefix("http://")
+        .ok_or_else(|| "only plain loopback http:// endpoints are supported".to_string())?;
+    let (authority, path) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, "/"),
+    };
+    if authority.is_empty() {
+        return Err("missing host in endpoint URL".into());
+    }
+    let connect_addr = if authority.starts_with('[') {
+        if authority.contains("]:") {
+            authority.to_string()
+        } else {
+            format!("{authority}:80")
+        }
+    } else if authority.contains(':') {
+        authority.to_string()
+    } else {
+        format!("{authority}:80")
+    };
+    Ok((connect_addr, authority.to_string(), path.to_string()))
+}
+
+fn find_header_end(buf: &[u8]) -> Option<usize> {
+    buf.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4)
+}
+
+fn decode_chunked_body(raw: &[u8]) -> std::result::Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    while pos < raw.len() {
+        let Some(rel_crlf) = raw[pos..].windows(2).position(|w| w == b"\r\n") else {
+            return Err("incomplete chunked transfer-encoding size line".into());
+        };
+        let size_line = std::str::from_utf8(&raw[pos..pos + rel_crlf])
+            .map_err(|_| "invalid UTF-8 in chunk size".to_string())?;
+        let hex_part = size_line.split(';').next().unwrap_or("").trim();
+        let size = usize::from_str_radix(hex_part, 16)
+            .map_err(|_| format!("invalid chunk size: {hex_part}"))?;
+        pos += rel_crlf + 2;
+        if size == 0 {
+            return Ok(out);
+        }
+        if pos + size + 2 > raw.len() {
+            return Err("truncated chunked transfer-encoding body".into());
+        }
+        out.extend_from_slice(&raw[pos..pos + size]);
+        pos += size + 2;
+    }
+    Err("missing terminal zero chunk".into())
+}
+
 fn send_cancelable_post(
-    client: &reqwest::blocking::Client,
     url: &str,
     body: &Value,
+    timeout_secs: u64,
     emergency: &std::sync::atomic::AtomicBool,
-) -> std::result::Result<reqwest::blocking::Response, (String, bool)> {
+) -> std::result::Result<CancelableHttpResponse, CancelablePostError> {
+    use std::io::{ErrorKind, Read, Write};
+    use std::net::{Shutdown, TcpStream, ToSocketAddrs};
+
+    let poll_slice = Duration::from_millis(50);
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
     if emergency.load(std::sync::atomic::Ordering::SeqCst) {
-        return Err(("emergency cancellation requested before send".into(), true));
+        return Err(CancelablePostError {
+            message: "emergency cancellation requested before connection".into(),
+            cancelled: true,
+            client_connection_cancelled: false,
+        });
     }
-    let cli = client.clone();
-    let target = url.to_string();
-    let payload = body.clone();
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let res = cli.post(&target).bearer_auth("local").json(&payload).send();
-        let _ = tx.send(res);
-    });
-    loop {
-        if emergency.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err((
-                "client request cancelled due to emergency condition (server-side cancellation unverified)".into(),
-                true,
-            ));
+    let (connect_addr, host_header, path) =
+        parse_loopback_http_url(url).map_err(|e| CancelablePostError {
+            message: e,
+            cancelled: false,
+            client_connection_cancelled: false,
+        })?;
+    let mut addrs = connect_addr
+        .to_socket_addrs()
+        .map_err(|e| CancelablePostError {
+            message: format!("failed to resolve loopback address {connect_addr}: {e}"),
+            cancelled: false,
+            client_connection_cancelled: false,
+        })?;
+    let sock_addr = addrs.next().ok_or_else(|| CancelablePostError {
+        message: format!("no socket address resolved for {connect_addr}"),
+        cancelled: false,
+        client_connection_cancelled: false,
+    })?;
+    let connect_timeout = deadline
+        .saturating_duration_since(Instant::now())
+        .min(Duration::from_secs(2))
+        .max(poll_slice);
+    let mut stream = TcpStream::connect_timeout(&sock_addr, connect_timeout).map_err(|e| {
+        CancelablePostError {
+            message: format!("HTTP connect failed: {e}"),
+            cancelled: false,
+            client_connection_cancelled: false,
         }
-        match rx.recv_timeout(Duration::from_millis(50)) {
-            Ok(Ok(resp)) => return Ok(resp),
-            Ok(Err(e)) => return Err((e.to_string(), false)),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                return Err(("HTTP worker channel disconnected".into(), false));
+    })?;
+    let _ = stream.set_read_timeout(Some(poll_slice));
+    let _ = stream.set_write_timeout(Some(poll_slice));
+
+    let payload = serde_json::to_vec(body).map_err(|e| CancelablePostError {
+        message: format!("failed to serialize request body: {e}"),
+        cancelled: false,
+        client_connection_cancelled: false,
+    })?;
+    let mut request = format!(
+        "POST {path} HTTP/1.1\r\nHost: {host_header}\r\nAuthorization: Bearer local\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        payload.len()
+    )
+    .into_bytes();
+    request.extend_from_slice(&payload);
+
+    let mut written = 0usize;
+    while written < request.len() {
+        if emergency.load(std::sync::atomic::Ordering::SeqCst) {
+            let _ = stream.shutdown(Shutdown::Both);
+            drop(stream);
+            return Err(CancelablePostError {
+                message: "client TCP connection closed during request write due to emergency (server-side cancellation unverified)".into(),
+                cancelled: true,
+                client_connection_cancelled: true,
+            });
+        }
+        if Instant::now() >= deadline {
+            let _ = stream.shutdown(Shutdown::Both);
+            return Err(CancelablePostError {
+                message: "HTTP request write timed out".into(),
+                cancelled: false,
+                client_connection_cancelled: false,
+            });
+        }
+        match stream.write(&request[written..]) {
+            Ok(0) => {
+                return Err(CancelablePostError {
+                    message: "peer closed connection during request write".into(),
+                    cancelled: false,
+                    client_connection_cancelled: false,
+                });
+            }
+            Ok(n) => written += n,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                ) =>
+            {
+                continue;
+            }
+            Err(e) => {
+                return Err(CancelablePostError {
+                    message: format!("HTTP request write failed: {e}"),
+                    cancelled: false,
+                    client_connection_cancelled: false,
+                });
             }
         }
     }
+
+    let mut buf = Vec::with_capacity(4096);
+    let mut chunk = [0u8; 4096];
+    let mut header_end: Option<usize> = None;
+    let mut status: u16 = 0;
+    let mut content_length: Option<usize> = None;
+    let mut retry_after: Option<u64> = None;
+    let mut is_chunked = false;
+
+    loop {
+        if emergency.load(std::sync::atomic::Ordering::SeqCst) {
+            let _ = stream.shutdown(Shutdown::Both);
+            drop(stream);
+            return Err(CancelablePostError {
+                message: "client TCP connection closed due to emergency condition (server-side cancellation unverified)".into(),
+                cancelled: true,
+                client_connection_cancelled: true,
+            });
+        }
+        if Instant::now() >= deadline {
+            let _ = stream.shutdown(Shutdown::Both);
+            return Err(CancelablePostError {
+                message: "HTTP response read timed out".into(),
+                cancelled: false,
+                client_connection_cancelled: false,
+            });
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if header_end.is_none() {
+                    if let Some(end) = find_header_end(&buf) {
+                        header_end = Some(end);
+                        let hdr_txt = String::from_utf8_lossy(&buf[..end - 4]);
+                        let mut lines = hdr_txt.lines();
+                        let status_line = lines.next().unwrap_or("");
+                        status = status_line
+                            .split_whitespace()
+                            .nth(1)
+                            .and_then(|s| s.parse::<u16>().ok())
+                            .ok_or_else(|| CancelablePostError {
+                                message: format!("malformed HTTP status line: {status_line}"),
+                                cancelled: false,
+                                client_connection_cancelled: false,
+                            })?;
+                        for line in lines {
+                            if let Some((k, v)) = line.split_once(':') {
+                                let kl = k.trim().to_ascii_lowercase();
+                                let vl = v.trim();
+                                if kl == "content-length" {
+                                    content_length = vl.parse::<usize>().ok();
+                                } else if kl == "retry-after" {
+                                    retry_after = vl.parse::<u64>().ok();
+                                } else if kl == "transfer-encoding"
+                                    && vl.to_ascii_lowercase().contains("chunked")
+                                {
+                                    is_chunked = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(end) = header_end {
+                    if let Some(cl) = content_length {
+                        if buf.len() >= end + cl {
+                            break;
+                        }
+                    } else if is_chunked && buf[end..].ends_with(b"0\r\n\r\n") {
+                        break;
+                    }
+                }
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                ) =>
+            {
+                continue;
+            }
+            Err(e) => {
+                return Err(CancelablePostError {
+                    message: format!("HTTP response read failed: {e}"),
+                    cancelled: false,
+                    client_connection_cancelled: false,
+                });
+            }
+        }
+    }
+
+    let Some(end) = header_end else {
+        return Err(CancelablePostError {
+            message: "connection closed before HTTP response headers arrived".into(),
+            cancelled: false,
+            client_connection_cancelled: false,
+        });
+    };
+    let raw_body = if let Some(cl) = content_length {
+        if buf.len() < end + cl {
+            return Err(CancelablePostError {
+                message: "truncated HTTP response body".into(),
+                cancelled: false,
+                client_connection_cancelled: false,
+            });
+        }
+        &buf[end..end + cl]
+    } else {
+        &buf[end..]
+    };
+    let body_bytes = if is_chunked {
+        decode_chunked_body(raw_body).map_err(|e| CancelablePostError {
+            message: e,
+            cancelled: false,
+            client_connection_cancelled: false,
+        })?
+    } else {
+        raw_body.to_vec()
+    };
+    Ok(CancelableHttpResponse {
+        status,
+        retry_after,
+        body: body_bytes,
+    })
+}
+
+fn resolve_execution_mode(
+    c: &Value,
+    initial_hw: &resource::HardwareProfile,
+) -> Result<scheduler::ExecutionMode> {
+    if let Some(raw) = c.get("execution_mode").and_then(Value::as_str) {
+        let mode = scheduler::ExecutionMode::from_name(raw);
+        if matches!(
+            mode,
+            scheduler::ExecutionMode::Unknown | scheduler::ExecutionMode::Unavailable
+        ) {
+            return Err(err(&format!(
+                "invalid or unsupported execution_mode configuration: {raw}"
+            )));
+        }
+        return Ok(mode);
+    }
+    let mode = match scheduler::classify_hardware_mode(initial_hw) {
+        scheduler::HardwareMode::GpuActive => scheduler::ExecutionMode::Gpu,
+        scheduler::HardwareMode::CpuOnly => scheduler::ExecutionMode::CpuOnly,
+        scheduler::HardwareMode::Unknown => scheduler::ExecutionMode::Unknown,
+        scheduler::HardwareMode::Unavailable => scheduler::ExecutionMode::Unavailable,
+    };
+    if matches!(
+        mode,
+        scheduler::ExecutionMode::Unknown | scheduler::ExecutionMode::Unavailable
+    ) {
+        return Err(err(&format!(
+            "cannot resolve safe execution mode from hardware telemetry: {}",
+            mode.as_str()
+        )));
+    }
+    Ok(mode)
 }
 
 fn run(
@@ -820,11 +1118,6 @@ fn run(
             .ok_or_else(|| err("missing endpoint"))?,
     )?;
     let timeout_secs = num(&c, "timeout")?;
-    let client = reqwest::blocking::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(timeout_secs))
-        .build()?;
     let cap = num(&c, "context_pool")?
         .checked_div(num(&c, "slots")?)
         .ok_or_else(|| err("zero slots"))?
@@ -865,14 +1158,17 @@ fn run(
     let mut scheduler_trace: Vec<Value> = Vec::new();
     let base_output = num(&c, "output")?;
     let max_output_cap = (num(&c, "context_pool")? / num(&c, "slots")?).saturating_sub(512);
-    let configured_exec_mode = c["execution_mode"]
-        .as_str()
-        .map(scheduler::ExecutionMode::from_name);
-    let monitor_exec_mode = configured_exec_mode.unwrap_or(scheduler::ExecutionMode::CpuOnly);
+    let initial_sample = if let Some(ref frames) = injected_trace {
+        frames[0].clone()
+    } else {
+        mem()?
+    };
+    let initial_hw = hw_profile_from_telemetry(&initial_sample);
+    let active_exec_mode = resolve_execution_mode(&c, &initial_hw)?;
     let mut wave_monitor = WaveMonitor::spawn(
         sched.policy.clone(),
         op_profile,
-        monitor_exec_mode,
+        active_exec_mode,
         allow_synthetic,
     );
 
@@ -890,14 +1186,6 @@ fn run(
             mem()?
         };
         let hw_snap = hw_profile_from_telemetry(&sample_m);
-        let active_exec_mode = configured_exec_mode.unwrap_or_else(|| {
-            match scheduler::classify_hardware_mode(&hw_snap) {
-                scheduler::HardwareMode::GpuActive => scheduler::ExecutionMode::Gpu,
-                scheduler::HardwareMode::CpuOnly => scheduler::ExecutionMode::CpuOnly,
-                scheduler::HardwareMode::Unknown => scheduler::ExecutionMode::Unknown,
-                scheduler::HardwareMode::Unavailable => scheduler::ExecutionMode::Unavailable,
-            }
-        });
         let decision = sched.decide_with_mode(op_profile, &hw_snap, active_exec_mode, true);
         let done_set: HashSet<String> = done.keys().cloned().collect();
         let batch = sched.select_batch(&mut tasks_state, &done_set, decision.admitted);
@@ -920,10 +1208,13 @@ fn run(
             &serde_json::to_string_pretty(&json!({
                 "run_key": key,
                 "profile": profile,
+                "execution_mode": active_exec_mode.as_str(),
                 "simulated_telemetry": injected_trace.is_some(),
                 "cancellation_capabilities": {
                     "stop_new_admission": true,
                     "cancel_active_client_request": true,
+                    "active_tcp_socket_shutdown": true,
+                    "abandoned_background_workers": false,
                     "server_side_cancellation_verified": false,
                     "owned_process_graceful_stop": "supervisor_only",
                     "external_processes_untouched": true
@@ -983,7 +1274,6 @@ fn run(
         let results = std::thread::scope(|scope| {
             let mut jobs = Vec::new();
             for r in batch {
-                let client = &client;
                 let url = &url;
                 let prompt = &prompt;
                 let c_ref = &c;
@@ -996,7 +1286,7 @@ fn run(
                 jobs.push((
                     r.clone(),
                     scope.spawn(
-                        move || -> std::result::Result<Value, (String, Option<Value>, bool)> {
+                        move || -> std::result::Result<Value, (String, Option<Value>, bool, bool)> {
                             let start = Instant::now();
                             let mut thinking_attempt = 0u64;
                             let mut last_classified: Option<ClassifiedResponse> = None;
@@ -1007,6 +1297,7 @@ fn run(
                                             .into(),
                                         None,
                                         true,
+                                        false,
                                     ));
                                 }
                                 let req_tokens = if thinking_attempt == 0 {
@@ -1026,45 +1317,60 @@ fn run(
                                 );
                                 let mut attempt = 0u64;
                                 let resp = loop {
-                                    let res = send_cancelable_post(client, url, &body, emg_worker)
-                                        .map_err(|(msg, is_cancel)| (msg, None, is_cancel))?;
-                                    if res.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
-                                        && attempt < rate_retries
-                                    {
-                                        if emg_worker.load(std::sync::atomic::Ordering::SeqCst) {
-                                            return Err((
-                                                "aborted during retry backoff due to emergency"
-                                                    .into(),
-                                                None,
-                                                true,
-                                            ));
-                                        }
-                                        let retry_after = res
-                                            .headers()
-                                            .get("retry-after")
-                                            .and_then(|h| h.to_str().ok())
-                                            .and_then(|s| s.trim().parse::<u64>().ok())
-                                            .unwrap_or(1);
+                                    let res =
+                                        send_cancelable_post(url, &body, timeout_secs, emg_worker)
+                                            .map_err(|e| {
+                                                (
+                                                    e.message,
+                                                    None,
+                                                    e.cancelled,
+                                                    e.client_connection_cancelled,
+                                                )
+                                            })?;
+                                    if res.status == 429 && attempt < rate_retries {
+                                        let retry_after = res.retry_after.unwrap_or(1);
                                         let wait_ms = (retry_after.saturating_mul(1000))
                                             .min(2000)
-                                            .min(timeout_secs.saturating_mul(1000));
-                                        std::thread::sleep(Duration::from_millis(wait_ms.max(50)));
+                                            .min(timeout_secs.saturating_mul(1000))
+                                            .max(50);
+                                        let backoff_end =
+                                            Instant::now() + Duration::from_millis(wait_ms);
+                                        while Instant::now() < backoff_end {
+                                            if emg_worker.load(std::sync::atomic::Ordering::SeqCst)
+                                            {
+                                                return Err((
+                                                    "aborted during retry backoff due to emergency"
+                                                        .into(),
+                                                    None,
+                                                    true,
+                                                    false,
+                                                ));
+                                            }
+                                            std::thread::sleep(Duration::from_millis(25));
+                                        }
                                         attempt += 1;
                                         continue;
                                     }
-                                    break res
-                                        .error_for_status()
-                                        .map_err(|e| (e.to_string(), None, false))?;
+                                    if !(200..300).contains(&res.status) {
+                                        return Err((
+                                            format!("HTTP status error: {}", res.status),
+                                            None,
+                                            false,
+                                            false,
+                                        ));
+                                    }
+                                    break res;
                                 };
                                 if emg_worker.load(std::sync::atomic::Ordering::SeqCst) {
                                     return Err((
                                         "emergency triggered after response arrival".into(),
                                         None,
                                         true,
+                                        false,
                                     ));
                                 }
-                                let v: Value =
-                                    resp.json().map_err(|e| (e.to_string(), None, false))?;
+                                let v: Value = serde_json::from_slice(&resp.body)
+                                    .map_err(|e| (e.to_string(), None, false, false))?;
                                 let classified = classify_response(&v);
                                 let can_retry_truncated = classified.state == "truncated"
                                     && thinking_attempt == 0
@@ -1122,6 +1428,7 @@ fn run(
                                     ),
                                     partial_payload,
                                     false,
+                                    false,
                                 ));
                             }
                         },
@@ -1133,7 +1440,7 @@ fn run(
                     (
                         r,
                         j.join()
-                            .unwrap_or_else(|_| Err(("worker panic".into(), None, false))),
+                            .unwrap_or_else(|_| Err(("worker panic".into(), None, false, false))),
                     )
                 })
                 .collect::<Vec<_>>()
@@ -1157,14 +1464,15 @@ fn run(
                     event(&db, &key, &r, "completed")?;
                     done.insert(r, v);
                 }
-                Err((msg, partial_opt, is_cancel)) => {
+                Err((msg, partial_opt, is_cancel, client_conn_cancelled)) => {
                     eprintln!("{r}: {msg}");
                     if is_cancel {
                         emergency_aborted = true;
                         let cancel_payload = json!({
                             "role": r,
                             "response_state": "cancelled",
-                            "client_connection_cancelled": true,
+                            "caller_returned_bounded": true,
+                            "client_connection_cancelled": client_conn_cancelled,
                             "server_side_cancellation_verified": false,
                             "reason": msg
                         });
@@ -1192,10 +1500,13 @@ fn run(
             &serde_json::to_string_pretty(&json!({
                 "run_key": key,
                 "profile": profile,
+                "execution_mode": active_exec_mode.as_str(),
                 "simulated_telemetry": injected_trace.is_some(),
                 "cancellation_capabilities": {
                     "stop_new_admission": true,
                     "cancel_active_client_request": true,
+                    "active_tcp_socket_shutdown": true,
+                    "abandoned_background_workers": false,
                     "server_side_cancellation_verified": false,
                     "owned_process_graceful_stop": "supervisor_only",
                     "external_processes_untouched": true
@@ -1595,5 +1906,110 @@ mod tests {
         mon.shutdown();
         // Previously 5 waves imposed ~750ms of fixed 150ms sleep; interruptible wait must be < 100ms.
         assert!(t0.elapsed() < Duration::from_millis(100));
+    }
+
+    #[test]
+    fn shared_execution_mode_resolution_and_gpu_loss_fail_closed() {
+        let cpu_hw = hw_profile_from_telemetry(&json!({
+            "os": "linux",
+            "total": 32000,
+            "available": 16000,
+            "telemetry_age_secs": 0.0
+        }));
+        let gpu_hw = hw_profile_from_telemetry(&json!({
+            "os": "linux",
+            "total": 32000,
+            "available": 16000,
+            "vram_free": 12000,
+            "temperature": 60,
+            "telemetry_age_secs": 0.0
+        }));
+        assert_eq!(
+            resolve_execution_mode(&json!({}), &cpu_hw).unwrap(),
+            scheduler::ExecutionMode::CpuOnly
+        );
+        assert_eq!(
+            resolve_execution_mode(&json!({}), &gpu_hw).unwrap(),
+            scheduler::ExecutionMode::Gpu
+        );
+        assert_eq!(
+            resolve_execution_mode(&json!({"execution_mode": "hybrid"}), &gpu_hw).unwrap(),
+            scheduler::ExecutionMode::HybridCpuGpu
+        );
+        assert!(
+            resolve_execution_mode(&json!({"execution_mode": "blackwell-magic"}), &gpu_hw).is_err()
+        );
+
+        let mut sched = scheduler::AdaptiveScheduler::new(scheduler::SchedulerPolicy::default());
+        let active_mode = resolve_execution_mode(&json!({}), &gpu_hw).unwrap();
+        let d_loss = sched.decide_with_mode(
+            scheduler::OperatingProfile::Performance,
+            &cpu_hw,
+            active_mode,
+            true,
+        );
+        assert!(d_loss.paused);
+        assert_eq!(d_loss.admitted, 0);
+        assert_eq!(d_loss.execution_mode, scheduler::ExecutionMode::Gpu);
+    }
+
+    #[test]
+    fn cancelable_post_terminates_active_tcp_connection() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_saw_disconnect = Arc::new(AtomicBool::new(false));
+        let srv_flag = Arc::clone(&server_saw_disconnect);
+
+        let srv_handle = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+                let mut req_buf = [0u8; 1024];
+                let _ = stream.read(&mut req_buf);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: application/json\r\n\r\n",
+                );
+                for _ in 0..30 {
+                    std::thread::sleep(Duration::from_millis(50));
+                    if stream.write_all(b"1\r\n \r\n").is_err() {
+                        srv_flag.store(true, Ordering::SeqCst);
+                        return;
+                    }
+                    let mut probe = [0u8; 1];
+                    let _ = stream.set_read_timeout(Some(Duration::from_millis(10)));
+                    if let Ok(0) = stream.read(&mut probe) {
+                        srv_flag.store(true, Ordering::SeqCst);
+                        return;
+                    }
+                }
+            }
+        });
+
+        let emg = Arc::new(AtomicBool::new(false));
+        let emg_trigger = Arc::clone(&emg);
+        let trigger_handle = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            emg_trigger.store(true, Ordering::SeqCst);
+        });
+
+        let t0 = Instant::now();
+        let url = format!("http://{addr}/v1/chat/completions");
+        let res = send_cancelable_post(&url, &json!({"ping": true}), 5, &emg);
+        let elapsed = t0.elapsed();
+        let _ = trigger_handle.join();
+        let _ = srv_handle.join();
+
+        assert!(res.is_err());
+        let err = res.err().unwrap();
+        assert!(err.cancelled);
+        assert!(err.client_connection_cancelled);
+        assert!(elapsed < Duration::from_millis(800));
+        assert!(server_saw_disconnect.load(Ordering::SeqCst));
     }
 }
