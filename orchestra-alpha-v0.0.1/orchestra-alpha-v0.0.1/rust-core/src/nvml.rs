@@ -45,7 +45,7 @@ pub fn sample() -> Option<Value> {
                 }
             }
         }
-        let _guard = Guard(&*shutdown);
+        let _guard = Guard(&shutdown);
         let count = lib.get::<Count>(b"nvmlDeviceGetCount_v2\0").ok()?;
         let handle = lib.get::<Handle>(b"nvmlDeviceGetHandleByIndex_v2\0").ok()?;
         let mut n = 0;

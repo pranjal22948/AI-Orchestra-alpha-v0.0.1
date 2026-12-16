@@ -211,7 +211,7 @@ pub fn supervise_with_options(
         if num(&m, "available")? < reserve || m["psi_full"].as_f64().unwrap_or(0.0) > 5.0 {
             return Err(err("memory pressure"));
         }
-        if !cpu && !m["temperature"].as_u64().is_some_and(|t| t < 82) {
+        if !cpu && m["temperature"].as_u64().is_none_or(|t| t >= 82) {
             return Err(err("GPU temperature unavailable or unsafe"));
         }
         Ok(())
