@@ -157,7 +157,9 @@ impl eframe::App for App {
         }
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.heading("AI Orchestra | Alpha v0.0.1 Control Center");
-            ui.label("First Ideology: Agents are not models • shared loaded model • read-only advisory");
+            ui.label(
+                "First Ideology: Agents are not models • shared loaded model • read-only advisory",
+            );
             ui.horizontal(|ui| {
                 for t in [
                     ControlTab::Overview,
