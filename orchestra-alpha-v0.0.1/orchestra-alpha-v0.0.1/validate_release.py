@@ -56,30 +56,48 @@ def sandbox_probe():
     if WINDOWS or not shutil.which('bwrap'):raise Blocked('Linux Bubblewrap runtime unavailable')
     with tempfile.TemporaryDirectory() as d:
         p=pathlib.Path(d);work=p/'workspace';work.mkdir();outside=p/'outside.txt';outside.write_text('SYNTHETIC');(work/'ok.txt').write_text('fixture')
-        probe_py=(
-            "import os,socket,sys\n"
-            "assert open('ok.txt').read()=='fixture'\n"
-            "assert not os.access(sys.argv[1],os.R_OK)\n"
-            "try:\n"
-            " open('blocked.txt','w').close(); raise SystemExit(11)\n"
-            "except OSError: pass\n"
-            "assert 'ORCHESTRA_SENTINEL' not in os.environ\n"
-            "s=socket.socket(socket.AF_INET,socket.SOCK_STREAM); s.settimeout(1.0)\n"
-            "try:\n"
-            " s.connect(('192.0.2.1',80)); raise SystemExit(12)\n"
-            "except OSError: pass\n"
-            "finally: s.close()\n"
-            "pids=[x for x in os.listdir('/proc') if x.isdigit()]\n"
-            "assert str(os.getppid())=='1' or int(sys.argv[2]) not in map(int,pids)\n"
-        )
-        cmd=['bash',str(ROOT/'scripts/sandbox.sh'),str(work),'python3','-c',probe_py,str(outside),str(os.getpid())]
-        r=subprocess.run(cmd,capture_output=True,text=True,timeout=10,env={**os.environ,'ORCHESTRA_SENTINEL':'synthetic'})
-        if r.returncode and ('namespace' in r.stderr.lower() or 'operation not permitted' in r.stderr.lower()):raise Blocked(r.stderr.strip())
-        if r.returncode:raise RuntimeError(r.stderr or f'isolation probe failed ({r.returncode})')
-        if (work/'blocked.txt').exists():raise RuntimeError('Host workspace modified')
+        # Positive + negative network isolation control: bind a real reachable loopback listener on host.
+        srv=socket.socket(socket.AF_INET,socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+        srv.bind(('127.0.0.1',0)); srv.listen(4); port=srv.getsockname()[1]
+        stop_evt=threading.Event()
+        def _accept():
+            srv.settimeout(0.2)
+            while not stop_evt.is_set():
+                try:
+                    conn,_=srv.accept()
+                    with conn: conn.sendall(b'OK\n')
+                except OSError: continue
+        th=threading.Thread(target=_accept,daemon=True); th.start()
+        try:
+            with socket.create_connection(('127.0.0.1',port),timeout=1.5) as c:
+                if c.recv(8)!=b'OK\n': raise RuntimeError('Host positive-control listener failed')
+            probe_py=(
+                "import os,socket,sys\n"
+                "assert open('ok.txt').read()=='fixture'\n"
+                "assert not os.access(sys.argv[1],os.R_OK)\n"
+                "try:\n"
+                " open('blocked.txt','w').close(); raise SystemExit(11)\n"
+                "except OSError: pass\n"
+                "assert 'ORCHESTRA_SENTINEL' not in os.environ\n"
+                "s=socket.socket(socket.AF_INET,socket.SOCK_STREAM); s.settimeout(1.0)\n"
+                "try:\n"
+                " s.connect(('127.0.0.1',int(sys.argv[3]))); raise SystemExit(12)\n"
+                "except OSError: pass\n"
+                "finally: s.close()\n"
+                "pids=[x for x in os.listdir('/proc') if x.isdigit()]\n"
+                "assert str(os.getppid())=='1' or int(sys.argv[2]) not in map(int,pids)\n"
+            )
+            cmd=['bash',str(ROOT/'scripts/sandbox.sh'),str(work),'python3','-c',probe_py,str(outside),str(os.getpid()),str(port)]
+            r=subprocess.run(cmd,capture_output=True,text=True,timeout=10,env={**os.environ,'ORCHESTRA_SENTINEL':'synthetic'})
+            if r.returncode and ('namespace' in r.stderr.lower() or 'operation not permitted' in r.stderr.lower()):raise Blocked(r.stderr.strip())
+            if r.returncode:raise RuntimeError(r.stderr or f'isolation probe failed ({r.returncode})')
+            if (work/'blocked.txt').exists():raise RuntimeError('Host workspace modified')
+        finally:
+            stop_evt.set(); srv.close(); th.join(timeout=2)
         fail_closed=subprocess.run(['/bin/bash',str(ROOT/'scripts/sandbox.sh'),str(work),'true'],capture_output=True,text=True,timeout=10,env={'PATH':'/nonexistent'})
         if fail_closed.returncode!=3:raise RuntimeError('Sandbox did not fail closed without bwrap')
-        return {'workspace_read':True,'host_synthetic_file_hidden':True,'workspace_write_denied':True,'environment_cleared':True,'network_outbound_blocked':True,'pid_namespace_isolated':True,'fail_closed_missing_bwrap':True}
+        return {'workspace_read':True,'host_synthetic_file_hidden':True,'workspace_write_denied':True,'environment_cleared':True,'network_positive_control_outside_ok':True,'network_negative_control_inside_blocked':True,'pid_namespace_isolated':True,'fail_closed_missing_bwrap':True}
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--rust',action='store_true',help='Test existing Rust binaries and locked Cargo tests; no dependency downloads');p.add_argument('--output',type=pathlib.Path,default=ROOT/'validation');a=p.parse_args();out=a.output.resolve();out.mkdir(parents=True,exist_ok=True);logs=out/'logs';logs.mkdir(exist_ok=True);results=[]
@@ -166,10 +184,32 @@ def main():
             sup=subprocess.run([str(e),'supervise','1','cpu','--max-restarts','1','--restart-window','30','--',sys.executable,'-c','import sys; sys.exit(1)'],capture_output=True,text=True,timeout=30)
             if sup.returncode==0 or 'restart loop' not in sup.stderr.lower():raise RuntimeError(f'Unexpected supervise result: rc={sup.returncode} stderr={sup.stderr!r}')
             return {'http_429_retried':True,'http_503_partial_checkpoint':done_before,'resume_recovered':True,'supervise_restart_loop_guarded':True}
+        def rust_advisor_parity(e):
+            from model_recommend import recommend as py_rec, scenario as py_scen
+            parity={}
+            for scen in ('cpu-16','legion-32'):
+                py_out=py_rec(py_scen(scen))
+                rs_out=json.loads(subprocess.check_output([str(e),'recommend',str(ROOT),'--scenario',scen],timeout=30))
+                for k in ('suggested_first_trial','host_reserve_mib','host_weight_budget_mib','gpu_weight_budget_mib'):
+                    if py_out[k]!=rs_out[k]:
+                        raise RuntimeError(f'Parity mismatch on {scen}.{k}: py={py_out[k]!r} rs={rs_out[k]!r}')
+                py_cands=[(c['id'],c['fit_status'],c['weights_mib'],c['runtime_allowance_mib'],c['new_download_storage_ok']) for c in py_out['candidates']]
+                rs_cands=[(c['id'],c['fit_status'],c['weights_mib'],c['runtime_allowance_mib'],c['new_download_storage_ok']) for c in rs_out['candidates']]
+                if py_cands!=rs_cands:
+                    raise RuntimeError(f'Candidate list mismatch on {scen}')
+                parity[scen]={'suggested_first_trial':rs_out['suggested_first_trial'],'candidates_matched':len(rs_cands)}
+            sim=json.loads(subprocess.check_output([str(e),'simulate-scheduler'],timeout=30))
+            if not sim.get('simulated') or len(sim.get('trace',[]))<7:
+                raise RuntimeError('Invalid scheduler simulation output')
+            kv=json.loads(subprocess.check_output([str(e),'kv-budget','5630','8192','2'],timeout=30))
+            if not kv.get('conservative_fallback') or kv.get('kv_cache_mib',0)<=0:
+                raise RuntimeError('Invalid kv-budget output')
+            return {'parity':parity,'scheduler_sim_steps':len(sim['trace']),'kv_budget_mib':kv['kv_cache_mib']}
         record('rust-nvml-fallback',lambda:existing(nvml_probe))
         record('rust-fault-and-lifecycle',lambda:existing(rust_fault_and_lifecycle))
+        record('rust-advisor-parity',lambda:existing(rust_advisor_parity))
     else:
-        for name in ('rust-cargo-tests','rust-model-free-dag','rust-monitor-http','rust-nvml-fallback','rust-fault-and-lifecycle'):results.append(dict(id=name,status='SKIPPED',evidence='Use --rust with prebuilt binaries and lockfiles'))
+        for name in ('rust-cargo-tests','rust-model-free-dag','rust-monitor-http','rust-nvml-fallback','rust-fault-and-lifecycle','rust-advisor-parity'):results.append(dict(id=name,status='SKIPPED',evidence='Use --rust with prebuilt binaries and lockfiles'))
     for name,why in [('native-gui-rendering','Requires interactive desktop'),('native-windows-vm-isolation','Requires actual enabled Windows Sandbox and approved disposable fixture'),('nvml-physical-accuracy','Requires NVIDIA GPU and driver'),('basalt-real-inference','Requires verified engine and user supplied compatible model'),('llama-real-inference','Requires verified engine and user supplied compatible model'),('rtx5080-32gb-tuning','Requires target physical hardware')]:results.append(dict(id=name,status='BLOCKED',evidence=why))
     report={'environment':{'os':platform.platform(),'python':platform.python_version(),'wsl':WSL},'results':results}
     (out/'test-results.json').write_text(json.dumps(report,indent=2),encoding='utf-8')

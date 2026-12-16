@@ -254,15 +254,33 @@ def run_suite(trials=5):
                 warmup=1,
                 trials=trials,
             )
-            py_resume_ms = measure_trials(
+            py_resume_inproc_ms = measure_trials(
                 lambda: bench_python_dag(
                     repo, bcfg, troot / "py_state", resume=True
                 ),
                 warmup=1,
                 trials=trials,
             )
+            py_resume_cli_cmd = [
+                sys.executable,
+                "-c",
+                "import orchestra, pathlib; c=orchestra.settings(); c['base_url']="
+                + repr(bcfg["base_url"])
+                + "; c['timeout']=5; orchestra.telemetry=lambda: dict(total=32000,ram=24000,vram=8000,temp=50,psi=0); "
+                + f"orchestra.run(pathlib.Path({str(repo)!r}), 'benchmark review', c, 'balanced', pathlib.Path({str(troot/'py_state')!r}), True)",
+            ]
+            py_resume_cli_ms = measure_trials(
+                lambda: subprocess.run(
+                    py_resume_cli_cmd, cwd=ROOT, check=True, stdout=subprocess.DEVNULL
+                ),
+                warmup=1,
+                trials=trials,
+            )
             dag_entry = {"python_full_dag_ms": stats(py_dag_ms)}
-            resume_entry = {"python_resume_ms": stats(py_resume_ms)}
+            resume_entry = {
+                "python_resume_inproc_ms": stats(py_resume_inproc_ms),
+                "python_resume_cli_ms": stats(py_resume_cli_ms),
+            }
             if rust_exe:
                 cmd = [
                     str(rust_exe),

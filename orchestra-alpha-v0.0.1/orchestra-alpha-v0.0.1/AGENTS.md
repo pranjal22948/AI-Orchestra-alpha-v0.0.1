@@ -1,3 +1,7 @@
+## Phase 4 Rust-native adaptive intelligence handoff
+
+`rust-core` now includes `resource.rs`, `kv_budget.rs`, `scheduler.rs`, and `advisor.rs` (`recommend`, `simulate-scheduler`, `kv-budget` subcommands) with deterministic parity verified by `validate_release.py --rust` (`rust-advisor-parity`). Keep Python reference modules (`model_recommend.py`, `adaptive.py`, `orchestra.py`) intact until full parity is verified, preserve all 16 `agents/*.md` profiles and both protected model catalogs, and keep `BLOCKED` statuses honest for untested GUI, Windows Sandbox, and physical GPU paths.
+
 ## Phase 3 runtime reliability & security handoff
 
 Run `python3 -m unittest discover -s tests -v` (45 tests including lifecycle, fault tolerance, monitoring, and security), `python3 validate_release.py --output validation`, and with built Rust binaries `python3 validate_release.py --rust --output validation` plus `python3 benchmark_compare.py --trials 5`. On GitHub Actions (`ci-validation`), run `cargo fmt --check`, `cargo clippy --locked -- -D warnings`, `cargo check --locked`, `cargo test --locked`, and `cargo build --release --locked` for both `rust-core` and `desktop`. Keep `config/models.example.json`, `config/model-recommendations.json`, all 16 `agents/*.md` profiles, and Alpha v0.0.1 resource/thermal guards intact. Explicitly report unsupported hardware, desktop GUI rendering, and native Windows Sandbox VM tests as `BLOCKED`, never `PASS`.

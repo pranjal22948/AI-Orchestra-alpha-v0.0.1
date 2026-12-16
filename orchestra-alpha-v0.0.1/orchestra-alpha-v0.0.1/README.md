@@ -1,3 +1,12 @@
+## Phase 4 Batch 1 — Rust-native adaptive core (Alpha v0.0.1)
+
+- **New Rust modules in `rust-core/src/`** (Python reference implementations retained; `Cargo.lock` dependencies unchanged):
+  - `resource.rs`: Unified RAM/VRAM/OS-reserve/thermal/storage/telemetry-freshness accounting (`None` never treated as unlimited; RAM and VRAM tracked separately) plus clearly labeled simulation profiles (`cpu-16`, `legion-32`, `i5-1235u-16gb`, `cpu-8gb`, `cpu-32gb`, `legion-rtx5080-32gb`, `workstation-64gb`).
+  - `kv_budget.rs`: Architecture-aware KV-cache and context memory estimator (`orchestra-core kv-budget WEIGHT CTX SLOTS`) with conservative fallbacks when model metadata is absent.
+  - `scheduler.rs`: Adaptive concurrency scheduler (`orchestra-core simulate-scheduler`) with immediate thermal/memory scale-down, hysteresis + cooldown on scale-up, model-grouped batching, and starvation prevention.
+  - `advisor.rs`: Rust-native model advisor (`orchestra-core recommend ROOT [--scenario NAME] [--headless]`) verified for deterministic parity with `model_recommend.py` without modifying `config/model-recommendations.json` or `config/models.example.json`.
+- **Phase 3 follow-ups resolved**: `validate_release.py` now validates Linux Bubblewrap network isolation with both a reachable host TCP listener (positive control outside sandbox) and a blocked connection inside `sandbox.sh` (negative control); `rust-core run --resume` batches initial SQLite `activity` updates in a single transaction and skips HTTP client initialization when all roles are already completed; `benchmark_compare.py` reports both in-process and CLI subprocess `--resume` timings.
+
 ## Phase 3 reliability, security, and benchmark additions (Alpha v0.0.1)
 
 - **Cross-platform runtime consistency**: `runtime.run_lock()` accepts `pathlib.Path` or `str`; `local_open()` and `orchestra.request()` enforce local HTTP endpoints without credentials, redirects, queries, or fragments; `snapshot()` uses explicit UTF-8 reads and canonicalizes repository paths. Both Python and `rust-core` configure SQLite `busy_timeout=5000` and tolerate corrupted checkpoint rows during `--resume`.

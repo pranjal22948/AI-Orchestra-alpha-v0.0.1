@@ -1,5 +1,9 @@
+mod advisor;
+mod kv_budget;
 mod nvml;
 mod platform;
+mod resource;
+mod scheduler;
 
 use fs2::FileExt;
 use rusqlite::{params, Connection};
@@ -389,17 +393,24 @@ fn run(root: &Path, repo: &Path, task: &str, profile: &str, resume: bool) -> Res
     } else {
         db.execute("delete from results where run=?", [&key])?;
     }
-    for (r, _) in DAG {
-        event(
-            &db,
-            &key,
-            r,
-            if done.contains_key(*r) {
-                "completed"
-            } else {
-                "waiting"
-            },
-        )?;
+    {
+        db.execute_batch("BEGIN")?;
+        for (r, _) in DAG {
+            event(
+                &db,
+                &key,
+                r,
+                if done.contains_key(*r) {
+                    "completed"
+                } else {
+                    "waiting"
+                },
+            )?;
+        }
+        db.execute_batch("COMMIT")?;
+    }
+    if done.len() == DAG.len() {
+        return Ok(json!(done));
     }
     let url = endpoint(
         c["base_url"]
@@ -596,6 +607,34 @@ fn main() -> Result<()> {
         Some("supervise") if a.len() >= 4 && matches!(a[2].as_str(), "cpu" | "gpu") => {
             parse_supervise(&a)?
         }
+        Some("recommend") if a.len() >= 2 => {
+            let scenario = a
+                .windows(2)
+                .find(|w| w[0] == "--scenario")
+                .map(|w| w[1].as_str());
+            let headless = a.iter().any(|s| s == "--headless");
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&advisor::recommend_from_root(
+                    Path::new(&a[1]),
+                    scenario,
+                    headless
+                )?)?
+            );
+        }
+        Some("simulate-scheduler") => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&scheduler::simulate_schedule())?
+            );
+        }
+        Some("kv-budget") if a.len() >= 4 => {
+            let weight_mib: u64 = a[1].parse()?;
+            let ctx: u64 = a[2].parse()?;
+            let slots_n: u64 = a[3].parse()?;
+            let est = kv_budget::evaluate_context_budget(None, weight_mib, ctx, slots_n, 0, 0);
+            println!("{}", serde_json::to_string_pretty(&est.to_json())?);
+        }
         Some("policy") => {
             let m = mem()?;
             let n = slots(num(&m, "total")?);
@@ -617,7 +656,7 @@ fn main() -> Result<()> {
         ),
         _ => {
             return Err(err(
-                "usage: orchestra-core telemetry | hardware | bench | monitor [PORT] | supervise RESERVE cpu|gpu [--max-restarts N] [--health-url URL] CMD... | run ROOT REPO TASK PROFILE [--resume]",
+                "usage: orchestra-core telemetry | hardware | bench | recommend ROOT [--scenario NAME] | simulate-scheduler | kv-budget WEIGHT CTX SLOTS | monitor [PORT] | supervise RESERVE cpu|gpu CMD... | run ROOT REPO TASK PROFILE [--resume]",
             ))
         }
     }
