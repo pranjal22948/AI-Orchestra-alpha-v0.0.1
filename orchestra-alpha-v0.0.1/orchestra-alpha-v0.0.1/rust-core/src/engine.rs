@@ -39,11 +39,7 @@ pub fn command_available(cmd: &str) -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
-pub fn select_engine(
-    hw: &HardwareProfile,
-    basalt_available: bool,
-    llama_available: bool,
-) -> Value {
+pub fn select_engine(hw: &HardwareProfile, basalt_available: bool, llama_available: bool) -> Value {
     let blackwell = is_blackwell_gpu(hw.gpu_name.as_deref());
     let native_linux = hw.os == "linux";
     let basalt_eligible = native_linux && blackwell;
@@ -155,7 +151,10 @@ pub fn plan_moe_offload(
         Some(".ffn_.*_exps.=CPU".to_string())
     } else {
         let cpu_blocks: Vec<String> = (gpu_layers..total_layers).map(|i| i.to_string()).collect();
-        Some(format!(r"blk\.({})\.ffn_.*_exps.=CPU", cpu_blocks.join("|")))
+        Some(format!(
+            r"blk\.({})\.ffn_.*_exps.=CPU",
+            cpu_blocks.join("|")
+        ))
     };
 
     json!({

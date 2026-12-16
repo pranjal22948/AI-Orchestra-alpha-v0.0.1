@@ -168,7 +168,11 @@ pub fn propose_advisory(
     )?;
     let rows = stmt
         .query_map(
-            params![hardware_key, max_temp_c as i64, min_vram_headroom_mib as i64],
+            params![
+                hardware_key,
+                max_temp_c as i64,
+                min_vram_headroom_mib as i64
+            ],
             |r| {
                 let vram_used: i64 = r.get(9)?;
                 let vram_total: i64 = r.get(10)?;
