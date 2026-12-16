@@ -1,6 +1,8 @@
 mod advisor;
+mod engine;
 mod kv_budget;
 mod nvml;
+mod optimizer;
 mod platform;
 mod resource;
 mod scheduler;
@@ -506,9 +508,16 @@ fn run(root: &Path, repo: &Path, task: &str, profile: &str, resume: bool) -> Res
                             break r.error_for_status()?;
                         };
                         let v: Value = resp.json()?;
-                        let text = v["choices"][0]["message"]["content"]
-                            .as_str()
-                            .ok_or_else(|| err("missing response text"))?;
+                        let msg = &v["choices"][0]["message"];
+                        let content = msg["content"].as_str();
+                        let reasoning = msg["reasoning_content"].as_str().unwrap_or("");
+                        let text = match content {
+                            Some(s) if !s.is_empty() => s,
+                            Some(_) if !reasoning.is_empty() => reasoning,
+                            Some(s) => s,
+                            None if !reasoning.is_empty() => reasoning,
+                            None => return Err(err("missing response text")),
+                        };
                         Ok(json!({
                             "role": r,
                             "text": text,
@@ -635,6 +644,95 @@ fn main() -> Result<()> {
             let est = kv_budget::evaluate_context_budget(None, weight_mib, ctx, slots_n, 0, 0);
             println!("{}", serde_json::to_string_pretty(&est.to_json())?);
         }
+        Some("engines") => {
+            let scenario = a
+                .windows(2)
+                .find(|w| w[0] == "--scenario")
+                .map(|w| w[1].as_str());
+            let hw = match scenario {
+                Some(name) => resource::simulation_profile(name)
+                    .ok_or_else(|| err(&format!("unknown simulation profile: {name}")))?,
+                None => {
+                    let live = platform::hardware();
+                    resource::HardwareProfile {
+                        name: "live".into(),
+                        os: if live["wsl"].as_bool() == Some(true) {
+                            "wsl".into()
+                        } else {
+                            live["os"].as_str().unwrap_or("linux").into()
+                        },
+                        cpu: None,
+                        total_ram_mib: live["total"].as_u64(),
+                        available_ram_mib: live["available"].as_u64(),
+                        disk_free_gib: platform::disk_free_gib(Path::new(".")),
+                        gpu_name: live["native_nvml"]
+                            .as_array()
+                            .and_then(|arr| arr.first())
+                            .and_then(|g| g["name"].as_str())
+                            .map(str::to_string),
+                        gpu_total_vram_mib: live["native_nvml"]
+                            .as_array()
+                            .and_then(|arr| arr.first())
+                            .and_then(|g| g["memory"]["total_mib"].as_u64()),
+                        gpu_free_vram_mib: live["vram_free"].as_u64(),
+                        gpu_temp_c: live["temperature"].as_u64(),
+                        cpu_temp_c: None,
+                        psi_full: live["psi_full"].as_f64(),
+                        headless: false,
+                        host_available_mib: None,
+                        telemetry_age_secs: Some(0.0),
+                        simulated: false,
+                    }
+                }
+            };
+            let basalt_ok = engine::command_available("basalt");
+            let llama_ok = engine::command_available("llama-server");
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&engine::select_engine(&hw, basalt_ok, llama_ok))?
+            );
+        }
+        Some("plan-offload") if a.len() >= 6 => {
+            let total_layers: u64 = a[1].parse()?;
+            let per_layer_mib: u64 = a[2].parse()?;
+            let base_mib: u64 = a[3].parse()?;
+            let vram_free_mib: u64 = a[4].parse()?;
+            let kv_mib: u64 = a[5].parse()?;
+            let headroom_mib: u64 = a.get(6).map(|s| s.parse()).transpose()?.unwrap_or(600);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&engine::plan_moe_offload(
+                    total_layers,
+                    per_layer_mib,
+                    base_mib,
+                    vram_free_mib,
+                    kv_mib,
+                    headroom_mib
+                ))?
+            );
+        }
+        Some("optimize") if a.len() >= 2 => {
+            let db_path = Path::new(&a[1]).join("data/benchmarks.db");
+            if let Some(rec_path) = a
+                .windows(2)
+                .find(|w| w[0] == "--record")
+                .map(|w| w[1].as_str())
+            {
+                let v: Value = serde_json::from_str(&fs::read_to_string(rec_path)?)?;
+                optimizer::record_from_json(&db_path, &v)?;
+            }
+            let hw_key = a
+                .windows(2)
+                .find(|w| w[0] == "--hardware-key")
+                .map(|w| w[1].clone())
+                .unwrap_or_else(|| optimizer::hardware_key_from_live(&platform::hardware()));
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&optimizer::propose_advisory(
+                    &db_path, &hw_key, 85, 512
+                )?)?
+            );
+        }
         Some("policy") => {
             let m = mem()?;
             let n = slots(num(&m, "total")?);
@@ -656,7 +754,7 @@ fn main() -> Result<()> {
         ),
         _ => {
             return Err(err(
-                "usage: orchestra-core telemetry | hardware | bench | recommend ROOT [--scenario NAME] | simulate-scheduler | kv-budget WEIGHT CTX SLOTS | monitor [PORT] | supervise RESERVE cpu|gpu CMD... | run ROOT REPO TASK PROFILE [--resume]",
+                "usage: orchestra-core telemetry | hardware | bench | recommend ROOT [--scenario NAME] | engines [--scenario NAME] | plan-offload LAYERS PER_LAYER_MIB BASE_MIB VRAM_FREE_MIB KV_MIB [HEADROOM_MIB] | optimize ROOT [--record JSON] [--hardware-key KEY] | simulate-scheduler | kv-budget WEIGHT CTX SLOTS | monitor [PORT] | supervise RESERVE cpu|gpu CMD... | run ROOT REPO TASK PROFILE [--resume]",
             ))
         }
     }
