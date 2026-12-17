@@ -1,0 +1,16 @@
+{
+  "profile_id": "rtx5080-windows-native",
+  "target_gpu_name": "NVIDIA GeForce RTX 5080 Laptop GPU",
+  "target_gpu_arch": "Blackwell (sm_120)",
+  "os_target": "windows-native",
+  "preferred_engines": ["llama.cpp"],
+  "total_vram_mib": 16384,
+  "usable_vram_budget_mib": 14336,
+  "gpu_safety_reserve_mib": 2048,
+  "total_ram_mib": 32768,
+  "os_ram_reserve_mib": 6144,
+  "orchestration_ram_budget_mib": 26624,
+  "simulated_constraint": false,
+  "host_class": "physical-rtx5080-windows-native",
+  "performance_equivalence_claim": "UNVERIFIED: awaiting physical RTX 5080 Blackwell hardware; WDDM display reserve applied"
+}

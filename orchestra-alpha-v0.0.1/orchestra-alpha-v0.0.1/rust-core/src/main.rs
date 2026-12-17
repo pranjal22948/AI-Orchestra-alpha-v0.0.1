@@ -2,6 +2,7 @@
 
 mod advisor;
 mod engine;
+mod intelligence;
 mod kv_budget;
 mod nvml;
 mod optimizer;
@@ -1276,6 +1277,20 @@ fn run(
             }))?,
         );
     }
+    let intel_plan = intelligence::plan_intelligence(
+        task,
+        num(&c, "output").unwrap_or(512),
+        intelligence::EffortProfile::parse(profile),
+        c["reasoning_budget_supported"].as_bool().unwrap_or(false),
+    );
+    let _ = atomic(
+        &state.join("intelligence-trace.json"),
+        &serde_json::to_string_pretty(&json!({
+            "run_key": key,
+            "task": task,
+            "plan": intel_plan.to_json()
+        }))?,
+    );
     {
         db.execute_batch("BEGIN")?;
         for (r, _) in &active_dag {
@@ -1983,6 +1998,33 @@ fn main() -> Result<()> {
                 )?)?
             );
         }
+        Some("intelligence-plan") if a.len() >= 2 => {
+            let task_str = &a[1];
+            let prof = a
+                .windows(2)
+                .find(|w| w[0] == "--profile")
+                .map(|w| w[1].as_str())
+                .unwrap_or("balanced");
+            let base_out: u64 = a
+                .windows(2)
+                .find(|w| w[0] == "--output")
+                .and_then(|w| w[1].parse().ok())
+                .unwrap_or(512);
+            let supports_reasoning = a.iter().any(|s| s == "--reasoning-supported");
+            let plan = intelligence::plan_intelligence(
+                task_str,
+                base_out,
+                intelligence::EffortProfile::parse(prof),
+                supports_reasoning,
+            );
+            println!("{}", serde_json::to_string_pretty(&plan.to_json())?);
+        }
+        Some("hardware-backends") => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&platform::hardware_backend_matrix())?
+            );
+        }
         Some("policy") => {
             let m = mem()?;
             let n = slots(num(&m, "total")?);
@@ -1995,7 +2037,9 @@ fn main() -> Result<()> {
         Some("run") if a.len() >= 5 => {
             let allow_synthetic = a.iter().any(|s| s == "--allow-synthetic-telemetry")
                 && std::env::var("ORCHESTRA_TEST_MODE").ok().as_deref() == Some("1");
-            let dynamic_routing = a.iter().any(|s| s == "--dynamic-routing");
+            let dynamic_routing = a
+                .iter()
+                .any(|s| s == "--dynamic-routing" || s == "--adaptive-controller");
             println!(
                 "{}",
                 serde_json::to_string_pretty(&run(

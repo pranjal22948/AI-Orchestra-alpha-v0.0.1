@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 use eframe::egui;
 use std::{
     path::PathBuf,
@@ -62,14 +64,56 @@ impl ControlTab {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+struct TelemetryHistory {
+    ram_used_pct: Vec<f32>,
+}
+
+impl TelemetryHistory {
+    fn push_sample(&mut self, json_str: &str) {
+        if let (Some(total), Some(avail)) = (
+            extract_json_u64(json_str, "\"total\""),
+            extract_json_u64(json_str, "\"available\""),
+        ) {
+            if total > 0 {
+                let used_pct = ((total.saturating_sub(avail)) as f32 / total as f32).clamp(0.0, 1.0);
+                if self.ram_used_pct.len() >= 30 {
+                    self.ram_used_pct.remove(0);
+                }
+                self.ram_used_pct.push(used_pct);
+            }
+        }
+    }
+
+    fn latest(&self) -> f32 {
+        self.ram_used_pct.last().copied().unwrap_or(0.0)
+    }
+}
+
+fn extract_json_u64(s: &str, key: &str) -> Option<u64> {
+    let idx = s.find(key)?;
+    let rest = &s[idx + key.len()..];
+    let colon = rest.find(':')?;
+    let digits: String = rest[colon + 1..]
+        .chars()
+        .skip_while(|c| c.is_whitespace())
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    digits.parse().ok()
+}
+
 struct App {
     root: PathBuf,
     repo: String,
     task: String,
     profile: String,
+    effort_profile: String,
+    reasoning_budget: u32,
+    use_adaptive_controller: bool,
     tab: ControlTab,
     rx: mpsc::Receiver<String>,
     telemetry: String,
+    history: TelemetryHistory,
     advisory: String,
     child: Option<Child>,
     status: String,
@@ -140,6 +184,7 @@ impl Drop for App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         while let Ok(s) = self.rx.try_recv() {
+            self.history.push_sample(&s);
             self.telemetry = s;
         }
         if let Some(c) = self.child.as_mut() {
@@ -156,9 +201,9 @@ impl eframe::App for App {
             }
         }
         egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading("AI Orchestra | Alpha v0.0.1 Control Center");
+            ui.heading("AI Orchestra | Alpha v0.0.2 Control Center");
             ui.label(
-                "First Ideology: Agents are not models • shared loaded model • read-only advisory",
+                "First Ideology: Agents are not models • shared loaded model • Adaptive Intelligence Controller",
             );
             ui.horizontal(|ui| {
                 for t in [
@@ -174,10 +219,36 @@ impl eframe::App for App {
             match self.tab {
                 ControlTab::Overview => {
                     ui.label("Live Physical Telemetry (loopback / local NVML)");
+                    ui.add(
+                        egui::ProgressBar::new(self.history.latest())
+                            .text(format!(
+                                "Host RAM Utilization: {:.1}% ({} samples)",
+                                self.history.latest() * 100.0,
+                                self.history.ram_used_pct.len()
+                            )),
+                    );
                     ui.monospace(&self.telemetry);
                 }
                 ControlTab::RoutingScheduler => {
                     ui.horizontal(|ui| {
+                        if ui.button("Adaptive Intelligence Plan").clicked() {
+                            let t = if self.task.trim().is_empty() {
+                                "Audit backend API concurrency".to_string()
+                            } else {
+                                self.task.clone()
+                            };
+                            let out_s = self.reasoning_budget.max(256).to_string();
+                            let ep = self.effort_profile.clone();
+                            self.run_advisory_cmd(&[
+                                "intelligence-plan",
+                                &t,
+                                "--profile",
+                                &ep,
+                                "--output",
+                                &out_s,
+                                "--reasoning-supported",
+                            ]);
+                        }
                         if ui.button("Preview Dynamic Route").clicked() {
                             let t = if self.task.trim().is_empty() {
                                 "Audit backend API concurrency".to_string()
@@ -220,6 +291,31 @@ impl eframe::App for App {
                         if ui.button("Hardware Diagnostics").clicked() {
                             self.run_advisory_cmd(&["hardware"]);
                         }
+                        if ui.button("Hardware Backends").clicked() {
+                            self.run_advisory_cmd(&["hardware-backends"]);
+                        }
+                        if ui.button("RTX 5080 Constrained Plan").clicked() {
+                            let prof = self
+                                .root
+                                .join("config/hardware-profiles/l4-24g-constrained-to-rtx5080-14_5g.json")
+                                .to_string_lossy()
+                                .into_owned();
+                            self.run_advisory_cmd(&[
+                                "constrain-plan",
+                                "--profile",
+                                &prof,
+                                "--topology",
+                                "dense",
+                                "--model-gib",
+                                "19.8",
+                                "--layers",
+                                "64",
+                                "--ctx",
+                                "2048",
+                                "--concurrency",
+                                "4",
+                            ]);
+                        }
                         if ui.button("KV Budget (5.6G / 8K / 2 slots)").clicked() {
                             self.run_advisory_cmd(&["kv-budget", "5630", "8192", "2"]);
                         }
@@ -239,20 +335,39 @@ impl eframe::App for App {
             ui.text_edit_singleline(&mut self.repo);
             ui.label("Task (review only)");
             ui.text_edit_multiline(&mut self.task);
-            egui::ComboBox::from_label("Profile")
-                .selected_text(&self.profile)
-                .show_ui(ui, |ui| {
-                    for p in [
-                        "eco",
-                        "balanced",
-                        "performance",
-                        "deep",
-                        "cyber-lab",
-                        "gaming",
-                    ] {
-                        ui.selectable_value(&mut self.profile, p.into(), p);
-                    }
-                });
+            ui.horizontal(|ui| {
+                egui::ComboBox::from_label("Profile")
+                    .selected_text(&self.profile)
+                    .show_ui(ui, |ui| {
+                        for p in [
+                            "eco",
+                            "balanced",
+                            "performance",
+                            "deep",
+                            "cyber-lab",
+                            "gaming",
+                        ] {
+                            ui.selectable_value(&mut self.profile, p.into(), p);
+                        }
+                    });
+                egui::ComboBox::from_label("Intelligence Effort")
+                    .selected_text(&self.effort_profile)
+                    .show_ui(ui, |ui| {
+                        for ep in ["fast", "balanced", "quality", "conservative"] {
+                            ui.selectable_value(&mut self.effort_profile, ep.into(), ep);
+                        }
+                    });
+            });
+            ui.horizontal(|ui| {
+                ui.checkbox(
+                    &mut self.use_adaptive_controller,
+                    "Adaptive Intelligence Controller",
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.reasoning_budget, 0..=2048)
+                        .text("Reasoning / Output Budget (tokens)"),
+                );
+            });
             ui.add_enabled_ui(self.child.is_none(), |ui| {
                 if ui.button("Suggest local models (read-only)").clicked() {
                     self.launch(vec!["model_recommend.py".into()]);
@@ -277,16 +392,17 @@ impl eframe::App for App {
                     )
                     .clicked()
                 {
-                    self.launch_program(
-                        core_path(&self.root),
-                        vec![
-                            "run".into(),
-                            self.root.to_string_lossy().into_owned(),
-                            self.repo.clone(),
-                            self.task.clone(),
-                            self.profile.clone(),
-                        ],
-                    );
+                    let mut run_args = vec![
+                        "run".into(),
+                        self.root.to_string_lossy().into_owned(),
+                        self.repo.clone(),
+                        self.task.clone(),
+                        self.profile.clone(),
+                    ];
+                    if self.use_adaptive_controller {
+                        run_args.push("--adaptive-controller".into());
+                    }
+                    self.launch_program(core_path(&self.root), run_args);
                 }
             });
             if self.child.is_some() && ui.button("Stop running job").clicked() {
@@ -334,9 +450,13 @@ fn main() -> eframe::Result<()> {
                 repo: String::new(),
                 task: String::new(),
                 profile: "eco".into(),
+                effort_profile: "balanced".into(),
+                reasoning_budget: 512,
+                use_adaptive_controller: true,
                 tab: ControlTab::Overview,
                 rx,
                 telemetry: "Collecting telemetry…".into(),
+                history: TelemetryHistory::default(),
                 advisory: String::new(),
                 child: None,
                 status: "Ready".into(),
@@ -436,9 +556,13 @@ mod tests {
             repo: String::new(),
             task: String::new(),
             profile: "eco".into(),
+            effort_profile: "balanced".into(),
+            reasoning_budget: 512,
+            use_adaptive_controller: true,
             tab: ControlTab::Overview,
             rx,
             telemetry: String::new(),
+            history: TelemetryHistory::default(),
             advisory: String::new(),
             child: None,
             status: "Ready".into(),
@@ -462,5 +586,16 @@ mod tests {
         ];
         let labels: std::collections::HashSet<&str> = tabs.iter().map(|t| t.label()).collect();
         assert_eq!(labels.len(), 4);
+    }
+
+    #[test]
+    fn telemetry_history_parses_and_bounds_samples() {
+        let mut h = TelemetryHistory::default();
+        for i in 0..40 {
+            let sample = format!("{{\"total\": 16000, \"available\": {}}}", 8000 - i * 50);
+            h.push_sample(&sample);
+        }
+        assert_eq!(h.ram_used_pct.len(), 30);
+        assert!(h.latest() > 0.5 && h.latest() <= 1.0);
     }
 }

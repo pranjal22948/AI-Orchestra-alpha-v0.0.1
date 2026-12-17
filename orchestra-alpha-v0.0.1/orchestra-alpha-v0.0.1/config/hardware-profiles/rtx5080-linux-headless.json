@@ -1,0 +1,16 @@
+{
+  "profile_id": "rtx5080-linux-headless",
+  "target_gpu_name": "NVIDIA GeForce RTX 5080 Laptop GPU",
+  "target_gpu_arch": "Blackwell (sm_120)",
+  "os_target": "linux-headless",
+  "preferred_engines": ["llama.cpp", "basalt-unverified"],
+  "total_vram_mib": 16384,
+  "usable_vram_budget_mib": 14848,
+  "gpu_safety_reserve_mib": 1536,
+  "total_ram_mib": 32768,
+  "os_ram_reserve_mib": 4096,
+  "orchestration_ram_budget_mib": 28672,
+  "simulated_constraint": false,
+  "host_class": "physical-rtx5080-linux-headless",
+  "performance_equivalence_claim": "UNVERIFIED: awaiting physical RTX 5080 Blackwell hardware; memory envelope only"
+}

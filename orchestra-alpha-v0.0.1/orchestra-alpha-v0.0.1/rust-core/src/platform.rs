@@ -347,3 +347,107 @@ pub fn supervise_with_options(
         std::thread::sleep(Duration::from_millis(backoff_ms));
     }
 }
+
+/// Mission 5 (v0.0.2): Honest cross-vendor hardware abstraction and backend capability matrix.
+pub fn hardware_backend_matrix() -> Value {
+    let hw = hardware();
+    let os = std::env::consts::OS;
+    let is_wsl = hw["wsl"].as_bool().unwrap_or(false);
+    let has_nvidia = hw["gpu_detected"].as_bool().unwrap_or(false)
+        && hw["gpu_name"]
+            .as_str()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .contains("nvidia");
+    let has_rocm = Path::new("/opt/rocm").exists() || engine::command_available("rocminfo");
+    let has_vulkan = engine::command_available("vulkaninfo");
+    let has_intel_gpu = Path::new("/dev/dri/renderD128").exists()
+        && !has_nvidia
+        && !has_rocm
+        && engine::command_available("sycl-ls");
+    let has_llama = engine::command_available("llama-server");
+    let has_basalt = engine::command_available("basalt");
+
+    let recommended_backend = if has_nvidia {
+        "nvidia-cuda-llama-cpp"
+    } else if has_rocm {
+        "amd-rocm-unverified"
+    } else if has_vulkan {
+        "vulkan-experimental-unverified"
+    } else if has_intel_gpu {
+        "intel-sycl-unverified"
+    } else {
+        "cpu-only-llama-cpp"
+    };
+
+    json!({
+        "os": os,
+        "wsl2": is_wsl,
+        "recommended_backend": recommended_backend,
+        "engines_detected": {
+            "llama_server": has_llama,
+            "basalt": has_basalt
+        },
+        "backends": [
+            {
+                "id": "nvidia-cuda-llama-cpp",
+                "vendor": "NVIDIA",
+                "detected": has_nvidia,
+                "verification_status": "verified-t4-l4-unverified-blackwell-sm120",
+                "supports_hybrid_offload": true
+            },
+            {
+                "id": "nvidia-basalt-blackwell",
+                "vendor": "NVIDIA",
+                "detected": has_nvidia && has_basalt,
+                "verification_status": "unverified",
+                "supports_hybrid_offload": false
+            },
+            {
+                "id": "amd-rocm",
+                "vendor": "AMD",
+                "detected": has_rocm,
+                "verification_status": "unverified",
+                "supports_hybrid_offload": true
+            },
+            {
+                "id": "vulkan",
+                "vendor": "Cross-Vendor",
+                "detected": has_vulkan,
+                "verification_status": "experimental-unverified",
+                "supports_hybrid_offload": true
+            },
+            {
+                "id": "intel-sycl",
+                "vendor": "Intel",
+                "detected": has_intel_gpu,
+                "verification_status": "unverified",
+                "supports_hybrid_offload": true
+            },
+            {
+                "id": "cpu-only",
+                "vendor": "Generic",
+                "detected": true,
+                "verification_status": "verified-ci",
+                "supports_hybrid_offload": false
+            }
+        ],
+        "local_integrations": {
+            "openai_compatible_loopback": {
+                "endpoint_template": "http://127.0.0.1:<port>/v1/chat/completions",
+                "status": "supported-local-only",
+                "cloud_required": false
+            },
+            "llama_swap": {
+                "mode": "loopback-proxy-compatible",
+                "status": "supported-local-only",
+                "notes": "Point --base-url to local llama-swap loopback port; Orchestra preserves shared-model residency"
+            },
+            "opencode": {
+                "mode": "openai-compatible-provider",
+                "status": "compatible-via-loopback-api",
+                "notes": "Expose Orchestra advisory/inference loopback endpoint without cloud dependencies"
+            }
+        }
+    })
+}
