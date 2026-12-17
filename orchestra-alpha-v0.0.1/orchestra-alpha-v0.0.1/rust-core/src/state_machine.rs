@@ -82,13 +82,16 @@ impl TaskState {
                     Self::Completed | Self::Correcting | Self::Escalating | Self::Partial
                 )
             }
-            Self::Correcting => matches!(next, Self::Verifying | Self::Escalating | Self::Partial),
+            Self::Correcting => {
+                matches!(next, Self::Verifying | Self::Escalating | Self::Partial)
+            }
             Self::Escalating => {
                 matches!(next, Self::Planned | Self::ModelLoading | Self::Executing)
             }
-            Self::Partial | Self::Paused => {
-                matches!(next, Self::WaitingForResources | Self::Ready | Self::Planned)
-            }
+            Self::Partial | Self::Paused => matches!(
+                next,
+                Self::WaitingForResources | Self::Ready | Self::Planned
+            ),
             Self::Completed | Self::Failed | Self::Cancelled => false,
         }
     }
