@@ -80,6 +80,10 @@ jobs:
           cargo --version
           python --version
 
+      - name: Secret and personal-path scan
+        run: |
+          python -c "import pathlib, re, sys; pat=re.compile(r'(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z\-_]{30,}|sk-[A-Za-z0-9]{20,}|BEGIN (RSA|OPENSSH|EC|PRIVATE) KEY|ya29\.[0-9A-Za-z\-_]{20,}|C:\\\\Users\\\\RD|D:\\\\Default Project)'); hits=[str(p) for p in pathlib.Path('.').rglob('*') if p.is_file() and 'target' not in p.parts and '.git' not in p.parts and p.as_posix() != '.github/workflows/rust-ci.yml' and p.suffix not in ('.zip','.exe','.dll','.so','.pyc') and pat.search(p.read_text(encoding='utf-8', errors='ignore'))]; print('SECRET_SCAN_HITS:', hits); sys.exit(1 if hits else 0)"
+
       - name: Python regression tests
         run: python -m unittest discover -s tests -v
 

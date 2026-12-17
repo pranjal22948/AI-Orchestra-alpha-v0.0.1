@@ -3,5 +3,8 @@ name = "ai-orchestra-desktop"
 version = "0.0.1"
 edition = "2021"
 rust-version = "1.88"
+license = "Apache-2.0"
+repository = "https://github.com/pranjal22948/AI-Orchestra-alpha-v0.0.1"
+description = "Lightweight native Rust desktop control center for AI Orchestra Alpha v0.0.1"
 [dependencies]
 eframe = "0.31"

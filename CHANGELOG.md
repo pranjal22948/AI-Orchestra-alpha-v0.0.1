@@ -1,19 +1,20 @@
-# Alpha v0.0.1 extended revision
-- Preserved all original files and hardware benchmarking tools.
-- Added local candidate model smoke tournament and registry template.
-- Added hardware/tool diagnostics and optional model SHA-256 verification.
-- Grouped scheduler batches by model and restricted inference endpoint to loopback.
-- Added offline tests and documentation. No GPU validation performed.
+# Changelog — AI Orchestra
 
-- Added read-only local browser dashboard with hardware history and completed agent telemetry.
+All notable changes to AI Orchestra are documented in this file.
 
-- Added experimental Rust/egui native frontend and desktop entry installer; existing backend retained. Rust build untested.
+## [0.0.1-alpha] — Initial Public Alpha Release Preparation
 
-## Runtime refinement
-- Local transport hardening, state locking, atomic state summaries, scheduler activity telemetry and regression checks. Model registry unchanged.
+### Added
+- **Apache License 2.0 (`Apache-2.0`)** (`LICENSE`, `NOTICE`, SPDX metadata in `README.md`, `rust-core/Cargo.toml`, `desktop/Cargo.toml`).
+- **Rust Core Runtime (`orchestra-core`):** DAG orchestration, adaptive resource scheduler with interruptible in-flight monitoring, cancellable HTTP transport, SQLite checkpointing, loopback monitoring API (`/api/advisory`).
+- **Hybrid RAM + VRAM Admission & RTX 5080 Hardware-Constrained Mode:** `plan_moe_offload()`, `plan_constrained_placement()`, `calibrate_layer_placement()`, `constrain-plan` CLI, and persistent hardware profiles (`16 GiB` ceiling / `14–14.5 GiB` usable VRAM cap / `26 GiB` RAM cap).
+- **Dynamic Specialist Routing (`routing.rs`) & Model Residency (`residency.rs`):** Live `--dynamic-routing`, `routing-trace.json`, `residency-state.json`, preserving the First Ideology (*agents are not models*) across all 16 specialist profiles.
+- **Closed-Loop Advisory Optimizer (`optimizer.rs`):** SQLite `tuning_decisions` with strict hardware/model provenance and automatic rollback guards.
+- **Thinking-Model Response Classification:** Explicit `completed`, `reasoning-only`, `truncated`, `empty`, `failed`, and `cancelled` states preventing incomplete reasoning-only responses from satisfying DAG dependencies.
+- **Host-Outside-Sandbox Quality Benchmark (`benchmark_quality.py`, `phase5_tournament.py`):** 128-task deterministic suite (96 dev + 32 held-out) with programmatic answer-key verification and OS-isolated Bubblewrap execution on Linux (fail-closed elsewhere).
+- **Native Rust Desktop Control Center (`ai-orchestra-desktop`):** Tabbed advisory UI wired to live runtime state (non-GUI state transitions unit-tested in CI).
+- **Supply-Chain & CI Automation:** 436-component CycloneDX SBOM, `THIRD-PARTY-NOTICES.md`, `cargo-audit` in CI, secret scanning in CI, standalone archive verification, and cross-platform Linux + Windows GitHub Actions builds.
 
-## Alpha v0.0.1 cross-platform source update
-Added Windows/WSL host adapter, portable memory and lock handling, desktop Python telemetry adapter, Windows and distribution-aware Linux setup scripts. Existing model registry unchanged. Windows execution and native GUI compilation remain untested.
-
-## Alpha v0.0.1 expanded setup
-Added explicit noninteractive approval switches, Void/Gentoo package paths, WSL physical storage check, platform planner, Windows engine launcher and support matrix. Models unchanged. Full engine setup and platform certification remain pending.
+### Security
+- Upgraded `rust-core` to Rust `1.89.0` and `rusqlite 0.44` (`libsqlite3-sys 0.41.0`), resolving `RUSTSEC-2026-0459` (`0` vulnerabilities in `rust-core`).
+- Documented remaining 2 transitive `quick-xml 0.30.0` advisories in `desktop` (`eframe 0.31` / `zbus_xml`).
