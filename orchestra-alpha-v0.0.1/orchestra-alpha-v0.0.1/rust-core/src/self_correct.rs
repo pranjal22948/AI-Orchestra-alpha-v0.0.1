@@ -400,12 +400,10 @@ mod tests {
     #[test]
     fn self_healing_circuit_breaker_prevents_infinite_restart_loops() {
         let mut cb = SelfHealingCircuitBreaker::new(2);
-        assert!(!cb.request_recovery(RootCause::EngineFailure)["circuit_breaker_tripped"]
-            .as_bool()
-            .unwrap());
-        assert!(!cb.request_recovery(RootCause::EngineFailure)["circuit_breaker_tripped"]
-            .as_bool()
-            .unwrap());
+        let first = cb.request_recovery(RootCause::EngineFailure);
+        assert!(!first["circuit_breaker_tripped"].as_bool().unwrap());
+        let second = cb.request_recovery(RootCause::EngineFailure);
+        assert!(!second["circuit_breaker_tripped"].as_bool().unwrap());
         let third = cb.request_recovery(RootCause::EngineFailure);
         assert!(third["circuit_breaker_tripped"].as_bool().unwrap());
         assert!(!third["unrelated_processes_touched"].as_bool().unwrap());
