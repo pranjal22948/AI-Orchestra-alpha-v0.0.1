@@ -2792,6 +2792,12 @@ mod tests {
             state_machine::TaskState::Cancelled,
         ] {
             let mut lc = state_machine::TaskLifecycle::new("prop-lc");
+            assert!(lc
+                .transition(state_machine::TaskState::Validated, "validated")
+                .is_ok());
+            assert!(lc
+                .transition(state_machine::TaskState::Classified, "classified")
+                .is_ok());
             assert!(lc.transition(term, "reach terminal").is_ok());
             assert!(lc
                 .transition(
