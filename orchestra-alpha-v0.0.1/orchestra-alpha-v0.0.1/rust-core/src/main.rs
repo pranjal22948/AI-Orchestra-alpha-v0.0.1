@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 mod advisor;
+mod cascade;
 mod context;
 mod engine;
+mod fingerprints;
 mod intelligence;
 mod kernel;
 mod kv_budget;
@@ -2065,6 +2067,16 @@ fn main() -> Result<()> {
                     ))?
                 );
             }
+        }
+        Some("cascade-plan") if a.len() >= 2 => {
+            let est = cascade::predict_and_cascade(&a[1]);
+            println!("{}", serde_json::to_string_pretty(&est.to_json())?);
+        }
+        Some("fingerprints") => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&fingerprints::measured_model_fingerprints())?
+            );
         }
         Some("hardware-backends") => {
             println!(

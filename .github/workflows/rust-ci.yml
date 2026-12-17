@@ -2,9 +2,9 @@ name: AI Orchestra Cross-Platform Rust CI
 
 on:
   push:
-    branches: [ci-validation, v0.0.2-dev, v0.0.3-dev]
+    branches: [ci-validation, v0.0.2-dev, v0.0.3-dev, v0.0.4-gen3]
   pull_request:
-    branches: [ci-validation, v0.0.2-dev, v0.0.3-dev, main]
+    branches: [ci-validation, v0.0.2-dev, v0.0.3-dev, v0.0.4-gen3, main]
   workflow_dispatch:
 
 permissions:
