@@ -76,7 +76,8 @@ impl TelemetryHistory {
             extract_json_u64(json_str, "\"available\""),
         ) {
             if total > 0 {
-                let used_pct = ((total.saturating_sub(avail)) as f32 / total as f32).clamp(0.0, 1.0);
+                let used_pct =
+                    ((total.saturating_sub(avail)) as f32 / total as f32).clamp(0.0, 1.0);
                 if self.ram_used_pct.len() >= 30 {
                     self.ram_used_pct.remove(0);
                 }
