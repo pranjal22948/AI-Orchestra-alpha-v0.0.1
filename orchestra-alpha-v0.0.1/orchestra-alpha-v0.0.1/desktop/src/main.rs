@@ -50,6 +50,7 @@ enum ControlTab {
     Overview,
     RoutingScheduler,
     Optimizer,
+    SelfCorrection,
     Diagnostics,
 }
 
@@ -57,8 +58,9 @@ impl ControlTab {
     fn label(self) -> &'static str {
         match self {
             Self::Overview => "Overview & Run",
-            Self::RoutingScheduler => "Routing & Scheduler",
+            Self::RoutingScheduler => "Kernel & Routing",
             Self::Optimizer => "Optimizer & Pareto",
+            Self::SelfCorrection => "Self-Correction & Health",
             Self::Diagnostics => "Diagnostics & Safety",
         }
     }
@@ -202,15 +204,16 @@ impl eframe::App for App {
             }
         }
         egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading("AI Orchestra | Alpha v0.0.2 Control Center");
+            ui.heading("AI Orchestra | Generation II Control Center");
             ui.label(
-                "First Ideology: Agents are not models • shared loaded model • Adaptive Intelligence Controller",
+                "First Ideology: Agents are not models • Autonomous Kernel • Self-Correction",
             );
             ui.horizontal(|ui| {
                 for t in [
                     ControlTab::Overview,
                     ControlTab::RoutingScheduler,
                     ControlTab::Optimizer,
+                    ControlTab::SelfCorrection,
                     ControlTab::Diagnostics,
                 ] {
                     ui.selectable_value(&mut self.tab, t, t.label());
@@ -284,6 +287,29 @@ impl eframe::App for App {
                         }
                         if ui.button("Engine advisor (read-only)").clicked() {
                             self.run_advisory_cmd(&["engines"]);
+                        }
+                    });
+                }
+                ControlTab::SelfCorrection => {
+                    ui.horizontal(|ui| {
+                        if ui.button("Kernel Explainability Plan").clicked() {
+                            let t = if self.task.trim().is_empty() {
+                                "Audit backend API concurrency".to_string()
+                            } else {
+                                self.task.clone()
+                            };
+                            let ep = self.effort_profile.clone();
+                            self.run_advisory_cmd(&[
+                                "kernel-plan",
+                                &t,
+                                "--profile",
+                                &ep,
+                                "--reasoning-supported",
+                            ]);
+                        }
+                        if ui.button("Failure Memory Patterns").clicked() {
+                            let root_s = self.root.to_string_lossy().into_owned();
+                            self.run_advisory_cmd(&["failure-memory", &root_s]);
                         }
                     });
                 }
@@ -583,10 +609,11 @@ mod tests {
             ControlTab::Overview,
             ControlTab::RoutingScheduler,
             ControlTab::Optimizer,
+            ControlTab::SelfCorrection,
             ControlTab::Diagnostics,
         ];
         let labels: std::collections::HashSet<&str> = tabs.iter().map(|t| t.label()).collect();
-        assert_eq!(labels.len(), 4);
+        assert_eq!(labels.len(), 5);
     }
 
     #[test]

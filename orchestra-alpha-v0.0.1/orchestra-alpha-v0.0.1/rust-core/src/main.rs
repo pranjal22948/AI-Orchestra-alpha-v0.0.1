@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 mod advisor;
+mod context;
 mod engine;
 mod intelligence;
+mod kernel;
 mod kv_budget;
 mod nvml;
 mod optimizer;
@@ -11,6 +13,7 @@ mod residency;
 mod resource;
 mod routing;
 mod scheduler;
+mod self_correct;
 
 use fs2::FileExt;
 use rusqlite::{params, Connection};
@@ -2018,6 +2021,50 @@ fn main() -> Result<()> {
                 supports_reasoning,
             );
             println!("{}", serde_json::to_string_pretty(&plan.to_json())?);
+        }
+        Some("kernel-plan") if a.len() >= 2 => {
+            let task_str = &a[1];
+            let prof = a
+                .windows(2)
+                .find(|w| w[0] == "--profile")
+                .map(|w| w[1].as_str())
+                .unwrap_or("balanced");
+            let loaded = a
+                .windows(2)
+                .find(|w| w[0] == "--loaded-model")
+                .map(|w| w[1].as_str());
+            let vram: u64 = a
+                .windows(2)
+                .find(|w| w[0] == "--vram-mib")
+                .and_then(|w| w[1].parse().ok())
+                .unwrap_or(14336);
+            let db_opt = a
+                .windows(2)
+                .find(|w| w[0] == "--learning-db")
+                .map(|w| PathBuf::from(&w[1]));
+            let out = kernel::kernel_plan(
+                task_str,
+                kernel::EnergyProfile::parse(prof),
+                loaded,
+                vram,
+                a.iter().any(|s| s == "--reasoning-supported"),
+                db_opt.as_deref(),
+            );
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Some("failure-memory") if a.len() >= 2 => {
+            let db_path = Path::new(&a[1]).join("data/failure-memory.db");
+            if a.iter().any(|s| s == "--clear") {
+                let n = self_correct::clear_failure_memory(&db_path).map_err(|e| err(&e))?;
+                println!("{}", json!({"cleared_records": n}));
+            } else {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&self_correct::summarize_failure_memory(
+                        &db_path
+                    ))?
+                );
+            }
         }
         Some("hardware-backends") => {
             println!(
