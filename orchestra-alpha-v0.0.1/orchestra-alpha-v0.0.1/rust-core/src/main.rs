@@ -1477,10 +1477,7 @@ fn run(
                 let prompt = &prompt;
                 let c_ref = &c;
                 let emg_worker = &wave_monitor.emergency;
-                let role_out = role_budgets
-                    .get(&r)
-                    .map(|(o, _)| *o)
-                    .unwrap_or(base_output);
+                let role_out = role_budgets.get(&r).map(|(o, _)| *o).unwrap_or(base_output);
                 let m = if r == "security-auditor" {
                     c["deep"].clone()
                 } else {
