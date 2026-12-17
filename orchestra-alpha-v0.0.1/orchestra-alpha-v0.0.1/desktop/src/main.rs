@@ -1,12 +1,150 @@
 // SPDX-License-Identifier: Apache-2.0
+//! AI Orchestra — Generation II Material 3 Desktop Control Center.
+//!
+//! Built in pure egui 0.31 with a Material 3 (Material You) tonal dark design
+//! system: navigation rail, elevated rounded cards, live vector sparkline,
+//! KPI metric tiles, Adaptive Intelligence Kernel controls, and Self-Correction
+//! diagnostics — with zero extra dependencies and 0 RustSec advisories.
 
-use eframe::egui;
+use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke, Vec2};
 use std::{
     path::PathBuf,
     process::{Child, Command, Stdio},
     sync::mpsc,
     time::Duration,
 };
+
+// Material 3 Expressive Dark Tonal Palette
+const M3_SURFACE: Color32 = Color32::from_rgb(14, 17, 23);
+const M3_SURFACE_CONTAINER: Color32 = Color32::from_rgb(22, 27, 38);
+const M3_SURFACE_CONTAINER_HIGH: Color32 = Color32::from_rgb(31, 38, 54);
+const M3_OUTLINE_VARIANT: Color32 = Color32::from_rgb(47, 57, 78);
+const M3_PRIMARY: Color32 = Color32::from_rgb(168, 199, 250);
+const M3_ON_PRIMARY: Color32 = Color32::from_rgb(6, 46, 111);
+const M3_PRIMARY_CONTAINER: Color32 = Color32::from_rgb(27, 58, 107);
+const M3_SECONDARY: Color32 = Color32::from_rgb(194, 231, 255);
+const M3_TERTIARY: Color32 = Color32::from_rgb(208, 188, 255);
+const M3_SUCCESS: Color32 = Color32::from_rgb(109, 213, 140);
+const M3_ERROR_CONTAINER: Color32 = Color32::from_rgb(140, 29, 24);
+const M3_ON_SURFACE: Color32 = Color32::from_rgb(227, 232, 242);
+const M3_ON_SURFACE_VARIANT: Color32 = Color32::from_rgb(160, 172, 194);
+
+fn apply_material3_theme(ctx: &egui::Context) {
+    let mut visuals = egui::Visuals::dark();
+    visuals.panel_fill = M3_SURFACE;
+    visuals.window_fill = M3_SURFACE_CONTAINER;
+    visuals.extreme_bg_color = Color32::from_rgb(10, 13, 19);
+    visuals.faint_bg_color = M3_SURFACE_CONTAINER;
+    visuals.override_text_color = Some(M3_ON_SURFACE);
+
+    visuals.widgets.noninteractive.bg_fill = M3_SURFACE_CONTAINER;
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, M3_OUTLINE_VARIANT);
+    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(12);
+
+    visuals.widgets.inactive.bg_fill = M3_SURFACE_CONTAINER_HIGH;
+    visuals.widgets.inactive.weak_bg_fill = M3_SURFACE_CONTAINER_HIGH;
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, M3_OUTLINE_VARIANT);
+    visuals.widgets.inactive.corner_radius = CornerRadius::same(18);
+
+    visuals.widgets.hovered.bg_fill = M3_PRIMARY_CONTAINER;
+    visuals.widgets.hovered.weak_bg_fill = M3_PRIMARY_CONTAINER;
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, M3_PRIMARY);
+    visuals.widgets.hovered.corner_radius = CornerRadius::same(18);
+
+    visuals.widgets.active.bg_fill = M3_PRIMARY;
+    visuals.widgets.active.fg_stroke = Stroke::new(1.5, M3_ON_PRIMARY);
+    visuals.widgets.active.corner_radius = CornerRadius::same(18);
+
+    visuals.selection.bg_fill = M3_PRIMARY_CONTAINER;
+    visuals.selection.stroke = Stroke::new(1.0, M3_PRIMARY);
+
+    let mut style = (*ctx.style()).clone();
+    style.visuals = visuals;
+    style.spacing.item_spacing = Vec2::new(10.0, 10.0);
+    style.spacing.button_padding = Vec2::new(14.0, 8.0);
+    style.spacing.window_margin = Margin::same(16);
+    ctx.set_style(style);
+}
+
+fn m3_card(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new()
+        .fill(M3_SURFACE_CONTAINER)
+        .stroke(Stroke::new(1.0, M3_OUTLINE_VARIANT))
+        .corner_radius(CornerRadius::same(16))
+        .inner_margin(Margin::same(16))
+        .show(ui, add_contents);
+}
+
+fn m3_kpi_tile(ui: &mut egui::Ui, label: &str, value: &str, accent: Color32) {
+    egui::Frame::new()
+        .fill(M3_SURFACE_CONTAINER_HIGH)
+        .stroke(Stroke::new(1.0, M3_OUTLINE_VARIANT))
+        .corner_radius(CornerRadius::same(14))
+        .inner_margin(Margin::symmetric(14, 10))
+        .show(ui, |ui| {
+            ui.set_min_width(132.0);
+            ui.label(RichText::new(label).size(11.5).color(M3_ON_SURFACE_VARIANT));
+            ui.label(RichText::new(value).size(18.0).strong().color(accent));
+        });
+}
+
+fn m3_filled_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
+    let btn = egui::Button::new(RichText::new(text).strong().color(M3_ON_PRIMARY))
+        .fill(M3_PRIMARY)
+        .corner_radius(CornerRadius::same(20))
+        .min_size(Vec2::new(0.0, 34.0));
+    ui.add_enabled(enabled, btn)
+}
+
+fn m3_danger_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    let btn = egui::Button::new(RichText::new(text).strong().color(M3_ON_SURFACE))
+        .fill(M3_ERROR_CONTAINER)
+        .corner_radius(CornerRadius::same(20))
+        .min_size(Vec2::new(0.0, 34.0));
+    ui.add(btn)
+}
+
+fn draw_sparkline(ui: &mut egui::Ui, samples: &[f32], accent: Color32) {
+    let desired = Vec2::new(ui.available_width().max(220.0), 64.0);
+    let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, CornerRadius::same(10), Color32::from_rgb(12, 16, 24));
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(10),
+        Stroke::new(1.0, M3_OUTLINE_VARIANT),
+        egui::StrokeKind::Inside,
+    );
+    if samples.len() < 2 {
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "Collecting telemetry samples...",
+            egui::FontId::proportional(12.0),
+            M3_ON_SURFACE_VARIANT,
+        );
+        return;
+    }
+    let pad = 8.0;
+    let w = (rect.width() - pad * 2.0).max(1.0);
+    let h = (rect.height() - pad * 2.0).max(1.0);
+    let step = w / (samples.len() - 1) as f32;
+    let pts: Vec<egui::Pos2> = samples
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| {
+            let x = rect.left() + pad + i as f32 * step;
+            let y = rect.bottom() - pad - v.clamp(0.0, 1.0) * h;
+            egui::pos2(x, y)
+        })
+        .collect();
+    for pair in pts.windows(2) {
+        painter.line_segment([pair[0], pair[1]], Stroke::new(2.2, accent));
+    }
+    if let Some(&last) = pts.last() {
+        painter.circle_filled(last, 3.8, M3_SECONDARY);
+    }
+}
 
 fn python() -> &'static str {
     if cfg!(windows) {
@@ -60,8 +198,8 @@ impl ControlTab {
             Self::Overview => "Overview & Run",
             Self::RoutingScheduler => "Kernel & Routing",
             Self::Optimizer => "Optimizer & Pareto",
-            Self::SelfCorrection => "Self-Correction & Health",
-            Self::Diagnostics => "Diagnostics & Safety",
+            Self::SelfCorrection => "Self-Correction",
+            Self::Diagnostics => "Diagnostics",
         }
     }
 }
@@ -69,14 +207,19 @@ impl ControlTab {
 #[derive(Clone, Debug, Default)]
 struct TelemetryHistory {
     ram_used_pct: Vec<f32>,
+    total_ram_mib: Option<u64>,
+    avail_ram_mib: Option<u64>,
+    vram_free_mib: Option<u64>,
+    temp_c: Option<u64>,
 }
 
 impl TelemetryHistory {
     fn push_sample(&mut self, json_str: &str) {
-        if let (Some(total), Some(avail)) = (
-            extract_json_u64(json_str, "\"total\""),
-            extract_json_u64(json_str, "\"available\""),
-        ) {
+        self.total_ram_mib = extract_json_u64(json_str, "\"total\"");
+        self.avail_ram_mib = extract_json_u64(json_str, "\"available\"");
+        self.vram_free_mib = extract_json_u64(json_str, "\"vram_free\"");
+        self.temp_c = extract_json_u64(json_str, "\"temperature\"");
+        if let (Some(total), Some(avail)) = (self.total_ram_mib, self.avail_ram_mib) {
             if total > 0 {
                 let used_pct =
                     ((total.saturating_sub(avail)) as f32 / total as f32).clamp(0.0, 1.0);
@@ -122,6 +265,7 @@ struct App {
     status: String,
     log_tail: String,
     log_dirty: bool,
+    theme_applied: bool,
 }
 
 impl App {
@@ -186,6 +330,10 @@ impl Drop for App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        if !self.theme_applied {
+            apply_material3_theme(ctx);
+            self.theme_applied = true;
+        }
         while let Ok(s) = self.rx.try_recv() {
             self.history.push_sample(&s);
             self.telemetry = s;
@@ -203,12 +351,24 @@ impl eframe::App for App {
                 _ => {}
             }
         }
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading("AI Orchestra | Generation II Control Center");
-            ui.label(
-                "First Ideology: Agents are not models • Autonomous Kernel • Self-Correction",
-            );
-            ui.horizontal(|ui| {
+
+        // Material 3 Navigation Rail
+        egui::SidePanel::left("m3_nav_rail")
+            .exact_width(210.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(M3_SURFACE_CONTAINER)
+                    .stroke(Stroke::new(1.0, M3_OUTLINE_VARIANT))
+                    .inner_margin(Margin::same(14)),
+            )
+            .show(ctx, |ui| {
+                ui.label(RichText::new("AI ORCHESTRA").size(16.0).strong().color(M3_PRIMARY));
+                ui.label(
+                    RichText::new("Generation II • Apache-2.0")
+                        .size(11.5)
+                        .color(M3_ON_SURFACE_VARIANT),
+                );
+                ui.add_space(12.0);
                 for t in [
                     ControlTab::Overview,
                     ControlTab::RoutingScheduler,
@@ -216,242 +376,399 @@ impl eframe::App for App {
                     ControlTab::SelfCorrection,
                     ControlTab::Diagnostics,
                 ] {
-                    ui.selectable_value(&mut self.tab, t, t.label());
-                }
-            });
-            ui.separator();
-            match self.tab {
-                ControlTab::Overview => {
-                    ui.label("Live Physical Telemetry (loopback / local NVML)");
-                    ui.add(
-                        egui::ProgressBar::new(self.history.latest())
-                            .text(format!(
-                                "Host RAM Utilization: {:.1}% ({} samples)",
-                                self.history.latest() * 100.0,
-                                self.history.ram_used_pct.len()
-                            )),
-                    );
-                    ui.monospace(&self.telemetry);
-                }
-                ControlTab::RoutingScheduler => {
-                    ui.horizontal(|ui| {
-                        if ui.button("Adaptive Intelligence Plan").clicked() {
-                            let t = if self.task.trim().is_empty() {
-                                "Audit backend API concurrency".to_string()
-                            } else {
-                                self.task.clone()
-                            };
-                            let out_s = self.reasoning_budget.max(256).to_string();
-                            let ep = self.effort_profile.clone();
-                            self.run_advisory_cmd(&[
-                                "intelligence-plan",
-                                &t,
-                                "--profile",
-                                &ep,
-                                "--output",
-                                &out_s,
-                                "--reasoning-supported",
-                            ]);
-                        }
-                        if ui.button("Preview Dynamic Route").clicked() {
-                            let t = if self.task.trim().is_empty() {
-                                "Audit backend API concurrency".to_string()
-                            } else {
-                                self.task.clone()
-                            };
-                            self.run_advisory_cmd(&["route", &t]);
-                        }
-                        if ui.button("Scheduler trace").clicked() {
-                            let tp = self.root.join("data/rust/scheduler-trace.json");
-                            self.advisory = std::fs::read_to_string(tp)
-                                .unwrap_or_else(|_| "No scheduler trace recorded yet.".into());
-                        }
-                        if ui.button("Simulate Scheduler").clicked() {
-                            self.run_advisory_cmd(&["simulate-scheduler"]);
-                        }
-                    });
-                }
-                ControlTab::Optimizer => {
-                    ui.horizontal(|ui| {
-                        if ui.button("Optimizer advice (read-only)").clicked() {
-                            let root_s = self.root.to_string_lossy().into_owned();
-                            self.run_advisory_cmd(&["optimize", &root_s]);
-                        }
-                        if ui.button("Closed-loop tune (balanced)").clicked() {
-                            let root_s = self.root.to_string_lossy().into_owned();
-                            self.run_advisory_cmd(&["tune", &root_s, "--profile", "balanced"]);
-                        }
-                        if ui.button("Live residency state").clicked() {
-                            let root_s = self.root.to_string_lossy().into_owned();
-                            self.run_advisory_cmd(&["residency", &root_s]);
-                        }
-                        if ui.button("Engine advisor (read-only)").clicked() {
-                            self.run_advisory_cmd(&["engines"]);
-                        }
-                    });
-                }
-                ControlTab::SelfCorrection => {
-                    ui.horizontal(|ui| {
-                        if ui.button("Kernel Explainability Plan").clicked() {
-                            let t = if self.task.trim().is_empty() {
-                                "Audit backend API concurrency".to_string()
-                            } else {
-                                self.task.clone()
-                            };
-                            let ep = self.effort_profile.clone();
-                            self.run_advisory_cmd(&[
-                                "kernel-plan",
-                                &t,
-                                "--profile",
-                                &ep,
-                                "--reasoning-supported",
-                            ]);
-                        }
-                        if ui.button("Failure Memory Patterns").clicked() {
-                            let root_s = self.root.to_string_lossy().into_owned();
-                            self.run_advisory_cmd(&["failure-memory", &root_s]);
-                        }
-                    });
-                }
-                ControlTab::Diagnostics => {
-                    ui.horizontal(|ui| {
-                        if ui.button("Hardware Diagnostics").clicked() {
-                            self.run_advisory_cmd(&["hardware"]);
-                        }
-                        if ui.button("Hardware Backends").clicked() {
-                            self.run_advisory_cmd(&["hardware-backends"]);
-                        }
-                        if ui.button("RTX 5080 Constrained Plan").clicked() {
-                            let prof = self
-                                .root
-                                .join("config/hardware-profiles/l4-24g-constrained-to-rtx5080-14_5g.json")
-                                .to_string_lossy()
-                                .into_owned();
-                            self.run_advisory_cmd(&[
-                                "constrain-plan",
-                                "--profile",
-                                &prof,
-                                "--topology",
-                                "dense",
-                                "--model-gib",
-                                "19.8",
-                                "--layers",
-                                "64",
-                                "--ctx",
-                                "2048",
-                                "--concurrency",
-                                "4",
-                            ]);
-                        }
-                        if ui.button("KV Budget (5.6G / 8K / 2 slots)").clicked() {
-                            self.run_advisory_cmd(&["kv-budget", "5630", "8192", "2"]);
-                        }
-                    });
-                }
-            }
-            if !self.advisory.is_empty() {
-                egui::ScrollArea::vertical()
-                    .id_salt("advisory_scroll")
-                    .max_height(140.0)
-                    .show(ui, |ui| {
-                        ui.monospace(&self.advisory);
-                    });
-            }
-            ui.separator();
-            ui.label("Repository path");
-            ui.text_edit_singleline(&mut self.repo);
-            ui.label("Task (review only)");
-            ui.text_edit_multiline(&mut self.task);
-            ui.horizontal(|ui| {
-                egui::ComboBox::from_label("Profile")
-                    .selected_text(&self.profile)
-                    .show_ui(ui, |ui| {
-                        for p in [
-                            "eco",
-                            "balanced",
-                            "performance",
-                            "deep",
-                            "cyber-lab",
-                            "gaming",
-                        ] {
-                            ui.selectable_value(&mut self.profile, p.into(), p);
-                        }
-                    });
-                egui::ComboBox::from_label("Intelligence Effort")
-                    .selected_text(&self.effort_profile)
-                    .show_ui(ui, |ui| {
-                        for ep in ["fast", "balanced", "quality", "conservative"] {
-                            ui.selectable_value(&mut self.effort_profile, ep.into(), ep);
-                        }
-                    });
-            });
-            ui.horizontal(|ui| {
-                ui.checkbox(
-                    &mut self.use_adaptive_controller,
-                    "Adaptive Intelligence Controller",
-                );
-                ui.add(
-                    egui::Slider::new(&mut self.reasoning_budget, 0..=2048)
-                        .text("Reasoning / Output Budget (tokens)"),
-                );
-            });
-            ui.add_enabled_ui(self.child.is_none(), |ui| {
-                if ui.button("Suggest local models (read-only)").clicked() {
-                    self.launch(vec!["model_recommend.py".into()]);
-                }
-                if ui.button("Evaluate machine").clicked() {
-                    self.launch(vec![
-                        "preflight.py".into(),
-                        "--report".into(),
-                        "machine-report.json".into(),
-                    ]);
-                }
-                if ui
-                    .button("Run short CPU / RAM / storage benchmark")
-                    .clicked()
-                {
-                    self.launch(vec!["machine_bench.py".into(), "--run".into()]);
-                }
-                if ui
-                    .add_enabled(
-                        !self.repo.is_empty() && !self.task.is_empty(),
-                        egui::Button::new("Run orchestra review"),
-                    )
-                    .clicked()
-                {
-                    let mut run_args = vec![
-                        "run".into(),
-                        self.root.to_string_lossy().into_owned(),
-                        self.repo.clone(),
-                        self.task.clone(),
-                        self.profile.clone(),
-                    ];
-                    if self.use_adaptive_controller {
-                        run_args.push("--adaptive-controller".into());
+                    let selected = self.tab == t;
+                    let fill = if selected {
+                        M3_PRIMARY_CONTAINER
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+                    let txt_col = if selected {
+                        M3_PRIMARY
+                    } else {
+                        M3_ON_SURFACE_VARIANT
+                    };
+                    let btn = egui::Button::new(RichText::new(t.label()).size(13.5).color(txt_col))
+                        .fill(fill)
+                        .stroke(if selected {
+                            Stroke::new(1.0, M3_PRIMARY)
+                        } else {
+                            Stroke::NONE
+                        })
+                        .corner_radius(CornerRadius::same(20))
+                        .min_size(Vec2::new(ui.available_width(), 36.0));
+                    if ui.add(btn).clicked() {
+                        self.tab = t;
                     }
-                    self.launch_program(core_path(&self.root), run_args);
                 }
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                    egui::Frame::new()
+                        .fill(M3_SURFACE_CONTAINER_HIGH)
+                        .corner_radius(CornerRadius::same(12))
+                        .inner_margin(Margin::same(10))
+                        .show(ui, |ui| {
+                            let badge_col = if self.child.is_some() {
+                                M3_TERTIARY
+                            } else {
+                                M3_SUCCESS
+                            };
+                            ui.label(
+                                RichText::new(format!("● {}", self.status))
+                                    .size(12.0)
+                                    .strong()
+                                    .color(badge_col),
+                            );
+                            ui.label(
+                                RichText::new("First Ideology:\nAgents are not models.")
+                                    .size(11.0)
+                                    .color(M3_ON_SURFACE_VARIANT),
+                            );
+                        });
+                });
             });
-            if self.child.is_some() && ui.button("Stop running job").clicked() {
-                self.stop_child();
-            }
-            if ui.button("Open live dashboard").clicked() {
-                let _ = Command::new(python())
-                    .args(["-m", "webbrowser", "http://127.0.0.1:8765"])
-                    .spawn();
-            }
-            ui.label("Start monitor.py separately before opening dashboard.");
-            ui.label(&self.status);
-            ui.label("Latest job log (last 16 KiB)");
-            if self.child.is_some() || self.log_dirty {
-                let log = read_tail(self.root.join("desktop-run.log"));
-                self.log_tail = String::from_utf8_lossy(&log).into_owned();
-                self.log_dirty = false;
-            }
+
+        // Material 3 Main Surface
+        egui::CentralPanel::default().show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.monospace(&self.log_tail);
+                ui.horizontal(|ui| {
+                    ui.heading(
+                        RichText::new(self.tab.label())
+                            .size(22.0)
+                            .strong()
+                            .color(M3_ON_SURFACE),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Web Dashboard").clicked() {
+                            let _ = Command::new(python())
+                                .args(["-m", "webbrowser", "http://127.0.0.1:8765"])
+                                .spawn();
+                        }
+                        if self.child.is_some() && m3_danger_button(ui, "Stop Job").clicked() {
+                            self.stop_child();
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+
+                // KPI Metric Strip
+                ui.horizontal_wrapped(|ui| {
+                    let ram_pct = format!("{:.1}%", self.history.latest() * 100.0);
+                    let avail = self
+                        .history
+                        .avail_ram_mib
+                        .map(|m| format!("{:.1} GiB", m as f64 / 1024.0))
+                        .unwrap_or_else(|| "N/A".into());
+                    let vram = self
+                        .history
+                        .vram_free_mib
+                        .map(|m| format!("{:.1} GiB", m as f64 / 1024.0))
+                        .unwrap_or_else(|| "CPU-Only".into());
+                    let temp = self
+                        .history
+                        .temp_c
+                        .map(|t| format!("{t} °C"))
+                        .unwrap_or_else(|| "N/A".into());
+                    m3_kpi_tile(ui, "Host RAM Used", &ram_pct, M3_PRIMARY);
+                    m3_kpi_tile(ui, "Available RAM", &avail, M3_SUCCESS);
+                    m3_kpi_tile(ui, "Free VRAM", &vram, M3_TERTIARY);
+                    m3_kpi_tile(ui, "GPU Temp", &temp, M3_SECONDARY);
+                });
+                ui.add_space(6.0);
+
+                // Tab-specific Material 3 Card
+                m3_card(ui, |ui| match self.tab {
+                    ControlTab::Overview => {
+                        ui.label(
+                            RichText::new("Live Memory Utilization Trend")
+                                .strong()
+                                .color(M3_PRIMARY),
+                        );
+                        draw_sparkline(ui, &self.history.ram_used_pct, M3_PRIMARY);
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new("Raw Telemetry Snapshot")
+                                .size(12.0)
+                                .color(M3_ON_SURFACE_VARIANT),
+                        );
+                        ui.monospace(&self.telemetry);
+                    }
+                    ControlTab::RoutingScheduler => {
+                        ui.label(
+                            RichText::new("Autonomous Kernel & Dynamic DAG Controls")
+                                .strong()
+                                .color(M3_PRIMARY),
+                        );
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("Kernel Explainability Plan").clicked() {
+                                let t = if self.task.trim().is_empty() {
+                                    "Audit backend API concurrency".to_string()
+                                } else {
+                                    self.task.clone()
+                                };
+                                let ep = self.effort_profile.clone();
+                                self.run_advisory_cmd(&[
+                                    "kernel-plan",
+                                    &t,
+                                    "--profile",
+                                    &ep,
+                                    "--reasoning-supported",
+                                ]);
+                            }
+                            if ui.button("Adaptive Intelligence Plan").clicked() {
+                                let t = if self.task.trim().is_empty() {
+                                    "Audit backend API concurrency".to_string()
+                                } else {
+                                    self.task.clone()
+                                };
+                                let out_s = self.reasoning_budget.max(256).to_string();
+                                let ep = self.effort_profile.clone();
+                                self.run_advisory_cmd(&[
+                                    "intelligence-plan",
+                                    &t,
+                                    "--profile",
+                                    &ep,
+                                    "--output",
+                                    &out_s,
+                                    "--reasoning-supported",
+                                ]);
+                            }
+                            if ui.button("Preview Dynamic Route").clicked() {
+                                let t = if self.task.trim().is_empty() {
+                                    "Audit backend API concurrency".to_string()
+                                } else {
+                                    self.task.clone()
+                                };
+                                self.run_advisory_cmd(&["route", &t]);
+                            }
+                            if ui.button("Scheduler Trace").clicked() {
+                                let tp = self.root.join("data/rust/scheduler-trace.json");
+                                self.advisory = std::fs::read_to_string(tp)
+                                    .unwrap_or_else(|_| "No scheduler trace recorded yet.".into());
+                            }
+                            if ui.button("Simulate Scheduler").clicked() {
+                                self.run_advisory_cmd(&["simulate-scheduler"]);
+                            }
+                        });
+                    }
+                    ControlTab::Optimizer => {
+                        ui.label(
+                            RichText::new("Closed-Loop Optimizer, Pareto & Model Residency")
+                                .strong()
+                                .color(M3_PRIMARY),
+                        );
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("Optimizer Advice").clicked() {
+                                let root_s = self.root.to_string_lossy().into_owned();
+                                self.run_advisory_cmd(&["optimize", &root_s]);
+                            }
+                            if ui.button("Closed-Loop Tune (Balanced)").clicked() {
+                                let root_s = self.root.to_string_lossy().into_owned();
+                                self.run_advisory_cmd(&["tune", &root_s, "--profile", "balanced"]);
+                            }
+                            if ui.button("Live Residency State").clicked() {
+                                let root_s = self.root.to_string_lossy().into_owned();
+                                self.run_advisory_cmd(&["residency", &root_s]);
+                            }
+                            if ui.button("Engine Advisor").clicked() {
+                                self.run_advisory_cmd(&["engines"]);
+                            }
+                        });
+                    }
+                    ControlTab::SelfCorrection => {
+                        ui.label(
+                            RichText::new("Self-Reflection, Failure Memory & System Health")
+                                .strong()
+                                .color(M3_TERTIARY),
+                        );
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("Failure Memory Patterns").clicked() {
+                                let root_s = self.root.to_string_lossy().into_owned();
+                                self.run_advisory_cmd(&["failure-memory", &root_s]);
+                            }
+                            if ui.button("Kernel Explainability Plan").clicked() {
+                                let t = if self.task.trim().is_empty() {
+                                    "Audit authentication sandbox and fix deadlock".to_string()
+                                } else {
+                                    self.task.clone()
+                                };
+                                let ep = self.effort_profile.clone();
+                                self.run_advisory_cmd(&[
+                                    "kernel-plan",
+                                    &t,
+                                    "--profile",
+                                    &ep,
+                                    "--reasoning-supported",
+                                ]);
+                            }
+                        });
+                    }
+                    ControlTab::Diagnostics => {
+                        ui.label(
+                            RichText::new("Hardware Abstraction & RTX 5080 Constrained Planning")
+                                .strong()
+                                .color(M3_PRIMARY),
+                        );
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("Hardware Diagnostics").clicked() {
+                                self.run_advisory_cmd(&["hardware"]);
+                            }
+                            if ui.button("Hardware Backends").clicked() {
+                                self.run_advisory_cmd(&["hardware-backends"]);
+                            }
+                            if ui.button("RTX 5080 Constrained Plan (14.5G)").clicked() {
+                                let prof = self
+                                    .root
+                                    .join("config/hardware-profiles/l4-24g-constrained-to-rtx5080-14_5g.json")
+                                    .to_string_lossy()
+                                    .into_owned();
+                                self.run_advisory_cmd(&[
+                                    "constrain-plan",
+                                    "--profile",
+                                    &prof,
+                                    "--topology",
+                                    "dense",
+                                    "--model-gib",
+                                    "19.8",
+                                    "--layers",
+                                    "64",
+                                    "--ctx",
+                                    "2048",
+                                    "--concurrency",
+                                    "4",
+                                ]);
+                            }
+                            if ui.button("KV Budget (5.6G / 8K / 2 slots)").clicked() {
+                                self.run_advisory_cmd(&["kv-budget", "5630", "8192", "2"]);
+                            }
+                        });
+                    }
+                });
+
+                if !self.advisory.is_empty() {
+                    ui.add_space(4.0);
+                    m3_card(ui, |ui| {
+                        ui.label(
+                            RichText::new("Live Advisory & Kernel Output")
+                                .strong()
+                                .color(M3_SECONDARY),
+                        );
+                        egui::ScrollArea::vertical()
+                            .id_salt("advisory_scroll")
+                            .max_height(150.0)
+                            .show(ui, |ui| {
+                                ui.monospace(&self.advisory);
+                            });
+                    });
+                }
+
+                ui.add_space(6.0);
+                // Interactive Task Workspace Card
+                m3_card(ui, |ui| {
+                    ui.label(
+                        RichText::new("Interactive Task Workspace")
+                            .strong()
+                            .color(M3_PRIMARY),
+                    );
+                    ui.label(RichText::new("Repository path").color(M3_ON_SURFACE_VARIANT));
+                    ui.text_edit_singleline(&mut self.repo);
+                    ui.label(RichText::new("Task prompt").color(M3_ON_SURFACE_VARIANT));
+                    ui.text_edit_multiline(&mut self.task);
+                    ui.horizontal_wrapped(|ui| {
+                        egui::ComboBox::from_label("Operating Profile")
+                            .selected_text(&self.profile)
+                            .show_ui(ui, |ui| {
+                                for p in [
+                                    "eco",
+                                    "balanced",
+                                    "performance",
+                                    "deep",
+                                    "cyber-lab",
+                                    "gaming",
+                                ] {
+                                    ui.selectable_value(&mut self.profile, p.into(), p);
+                                }
+                            });
+                        egui::ComboBox::from_label("Effort / Energy")
+                            .selected_text(&self.effort_profile)
+                            .show_ui(ui, |ui| {
+                                for ep in [
+                                    "balanced",
+                                    "fast",
+                                    "quality",
+                                    "min-energy",
+                                    "min-memory",
+                                    "battery",
+                                ] {
+                                    ui.selectable_value(&mut self.effort_profile, ep.into(), ep);
+                                }
+                            });
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.checkbox(
+                            &mut self.use_adaptive_controller,
+                            "Adaptive Intelligence Controller",
+                        );
+                        ui.add(
+                            egui::Slider::new(&mut self.reasoning_budget, 0..=2048)
+                                .text("Reasoning Budget (tok)"),
+                        );
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        let can_run =
+                            self.child.is_none() && !self.repo.is_empty() && !self.task.is_empty();
+                        if m3_filled_button(ui, "Run Orchestra Review", can_run).clicked() {
+                            let mut run_args = vec![
+                                "run".into(),
+                                self.root.to_string_lossy().into_owned(),
+                                self.repo.clone(),
+                                self.task.clone(),
+                                self.profile.clone(),
+                            ];
+                            if self.use_adaptive_controller {
+                                run_args.push("--adaptive-controller".into());
+                            }
+                            self.launch_program(core_path(&self.root), run_args);
+                        }
+                        ui.add_enabled_ui(self.child.is_none(), |ui| {
+                            if ui.button("Suggest Local Models").clicked() {
+                                self.launch(vec!["model_recommend.py".into()]);
+                            }
+                            if ui.button("Evaluate Machine").clicked() {
+                                self.launch(vec![
+                                    "preflight.py".into(),
+                                    "--report".into(),
+                                    "machine-report.json".into(),
+                                ]);
+                            }
+                            if ui.button("Short Hardware Bench").clicked() {
+                                self.launch(vec!["machine_bench.py".into(), "--run".into()]);
+                            }
+                        });
+                    });
+                });
+
+                ui.add_space(6.0);
+                // Job Log Card
+                m3_card(ui, |ui| {
+                    ui.label(
+                        RichText::new("Latest Job Log (bounded 16 KiB)")
+                            .strong()
+                            .color(M3_ON_SURFACE_VARIANT),
+                    );
+                    if self.child.is_some() || self.log_dirty {
+                        let log = read_tail(self.root.join("desktop-run.log"));
+                        self.log_tail = String::from_utf8_lossy(&log).into_owned();
+                        self.log_dirty = false;
+                    }
+                    egui::ScrollArea::vertical()
+                        .id_salt("log_scroll")
+                        .max_height(110.0)
+                        .show(ui, |ui| {
+                            ui.monospace(&self.log_tail);
+                        });
+                });
             });
         });
+
         let repaint_secs = if self.child.is_some() { 1 } else { 3 };
         ctx.request_repaint_after(Duration::from_secs(repaint_secs));
     }
@@ -468,27 +785,34 @@ fn main() -> eframe::Result<()> {
             std::thread::sleep(Duration::from_secs(2));
         }
     });
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1120.0, 760.0])
+            .with_min_inner_size([840.0, 580.0]),
+        ..Default::default()
+    };
     eframe::run_native(
         "AI Orchestra",
-        eframe::NativeOptions::default(),
+        options,
         Box::new(move |_| {
             Ok(Box::new(App {
                 root,
                 repo: String::new(),
                 task: String::new(),
-                profile: "eco".into(),
+                profile: "balanced".into(),
                 effort_profile: "balanced".into(),
                 reasoning_budget: 512,
                 use_adaptive_controller: true,
                 tab: ControlTab::Overview,
                 rx,
-                telemetry: "Collecting telemetry…".into(),
+                telemetry: "Collecting telemetry...".into(),
                 history: TelemetryHistory::default(),
                 advisory: String::new(),
                 child: None,
                 status: "Ready".into(),
                 log_tail: String::new(),
                 log_dirty: true,
+                theme_applied: false,
             }))
         }),
     )
@@ -582,7 +906,7 @@ mod tests {
             root: root.clone(),
             repo: String::new(),
             task: String::new(),
-            profile: "eco".into(),
+            profile: "balanced".into(),
             effort_profile: "balanced".into(),
             reasoning_budget: 512,
             use_adaptive_controller: true,
@@ -595,6 +919,7 @@ mod tests {
             status: "Ready".into(),
             log_tail: String::new(),
             log_dirty: false,
+            theme_applied: false,
         };
         app.launch_program(PathBuf::from("nonexistent-orchestra-bin-xyz"), vec![]);
         assert!(app.child.is_none());
@@ -625,5 +950,13 @@ mod tests {
         }
         assert_eq!(h.ram_used_pct.len(), 30);
         assert!(h.latest() > 0.5 && h.latest() <= 1.0);
+        assert_eq!(h.total_ram_mib, Some(16000));
+    }
+
+    #[test]
+    fn material3_theme_tokens_have_distinct_surface_hierarchy() {
+        assert_ne!(M3_SURFACE, M3_SURFACE_CONTAINER);
+        assert_ne!(M3_SURFACE_CONTAINER, M3_SURFACE_CONTAINER_HIGH);
+        assert_ne!(M3_PRIMARY, M3_ON_PRIMARY);
     }
 }

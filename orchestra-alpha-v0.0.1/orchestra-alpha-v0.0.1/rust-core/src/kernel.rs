@@ -222,7 +222,8 @@ pub fn kernel_plan(
     };
 
     let primary_domain = intel.domains.first().copied().unwrap_or("general");
-    let learned = learning_db.and_then(|p| learned_strategy(p, primary_domain, intel.difficulty.as_str()));
+    let learned =
+        learning_db.and_then(|p| learned_strategy(p, primary_domain, intel.difficulty.as_str()));
     let (selected_strategy, policy_source) = match &learned {
         Some((s, _)) => (s.as_str(), "self-learned-verified-history"),
         None => (intel.strategy, "default-adaptive-policy"),
@@ -249,7 +250,10 @@ pub fn kernel_plan(
     } else if available_vram_mib >= 6144 {
         ("8b-q4km-shared", "selected_for_6_to_14gib_vram_budget")
     } else {
-        ("cpu-hybrid-small-shared", "selected_for_low_vram_or_cpu_only")
+        (
+            "cpu-hybrid-small-shared",
+            "selected_for_low_vram_or_cpu_only",
+        )
     };
 
     json!({

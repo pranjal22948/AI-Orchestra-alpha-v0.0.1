@@ -219,7 +219,9 @@ pub fn select_best_verified<'a>(
     corrected_report: Option<&ReflectionReport>,
 ) -> (&'a str, CorrectionOutcome) {
     match (original_report.passed, corrected, corrected_report) {
-        (true, Some(_), Some(cr)) if !cr.passed => (original, CorrectionOutcome::RevertedRegression),
+        (true, Some(_), Some(cr)) if !cr.passed => {
+            (original, CorrectionOutcome::RevertedRegression)
+        }
         (false, Some(c), Some(cr)) if cr.passed => (c, CorrectionOutcome::AcceptedCorrection),
         (true, _, _) => (original, CorrectionOutcome::AcceptedOriginal),
         _ => (original, CorrectionOutcome::Unresolved),
@@ -375,14 +377,22 @@ mod tests {
         assert!(good_json.passed);
 
         // Accepting verified correction
-        let (chosen, outcome) =
-            select_best_verified("{not json", &bad_json, Some("{\"ok\":true}"), Some(&good_json));
+        let (chosen, outcome) = select_best_verified(
+            "{not json",
+            &bad_json,
+            Some("{\"ok\":true}"),
+            Some(&good_json),
+        );
         assert_eq!(chosen, "{\"ok\":true}");
         assert_eq!(outcome, CorrectionOutcome::AcceptedCorrection);
 
         // Reverting a regression when correction breaks a previously passing output
-        let (reverted, rev_outcome) =
-            select_best_verified("{\"ok\":true}", &good_json, Some("{broken"), Some(&bad_json));
+        let (reverted, rev_outcome) = select_best_verified(
+            "{\"ok\":true}",
+            &good_json,
+            Some("{broken"),
+            Some(&bad_json),
+        );
         assert_eq!(reverted, "{\"ok\":true}");
         assert_eq!(rev_outcome, CorrectionOutcome::RevertedRegression);
     }
