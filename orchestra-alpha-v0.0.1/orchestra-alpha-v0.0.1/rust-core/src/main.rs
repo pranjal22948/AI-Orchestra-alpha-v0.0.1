@@ -1229,10 +1229,7 @@ fn run(
     }
     let base_output = num(&c, "output")?;
     let supports_rb = c["supports_reasoning_budget"].as_bool().unwrap_or(false);
-    type DagNodes = Vec<(String, Vec<String>)>;
-    type RoleBudgets = BTreeMap<String, (u64, Option<u64>)>;
-    let (active_dag, routing_plan_json, role_budgets): (DagNodes, Option<Value>, RoleBudgets) =
-        if dynamic_routing {
+    let (active_dag, routing_plan_json, role_budgets) = if dynamic_routing {
         let plan = routing::classify_and_plan(task, base_output, supports_rb);
         let dag_vec = plan
             .nodes
