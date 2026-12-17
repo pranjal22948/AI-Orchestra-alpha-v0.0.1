@@ -321,7 +321,12 @@ mod tests {
 
     #[test]
     fn reasoning_only_and_hedged_answers_trigger_bounded_escalation() {
-        let plan = plan_intelligence("Optimize Rust HTTP parser", 512, EffortProfile::Balanced, true);
+        let plan = plan_intelligence(
+            "Optimize Rust HTTP parser",
+            512,
+            EffortProfile::Balanced,
+            true,
+        );
         let r_only = assess_confidence_and_escalation("", "reasoning-only", &plan, 0);
         assert!(r_only.escalate);
         assert_eq!(
