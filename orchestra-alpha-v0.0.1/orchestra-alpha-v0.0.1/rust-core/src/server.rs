@@ -224,11 +224,7 @@ fn read_http_request(stream: &mut TcpStream) -> std::result::Result<HttpRequest,
     let raw_path = parts
         .next()
         .ok_or(ParseError::BadRequest("missing HTTP path"))?;
-    let path = raw_path
-        .split('?')
-        .next()
-        .unwrap_or(raw_path)
-        .to_string();
+    let path = raw_path.split('?').next().unwrap_or(raw_path).to_string();
 
     let mut headers = BTreeMap::new();
     for line in lines {
@@ -444,7 +440,11 @@ fn handle_request(
             let id = &p["/api/jobs/".len()..];
             match guard.jobs.get(id) {
                 Some(job) => (200, "OK", job.to_json()),
-                None => (404, "Not Found", json!({"error": "job not found", "id": id})),
+                None => (
+                    404,
+                    "Not Found",
+                    json!({"error": "job not found", "id": id}),
+                ),
             }
         }
         ("POST", p) if p.starts_with("/api/jobs/") && p.ends_with("/cancel") => {
@@ -467,7 +467,11 @@ fn handle_request(
                     job.updated_unix_ms = now_unix_ms();
                     (200, "OK", job.to_json())
                 }
-                None => (404, "Not Found", json!({"error": "job not found", "id": id})),
+                None => (
+                    404,
+                    "Not Found",
+                    json!({"error": "job not found", "id": id}),
+                ),
             }
         }
         _ => (
@@ -522,7 +526,12 @@ where
                         );
                     }
                     Err(ParseError::BadRequest(msg)) => {
-                        write_json_response(&mut stream, 400, "Bad Request", &json!({"error": msg}));
+                        write_json_response(
+                            &mut stream,
+                            400,
+                            "Bad Request",
+                            &json!({"error": msg}),
+                        );
                     }
                     Err(ParseError::Io(_)) => {}
                 }
@@ -542,8 +551,7 @@ where
     F: Fn() -> Value + Send + Sync + 'static,
 {
     let addr = validate_server_config(&cfg)?;
-    let listener =
-        TcpListener::bind(addr).map_err(|e| format!("failed to bind {addr}: {e}"))?;
+    let listener = TcpListener::bind(addr).map_err(|e| format!("failed to bind {addr}: {e}"))?;
     let actual = listener
         .local_addr()
         .map(|a| a.to_string())

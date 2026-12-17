@@ -2794,7 +2794,10 @@ mod tests {
             let mut lc = state_machine::TaskLifecycle::new("prop-lc");
             assert!(lc.transition(term, "reach terminal").is_ok());
             assert!(lc
-                .transition(state_machine::TaskState::Executing, "illegal after terminal")
+                .transition(
+                    state_machine::TaskState::Executing,
+                    "illegal after terminal"
+                )
                 .is_err());
         }
 
