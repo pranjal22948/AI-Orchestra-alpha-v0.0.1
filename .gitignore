@@ -1,0 +1,42 @@
+# Build artifacts
+target/
+**/target/
+*.exe
+*.dll
+*.so
+*.dylib
+*.pdb
+
+# Python caches & virtual environments
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.venv/
+venv/
+
+# Local runtime state, databases, and logs
+*.db
+*.db-wal
+*.db-shm
+*.log
+validation-ci/
+.orchestra-state/
+
+# Models, credentials, and environment secrets
+*.gguf
+*.safetensors
+*.bin
+.env
+.env.*
+*.pem
+*.key
+credentials.json
+token.json
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

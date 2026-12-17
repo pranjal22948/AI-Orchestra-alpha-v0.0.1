@@ -1,0 +1,157 @@
+name: AI Orchestra Cross-Platform Rust CI
+
+on:
+  push:
+    branches: [ci-validation]
+  pull_request:
+    branches: [ci-validation]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1
+
+jobs:
+  locks:
+    name: Resolve Rust dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.89.0 --profile minimal
+
+      - name: Generate or refresh lockfiles
+        run: |
+          for crate in rust-core desktop; do
+            cargo +1.89.0 fetch --manifest-path "$crate/Cargo.toml"
+          done
+
+      - name: Upload shared lockfiles
+        uses: actions/upload-artifact@v4
+        with:
+          name: cargo-locks
+          if-no-files-found: error
+          path: |
+            orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/rust-core/Cargo.lock
+            orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/desktop/Cargo.lock
+
+  validate:
+    name: Build and test (${{ matrix.os }})
+    needs: locks
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download shared lockfiles
+        uses: actions/download-artifact@v4
+        with:
+          name: cargo-locks
+          path: orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Linux desktop dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev pkg-config bubblewrap
+
+      - name: Install Rust
+        run: rustup toolchain install 1.89.0 --profile minimal --component rustfmt --component clippy
+
+      - name: Verify toolchain
+        run: |
+          rustc --version
+          cargo --version
+          python --version
+
+      - name: Secret and personal-path scan
+        run: |
+          python -c "import pathlib, re, sys; pat=re.compile(r'(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z\-_]{30,}|sk-[A-Za-z0-9]{20,}|BEGIN (RSA|OPENSSH|EC|PRIVATE) KEY|ya29\.[0-9A-Za-z\-_]{20,}|C:\\\\Users\\\\RD|D:\\\\Default Project)'); hits=[str(p) for p in pathlib.Path('.').rglob('*') if p.is_file() and 'target' not in p.parts and '.git' not in p.parts and p.as_posix() != '.github/workflows/rust-ci.yml' and p.suffix not in ('.zip','.exe','.dll','.so','.pyc') and pat.search(p.read_text(encoding='utf-8', errors='ignore'))]; print('SECRET_SCAN_HITS:', hits); sys.exit(1 if hits else 0)"
+
+      - name: Python regression tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Format check Rust core
+        run: cargo fmt --check --manifest-path rust-core/Cargo.toml
+
+      - name: Format check desktop application
+        run: cargo fmt --check --manifest-path desktop/Cargo.toml
+
+      - name: Clippy Rust core
+        run: cargo clippy --all-targets --locked --manifest-path rust-core/Cargo.toml -- -D warnings
+
+      - name: Clippy desktop application
+        run: cargo clippy --all-targets --locked --manifest-path desktop/Cargo.toml -- -D warnings
+
+      - name: Check Rust core
+        run: cargo check --locked --manifest-path rust-core/Cargo.toml
+
+      - name: Test Rust core
+        run: cargo test --locked --manifest-path rust-core/Cargo.toml
+
+      - name: Build Rust core
+        run: cargo build --release --locked --manifest-path rust-core/Cargo.toml
+
+      - name: Check desktop application
+        run: cargo check --locked --manifest-path desktop/Cargo.toml
+
+      - name: Test desktop application
+        run: cargo test --locked --manifest-path desktop/Cargo.toml
+
+      - name: Build desktop application
+        run: cargo build --release --locked --manifest-path desktop/Cargo.toml
+
+      - name: Runtime validation
+        run: python validate_release.py --rust --output validation-ci
+
+      - name: Comparative Rust vs Python benchmarks
+        run: python benchmark_compare.py --trials 5 --output validation-ci/rust-vs-python-benchmarks.json
+
+      - name: Quality benchmark harness (mock sweep 1/2/4/6/8)
+        run: python benchmark_quality.py --mock --concurrency-sweep 1 2 4 6 8 --output validation-ci/quality-benchmark-mock.json
+
+      - name: Install cargo-audit (Linux)
+        if: runner.os == 'Linux'
+        uses: taiki-e/install-action@cargo-audit
+
+      - name: RustSec dependency vulnerability audit (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          python -c "import datetime, json, pathlib, subprocess; out={'audited_at_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(), 'tool': subprocess.check_output(['cargo-audit', '--version'], text=True).strip(), 'crates': {}}; [out['crates'].__setitem__(c, json.loads(subprocess.run(['cargo-audit', 'audit', '--json', '-f', f'{c}/Cargo.lock'], capture_output=True, text=True).stdout or '{}')) for c in ('rust-core', 'desktop')]; p=pathlib.Path('validation-ci/rustsec-audit.json'); p.parent.mkdir(parents=True, exist_ok=True); p.write_text(json.dumps(out, indent=2) + '\n', encoding='utf-8'); print('RUSTSEC_AUDIT_COMPLETED', {k: len(v.get('vulnerabilities', {}).get('list', [])) for k, v in out['crates'].items()})"
+
+      - name: Verify standalone release archive (extracted into fresh repo)
+        run: python scripts/verify_standalone_archive.py
+
+      - name: Upload validation reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: validation-${{ matrix.os }}
+          path: orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/validation-ci/
+
+      - name: Upload release executables
+        uses: actions/upload-artifact@v4
+        with:
+          name: orchestra-${{ matrix.os }}
+          path: |
+            orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/rust-core/target/release/orchestra-core
+            orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/rust-core/target/release/orchestra-core.exe
+            orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/desktop/target/release/ai-orchestra-desktop
+            orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/desktop/target/release/ai-orchestra-desktop.exe
+          if-no-files-found: error

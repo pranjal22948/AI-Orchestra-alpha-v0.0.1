@@ -2,5 +2,7 @@
 name = "ai-orchestra-desktop"
 version = "0.0.1"
 edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/pranjal22948/AI-Orchestra-alpha-v0.0.1"
 [dependencies]
 eframe = "0.31"

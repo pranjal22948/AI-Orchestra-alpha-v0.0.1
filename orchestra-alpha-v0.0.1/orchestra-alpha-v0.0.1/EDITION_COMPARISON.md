@@ -1,0 +1,2 @@
+# Edition comparison
+Python fallback: existing scheduler, benchmarks and monitoring; 12 regression tests in this release. Rust core: experimental scheduler, telemetry and SQLite; compile and test separately. Desktop: Rust egui. Engine supervisor and benchmark tools remain Python. Native Windows and WSL adapters are included but not certified. No model changes. Use the consolidated release rather than mixing files from earlier editions.

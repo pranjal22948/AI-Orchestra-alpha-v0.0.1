@@ -1,0 +1,20 @@
+{
+  "ram_total_mib": 5947,
+  "ram_available_mib": 4603,
+  "ram_reserve_mib": 6144,
+  "host_budget_after_reserve_mib": 0,
+  "gpu_free_mib": null,
+  "model_file_mib": null,
+  "initial_slots": 0,
+  "policy_slot_ceiling": 1,
+  "initial_profile": "gaming",
+  "context_pool_upper_bound": 8192,
+  "model_fit": "unverified",
+  "next_steps": [
+    "Supply an existing compatible model and verified backend build.",
+    "Measure idle and loaded RAM/VRAM, context and thermal headroom with one slot.",
+    "Test two slots only after one-slot stability and memory admission; retain better measured configuration.",
+    "Never infer fit from file size alone or run two large engines simultaneously."
+  ],
+  "physical_free_gib": 29.803844451904297
+}

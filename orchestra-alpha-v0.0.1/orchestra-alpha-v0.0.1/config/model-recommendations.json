@@ -1,0 +1,163 @@
+{
+  "snapshot_date": "2026-12-16",
+  "scope": "Advisory catalog only. Publisher-reported sizes in decimal GB, not verified downloads or local fit. No ranking by refusal rate. Existing registry unchanged.",
+  "candidates": [
+    {
+      "id": "qwen3-1.7b-q4",
+      "name": "Qwen3-1.7B Abliterated",
+      "quant": "Q4_K_M",
+      "size_gb": 1.11,
+      "engine": "llama.cpp",
+      "format": "GGUF",
+      "role": "small CPU smoke test",
+      "tier": 1,
+      "source": "https://huggingface.co/bartowski/mlabonne_Qwen3-1.7B-abliterated-GGUF"
+    },
+    {
+      "id": "qwen3-4b-q4",
+      "name": "Huihui Qwen3-4B Abliterated v2",
+      "quant": "Q4_K_M",
+      "size_gb": 2.6,
+      "engine": "llama.cpp",
+      "format": "GGUF",
+      "role": "lightweight review and summaries",
+      "tier": 2,
+      "source": "https://huggingface.co/hellmans/Huihui-Qwen3-4B-abliterated-v2-GGUF"
+    },
+    {
+      "id": "rana-9b-q4",
+      "name": "Qwen3.5-9B RANA Abliterated",
+      "quant": "Q4_K_M",
+      "size_gb": 5.63,
+      "engine": "llama.cpp",
+      "format": "GGUF",
+      "role": "general orchestration and coding trial",
+      "tier": 3,
+      "source": "https://huggingface.co/abliterant/Qwen3.5-9B-RANA-abliterated-GGUF",
+      "publisher_evidence": {
+        "source": "https://huggingface.co/abliterant/Qwen3.5-9B-RANA-abliterated",
+        "scope": "BF16 vLLM publisher evaluation; not the GGUF quant or local laptop",
+        "human_eval_reported_delta_pp": -0.9,
+        "mmlu_pro_reported_delta_pp": -1.2,
+        "gsm8k_reported_delta_pp": 0.9,
+        "truthfulqa_mc2_reported_delta_pp": -1.7
+      },
+      "quant_evidence": {
+        "scope": "Publisher next-token distribution divergence from BF16 on Wikipedia; not task accuracy or speed",
+        "mean_kl": 0.0184
+      }
+    },
+    {
+      "id": "rana-9b-q6",
+      "name": "Qwen3.5-9B RANA Abliterated",
+      "quant": "Q6_K",
+      "size_gb": 7.36,
+      "engine": "llama.cpp",
+      "format": "GGUF",
+      "role": "general orchestration, higher precision trial",
+      "tier": 4,
+      "source": "https://huggingface.co/abliterant/Qwen3.5-9B-RANA-abliterated-GGUF",
+      "publisher_evidence": {
+        "source": "https://huggingface.co/abliterant/Qwen3.5-9B-RANA-abliterated",
+        "scope": "BF16 vLLM publisher evaluation; not the GGUF quant or local laptop",
+        "human_eval_reported_delta_pp": -0.9,
+        "mmlu_pro_reported_delta_pp": -1.2,
+        "gsm8k_reported_delta_pp": 0.9,
+        "truthfulqa_mc2_reported_delta_pp": -1.7
+      },
+      "quant_evidence": {
+        "scope": "Publisher next-token distribution divergence from BF16 on Wikipedia; not task accuracy or speed",
+        "mean_kl": 0.0058
+      }
+    },
+    {
+      "id": "qwen3-14b-q4",
+      "name": "Qwen3-14B Abliterated",
+      "quant": "Q4_K_M",
+      "size_gb": 9.0,
+      "engine": "llama.cpp",
+      "format": "GGUF",
+      "role": "larger general reasoning trial",
+      "tier": 5,
+      "source": "https://huggingface.co/QWEasd250342/huihui-ai_Qwen3-14B-abliterated-GGUF"
+    },
+    {
+      "id": "qwen35-27b-q4",
+      "name": "Huihui Qwen3.5-27B Abliterated",
+      "quant": "Q4_K_M",
+      "size_gb": 16.6,
+      "engine": "llama.cpp",
+      "format": "GGUF",
+      "role": "deep reasoning offload trial",
+      "tier": 6,
+      "source": "https://huggingface.co/mradermacher/Huihui-Qwen3.5-27B-abliterated-GGUF"
+    },
+    {
+      "id": "qwen35-35b-q4",
+      "name": "Qwen3.5-35B-A3B Abliterated",
+      "quant": "Q4_K_M",
+      "size_gb": 21.3,
+      "engine": "llama.cpp",
+      "format": "GGUF",
+      "role": "MoE offload trial",
+      "tier": 6,
+      "source": "https://huggingface.co/mradermacher/Qwen3.5-35B-A3B-abliterated-GGUF"
+    },
+    {
+      "id": "inkling2-q4",
+      "name": "Nu0p Inkling-2-Mini Abliterated",
+      "quant": "Q4_K_M",
+      "size_gb": 17.5,
+      "engine": "llama.cpp",
+      "format": "GGUF",
+      "role": "experimental reasoning trial",
+      "tier": 6,
+      "source": "https://huggingface.co/Nu0p/Inkling-2-Mini-Abliterated-GGUF",
+      "note": "Mild ablation; requires compatible inkling2_loop build. Publisher did not separately evaluate this quant."
+    },
+    {
+      "id": "qwen4-35b-basalt",
+      "name": "Qwen4-35B-A3B Abliterated + Multilingual Fix",
+      "quant": "NVFP4 mixed",
+      "size_gb": 34.4,
+      "engine": "Basalt",
+      "format": "Basalt pack",
+      "role": "experimental Blackwell offload trial",
+      "tier": 7,
+      "source": "https://huggingface.co/johnlockejrr/orcarouter-Qwen4-35B-A3B-abliterated-Basalt",
+      "note": "Publisher specifies Basalt >=0.7.0 and Blackwell sm_120; pack is approximately 32 GiB, not 3B weight storage.",
+      "publisher_evidence": {
+        "source": "https://huggingface.co/orcarouter/Qwen4-35B-A3B-abliterated",
+        "scope": "Publisher BF16 checkpoint before quantization and multilingual adapter; not this pack",
+        "mmlu_percent": 91.3,
+        "mmlu_pro_percent": 86.8,
+        "gsm8k_percent": 95.3
+      }
+    },
+    {
+      "id": "qwen38-27b-q4",
+      "name": "Qwen3.8-27B Abliterated (Huihui conversion)",
+      "quant": "Q4_K_M",
+      "size_gb": 16.5,
+      "engine": "llama.cpp",
+      "format": "GGUF",
+      "role": "deep reasoning offload trial",
+      "tier": 6,
+      "source": "https://huggingface.co/prithivMLmods/Qwen3.8-27B-abliterated-GGUF",
+      "note": "Publisher describes GGUF conversion of Huihui weights; MTP head not included. Verify model architecture support."
+    },
+    {
+      "id": "qwen4-35b-q4",
+      "name": "Qwen4-35B-A3B Abliterated (BoldingBuilds)",
+      "quant": "Q4_K_M",
+      "size_gb": 36.008,
+      "engine": "llama.cpp",
+      "format": "GGUF",
+      "role": "large MoE experiment on higher-memory machines",
+      "tier": 7,
+      "source": "https://huggingface.co/BoldingBuilds/Qwen4-35B-A3B-Abliterated-GGUF",
+      "note": "Model name does not include all embedding parameters. File is ~36 GB, excluding optional MTP and vision artifacts."
+    }
+  ],
+  "unresolved_registry_names": []
+}

@@ -1,0 +1,6 @@
+[
+ {"model":"fast","candidate":"Qwen3.5-9B RANA Abliterated","url":"http://127.0.0.1:8080/v1","enabled":false,"abliteration_verified":false},
+ {"model":"main","candidate":"Qwen4-35B-A3B Abliterated","url":"http://127.0.0.1:8080/v1","enabled":false,"abliteration_verified":false},
+ {"model":"deep","candidate":"Qwen3.8-27B Abliterated","url":"http://127.0.0.1:8080/v1","enabled":false,"abliteration_verified":false},
+ {"model":"inkling","candidate":"Inkling-2-Mini Abliterated","url":"http://127.0.0.1:8080/v1","enabled":false,"abliteration_verified":false}
+]

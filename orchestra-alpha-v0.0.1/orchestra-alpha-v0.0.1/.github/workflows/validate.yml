@@ -1,0 +1,51 @@
+name: Cross-platform alpha validation
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  locks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.88.0 --profile minimal
+      - name: Bootstrap missing lockfiles (retain artifacts for release)
+        run: |
+          for c in rust-core desktop; do
+            if [ ! -f "$c/Cargo.lock" ]; then cargo generate-lockfile --manifest-path "$c/Cargo.toml"; fi
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cargo-locks
+          path: |
+            rust-core/Cargo.lock
+            desktop/Cargo.lock
+  validate:
+    needs: locks
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: cargo-locks
+          path: .
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev pkg-config bubblewrap
+      - run: rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+      - run: python -m unittest discover -s tests -v
+      - run: cargo test --locked --manifest-path rust-core/Cargo.toml
+      - run: cargo build --locked --manifest-path rust-core/Cargo.toml
+      - run: cargo check --locked --manifest-path desktop/Cargo.toml
+      - run: cargo build --locked --manifest-path desktop/Cargo.toml
+      - run: python validate_release.py --rust --output validation-ci
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: validation-${{ matrix.os }}
+          path: validation-ci/
