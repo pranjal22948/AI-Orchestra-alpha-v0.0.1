@@ -7,10 +7,6 @@
 *.yml text eol=lf
 *.yaml text eol=lf
 
-# Active Rust runtime & desktop sources (always counted by GitHub Linguist)
-orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/rust-core/**/*.rs linguist-detectable=true linguist-vendored=false
-orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/desktop/**/*.rs linguist-detectable=true linguist-vendored=false
-
 # Exclude legacy historical root copies and test/benchmark harnesses from language stats
 benchmark.py linguist-vendored
 diagnostics.py linguist-vendored
@@ -35,3 +31,7 @@ desktop/** linguist-vendored
 orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/tests/** linguist-vendored
 orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/phase5_tournament.py linguist-vendored
 orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/benchmark*.py linguist-vendored
+
+# Active Rust runtime & desktop sources (placed last so they always override)
+orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/rust-core/**/*.rs linguist-detectable=true linguist-vendored=false
+orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/desktop/**/*.rs linguist-detectable=true linguist-vendored=false
