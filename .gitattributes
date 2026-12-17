@@ -1,15 +1,37 @@
+# Preserve LF line endings across platforms
+*.sh text eol=lf
+*.py text eol=lf
+*.rs text eol=lf
+*.toml text eol=lf
+*.lock text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+
 # Active Rust runtime & desktop sources (always counted by GitHub Linguist)
 orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/rust-core/**/*.rs linguist-detectable=true linguist-vendored=false
 orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/desktop/**/*.rs linguist-detectable=true linguist-vendored=false
 
-# Exclude legacy top-level historical copies and test/benchmark suites from language stats
-/*.py linguist-vendored
-/*.sh linguist-vendored
-/*.ps1 linguist-vendored
-/*.html linguist-vendored
-/scripts/** linguist-vendored
-/tests/** linguist-vendored
-/desktop/** linguist-vendored
+# Exclude legacy historical root copies and test/benchmark harnesses from language stats
+benchmark.py linguist-vendored
+diagnostics.py linguist-vendored
+host.py linguist-vendored
+machine_bench.py linguist-vendored
+monitor.py linguist-vendored
+orchestra.py linguist-vendored
+preflight.py linguist-vendored
+runtime.py linguist-vendored
+setup_plan.py linguist-vendored
+stress_bench.py linguist-vendored
+telemetry_cli.py linguist-vendored
+tournament.py linguist-vendored
+dashboard.html linguist-vendored
+install*.sh linguist-vendored
+install*.ps1 linguist-vendored
+launch-desktop.* linguist-vendored
+validate.sh linguist-vendored
+scripts/** linguist-vendored
+tests/** linguist-vendored
+desktop/** linguist-vendored
 orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/tests/** linguist-vendored
 orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/phase5_tournament.py linguist-vendored
 orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/benchmark*.py linguist-vendored
