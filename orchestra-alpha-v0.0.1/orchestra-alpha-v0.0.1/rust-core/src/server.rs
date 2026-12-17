@@ -187,7 +187,7 @@ struct HttpRequest {
 enum ParseError {
     BadRequest(&'static str),
     PayloadTooLarge(&'static str),
-    Io(io::Error),
+    Io,
 }
 
 fn read_http_request(stream: &mut TcpStream) -> std::result::Result<HttpRequest, ParseError> {
@@ -200,7 +200,7 @@ fn read_http_request(stream: &mut TcpStream) -> std::result::Result<HttpRequest,
         if buf.len() > MAX_HEADER_BYTES {
             return Err(ParseError::PayloadTooLarge("request headers exceed 8 KiB"));
         }
-        let n = stream.read(&mut chunk).map_err(ParseError::Io)?;
+        let n = stream.read(&mut chunk).map_err(|_| ParseError::Io)?;
         if n == 0 {
             return Err(ParseError::BadRequest("empty request"));
         }
@@ -249,7 +249,9 @@ fn read_http_request(stream: &mut TcpStream) -> std::result::Result<HttpRequest,
     while body.len() < content_length {
         let remaining = content_length - body.len();
         let to_read = remaining.min(chunk.len());
-        let n = stream.read(&mut chunk[..to_read]).map_err(ParseError::Io)?;
+        let n = stream
+            .read(&mut chunk[..to_read])
+            .map_err(|_| ParseError::Io)?;
         if n == 0 {
             return Err(ParseError::BadRequest("truncated request body"));
         }
@@ -533,7 +535,7 @@ where
                             &json!({"error": msg}),
                         );
                     }
-                    Err(ParseError::Io(_)) => {}
+                    Err(ParseError::Io) => {}
                 }
                 handled.fetch_add(1, Ordering::SeqCst);
             }
