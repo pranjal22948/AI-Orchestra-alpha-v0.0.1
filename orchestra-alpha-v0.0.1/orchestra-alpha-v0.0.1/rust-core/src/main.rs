@@ -1879,6 +1879,25 @@ fn main() -> Result<()> {
                 serde_json::to_string_pretty(&engine::select_engine(&hw, basalt_ok, llama_ok))?
             );
         }
+        Some("constrain-plan") if a.len() >= 7 => {
+            let target = resource::constrained_profile(&a[1])
+                .ok_or_else(|| err("unknown constrained hardware profile"))?;
+            let topo = engine::ModelTopology::from_name(&a[2])
+                .ok_or_else(|| err("topology must be dense or moe"))?;
+            let layers: u64 = a[3].parse()?;
+            let per_layer: u64 = a[4].parse()?;
+            let base_mib: u64 = a[5].parse()?;
+            let kv_mib: u64 = a[6].parse()?;
+            let actual_vram: Option<u64> = a.get(7).map(|s| s.parse()).transpose()?;
+            let live = platform::hardware();
+            let phys = hw_profile_from_telemetry(&live);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&engine::plan_constrained_placement(
+                    &phys, &target, topo, layers, per_layer, None, base_mib, kv_mib, actual_vram
+                ))?
+            );
+        }
         Some("plan-offload") if a.len() >= 6 => {
             let total_layers: u64 = a[1].parse()?;
             let per_layer_mib: u64 = a[2].parse()?;

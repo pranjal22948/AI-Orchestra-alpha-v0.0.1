@@ -549,6 +549,150 @@ pub fn plan_moe_offload(
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelTopology {
+    Dense,
+    Moe,
+}
+
+impl ModelTopology {
+    pub fn from_name(s: &str) -> Option<Self> {
+        match s.trim().to_lowercase().as_str() {
+            "dense" => Some(Self::Dense),
+            "moe" => Some(Self::Moe),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Dense => "dense",
+            Self::Moe => "moe",
+        }
+    }
+}
+
+/// Calibrate GPU layer count after observing actual physical VRAM allocation.
+/// Never permits allocation above `target_usable_vram_mib`.
+pub fn calibrate_layer_placement(
+    estimated_vram_mib: u64,
+    actual_vram_mib: u64,
+    current_gpu_layers: u64,
+    per_layer_mib: u64,
+    target_usable_vram_mib: u64,
+) -> Value {
+    let ratio = if estimated_vram_mib > 0 {
+        ((actual_vram_mib as f64 / estimated_vram_mib as f64) * 1000.0).round() / 1000.0
+    } else {
+        1.0
+    };
+    let overshoot_mib = actual_vram_mib.saturating_sub(target_usable_vram_mib);
+    let calibrated_layers = if overshoot_mib == 0 {
+        current_gpu_layers
+    } else if per_layer_mib == 0 {
+        0
+    } else {
+        let drop_layers = overshoot_mib.div_ceil(per_layer_mib);
+        current_gpu_layers.saturating_sub(drop_layers)
+    };
+    json!({
+        "estimated_vram_mib": estimated_vram_mib,
+        "actual_vram_mib": actual_vram_mib,
+        "target_usable_vram_mib": target_usable_vram_mib,
+        "calibration_ratio": ratio,
+        "overshoot_mib": overshoot_mib,
+        "within_target_budget": overshoot_mib == 0,
+        "previous_gpu_layers": current_gpu_layers,
+        "calibrated_gpu_layers": calibrated_layers,
+        "oom_recovery_triggered": overshoot_mib > 0
+    })
+}
+
+/// Plan dense or MoE hybrid placement strictly inside a ConstrainedTargetProfile
+/// (e.g., A100 40GB constrained to RTX 5080 Laptop 14 GiB usable VRAM / 26 GiB RAM).
+#[allow(clippy::too_many_arguments)]
+pub fn plan_constrained_placement(
+    physical_hw: &HardwareProfile,
+    target: &crate::resource::ConstrainedTargetProfile,
+    topology: ModelTopology,
+    total_layers: u64,
+    per_layer_mib: u64,
+    layer_sizes_mib: Option<Vec<u64>>,
+    base_non_expert_mib: u64,
+    kv_cache_mib: u64,
+    actual_vram_observed_mib: Option<u64>,
+) -> Value {
+    let (capped_hw, constraint_report) =
+        crate::resource::apply_resource_constraint(physical_hw, target);
+    let uniform_assumption = layer_sizes_mib.is_none();
+    let plan = plan_moe_offload_detailed(&HybridOffloadInput {
+        os: capped_hw.os.clone(),
+        total_layers,
+        per_layer_expert_mib: per_layer_mib,
+        layer_sizes_mib,
+        base_non_expert_mib,
+        available_ram_mib: capped_hw.available_ram_mib,
+        wsl_host_available_mib: capped_hw.host_available_mib,
+        os_reserve_mib: target.os_ram_reserve_mib,
+        existing_ram_alloc_mib: 0,
+        vram_free_mib: capped_hw.gpu_free_vram_mib,
+        existing_vram_alloc_mib: 0,
+        kv_cache_mib,
+        compute_buffer_mib: 512,
+        runtime_overhead_mib: 1024,
+        load_peak_extra_mib: 1024,
+        mmap_weights: true,
+        host_safety_margin_mib: 512,
+        gpu_safety_margin_mib: 0, // target.usable_vram_budget_mib already subtracts 2 GiB reserve
+    });
+
+    let admitted = plan["admitted"].as_bool().unwrap_or(false);
+    let gpu_layers = plan["gpu_layers"].as_u64().unwrap_or(0);
+    let est_vram = plan["estimated_vram_used_mib"].as_u64().unwrap_or(0);
+    let llama_flags = if !admitted {
+        vec![]
+    } else {
+        match topology {
+            ModelTopology::Dense => vec!["-ngl".to_string(), gpu_layers.to_string()],
+            ModelTopology::Moe => {
+                if gpu_layers >= total_layers {
+                    vec!["-ngl".to_string(), "99".to_string()]
+                } else {
+                    vec![
+                        "-ngl".to_string(),
+                        "99".to_string(),
+                        "-ot".to_string(),
+                        format!(
+                            "blk\\.({}..{})\\.ffn_.*_exps\\.weight=CPU",
+                            gpu_layers,
+                            total_layers.saturating_sub(1)
+                        ),
+                    ]
+                }
+            }
+        }
+    };
+    let calibration = actual_vram_observed_mib.map(|actual| {
+        calibrate_layer_placement(
+            est_vram,
+            actual,
+            gpu_layers,
+            per_layer_mib,
+            target.usable_vram_budget_mib,
+        )
+    });
+    json!({
+        "admitted": admitted,
+        "topology": topology.as_str(),
+        "uniform_layer_assumption": uniform_assumption,
+        "constraint": constraint_report,
+        "placement_plan": plan,
+        "llama_cpp_flags": llama_flags,
+        "calibration": calibration,
+        "performance_equivalence_claim": "NONE: simulated resource constraint only; not RTX 5080 performance proof"
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -679,5 +823,87 @@ mod tests {
         let mut ovf = base_input();
         ovf.base_non_expert_mib = u64::MAX;
         assert_eq!(plan_moe_offload_detailed(&ovf)["admitted"], false);
+    }
+
+    #[test]
+    fn rtx5080_constrained_dense_moe_calibration_and_oom_recovery() {
+        let a100 = HardwareProfile {
+            name: "colab-a100-40gb".into(),
+            os: "linux".into(),
+            cpu: Some("Intel Xeon".into()),
+            total_ram_mib: Some(85000),
+            available_ram_mib: Some(78000),
+            disk_free_gib: Some(150.0),
+            gpu_name: Some("NVIDIA A100-SXM4-40GB".into()),
+            gpu_total_vram_mib: Some(40960),
+            gpu_free_vram_mib: Some(39500),
+            gpu_temp_c: Some(58),
+            cpu_temp_c: Some(52),
+            psi_full: Some(0.0),
+            headless: true,
+            host_available_mib: None,
+            telemetry_age_secs: Some(0.0),
+            simulated: false,
+        };
+        let target =
+            crate::resource::constrained_profile("a100-40g-constrained-to-rtx5080").unwrap();
+
+        // 1. MoE model (40 layers * 455 MiB) under RTX 5080 14 GiB usable VRAM -> hybrid GPU+CPU
+        let moe = plan_constrained_placement(
+            &a100,
+            &target,
+            ModelTopology::Moe,
+            40,
+            455,
+            None,
+            2650,
+            1024,
+            Some(15200), // simulate 864 MiB overshoot above 14336 MiB -> triggers OOM calibration
+        );
+        assert_eq!(moe["admitted"], true);
+        let gl = moe["placement_plan"]["gpu_layers"].as_u64().unwrap();
+        assert!(gl < 40);
+        assert!(moe["llama_cpp_flags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f.as_str() == Some("-ot")));
+        assert_eq!(moe["calibration"]["oom_recovery_triggered"], true);
+        assert!(
+            moe["calibration"]["calibrated_gpu_layers"]
+                .as_u64()
+                .unwrap()
+                < gl
+        );
+
+        // 2. Dense model generates -ngl flag
+        let dense = plan_constrained_placement(
+            &a100,
+            &target,
+            ModelTopology::Dense,
+            32,
+            320,
+            None,
+            1800,
+            1024,
+            Some(13100),
+        );
+        assert_eq!(dense["admitted"], true);
+        assert_eq!(dense["llama_cpp_flags"][0], "-ngl");
+        assert_eq!(dense["calibration"]["within_target_budget"], true);
+
+        // 3. Model exceeding 14 GiB fixed VRAM is rejected even on physical 40 GiB A100!
+        let too_big_vram = plan_constrained_placement(
+            &a100,
+            &target,
+            ModelTopology::Dense,
+            32,
+            400,
+            None,
+            14500,
+            1024,
+            None,
+        );
+        assert_eq!(too_big_vram["admitted"], false);
     }
 }

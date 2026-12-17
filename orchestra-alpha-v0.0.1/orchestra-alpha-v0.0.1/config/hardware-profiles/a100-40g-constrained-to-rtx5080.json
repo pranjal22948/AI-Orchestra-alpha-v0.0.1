@@ -1,0 +1,14 @@
+{
+  "profile_id": "a100-40g-constrained-to-rtx5080",
+  "target_gpu_name": "NVIDIA GeForce RTX 5080 Laptop GPU",
+  "target_gpu_arch": "Blackwell (sm_120)",
+  "total_vram_mib": 16384,
+  "usable_vram_budget_mib": 14336,
+  "gpu_safety_reserve_mib": 2048,
+  "total_ram_mib": 32768,
+  "os_ram_reserve_mib": 6144,
+  "orchestration_ram_budget_mib": 26624,
+  "simulated_constraint": true,
+  "host_class": "colab-a100-40gb-or-larger-host",
+  "performance_equivalence_claim": "NONE: resource-budget constraint only; larger host GPU compute/bandwidth does not equal RTX 5080 performance"
+}

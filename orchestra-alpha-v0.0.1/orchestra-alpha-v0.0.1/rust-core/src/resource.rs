@@ -247,6 +247,129 @@ pub fn simulation_profile(name: &str) -> Option<HardwareProfile> {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct ConstrainedTargetProfile {
+    pub profile_id: String,
+    pub target_gpu_name: String,
+    pub target_gpu_arch: String,
+    pub total_vram_mib: u64,
+    pub usable_vram_budget_mib: u64,
+    pub gpu_safety_reserve_mib: u64,
+    pub total_ram_mib: u64,
+    pub os_ram_reserve_mib: u64,
+    pub orchestration_ram_budget_mib: u64,
+    pub simulated_constraint: bool,
+    pub host_class: String,
+}
+
+impl ConstrainedTargetProfile {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "profile_id": self.profile_id,
+            "target_gpu_name": self.target_gpu_name,
+            "target_gpu_arch": self.target_gpu_arch,
+            "total_vram_mib": self.total_vram_mib,
+            "usable_vram_budget_mib": self.usable_vram_budget_mib,
+            "gpu_safety_reserve_mib": self.gpu_safety_reserve_mib,
+            "total_ram_mib": self.total_ram_mib,
+            "os_ram_reserve_mib": self.os_ram_reserve_mib,
+            "orchestration_ram_budget_mib": self.orchestration_ram_budget_mib,
+            "simulated_constraint": self.simulated_constraint,
+            "host_class": self.host_class,
+            "performance_equivalence_claim": "NONE: resource-budget constraint only; larger host GPU compute/bandwidth does not equal RTX 5080 performance"
+        })
+    }
+}
+
+/// Built-in target hardware profiles for RTX 5080 Laptop validation and
+/// A100 40GB hardware-constrained emulation.
+pub fn constrained_profile(name: &str) -> Option<ConstrainedTargetProfile> {
+    match name {
+        "a100-40g-constrained-to-rtx5080" | "rtx5080-constrained" => {
+            Some(ConstrainedTargetProfile {
+                profile_id: "a100-40g-constrained-to-rtx5080".into(),
+                target_gpu_name: "NVIDIA GeForce RTX 5080 Laptop GPU".into(),
+                target_gpu_arch: "Blackwell (sm_120)".into(),
+                total_vram_mib: 16384,
+                usable_vram_budget_mib: 14336,
+                gpu_safety_reserve_mib: 2048,
+                total_ram_mib: 32768,
+                os_ram_reserve_mib: 6144,
+                orchestration_ram_budget_mib: 26624,
+                simulated_constraint: true,
+                host_class: "colab-a100-40gb-or-larger-host".into(),
+            })
+        }
+        "rtx5080-laptop-physical" | "rtx5080-laptop-16g-32g" => Some(ConstrainedTargetProfile {
+            profile_id: "rtx5080-laptop-physical".into(),
+            target_gpu_name: "NVIDIA GeForce RTX 5080 Laptop GPU".into(),
+            target_gpu_arch: "Blackwell (sm_120)".into(),
+            total_vram_mib: 16384,
+            usable_vram_budget_mib: 14336,
+            gpu_safety_reserve_mib: 2048,
+            total_ram_mib: 32768,
+            os_ram_reserve_mib: 6144,
+            orchestration_ram_budget_mib: 26624,
+            simulated_constraint: false,
+            host_class: "native-legion-pro-7-rtx5080".into(),
+        }),
+        _ => None,
+    }
+}
+
+/// Apply target RTX 5080 resource caps while keeping independent physical host
+/// telemetry strictly separate and never exceeding physical host capacity.
+pub fn apply_resource_constraint(
+    physical: &HardwareProfile,
+    target: &ConstrainedTargetProfile,
+) -> (HardwareProfile, Value) {
+    let eff_ram_total = physical
+        .total_ram_mib
+        .map(|p| p.min(target.total_ram_mib));
+    let eff_ram_avail = physical
+        .available_ram_mib
+        .map(|p| p.min(target.orchestration_ram_budget_mib));
+    let eff_vram_total = physical
+        .gpu_total_vram_mib
+        .map(|p| p.min(target.total_vram_mib));
+    let eff_vram_free = physical
+        .gpu_free_vram_mib
+        .map(|p| p.min(target.usable_vram_budget_mib));
+
+    let constrained_hw = HardwareProfile {
+        name: format!("{} [constrained:{}]", physical.name, target.profile_id),
+        os: physical.os.clone(),
+        cpu: physical.cpu.clone(),
+        total_ram_mib: eff_ram_total,
+        available_ram_mib: eff_ram_avail,
+        disk_free_gib: physical.disk_free_gib,
+        gpu_name: physical.gpu_name.clone(),
+        gpu_total_vram_mib: eff_vram_total,
+        gpu_free_vram_mib: eff_vram_free,
+        gpu_temp_c: physical.gpu_temp_c,
+        cpu_temp_c: physical.cpu_temp_c,
+        psi_full: physical.psi_full,
+        headless: physical.headless,
+        host_available_mib: physical
+            .host_available_mib
+            .map(|h| h.min(target.orchestration_ram_budget_mib)),
+        telemetry_age_secs: physical.telemetry_age_secs,
+        simulated: physical.simulated || target.simulated_constraint,
+    };
+
+    let report = json!({
+        "target_profile": target.to_json(),
+        "physical_host_telemetry": physical.to_json(),
+        "effective_constrained_budgets": {
+            "effective_vram_free_mib": eff_vram_free,
+            "effective_ram_avail_mib": eff_ram_avail,
+            "physical_thermal_monitoring_independent": true,
+            "physical_vram_monitoring_independent": true
+        }
+    });
+    (constrained_hw, report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,5 +442,38 @@ mod tests {
         assert!(evaluate_budget(&p, 6144, 85, 10.0).memory_blocked);
         p.psi_full = Some(-0.5);
         assert!(evaluate_budget(&p, 6144, 85, 10.0).memory_blocked);
+    }
+
+    #[test]
+    fn rtx5080_constrained_profile_caps_a100_budgets_and_preserves_physical_telemetry() {
+        let a100 = HardwareProfile {
+            name: "colab-a100-40gb".into(),
+            os: "linux".into(),
+            cpu: Some("Intel Xeon".into()),
+            total_ram_mib: Some(85000),
+            available_ram_mib: Some(78000),
+            disk_free_gib: Some(150.0),
+            gpu_name: Some("NVIDIA A100-SXM4-40GB".into()),
+            gpu_total_vram_mib: Some(40960),
+            gpu_free_vram_mib: Some(39500),
+            gpu_temp_c: Some(88),
+            cpu_temp_c: Some(55),
+            psi_full: Some(0.0),
+            headless: true,
+            host_available_mib: None,
+            telemetry_age_secs: Some(0.0),
+            simulated: false,
+        };
+        let target = constrained_profile("a100-40g-constrained-to-rtx5080").unwrap();
+        let (capped, report) = apply_resource_constraint(&a100, &target);
+        assert_eq!(capped.gpu_free_vram_mib, Some(14336));
+        assert_eq!(capped.gpu_total_vram_mib, Some(16384));
+        assert_eq!(capped.available_ram_mib, Some(26624));
+        assert_eq!(capped.total_ram_mib, Some(32768));
+        // Physical thermal sensor (88C) MUST remain intact for independent throttling!
+        assert_eq!(capped.gpu_temp_c, Some(88));
+        assert!(evaluate_budget(&capped, 6144, 85, 10.0).thermal_blocked);
+        assert_eq!(report["physical_host_telemetry"]["gpu_total_mib"], 40960);
+        assert!(capped.simulated);
     }
 }
