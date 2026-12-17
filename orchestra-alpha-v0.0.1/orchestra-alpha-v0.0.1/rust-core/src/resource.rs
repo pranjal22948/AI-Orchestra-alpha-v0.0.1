@@ -323,9 +323,7 @@ pub fn apply_resource_constraint(
     physical: &HardwareProfile,
     target: &ConstrainedTargetProfile,
 ) -> (HardwareProfile, Value) {
-    let eff_ram_total = physical
-        .total_ram_mib
-        .map(|p| p.min(target.total_ram_mib));
+    let eff_ram_total = physical.total_ram_mib.map(|p| p.min(target.total_ram_mib));
     let eff_ram_avail = physical
         .available_ram_mib
         .map(|p| p.min(target.orchestration_ram_budget_mib));
