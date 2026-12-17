@@ -1231,7 +1231,7 @@ fn run(
     let supports_rb = c["supports_reasoning_budget"].as_bool().unwrap_or(false);
     let (active_dag, routing_plan_json, role_budgets) = if dynamic_routing {
         let plan = routing::classify_and_plan(task, base_output, supports_rb);
-        let dag_vec = plan
+        let dag_vec: Vec<(String, Vec<String>)> = plan
             .nodes
             .iter()
             .map(|n| {
