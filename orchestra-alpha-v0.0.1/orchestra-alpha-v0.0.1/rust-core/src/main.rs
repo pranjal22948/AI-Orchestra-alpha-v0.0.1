@@ -1237,6 +1237,39 @@ fn run(
     }
     let base_output = num(&c, "output")?;
     let supports_rb = c["supports_reasoning_budget"].as_bool().unwrap_or(false);
+    let cascade_est = cascade::predict_and_cascade(task);
+    let _ = atomic(
+        &state.join("cascade-trace.json"),
+        &serde_json::to_string_pretty(&cascade_est.to_json())?,
+    );
+    let kernel_decision = kernel::kernel_plan(
+        task,
+        kernel::EnergyProfile::parse(profile),
+        c["main"].as_str(),
+        c["min_vram_mib"].as_u64().unwrap_or(14336),
+        supports_rb,
+        Some(&root.join("data/learning.db")),
+    );
+    let _ = atomic(
+        &state.join("kernel-trace.json"),
+        &serde_json::to_string_pretty(&kernel_decision)?,
+    );
+    if dynamic_routing {
+        if let Some(det_ans) = cascade_est.deterministic_answer.clone() {
+            let mut fast_done = BTreeMap::new();
+            fast_done.insert(
+                "cascade-stage1".to_string(),
+                json!({
+                    "text": det_ans,
+                    "answer": det_ans,
+                    "response_state": "completed",
+                    "cascade_stage": "stage1-deterministic-zero-llm",
+                    "llm_calls_avoided": 1
+                }),
+            );
+            return Ok(json!(fast_done));
+        }
+    }
     let (active_dag, routing_plan_json, role_budgets) = if dynamic_routing {
         let plan = routing::classify_and_plan(task, base_output, supports_rb);
         let dag_vec: Vec<(String, Vec<String>)> = plan
@@ -1462,11 +1495,33 @@ fn run(
             })
             .collect::<Vec<_>>()
             .join("\n");
+        let packed_ctx = context::pack_context(
+            &[
+                context::ContextSegment {
+                    label: "task".into(),
+                    tier: context::TrustTier::TrustedInstruction,
+                    text: task.to_string(),
+                },
+                context::ContextSegment {
+                    label: "prior".into(),
+                    tier: context::TrustTier::UntrustedOutput,
+                    text: truncate(&prior, 2000),
+                },
+                context::ContextSegment {
+                    label: "repo".into(),
+                    tier: context::TrustTier::RetrievedEvidence,
+                    text: context.clone(),
+                },
+            ],
+            cap.max(256),
+        );
         let prompt = truncate(
-            &format!(
-                "{task}\nPrior findings:\n{}\nRepository excerpts:\n{context}",
-                truncate(&prior, 2000)
-            ),
+            &packed_ctx
+                .segments
+                .iter()
+                .map(|s| format!("[{}]\n{}", s.label, s.text))
+                .collect::<Vec<_>>()
+                .join("\n"),
             cap,
         );
         for r in &batch {
@@ -1682,6 +1737,24 @@ fn run(
         for (r, v) in results {
             match v {
                 Ok(v) => {
+                    let ans_txt = v["answer"]
+                        .as_str()
+                        .or_else(|| v["text"].as_str())
+                        .unwrap_or("");
+                    let st_txt = v["response_state"].as_str().unwrap_or("completed");
+                    let refl = self_correct::reflect_and_verify("general", ans_txt, st_txt, &[]);
+                    if !refl.passed {
+                        let _ = self_correct::record_failure_memory(
+                            &root.join("data/failure-memory.db"),
+                            &r,
+                            c["main"].as_str().unwrap_or("local-main"),
+                            "orchestra-http",
+                            refl.root_cause,
+                            refl.correction_action,
+                            false,
+                            refl.verification_method,
+                        );
+                    }
                     db.execute(
                         "insert or replace into results values (?,?,?)",
                         params![key, r, v.to_string()],
