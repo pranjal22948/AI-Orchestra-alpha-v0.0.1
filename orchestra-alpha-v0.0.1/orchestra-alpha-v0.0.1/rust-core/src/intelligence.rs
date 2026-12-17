@@ -291,7 +291,7 @@ mod tests {
 
     #[test]
     fn trivial_fast_task_uses_single_call_and_early_stops() {
-        let plan = plan_intelligence("Fix typo in README", 512, EffortProfile::Fast, true);
+        let plan = plan_intelligence("Update spelling in README", 512, EffortProfile::Fast, true);
         assert_eq!(plan.strategy, "single_direct");
         assert!(plan.shared_model_enforced);
         assert_eq!(plan.nodes.len(), 1);
