@@ -3,23 +3,21 @@
   "specVersion": "1.5",
   "version": 2,
   "metadata": {
+    "timestamp": "2026-12-17T15:13:31.284524+00:00",
     "component": {
       "type": "application",
-      "name": "AI-Orchestra",
-      "version": "0.0.1"
+      "name": "ai-orchestra",
+      "version": "0.0.2-alpha",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
     }
   },
   "components": [
-    {
-      "type": "application",
-      "name": "orchestra-core",
-      "version": "0.0.1"
-    },
-    {
-      "type": "application",
-      "name": "ai-orchestra-desktop",
-      "version": "0.0.1"
-    },
     {
       "type": "library",
       "name": "ab_glyph",
@@ -41,90 +39,6 @@
         {
           "alg": "SHA-256",
           "content": "366ffbaa4442f4684d91e2cd7c5ea7c4ed8add41959a31447066e279e432b618"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "accesskit",
-      "version": "0.17.1",
-      "purl": "pkg:cargo/accesskit@0.17.1",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "d3d3b8f9bae46a948369bc4a03e815d4ed6d616bd00de4051133a5019dc31c5a"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "accesskit_atspi_common",
-      "version": "0.10.1",
-      "purl": "pkg:cargo/accesskit_atspi_common@0.10.1",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "7c5dd55e6e94949498698daf4d48fb5659e824d7abec0d394089656ceaf99d4f"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "accesskit_consumer",
-      "version": "0.26.0",
-      "purl": "pkg:cargo/accesskit_consumer@0.26.0",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "f47983a1084940ba9a39c077a8c63e55c619388be5476ac04c804cfbd1e63459"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "accesskit_macos",
-      "version": "0.18.1",
-      "purl": "pkg:cargo/accesskit_macos@0.18.1",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "7329821f3bd1101e03a7d2e03bd339e3ac0dc64c70b4c9f9ae1949e3ba8dece1"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "accesskit_unix",
-      "version": "0.13.1",
-      "purl": "pkg:cargo/accesskit_unix@0.13.1",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "fcee751cc20d88678c33edaf9c07e8b693cd02819fe89053776f5313492273f5"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "accesskit_windows",
-      "version": "0.24.1",
-      "purl": "pkg:cargo/accesskit_windows@0.24.1",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "24fcd5d23d70670992b823e735e859374d694a3d12bfd8dd32bd3bd8bedb5d81"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "accesskit_winit",
-      "version": "0.23.1",
-      "purl": "pkg:cargo/accesskit_winit@0.23.1",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "6a6a48dad5530b6deb9fc7a52cc6c3bf72cdd9eb8157ac9d32d69f2427a5e879"
         }
       ]
     },
@@ -163,6 +77,12 @@
           "content": "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba"
         }
       ]
+    },
+    {
+      "type": "application",
+      "name": "ai-orchestra-desktop",
+      "version": "0.0.1",
+      "purl": "pkg:cargo/ai-orchestra-desktop@0.0.1"
     },
     {
       "type": "library",
@@ -214,18 +134,6 @@
     },
     {
       "type": "library",
-      "name": "arrayref",
-      "version": "0.3.9",
-      "purl": "pkg:cargo/arrayref@0.3.9",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "76a2e8124351fda1ef8aaaa3bbd7ebbcb486bbcd4225aca0aa0d84bb2db8fecb"
-        }
-      ]
-    },
-    {
-      "type": "library",
       "name": "arrayvec",
       "version": "0.7.9",
       "purl": "pkg:cargo/arrayvec@0.7.9",
@@ -262,138 +170,6 @@
     },
     {
       "type": "library",
-      "name": "async-broadcast",
-      "version": "0.7.2",
-      "purl": "pkg:cargo/async-broadcast@0.7.2",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "435a87a52755b8f27fcf321ac4f04b2802e337c8c4872923137471ec39c37532"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "async-channel",
-      "version": "2.5.0",
-      "purl": "pkg:cargo/async-channel@2.5.0",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "924ed96dd52d1b75e9c1a3e6275715fd320f5f9439fb5a4a11fa51f4221158d2"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "async-executor",
-      "version": "1.14.1",
-      "purl": "pkg:cargo/async-executor@1.14.1",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "f426a31126c735126297bc5ea7a521263c9faff4f63ca415267ee625651c4f37"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "async-fs",
-      "version": "2.3.0",
-      "purl": "pkg:cargo/async-fs@2.3.0",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "2f319ad0f5af5f8636ef319f7402fabb05ebb7aedcefe74dc62364280c24a7a6"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "async-io",
-      "version": "2.6.0",
-      "purl": "pkg:cargo/async-io@2.6.0",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "456b8a8feb6f42d237746d4b3e9a178494627745c3c56c6ea55d92ba50d026fc"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "async-lock",
-      "version": "3.5.0",
-      "purl": "pkg:cargo/async-lock@3.5.0",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "0876700b0d007ad25d5508865a4259c3af9af6d296bf663a0d586d0bc3369f6f"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "async-process",
-      "version": "2.6.0",
-      "purl": "pkg:cargo/async-process@2.6.0",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "9d70bec07044e0c42fcd4189783da1f378c3664e63145570fe43599b76a7dfba"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "async-recursion",
-      "version": "1.2.0",
-      "purl": "pkg:cargo/async-recursion@1.2.0",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "4f8abc12baad266b1c8cec146854c195b5864b4221d4b2ca7296a7ae82d9e451"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "async-signal",
-      "version": "0.2.15",
-      "purl": "pkg:cargo/async-signal@0.2.15",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "779776577c3b472c39320a898d999b19e3d31f416bfb5818df71c2f50dc5b17b"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "async-task",
-      "version": "4.8.0",
-      "purl": "pkg:cargo/async-task@4.8.0",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "ba73fde82d895a41b0f864a3657264424d9804474e343edc5ca2a4a804218736"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "async-trait",
-      "version": "0.1.92",
-      "purl": "pkg:cargo/async-trait@0.1.92",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "82f6aeea286b8eb4dd3431a1be1b59d290ace00f5bfd8e2a159bc2a05e2c1667"
-        }
-      ]
-    },
-    {
-      "type": "library",
       "name": "atomic-waker",
       "version": "1.1.2",
       "purl": "pkg:cargo/atomic-waker@1.1.2",
@@ -401,54 +177,6 @@
         {
           "alg": "SHA-256",
           "content": "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "atspi",
-      "version": "0.22.0",
-      "purl": "pkg:cargo/atspi@0.22.0",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "be534b16650e35237bb1ed189ba2aab86ce65e88cc84c66f4935ba38575cecbf"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "atspi-common",
-      "version": "0.6.0",
-      "purl": "pkg:cargo/atspi-common@0.6.0",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "1909ed2dc01d0a17505d89311d192518507e8a056a48148e3598fef5e7bb6ba7"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "atspi-connection",
-      "version": "0.6.0",
-      "purl": "pkg:cargo/atspi-connection@0.6.0",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "430c5960624a4baaa511c9c0fcc2218e3b58f5dbcc47e6190cafee344b873333"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "atspi-proxies",
-      "version": "0.6.0",
-      "purl": "pkg:cargo/atspi-proxies@0.6.0",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "a5e6c5de3e524cf967569722446bcd458d5032348554d9a17d7d72b041ab7496"
         }
       ]
     },
@@ -581,18 +309,6 @@
         {
           "alg": "SHA-256",
           "content": "cdeb9d870516001442e364c5220d3574d2da8dc765554b4a617230d33fa58ef5"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "blocking",
-      "version": "1.7.0",
-      "purl": "pkg:cargo/blocking@1.7.0",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "a70e4329df6cb94385eed412ec92375c3cdd8a6e502493d1229b6414e4036dfa"
         }
       ]
     },
@@ -1102,42 +818,6 @@
     },
     {
       "type": "library",
-      "name": "endi",
-      "version": "1.1.1",
-      "purl": "pkg:cargo/endi@1.1.1",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "enumflags2",
-      "version": "0.7.12",
-      "purl": "pkg:cargo/enumflags2@0.7.12",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "1027f7680c853e056ebcec683615fb6fbbc07dbaa13b4d5d9442b146ded4ecef"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "enumflags2_derive",
-      "version": "0.7.12",
-      "purl": "pkg:cargo/enumflags2_derive@0.7.12",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "67c78a4d8fdf9953a5c9d458f9efe940fd97a0cab0941c075a813ac594733827"
-        }
-      ]
-    },
-    {
-      "type": "library",
       "name": "epaint",
       "version": "0.31.1",
       "purl": "pkg:cargo/epaint@0.31.1",
@@ -1198,30 +878,6 @@
     },
     {
       "type": "library",
-      "name": "event-listener",
-      "version": "5.4.2",
-      "purl": "pkg:cargo/event-listener@5.4.2",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "5a23add41df1562121a9393cb065eab5146a1242410f23a644851e90cfd669d2"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "event-listener-strategy",
-      "version": "0.5.4",
-      "purl": "pkg:cargo/event-listener-strategy@0.5.4",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "8be9f3dfaaffdae2972880079a491a1a8bb7cbed0b8dd7a347f668b4150a3b93"
-        }
-      ]
-    },
-    {
-      "type": "library",
       "name": "fallible-iterator",
       "version": "0.3.0",
       "purl": "pkg:cargo/fallible-iterator@0.3.0",
@@ -1241,18 +897,6 @@
         {
           "alg": "SHA-256",
           "content": "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "fastrand",
-      "version": "2.5.0",
-      "purl": "pkg:cargo/fastrand@2.5.0",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
         }
       ]
     },
@@ -1426,30 +1070,6 @@
     },
     {
       "type": "library",
-      "name": "futures-lite",
-      "version": "2.7.0",
-      "purl": "pkg:cargo/futures-lite@2.7.0",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "28aadd44bf60a243dd4f49b467a5ff30fee9e4dbaed326795d433ffa8a561730"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "futures-macro",
-      "version": "0.3.34",
-      "purl": "pkg:cargo/futures-macro@0.3.34",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "9fb9654ba8355388abeb8dcb4fc62f511300867002afc858860463bdd9fe0c44"
-        }
-      ]
-    },
-    {
-      "type": "library",
       "name": "futures-sink",
       "version": "0.3.34",
       "purl": "pkg:cargo/futures-sink@0.3.34",
@@ -1505,18 +1125,6 @@
         {
           "alg": "SHA-256",
           "content": "1bd49230192a3797a9a4d6abe9b3eed6f7fa4c8a8a4947977c6f80025f92cbd8"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "getrandom",
-      "version": "0.2.17",
-      "purl": "pkg:cargo/getrandom@0.2.17",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0"
         }
       ]
     },
@@ -1738,18 +1346,6 @@
     },
     {
       "type": "library",
-      "name": "hex",
-      "version": "0.4.3",
-      "purl": "pkg:cargo/hex@0.4.3",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
-        }
-      ]
-    },
-    {
-      "type": "library",
       "name": "hexf-parse",
       "version": "0.2.1",
       "purl": "pkg:cargo/hexf-parse@0.2.1",
@@ -1949,18 +1545,6 @@
         {
           "alg": "SHA-256",
           "content": "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "immutable-chunkmap",
-      "version": "2.1.8",
-      "purl": "pkg:cargo/immutable-chunkmap@2.1.8",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "2825f79a8384f53d66bb339dda702bd12181feedcba8093c252fb32e2581a1cb"
         }
       ]
     },
@@ -2399,18 +1983,6 @@
     {
       "type": "library",
       "name": "nix",
-      "version": "0.29.0",
-      "purl": "pkg:cargo/nix@0.29.0",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "71e2746dc3a24dd78b3cfcb7be93368c6de9963d30f43a6a73998a9cf4b17b46"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "nix",
       "version": "0.32.0",
       "purl": "pkg:cargo/nix@0.32.0",
       "hashes": [
@@ -2781,6 +2353,12 @@
       ]
     },
     {
+      "type": "application",
+      "name": "orchestra-core",
+      "version": "0.0.1",
+      "purl": "pkg:cargo/orchestra-core@0.0.1"
+    },
+    {
       "type": "library",
       "name": "ordered-float",
       "version": "4.6.0",
@@ -2794,18 +2372,6 @@
     },
     {
       "type": "library",
-      "name": "ordered-stream",
-      "version": "0.2.0",
-      "purl": "pkg:cargo/ordered-stream@0.2.0",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "9aa2b01e1d916879f73a53d01d1d6cee68adbb31d6d9177a8cfce093cced1d50"
-        }
-      ]
-    },
-    {
-      "type": "library",
       "name": "owned_ttf_parser",
       "version": "0.25.3",
       "purl": "pkg:cargo/owned_ttf_parser@0.25.3",
@@ -2813,18 +2379,6 @@
         {
           "alg": "SHA-256",
           "content": "9940e65afd456f5d960fb31337ddc19f3ab0d29683527145bde9b68d6a1cf17f"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "parking",
-      "version": "2.2.1",
-      "purl": "pkg:cargo/parking@2.2.1",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "f38d5652c16fde515bb1ecef450ab0f6a219d619a7274976324d5e377f7dceba"
         }
       ]
     },
@@ -2914,18 +2468,6 @@
     },
     {
       "type": "library",
-      "name": "piper",
-      "version": "0.2.5",
-      "purl": "pkg:cargo/piper@0.2.5",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "c835479a4443ded371d6c535cbfd8d31ad92c5d23ae9770a61bc155e4992a3c1"
-        }
-      ]
-    },
-    {
-      "type": "library",
       "name": "pkg-config",
       "version": "0.3.34",
       "purl": "pkg:cargo/pkg-config@0.3.34",
@@ -2981,18 +2523,6 @@
         {
           "alg": "SHA-256",
           "content": "d83eb9bc6d8e5cf568e7a1101d60ee05e81ed50ea106026f3d18deeb046d7661"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "ppv-lite86",
-      "version": "0.2.21",
-      "purl": "pkg:cargo/ppv-lite86@0.2.21",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
         }
       ]
     },
@@ -3059,18 +2589,6 @@
     {
       "type": "library",
       "name": "quick-xml",
-      "version": "0.30.0",
-      "purl": "pkg:cargo/quick-xml@0.30.0",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "eff6510e86862b57b210fd8cbe8ed3f0d7d600b9c2863cd4549a2e033c66e956"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "quick-xml",
       "version": "0.41.0",
       "purl": "pkg:cargo/quick-xml@0.41.0",
       "hashes": [
@@ -3101,42 +2619,6 @@
         {
           "alg": "SHA-256",
           "content": "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "rand",
-      "version": "0.8.8",
-      "purl": "pkg:cargo/rand@0.8.8",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "e058c7de0b26af77780c769414d6257830bb240f3c38477dbc2c16e5f54d6d4c"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "rand_chacha",
-      "version": "0.3.1",
-      "purl": "pkg:cargo/rand_chacha@0.3.1",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "e6c10a63a0fa32252be49d21e7709d4d4baf8d231c2dbce1eaa8141b9b127d88"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "rand_core",
-      "version": "0.6.4",
-      "purl": "pkg:cargo/rand_core@0.6.4",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "ec0be4795e2f6a28069bec0b5ff3e2ac9bafc99e6a9a7dc3547996c5c816922c"
         }
       ]
     },
@@ -3382,18 +2864,6 @@
     },
     {
       "type": "library",
-      "name": "sctk-adwaita",
-      "version": "0.10.1",
-      "purl": "pkg:cargo/sctk-adwaita@0.10.1",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "b6277f0217056f77f1d8f49f2950ac6c278c0d607c45f5ee99328d792ede24ec"
-        }
-      ]
-    },
-    {
-      "type": "library",
       "name": "semver",
       "version": "1.0.28",
       "purl": "pkg:cargo/semver@1.0.28",
@@ -3454,18 +2924,6 @@
     },
     {
       "type": "library",
-      "name": "serde_repr",
-      "version": "0.1.21",
-      "purl": "pkg:cargo/serde_repr@0.1.21",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "8d3b1629de253c70a0508c3899572da79ca359fdab27c7920ff00406df418906"
-        }
-      ]
-    },
-    {
-      "type": "library",
       "name": "serde_urlencoded",
       "version": "0.7.1",
       "purl": "pkg:cargo/serde_urlencoded@0.7.1",
@@ -3473,18 +2931,6 @@
         {
           "alg": "SHA-256",
           "content": "d3491c14715ca2294c4d6a88f15e84739788c1d030eed8c110436aafdaa2f3fd"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "sha1",
-      "version": "0.10.7",
-      "purl": "pkg:cargo/sha1@0.10.7",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "a978451301f4db1d02937a4ab3ccce137717b81826e79b7d49ffe3244a13c3b8"
         }
       ]
     },
@@ -3509,18 +2955,6 @@
         {
           "alg": "SHA-256",
           "content": "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "signal-hook-registry",
-      "version": "1.4.9",
-      "purl": "pkg:cargo/signal-hook-registry@1.4.9",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "e8688983a5d291cd2220e0f2823aa7b29a2c221ae7066b5815408ea3a3808a34"
         }
       ]
     },
@@ -3706,18 +3140,6 @@
     },
     {
       "type": "library",
-      "name": "strict-num",
-      "version": "0.1.1",
-      "purl": "pkg:cargo/strict-num@0.1.1",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "6637bab7722d379c8b41ba849228d680cc12d0a45ba1fa2b48f2a30577a06731"
-        }
-      ]
-    },
-    {
-      "type": "library",
       "name": "strum",
       "version": "0.26.3",
       "purl": "pkg:cargo/strum@0.26.3",
@@ -3790,18 +3212,6 @@
     },
     {
       "type": "library",
-      "name": "tempfile",
-      "version": "3.27.0",
-      "purl": "pkg:cargo/tempfile@3.27.0",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
-        }
-      ]
-    },
-    {
-      "type": "library",
       "name": "termcolor",
       "version": "1.4.1",
       "purl": "pkg:cargo/termcolor@1.4.1",
@@ -3869,30 +3279,6 @@
         {
           "alg": "SHA-256",
           "content": "b63feaf3343d35b6ca4d50483f94843803b0f51634937cc2ec519fc32232bc52"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "tiny-skia",
-      "version": "0.11.4",
-      "purl": "pkg:cargo/tiny-skia@0.11.4",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "83d13394d44dae3207b52a326c0c85a8bf87f1541f23b0d143811088497b09ab"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "tiny-skia-path",
-      "version": "0.11.4",
-      "purl": "pkg:cargo/tiny-skia-path@0.11.4",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "9c9e7fc0c2e86a30b117d0462aa261b72b7a99b7ebd7deb3a14ceda95c5bdc93"
         }
       ]
     },
@@ -4018,18 +3404,6 @@
     },
     {
       "type": "library",
-      "name": "tracing-attributes",
-      "version": "0.1.32",
-      "purl": "pkg:cargo/tracing-attributes@0.1.32",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "a1bf18edb3c3149ac77584ae2b04ad490ff938f9acf35a61296cf105509fef64"
-        }
-      ]
-    },
-    {
-      "type": "library",
       "name": "tracing-core",
       "version": "0.1.37",
       "purl": "pkg:cargo/tracing-core@0.1.37",
@@ -4085,18 +3459,6 @@
         {
           "alg": "SHA-256",
           "content": "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "uds_windows",
-      "version": "1.2.1",
-      "purl": "pkg:cargo/uds_windows@1.2.1",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
         }
       ]
     },
@@ -4918,18 +4280,6 @@
     },
     {
       "type": "library",
-      "name": "xdg-home",
-      "version": "1.3.0",
-      "purl": "pkg:cargo/xdg-home@1.3.0",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "ec1cdab258fb55c0da61328dc52c8764709b249011b2cad0454c72f0bf10a1f6"
-        }
-      ]
-    },
-    {
-      "type": "library",
       "name": "xkbcommon-dl",
       "version": "0.4.2",
       "purl": "pkg:cargo/xkbcommon-dl@0.4.2",
@@ -4985,78 +4335,6 @@
         {
           "alg": "SHA-256",
           "content": "ec8ebde2db3681e8c9980cc27822030e68752690ddfa9473e739aeb4dbde6d71"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "zbus",
-      "version": "4.4.0",
-      "purl": "pkg:cargo/zbus@4.4.0",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "bb97012beadd29e654708a0fdb4c84bc046f537aecfde2c3ee0a9e4b4d48c725"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "zbus-lockstep",
-      "version": "0.4.4",
-      "purl": "pkg:cargo/zbus-lockstep@0.4.4",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "4ca2c5dceb099bddaade154055c926bb8ae507a18756ba1d8963fd7b51d8ed1d"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "zbus-lockstep-macros",
-      "version": "0.4.4",
-      "purl": "pkg:cargo/zbus-lockstep-macros@0.4.4",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "709ab20fc57cb22af85be7b360239563209258430bccf38d8b979c5a2ae3ecce"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "zbus_macros",
-      "version": "4.4.0",
-      "purl": "pkg:cargo/zbus_macros@4.4.0",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "267db9407081e90bbfa46d841d3cbc60f59c0351838c4bc65199ecd79ab1983e"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "zbus_names",
-      "version": "3.0.0",
-      "purl": "pkg:cargo/zbus_names@3.0.0",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "4b9b1fef7d021261cc16cba64c351d291b715febe0fa10dc3a443ac5a5022e6c"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "zbus_xml",
-      "version": "4.0.0",
-      "purl": "pkg:cargo/zbus_xml@4.0.0",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "ab3f374552b954f6abb4bd6ce979e6c9b38fb9d0cd7cc68a7d796e70c9f3a233"
         }
       ]
     },
@@ -5189,42 +4467,6 @@
         {
           "alg": "SHA-256",
           "content": "6eb1cee40a2340f6da285a47e41ff72a40a3a62b23ded56a1612683014489165"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "zvariant",
-      "version": "4.2.0",
-      "purl": "pkg:cargo/zvariant@4.2.0",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "2084290ab9a1c471c38fc524945837734fbf124487e105daec2bb57fd48c81fe"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "zvariant_derive",
-      "version": "4.2.0",
-      "purl": "pkg:cargo/zvariant_derive@4.2.0",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "73e2ba546bda683a90652bac4a279bc146adad1386f25379cf73200d2002c449"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "zvariant_utils",
-      "version": "2.1.0",
-      "purl": "pkg:cargo/zvariant_utils@2.1.0",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "c51bcff7cc3dbb5055396bcf774748c3dab426b4b8659046963523cee4808340"
         }
       ]
     }
