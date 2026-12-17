@@ -362,7 +362,12 @@ impl eframe::App for App {
                     .inner_margin(Margin::same(14)),
             )
             .show(ctx, |ui| {
-                ui.label(RichText::new("AI ORCHESTRA").size(16.0).strong().color(M3_PRIMARY));
+                ui.label(
+                    RichText::new("AI ORCHESTRA")
+                        .size(16.0)
+                        .strong()
+                        .color(M3_PRIMARY),
+                );
                 ui.label(
                     RichText::new("Generation II • Apache-2.0")
                         .size(11.5)
