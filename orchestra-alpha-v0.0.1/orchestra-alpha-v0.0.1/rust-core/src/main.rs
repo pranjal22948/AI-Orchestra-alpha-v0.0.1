@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 mod advisor;
+mod calibration;
 mod cascade;
 mod context;
 mod engine;
@@ -16,6 +17,7 @@ mod resource;
 mod routing;
 mod scheduler;
 mod self_correct;
+mod state_machine;
 
 use fs2::FileExt;
 use rusqlite::{params, Connection};
@@ -1237,7 +1239,13 @@ fn run(
     }
     let base_output = num(&c, "output")?;
     let supports_rb = c["supports_reasoning_budget"].as_bool().unwrap_or(false);
+    let mut lifecycle = state_machine::TaskLifecycle::new(&key);
+    let _ = lifecycle.transition(state_machine::TaskState::Validated, "config validated");
     let cascade_est = cascade::predict_and_cascade(task);
+    let _ = lifecycle.transition(
+        state_machine::TaskState::Classified,
+        cascade_est.initial_stage.as_str(),
+    );
     let _ = atomic(
         &state.join("cascade-trace.json"),
         &serde_json::to_string_pretty(&cascade_est.to_json())?,
@@ -1256,6 +1264,14 @@ fn run(
     );
     if dynamic_routing {
         if let Some(det_ans) = cascade_est.deterministic_answer.clone() {
+            let _ = lifecycle.transition(
+                state_machine::TaskState::Completed,
+                "stage1-deterministic-zero-llm",
+            );
+            let _ = atomic(
+                &state.join("lifecycle-trace.json"),
+                &serde_json::to_string_pretty(&lifecycle.to_json())?,
+            );
             let mut fast_done = BTreeMap::new();
             fast_done.insert(
                 "cascade-stage1".to_string(),
@@ -1842,6 +1858,10 @@ fn run(
         }
     }
     wave_monitor.shutdown();
+    let _ = atomic(
+        &state.join("lifecycle-trace.json"),
+        &serde_json::to_string_pretty(&lifecycle.to_json())?,
+    );
     Ok(json!(done))
 }
 
@@ -2150,6 +2170,11 @@ fn main() -> Result<()> {
                 "{}",
                 serde_json::to_string_pretty(&fingerprints::measured_model_fingerprints())?
             );
+        }
+        Some("calibration-check") => {
+            let sample_brier =
+                calibration::calibration_metrics(&[(0.9, true), (0.85, true), (0.2, false)]);
+            println!("{}", serde_json::to_string_pretty(&sample_brier)?);
         }
         Some("hardware-backends") => {
             println!(
