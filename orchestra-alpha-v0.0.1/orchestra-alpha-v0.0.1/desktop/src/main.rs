@@ -604,6 +604,20 @@ impl eframe::App for App {
                                     "--reasoning-supported",
                                 ]);
                             }
+                            if ui.button("Cascade 9-Stage Plan").clicked() {
+                                let t = if self.task.trim().is_empty() {
+                                    "Compute 42 * 13".to_string()
+                                } else {
+                                    self.task.clone()
+                                };
+                                self.run_advisory_cmd(&["cascade-plan", &t]);
+                            }
+                            if ui.button("Calibration Check").clicked() {
+                                self.run_advisory_cmd(&["calibration-check"]);
+                            }
+                            if ui.button("Model Fingerprints").clicked() {
+                                self.run_advisory_cmd(&["fingerprints"]);
+                            }
                         });
                     }
                     ControlTab::Diagnostics => {
