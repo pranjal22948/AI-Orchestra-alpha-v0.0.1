@@ -65,6 +65,10 @@ impl Default for ResidencyPolicy {
 pub struct ResidencyManager {
     pub policy: ResidencyPolicy,
     pub loaded: Option<LoadedModelState>,
+    pub reuse_count: u64,
+    pub switch_count: u64,
+    pub eviction_count: u64,
+    pub rollback_count: u64,
 }
 
 impl ResidencyManager {
@@ -72,7 +76,72 @@ impl ResidencyManager {
         Self {
             policy,
             loaded: None,
+            reuse_count: 0,
+            switch_count: 0,
+            eviction_count: 0,
+            rollback_count: 0,
         }
+    }
+
+    pub fn acquire_shared_model(
+        &mut self,
+        model_id: &str,
+        engine: &str,
+        vram_mib: u64,
+        ram_mib: u64,
+        now_secs: u64,
+    ) -> &'static str {
+        if let Some(ref mut cur) = self.loaded {
+            if cur.model_id == model_id {
+                cur.last_used_at_secs = now_secs;
+                cur.active_requests = cur.active_requests.saturating_add(1);
+                self.reuse_count = self.reuse_count.saturating_add(1);
+                return ResidencyAction::ReuseLoaded.as_str();
+            }
+            self.switch_count = self.switch_count.saturating_add(1);
+        }
+        self.loaded = Some(LoadedModelState {
+            model_id: model_id.to_string(),
+            engine: engine.to_string(),
+            vram_mib,
+            ram_mib,
+            loaded_at_secs: now_secs,
+            last_used_at_secs: now_secs,
+            load_duration_ms: 0,
+            active_requests: 1,
+        });
+        ResidencyAction::LoadOnDemand.as_str()
+    }
+
+    pub fn release_request(&mut self, now_secs: u64) {
+        if let Some(ref mut cur) = self.loaded {
+            cur.active_requests = cur.active_requests.saturating_sub(1);
+            cur.last_used_at_secs = now_secs;
+        }
+    }
+
+    pub fn record_load_rollback(&mut self) {
+        self.loaded = None;
+        self.rollback_count = self.rollback_count.saturating_add(1);
+    }
+
+    pub fn to_state_json(&self) -> Value {
+        json!({
+            "shared_model_enforced": true,
+            "reuse_count": self.reuse_count,
+            "switch_count": self.switch_count,
+            "eviction_count": self.eviction_count,
+            "rollback_count": self.rollback_count,
+            "loaded": self.loaded.as_ref().map(|c| json!({
+                "model_id": c.model_id,
+                "engine": c.engine,
+                "vram_mib": c.vram_mib,
+                "ram_mib": c.ram_mib,
+                "loaded_at_secs": c.loaded_at_secs,
+                "last_used_at_secs": c.last_used_at_secs,
+                "active_requests": c.active_requests
+            }))
+        })
     }
 
     pub fn decide_request(

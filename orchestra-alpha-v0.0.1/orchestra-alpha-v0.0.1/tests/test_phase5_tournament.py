@@ -14,6 +14,16 @@ class Phase5TournamentTests(unittest.TestCase):
         held = [t for t in phase5_tournament.SUITE_128 if t["split"] == "held_out"]
         self.assertEqual(len(dev), 96)
         self.assertEqual(len(held), 32)
+        # Programmatic answer-key audit: every mock_answer must pass its own evaluator
+        # and every arithmetic prompt must match independent AST evaluation.
+        import re
+        for t in phase5_tournament.SUITE_128:
+            ev = t["evaluator"](t["mock_answer"])
+            self.assertEqual(ev["correctness"], 1.0, f"Answer key failed self-audit: {t['id']}")
+            m = re.search(r"Compute \(([^)]+)\)", t["prompt"])
+            if m and "Let X =" not in t["prompt"]:
+                expr = t["prompt"].split("Compute ", 1)[1].split(". Reply", 1)[0]
+                self.assertEqual(str(eval(expr, {"__builtins__": {}}, {})), t["mock_answer"], t["id"])
 
     def test_experiment_matrix_covers_all_required_dimensions(self):
         m = phase5_tournament.EXPERIMENT_MATRIX

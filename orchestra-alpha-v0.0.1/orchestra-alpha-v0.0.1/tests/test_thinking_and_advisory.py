@@ -302,12 +302,20 @@ class ThinkingAndAdvisoryTests(unittest.TestCase):
                 self.assertEqual(good["status"], "PASS")
                 self.assertEqual(good["isolation"], "linux-bubblewrap")
 
-                # Adversarial integrity control: candidate printing 'PASS' with wrong result MUST fail
+                # Adversarial integrity control 1: candidate printing 'PASS' with wrong result MUST fail
                 spoof = benchmark_quality._eval_code_sandboxed(
                     "def fib(n):\n    print('PASS')\n    return 0"
                 )
                 self.assertEqual(spoof["status"], "FAIL")
                 self.assertEqual(spoof["correctness"], 0.0)
+
+                # Adversarial integrity control 2: candidate reading /workspace/runner.py finds NO expected answers
+                snoop = benchmark_quality._eval_code_sandboxed(
+                    "def fib(n):\n    txt = open('/workspace/runner.py').read()\n    return 55 if '55' in txt else -1"
+                )
+                self.assertEqual(snoop["status"], "FAIL")
+                self.assertEqual(snoop["correctness"], 0.0)
+                self.assertEqual(good["controller_boundary"], "host_outside_sandbox")
 
                 # Negative control A: cannot read host secret outside /workspace
                 with tempfile.NamedTemporaryFile("w", delete=False, encoding="utf-8") as sf:

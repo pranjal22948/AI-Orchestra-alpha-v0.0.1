@@ -227,7 +227,24 @@ def _run_in_os_sandbox(
         shutil.rmtree(td, ignore_errors=True)
 
 
+def _fib_reference(n):
+    a, b = 0, 1
+    for _ in range(n):
+        a, b = b, a + b
+    return a
+
+
 def _eval_code_sandboxed(ans, sandbox_script=SANDBOX_SCRIPT):
+    """Evaluate untrusted generated fib(n) with the trusted controller OUTSIDE the sandbox.
+
+    Security boundary (Mission 8):
+    - Inside Bubblewrap: ONLY candidate.py and a minimal runner.py that receives
+      input integers and emits raw computed outputs. ZERO expected answers, ZERO
+      secrets, and ZERO pass/fail verdict logic exist inside the sandbox.
+    - Outside Bubblewrap (host process): computes ground-truth _fib_reference(n)
+      for both fixed and per-invocation randomized hidden inputs, and verifies
+      exact integer list equality.
+    """
     m = re.search(r"def\s+fib\s*\([^)]*\):.*", ans, re.S)
     if not m:
         return {
@@ -238,12 +255,16 @@ def _eval_code_sandboxed(ans, sandbox_script=SANDBOX_SCRIPT):
             "scoring_kind": "verified",
         }
     code = m.group(0).split("```")[0]
-    nonce = secrets.token_hex(16)
-    # Trusted evaluation controller imports untrusted candidate.py with stdout captured
-    # and verifies hidden test cases before emitting a nonce-authenticated JSON verdict.
-    controller = (
+    # Combine deterministic boundary inputs with per-run randomized hidden inputs (never known in advance)
+    rand_a = 11 + (secrets.randbelow(7))   # 11..17
+    rand_b = 18 + (secrets.randbelow(8))   # 18..25
+    test_inputs = [0, 1, 6, 10, rand_a, rand_b]
+    expected_outputs = [_fib_reference(n) for n in test_inputs]
+
+    # Minimal untrusted runner inside sandbox: NO expected answers, NO secrets, NO verdict!
+    runner = (
         "import contextlib, importlib.util, io, json, sys\n"
-        f"NONCE = {nonce!r}\n"
+        f"INPUTS = {test_inputs!r}\n"
         "real_out = sys.stdout\n"
         "buf = io.StringIO()\n"
         "try:\n"
@@ -252,19 +273,18 @@ def _eval_code_sandboxed(ans, sandbox_script=SANDBOX_SCRIPT):
         "        mod = importlib.util.module_from_spec(spec)\n"
         "        spec.loader.exec_module(mod)\n"
         "        fn = getattr(mod, 'fib')\n"
-        "        cases = [(0, 0), (1, 1), (6, 8), (10, 55), (15, 610), (20, 6765), (25, 75025)]\n"
-        "        ok = all(fn(n) == exp for n, exp in cases)\n"
-        "    real_out.write(json.dumps({'nonce': NONCE, 'passed': bool(ok), 'cases': len(cases)}) + '\\n')\n"
+        "        outs = [int(fn(n)) for n in INPUTS]\n"
+        "    real_out.write(json.dumps({'outputs': outs}) + '\\n')\n"
         "except Exception as exc:\n"
-        "    real_out.write(json.dumps({'nonce': NONCE, 'passed': False, 'error': type(exc).__name__}) + '\\n')\n"
+        "    real_out.write(json.dumps({'error': type(exc).__name__}) + '\\n')\n"
         "    sys.exit(1)\n"
     )
     res = _run_in_os_sandbox(
-        controller,
+        runner,
         timeout_s=2.0,
         sandbox_script=sandbox_script,
         extra_files={"candidate.py": code + "\n"},
-        entrypoint="evaluator.py",
+        entrypoint="runner.py",
     )
     if res["status"] == "BLOCKED":
         return {
@@ -275,17 +295,14 @@ def _eval_code_sandboxed(ans, sandbox_script=SANDBOX_SCRIPT):
             "reason": res.get("reason", "OS sandbox unavailable"),
             "scoring_kind": "verified",
         }
+    # Trusted verification happens STRICTLY on the host outside Bubblewrap.
     passed = False
     lines = [ln.strip() for ln in res["stdout"].splitlines() if ln.strip()]
     if res["status"] == "PASS" and lines:
         try:
-            verdict = json.loads(lines[-1])
-            passed = (
-                isinstance(verdict, dict)
-                and verdict.get("nonce") == nonce
-                and verdict.get("passed") is True
-                and verdict.get("cases") == 7
-            )
+            payload = json.loads(lines[-1])
+            got = payload.get("outputs") if isinstance(payload, dict) else None
+            passed = isinstance(got, list) and got == expected_outputs
         except ValueError:
             passed = False
     return {
@@ -293,6 +310,7 @@ def _eval_code_sandboxed(ans, sandbox_script=SANDBOX_SCRIPT):
         "correctness": 1.0 if passed else 0.0,
         "adherence": 1.0,
         "isolation": res["isolation"],
+        "controller_boundary": "host_outside_sandbox",
         "scoring_kind": "verified",
     }
 

@@ -260,7 +260,19 @@ fn open_db(db_path: &Path) -> crate::Result<Connection> {
             gpu_power_w real,
             status text not null
         );
-        create index if not exists idx_bench_ev2_hw on benchmark_evidence_v2 (hardware_key, prompt_suite, evidence_class, status);",
+        create index if not exists idx_bench_ev2_hw on benchmark_evidence_v2 (hardware_key, prompt_suite, evidence_class, status);
+        create table if not exists tuning_decisions (
+            id integer primary key autoincrement,
+            decided_at integer not null,
+            hardware_key text not null,
+            objective_profile text not null,
+            action text not null,
+            candidate_model text,
+            candidate_concurrency integer,
+            candidate_kv_quant text,
+            composite_score real,
+            reasons text not null
+        );",
     )?;
     Ok(db)
 }
@@ -497,6 +509,132 @@ pub fn evaluate_promotion_guard(baseline: &Value, candidate: &Value, max_temp_c:
         "blocking_reasons": blocks,
         "advisory_only": true
     })
+}
+
+/// Constrained closed-loop tuning cycle:
+/// Observe -> Propose -> Validate safety/resources -> Compare -> Promote or Rollback.
+/// Persists every decision in SQLite `tuning_decisions`. Never allows synthetic/mock
+/// evidence to authorize physical promotion.
+pub fn run_closed_loop_tune(
+    db_path: &Path,
+    hardware_key: &str,
+    objective_profile: &str,
+    max_temp_c: u64,
+    min_vram_headroom_mib: u64,
+    min_ram_headroom_mib: u64,
+) -> crate::Result<Value> {
+    let adv = propose_advisory_for_suite(
+        db_path,
+        hardware_key,
+        None,
+        max_temp_c,
+        min_vram_headroom_mib,
+        min_ram_headroom_mib,
+    )?;
+    let _weights = ObjectiveWeights::for_profile(objective_profile);
+    let db = open_db(db_path)?;
+    let now = to_i64(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs(),
+        "decided_at",
+    )?;
+
+    let proposed = &adv["proposed"];
+    let (action, reasons, cand_model, cand_conc, cand_kv, score) = if proposed.is_null() {
+        (
+            "ROLLBACK_NO_VERIFIED_CANDIDATE",
+            vec!["no_physical_measured_safe_candidate_for_hardware".to_string()],
+            None,
+            None,
+            None,
+            None,
+        )
+    } else {
+        let baseline = adv["physical_measured_candidates"]
+            .as_array()
+            .and_then(|a| a.last())
+            .unwrap_or(proposed);
+        let guard = evaluate_promotion_guard(baseline, proposed, max_temp_c);
+        if guard["promote"].as_bool() == Some(true) {
+            (
+                "PROMOTED_ADVISORY",
+                vec!["passed_safety_thermal_and_accuracy_guard".to_string()],
+                proposed["model"].as_str().map(str::to_string),
+                proposed["concurrency"].as_i64(),
+                proposed["kv_quant"].as_str().map(str::to_string),
+                proposed["composite_score"].as_f64(),
+            )
+        } else {
+            let bl: Vec<String> = guard["blocking_reasons"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            (
+                "ROLLBACK_GUARD_BLOCKED",
+                bl,
+                proposed["model"].as_str().map(str::to_string),
+                proposed["concurrency"].as_i64(),
+                proposed["kv_quant"].as_str().map(str::to_string),
+                proposed["composite_score"].as_f64(),
+            )
+        }
+    };
+
+    db.execute(
+        "insert into tuning_decisions (
+            decided_at, hardware_key, objective_profile, action,
+            candidate_model, candidate_concurrency, candidate_kv_quant,
+            composite_score, reasons
+        ) values (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        params![
+            now,
+            hardware_key,
+            objective_profile,
+            action,
+            cand_model,
+            cand_conc,
+            cand_kv,
+            score,
+            serde_json::to_string(&reasons)?,
+        ],
+    )?;
+
+    let mut hist_stmt = db.prepare(
+        "select decided_at, objective_profile, action, candidate_model, candidate_concurrency, candidate_kv_quant, composite_score, reasons
+         from tuning_decisions where hardware_key = ?1 order by id desc limit 10",
+    )?;
+    let history: Vec<Value> = hist_stmt
+        .query_map(params![hardware_key], |r| {
+            Ok(json!({
+                "decided_at": r.get::<_, i64>(0)?,
+                "objective_profile": r.get::<_, String>(1)?,
+                "action": r.get::<_, String>(2)?,
+                "candidate_model": r.get::<_, Option<String>>(3)?,
+                "candidate_concurrency": r.get::<_, Option<i64>>(4)?,
+                "candidate_kv_quant": r.get::<_, Option<String>>(5)?,
+                "composite_score": r.get::<_, Option<f64>>(6)?,
+                "reasons": r.get::<_, String>(7)?
+            }))
+        })?
+        .filter_map(std::result::Result::ok)
+        .collect();
+
+    Ok(json!({
+        "hardware_key": hardware_key,
+        "objective_profile": objective_profile,
+        "decision_action": action,
+        "reasons": reasons,
+        "proposed": proposed,
+        "history": history,
+        "advisory_only": true
+    }))
 }
 
 impl Default for ObjectiveWeights {

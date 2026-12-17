@@ -1176,6 +1176,7 @@ fn run(
     profile: &str,
     resume: bool,
     allow_synthetic: bool,
+    dynamic_routing: bool,
 ) -> Result<Value> {
     let repo = repo.canonicalize()?;
     let c: Value = serde_json::from_str(&fs::read_to_string(root.join("config/settings.json"))?)?;
@@ -1226,14 +1227,65 @@ fn run(
         db.execute("delete from results where run=?", [&key])?;
         db.execute("delete from partial_results where run=?", [&key])?;
     }
+    let base_output = num(&c, "output")?;
+    let supports_rb = c["supports_reasoning_budget"].as_bool().unwrap_or(false);
+    let (active_dag, routing_plan_json, role_budgets): (
+        Vec<(String, Vec<String>)>,
+        Option<Value>,
+        BTreeMap<String, (u64, Option<u64>)>,
+    ) = if dynamic_routing {
+        let plan = routing::classify_and_plan(task, base_output, supports_rb);
+        let dag_vec = plan
+            .nodes
+            .iter()
+            .map(|n| {
+                (
+                    n.role.to_string(),
+                    n.deps.iter().map(|d| (*d).to_string()).collect(),
+                )
+            })
+            .collect();
+        let mut bm = BTreeMap::new();
+        for n in &plan.nodes {
+            bm.insert(
+                n.role.to_string(),
+                (n.output_budget_tokens, n.reasoning_budget_tokens),
+            );
+        }
+        (dag_vec, Some(plan.to_json()), bm)
+    } else {
+        (
+            DAG.iter()
+                .map(|(r, deps)| {
+                    (
+                        (*r).to_string(),
+                        deps.iter().map(|d| (*d).to_string()).collect(),
+                    )
+                })
+                .collect(),
+            None,
+            BTreeMap::new(),
+        )
+    };
+    if let Some(ref rp) = routing_plan_json {
+        let _ = atomic(
+            &state.join("routing-trace.json"),
+            &serde_json::to_string_pretty(&json!({
+                "run_key": key,
+                "mode": "dynamic",
+                "task": task,
+                "plan": rp
+            }))?,
+        );
+    }
     {
         db.execute_batch("BEGIN")?;
-        for (r, _) in DAG {
+        for (r, _) in &active_dag {
             event(
                 &db,
                 &key,
                 r,
-                if done.contains_key(*r) {
+                if done.contains_key(r) {
                     "completed"
                 } else {
                     "waiting"
@@ -1242,7 +1294,7 @@ fn run(
         }
         db.execute_batch("COMMIT")?;
     }
-    if done.len() == DAG.len() {
+    if done.len() == active_dag.len() {
         return Ok(json!(done));
     }
     let url = endpoint(
@@ -1268,17 +1320,17 @@ fn run(
         max_temp_c: num(&c, "max_temp")?,
         ..scheduler::SchedulerPolicy::default()
     });
-    let mut tasks_state: Vec<scheduler::ScheduledTask> = DAG
+    let mut tasks_state: Vec<scheduler::ScheduledTask> = active_dag
         .iter()
         .map(|(r, deps)| scheduler::ScheduledTask {
-            role: (*r).to_string(),
-            model: if *r == "security-auditor" {
+            role: r.clone(),
+            model: if r == "security-auditor" {
                 c["deep"].as_str().unwrap_or("local-main").to_string()
             } else {
                 c["main"].as_str().unwrap_or("local-main").to_string()
             },
-            deps: deps.iter().map(|d| (*d).to_string()).collect(),
-            priority: if *r == "security-auditor" || *r == "architect" {
+            deps: deps.clone(),
+            priority: if r == "security-auditor" || r == "architect" {
                 2
             } else {
                 1
@@ -1289,8 +1341,8 @@ fn run(
     let injected_trace = load_telemetry_trace(allow_synthetic)?;
     let mut trace_idx = 0usize;
     let mut scheduler_trace: Vec<Value> = Vec::new();
-    let base_output = num(&c, "output")?;
     let max_output_cap = (num(&c, "context_pool")? / num(&c, "slots")?).saturating_sub(512);
+    let mut residency_mgr = residency::ResidencyManager::new(residency::ResidencyPolicy::default());
     let initial_sample = if let Some(ref frames) = injected_trace {
         frames[0].clone()
     } else {
@@ -1305,7 +1357,7 @@ fn run(
         allow_synthetic,
     );
 
-    while done.len() < DAG.len() {
+    while done.len() < active_dag.len() {
         let sample_m = if let Some(ref frames) = injected_trace {
             if trace_idx >= frames.len() {
                 return Err(err(
@@ -1401,7 +1453,21 @@ fn run(
         );
         for r in &batch {
             event(&db, &key, r, "running")?;
+            let m_id = if r == "security-auditor" {
+                c["deep"].as_str().unwrap_or("local-main")
+            } else {
+                c["main"].as_str().unwrap_or("local-main")
+            };
+            let now_s = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            let _ = residency_mgr.acquire_shared_model(m_id, "configured-local", 0, 0, now_s);
         }
+        let _ = atomic(
+            &state.join("residency-state.json"),
+            &serde_json::to_string_pretty(&residency_mgr.to_state_json())?,
+        );
         wave_monitor.start_wave();
 
         let results = std::thread::scope(|scope| {
@@ -1411,6 +1477,10 @@ fn run(
                 let prompt = &prompt;
                 let c_ref = &c;
                 let emg_worker = &wave_monitor.emergency;
+                let role_out = role_budgets
+                    .get(&r)
+                    .map(|(o, _)| *o)
+                    .unwrap_or(base_output);
                 let m = if r == "security-auditor" {
                     c["deep"].clone()
                 } else {
@@ -1434,11 +1504,11 @@ fn run(
                                     ));
                                 }
                                 let req_tokens = if thinking_attempt == 0 {
-                                    base_output
+                                    role_out
                                 } else {
-                                    base_output
+                                    role_out
                                         .saturating_mul(2)
-                                        .min(max_output_cap.max(base_output))
+                                        .min(max_output_cap.max(role_out))
                                 };
                                 let body = build_chat_payload(
                                     c_ref,
@@ -1580,6 +1650,17 @@ fn run(
         });
         wave_monitor.stop_wave();
         scheduler_trace.extend(wave_monitor.drain_events());
+        let now_rel = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        for _ in 0..results.len() {
+            residency_mgr.release_request(now_rel);
+        }
+        let _ = atomic(
+            &state.join("residency-state.json"),
+            &serde_json::to_string_pretty(&residency_mgr.to_state_json())?,
+        );
 
         let mut failed = false;
         let mut emergency_aborted = false;
@@ -1861,6 +1942,33 @@ fn main() -> Result<()> {
             let plan = routing::classify_and_plan(&a[1], base_out, supports_rb);
             println!("{}", serde_json::to_string_pretty(&plan.to_json())?);
         }
+        Some("residency") if a.len() >= 2 => {
+            let p = Path::new(&a[1]).join("data/rust/residency-state.json");
+            let out = fs::read_to_string(&p)
+                .ok()
+                .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                .unwrap_or_else(|| json!({"shared_model_enforced": true, "loaded": Value::Null}));
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Some("tune") if a.len() >= 2 => {
+            let db_path = Path::new(&a[1]).join("data/benchmarks.db");
+            let prof = a
+                .windows(2)
+                .find(|w| w[0] == "--profile")
+                .map(|w| w[1].as_str())
+                .unwrap_or("balanced");
+            let hw_key = a
+                .windows(2)
+                .find(|w| w[0] == "--hardware-key")
+                .map(|w| w[1].clone())
+                .unwrap_or_else(|| optimizer::hardware_key_from_live(&platform::hardware()));
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&optimizer::run_closed_loop_tune(
+                    &db_path, &hw_key, prof, 85, 512, 4096
+                )?)?
+            );
+        }
         Some("policy") => {
             let m = mem()?;
             let n = slots(num(&m, "total")?);
@@ -1873,6 +1981,7 @@ fn main() -> Result<()> {
         Some("run") if a.len() >= 5 => {
             let allow_synthetic = a.iter().any(|s| s == "--allow-synthetic-telemetry")
                 && std::env::var("ORCHESTRA_TEST_MODE").ok().as_deref() == Some("1");
+            let dynamic_routing = a.iter().any(|s| s == "--dynamic-routing");
             println!(
                 "{}",
                 serde_json::to_string_pretty(&run(
@@ -1881,7 +1990,8 @@ fn main() -> Result<()> {
                     &a[3],
                     &a[4],
                     a.iter().any(|s| s == "--resume"),
-                    allow_synthetic
+                    allow_synthetic,
+                    dynamic_routing
                 )?)?
             );
         }

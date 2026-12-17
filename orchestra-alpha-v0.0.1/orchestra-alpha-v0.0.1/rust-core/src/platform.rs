@@ -177,6 +177,12 @@ pub fn serve(port: u16) -> Result<()> {
             let sched_trace = fs::read_to_string("data/rust/scheduler-trace.json")
                 .ok()
                 .and_then(|s| serde_json::from_str::<Value>(&s).ok());
+            let routing_trace = fs::read_to_string("data/rust/routing-trace.json")
+                .ok()
+                .and_then(|s| serde_json::from_str::<Value>(&s).ok());
+            let residency_state = fs::read_to_string("data/rust/residency-state.json")
+                .ok()
+                .and_then(|s| serde_json::from_str::<Value>(&s).ok());
             let adv = json!({
                 "read_only": true,
                 "hardware_mode": if hw_prof.simulated { "simulated" } else { "physical" },
@@ -184,7 +190,9 @@ pub fn serve(port: u16) -> Result<()> {
                 "hardware": hw_live,
                 "engine_advisor": cached_engine,
                 "optimizer_recommendation": opt,
-                "scheduler_trace": sched_trace
+                "scheduler_trace": sched_trace,
+                "routing_trace": routing_trace,
+                "residency_state": residency_state
             });
             ("200 OK", "application/json", adv.to_string())
         } else if method == "GET" && target == "/" {

@@ -321,9 +321,22 @@ def main():
                     time.sleep(0.25)
                     if emg_r.returncode==0 or 'emergency abort' not in emg_r.stderr.lower() or emg_s>=1.5 or not calls['server_saw_disconnect']:
                         raise RuntimeError(f'Bounded TCP emergency cancellation failed: rc={emg_r.returncode} elapsed={emg_s}s disconnect={calls["server_saw_disconnect"]} stderr={emg_r.stderr!r}')
+                    # 4e. Live --dynamic-routing on trivial task runs ONLY 1 specialist (docs) & persists routing + residency state
+                    calls['n']=0; calls['mode']='normal'
+                    dyn_out=json.loads(subprocess.check_output([str(e),'run',str(tdp),str(repo),'Update README typo','performance','--allow-synthetic-telemetry','--dynamic-routing'],env=env_test,timeout=60))
+                    if list(dyn_out.keys())!=['docs']:
+                        raise RuntimeError(f'Dynamic routing should run only docs for trivial task: {list(dyn_out.keys())}')
+                    rt_trace=json.loads((tdp/'data/rust/routing-trace.json').read_text(encoding='utf-8'))
+                    res_state=json.loads((tdp/'data/rust/residency-state.json').read_text(encoding='utf-8'))
+                    if rt_trace.get('mode')!='dynamic' or not res_state.get('shared_model_enforced'):
+                        raise RuntimeError(f'Missing dynamic routing or residency state: rt={rt_trace} res={res_state}')
+                    # 4f. Closed-loop tune persists SQLite decision and refuses unverified hardware promotion
+                    tune_out=json.loads(subprocess.check_output([str(e),'tune',str(tdp),'--profile','quality-first','--hardware-key','linux|RTX 5080|arch12.0|vram16384|ram32768|cpu24'],timeout=30))
+                    if tune_out.get('decision_action')!='ROLLBACK_NO_VERIFIED_CANDIDATE' or not tune_out.get('history'):
+                        raise RuntimeError(f'Unexpected closed-loop tune output: {tune_out}')
                 finally:
                     srv.shutdown(); srv.server_close(); th.join()
-            return {'engines_checked':True,'hybrid_admission_checked':True,'optimizer_rejected_incomplete_physical':True,'synthetic_guard_enforced':True,'live_scheduler_paused_and_inflight_monitored':True,'thinking_retry_and_truncated_dag_block_verified':True,'bounded_emergency_cancel_seconds':emg_s,'server_saw_client_disconnect':True,'server_side_cancellation_verified':False}
+            return {'engines_checked':True,'hybrid_admission_checked':True,'optimizer_rejected_incomplete_physical':True,'synthetic_guard_enforced':True,'live_scheduler_paused_and_inflight_monitored':True,'thinking_retry_and_truncated_dag_block_verified':True,'bounded_emergency_cancel_seconds':emg_s,'server_saw_client_disconnect':True,'server_side_cancellation_verified':False,'dynamic_routing_1_vs_10_verified':True,'residency_state_persisted':True,'closed_loop_tune_persisted':True}
         record('rust-nvml-fallback',lambda:existing(nvml_probe))
         record('rust-fault-and-lifecycle',lambda:existing(rust_fault_and_lifecycle))
         record('rust-advisor-parity',lambda:existing(rust_advisor_parity))

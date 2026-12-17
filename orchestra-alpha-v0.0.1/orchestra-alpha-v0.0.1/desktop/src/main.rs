@@ -202,6 +202,14 @@ impl eframe::App for App {
                             let root_s = self.root.to_string_lossy().into_owned();
                             self.run_advisory_cmd(&["optimize", &root_s]);
                         }
+                        if ui.button("Closed-loop tune (balanced)").clicked() {
+                            let root_s = self.root.to_string_lossy().into_owned();
+                            self.run_advisory_cmd(&["tune", &root_s, "--profile", "balanced"]);
+                        }
+                        if ui.button("Live residency state").clicked() {
+                            let root_s = self.root.to_string_lossy().into_owned();
+                            self.run_advisory_cmd(&["residency", &root_s]);
+                        }
                         if ui.button("Engine advisor (read-only)").clicked() {
                             self.run_advisory_cmd(&["engines"]);
                         }
