@@ -2695,7 +2695,8 @@ fn run_self_correction_benchmark() -> Value {
             .is_some_and(|ans| ans.trim() != c.injected_initial.trim());
         let flagged = !refl.passed || det_mismatch;
         let final_ans = if flagged {
-            det.clone().unwrap_or_else(|| c.injected_initial.to_string())
+            det.clone()
+                .unwrap_or_else(|| c.injected_initial.to_string())
         } else {
             c.injected_initial.to_string()
         };
