@@ -3722,6 +3722,7 @@ mod tests {
             "Compute 16384 - 2048 - 1536 - 512 - 1024. Reply with ONLY the integer.",
             "balanced",
             64,
+            ExecuteOptions::default(),
         )
         .unwrap();
         assert_eq!(s1["stage1_zero_llm"], true);
@@ -3756,6 +3757,7 @@ mod tests {
             "Trace this Python function and fix security deadlock",
             "balanced",
             64,
+            ExecuteOptions::default(),
         )
         .unwrap();
         let _ = srv.join();
