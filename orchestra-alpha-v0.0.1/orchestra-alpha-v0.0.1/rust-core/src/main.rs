@@ -2468,7 +2468,10 @@ fn update_policy_after_run(
             });
         }
     }
-    let _ = atomic(path, &serde_json::to_string_pretty(&store).unwrap_or_default());
+    let _ = atomic(
+        path,
+        &serde_json::to_string_pretty(&store).unwrap_or_default(),
+    );
     store
 }
 
@@ -2608,7 +2611,10 @@ fn classify_hierarchical_route(
             "You are an algorithms and data structures specialist sharing one loaded model. Answer concisely in 2-3 sentences naming the exact formal proof or mechanism (e.g., negative edge breaks greedy choice, hash collision false positives, prefix/LPS table, exchange argument, time/space complexity) without restating the question.",
         );
     }
-    if low.contains("sqlite") || low.contains("wal") || low.contains("b-tree") || low.contains("acid")
+    if low.contains("sqlite")
+        || low.contains("wal")
+        || low.contains("b-tree")
+        || low.contains("acid")
     {
         return (
             "SystemsInfrastructure",
@@ -2992,7 +2998,8 @@ fn execute_integrated_task(
                     let (reconciled, outcome) = reconcile_verifier_reply(&ans1, &ans2, &finish2);
                     if numeric_wp && verify_arithmetic_steps_in_text(&reconciled).is_some() {
                         verifier_outcome = Some("rejected_revision_with_arith_error_kept_initial");
-                        stopping_reason = "rejected_revision_with_arith_error_kept_initial".to_string();
+                        stopping_reason =
+                            "rejected_revision_with_arith_error_kept_initial".to_string();
                     } else {
                         final_answer = reconciled;
                         verifier_outcome = Some(outcome);
@@ -3363,11 +3370,8 @@ mod tests {
             true,
         );
         assert_eq!((b1, s1), ("Programming", "rust-systems-specialist"));
-        let (b2, s2, _) = classify_hierarchical_route(
-            "what happens if content-length is unbounded",
-            false,
-            true,
-        );
+        let (b2, s2, _) =
+            classify_hierarchical_route("what happens if content-length is unbounded", false, true);
         assert_eq!((b2, s2), ("Security", "security-specialist"));
         let (b3, s3, _) = classify_hierarchical_route(
             "why does a circuit breaker transition to half-open",
