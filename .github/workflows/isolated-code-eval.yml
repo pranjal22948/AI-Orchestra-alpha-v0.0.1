@@ -1,0 +1,54 @@
+﻿name: Isolated Bubblewrap Candidate Code Evaluation (Gen XV Mission 6)
+on:
+  push:
+    branches: [isolated-code-eval-gen15]
+permissions:
+  contents: read
+jobs:
+  eval-bwrap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Bubblewrap
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+      - name: Evaluate 36 candidate Python programs in isolated Bubblewrap sandbox
+        run: |
+          python - <<'PY'
+          import json, sys, collections
+          from pathlib import Path
+          sys.path.insert(0, "orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/scripts")
+          import real_world_hard_suite as rwh
+
+          tasks = {t["id"]: t for t in rwh.build_real_world_hard_suite()}
+          arts = [json.loads(l) for l in Path("gen15-candidate-code-artifacts.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+          rows = []
+          by_model = collections.defaultdict(lambda: {"total": 0, "correct": 0, "blocked": 0, "incorrect": 0, "timed_out": 0})
+          for a in arts:
+              t = tasks[a["task_id"]]
+              ok, detail = rwh.verify_response(t, a["candidate_response"])
+              m = by_model[a["model"]]
+              m["total"] += 1
+              status = "correct" if ok else ("blocked" if "BLOCKED" in detail or "Operation not permitted" in detail else ("timed_out" if "timeout" in detail.lower() else "incorrect"))
+              m[status] += 1
+              rows.append({
+                  "model": a["model"], "task_id": a["task_id"], "domain": a["domain"], "split": a["split"],
+                  "status": status, "correct": ok, "detail": detail[:240],
+                  "completion_tokens": a["completion_tokens"], "elapsed_s": a["elapsed_s"],
+              })
+          out = {
+              "environment": "github-actions-disposable-ubuntu-latest-bubblewrap",
+              "total_evaluated": len(rows),
+              "by_model": dict(by_model),
+              "rows": rows,
+          }
+          Path("isolated-code-eval-results.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
+          print("ISOLATED_EVAL_SUMMARY:", json.dumps(out["by_model"], indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: isolated-code-eval-gen15
+          path: isolated-code-eval-results.json
