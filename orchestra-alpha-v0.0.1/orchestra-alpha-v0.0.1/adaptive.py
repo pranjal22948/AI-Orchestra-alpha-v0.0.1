@@ -4,10 +4,10 @@ import argparse,json,pathlib,subprocess,time,os,signal,shutil,threading,urllib.r
 ROOT=pathlib.Path(__file__).resolve().parent
 
 def memory():
-    if os.name=="nt":
+    if os.name=="nt" or os.uname().sysname=="Darwin":
         from host import memory_mib
         total,available=memory_mib()
-        return dict(total=total,available=available,swap_used=None,psi_full=None,swap_out=0)
+        return dict(total=total,available=available,swap_used=0 if os.name!="nt" else None,psi_full=None,swap_out=0)
     m={k:int(v.split()[0])//1024 for k,v in (l.split(':',1) for l in pathlib.Path('/proc/meminfo').read_text().splitlines()) if v.strip() and v.split()[0].isdigit()}
     p=pathlib.Path('/proc/pressure/memory'); psi=None
     if p.exists():

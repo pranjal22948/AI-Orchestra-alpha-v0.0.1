@@ -28,6 +28,25 @@ def memory_mib():
         m=Memory(); m.length=ctypes.sizeof(m)
         if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)): return m.total//2**20,m.available//2**20
         h=host_live(); return int(h.get('ram_total_mib') or 0),int(h.get('ram_free_mib') or 0)
+    if sys.platform == 'darwin':
+        try:
+            total = int(subprocess.check_output(['sysctl', '-n', 'hw.memsize'], text=True, timeout=3).strip()) // 2**20
+            vm = subprocess.check_output(['vm_stat'], text=True, timeout=3)
+            page_sz = 16384
+            first = vm.splitlines()[0] if vm else ''
+            if 'page size of ' in first:
+                tok = first.split('page size of ', 1)[1].split()[0]
+                if tok.isdigit(): page_sz = int(tok)
+            free_pages = 0
+            for line in vm.splitlines():
+                low = line.lower()
+                if low.startswith(('pages free:', 'pages inactive:', 'pages speculative:')):
+                    val = line.split(':', 1)[1].strip().rstrip('.')
+                    if val.isdigit(): free_pages += int(val)
+            avail = min(total, (free_pages * page_sz) // 2**20) if free_pages > 0 else total // 2
+            return total, avail
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return 0, 0
     m={}
     try:
         for line in pathlib.Path('/proc/meminfo').read_text().splitlines():
