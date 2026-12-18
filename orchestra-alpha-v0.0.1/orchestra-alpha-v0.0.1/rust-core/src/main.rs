@@ -2384,7 +2384,6 @@ fn verify_arithmetic_steps_in_text(text: &str) -> Option<String> {
             .trim()
             .trim_start_matches(['-', '*', '•', ' ']);
         let rhs_tok = rhs_raw
-            .trim()
             .split_whitespace()
             .next()
             .unwrap_or("")
