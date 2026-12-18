@@ -2449,10 +2449,7 @@ fn execute_integrated_task(
                 .unwrap_or("")
                 .trim()
                 .to_string();
-            let reason = resp["done_reason"]
-                .as_str()
-                .unwrap_or("stop")
-                .to_string();
+            let reason = resp["done_reason"].as_str().unwrap_or("stop").to_string();
             let toks = resp["eval_count"].as_u64().unwrap_or(0);
             (content, reason, toks)
         } else {
