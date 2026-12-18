@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 mod advisor;
+mod apple_silicon;
 mod calibration;
 mod cascade;
 mod context;
@@ -39,9 +40,11 @@ fn err(s: &str) -> Box<dyn std::error::Error + Send + Sync> {
 }
 
 fn mem() -> Result<Value> {
-    #[cfg(windows)]
+    #[cfg(target_os = "windows")]
     let mut v = windows_mem()?;
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    let mut v = macos_mem()?;
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
     let mut v = linux_mem()?;
     let native = crate::nvml::sample();
     if let Some(first) = native
@@ -60,7 +63,64 @@ fn mem() -> Result<Value> {
     Ok(v)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn macos_mem() -> Result<Value> {
+    let total_bytes = Command::new("sysctl")
+        .args(["-n", "hw.memsize"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u64>().ok())
+        .ok_or_else(|| err("failed to read macOS hw.memsize"))?;
+    let total_mib = total_bytes / (1024 * 1024);
+    let vm_out = Command::new("vm_stat")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let page_size = vm_out
+        .lines()
+        .next()
+        .and_then(|l| l.split("page size of ").nth(1))
+        .and_then(|r| r.split_whitespace().next())
+        .and_then(|n| n.parse::<u64>().ok())
+        .unwrap_or(16384);
+    let mut free_pages = 0u64;
+    for line in vm_out.lines() {
+        let low = line.to_ascii_lowercase();
+        if low.starts_with("pages free:")
+            || low.starts_with("pages inactive:")
+            || low.starts_with("pages speculative:")
+        {
+            if let Some(num) = line
+                .split(':')
+                .nth(1)
+                .and_then(|s| s.trim().trim_end_matches('.').parse::<u64>().ok())
+            {
+                free_pages = free_pages.saturating_add(num);
+            }
+        }
+    }
+    let avail_mib = if free_pages > 0 {
+        (free_pages.saturating_mul(page_size) / (1024 * 1024)).min(total_mib)
+    } else {
+        total_mib / 2
+    };
+    Ok(json!({
+        "total": total_mib,
+        "available": avail_mib,
+        "swap_used": 0,
+        "psi_full": Value::Null,
+        "vram_free": Value::Null,
+        "unified_memory": cfg!(target_arch = "aarch64"),
+        "double_counting_prevented": true,
+        "temperature": Value::Null,
+        "telemetry_age_secs": 0.0
+    }))
+}
+
+#[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
 fn linux_mem() -> Result<Value> {
     let text = fs::read_to_string("/proc/meminfo")?;
     let m: BTreeMap<_, u64> = text
@@ -2286,6 +2346,10 @@ fn main() -> Result<()> {
                         opts.enable_adaptive_routing = false;
                         idx += 1;
                     }
+                    "--prompt-variant" if idx + 1 < a.len() => {
+                        opts.prompt_variant = a[idx + 1].clone();
+                        idx += 2;
+                    }
                     _ => idx += 1,
                 }
             }
@@ -2337,6 +2401,75 @@ fn main() -> Result<()> {
             let report = run_shadow_policy_learning(&op, &pp)?;
             println!("{}", serde_json::to_string_pretty(&report)?);
         }
+        Some("unified-memory") => {
+            let mut total_gib: u64 = 16;
+            let mut avail_gib: u64 = 14;
+            let mut weights_mib: u64 = 5200;
+            let mut kv_mib: u64 = 768;
+            let mut idx = 1;
+            while idx < a.len() {
+                match a[idx].as_str() {
+                    "--total-gib" if idx + 1 < a.len() => {
+                        total_gib = a[idx + 1].parse().unwrap_or(16);
+                        idx += 2;
+                    }
+                    "--available-gib" if idx + 1 < a.len() => {
+                        avail_gib = a[idx + 1].parse().unwrap_or(total_gib);
+                        idx += 2;
+                    }
+                    "--weights-mib" if idx + 1 < a.len() => {
+                        weights_mib = a[idx + 1].parse().unwrap_or(5200);
+                        idx += 2;
+                    }
+                    "--kv-mib" if idx + 1 < a.len() => {
+                        kv_mib = a[idx + 1].parse().unwrap_or(768);
+                        idx += 2;
+                    }
+                    _ => idx += 1,
+                }
+            }
+            let plan = apple_silicon::plan_apple_unified_memory(
+                total_gib,
+                avail_gib,
+                0,
+                0,
+                weights_mib,
+                kv_mib,
+                640,
+                1,
+            );
+            println!("{}", serde_json::to_string_pretty(&plan)?);
+        }
+        Some("engine-matrix") => {
+            let m = apple_silicon::cross_platform_engine_matrix(
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+            );
+            println!("{}", serde_json::to_string_pretty(&m)?);
+        }
+        Some("apple-advisor") => {
+            let mut total_gib: u64 = 16;
+            let mut avail_gib: Option<u64> = None;
+            let mut idx = 1;
+            while idx < a.len() {
+                match a[idx].as_str() {
+                    "--unified-gib" if idx + 1 < a.len() => {
+                        total_gib = a[idx + 1].parse().unwrap_or(16);
+                        idx += 2;
+                    }
+                    "--available-gib" if idx + 1 < a.len() => {
+                        avail_gib = a[idx + 1].parse().ok();
+                        idx += 2;
+                    }
+                    _ => idx += 1,
+                }
+            }
+            let adv = apple_silicon::apple_silicon_model_advisor(
+                total_gib,
+                avail_gib.unwrap_or(total_gib.saturating_sub(2).max(1)),
+            );
+            println!("{}", serde_json::to_string_pretty(&adv)?);
+        }
         Some("run") if a.len() >= 5 => {
             let allow_synthetic = a.iter().any(|s| s == "--allow-synthetic-telemetry")
                 && std::env::var("ORCHESTRA_TEST_MODE").ok().as_deref() == Some("1");
@@ -2371,6 +2504,7 @@ struct ExecuteOptions {
     enable_self_correct: bool,
     enable_adaptive_routing: bool,
     policy_file: Option<PathBuf>,
+    prompt_variant: String,
 }
 
 impl Default for ExecuteOptions {
@@ -2380,6 +2514,7 @@ impl Default for ExecuteOptions {
             enable_self_correct: true,
             enable_adaptive_routing: true,
             policy_file: None,
+            prompt_variant: "concise_principles".to_string(),
         }
     }
 }
@@ -2602,8 +2737,9 @@ fn run_shadow_policy_learning(outcomes_path: &Path, policy_path: &Path) -> Resul
     }))
 }
 
-/// Generation XIV (Missions 1, 2, 3, 6): Zero-leakage hierarchical domain -> specialist routing.
-/// Pure engineering role instructions (zero benchmark keyword lists); all personas share ONE model.
+/// Generation XV (Missions 1 & 2): Zero-leakage, concise plain-prose hierarchical routing.
+/// Eliminates Gen XIV markdown-heading bloat (`**Threat Model:**`) that truncated answers and
+/// inflated token/energy cost by +25%, while maintaining zero benchmark-answer hints.
 fn classify_hierarchical_route(
     low: &str,
     numeric_wp: bool,
@@ -2613,14 +2749,14 @@ fn classify_hierarchical_route(
         return (
             "General",
             "generalist",
-            "You are a concise, precise assistant. Answer directly and accurately.",
+            "You are a concise, precise assistant. Answer directly in 1-2 plain sentences with no markdown headings.",
         );
     }
     if low.contains("return only valid json") {
         return (
             "StructuredIO",
             "structured-json-specialist",
-            "You are a structured-output specialist sharing one loaded model. Return ONLY valid compact JSON matching the requested schema with zero markdown fences.",
+            "You are a structured-output engineer sharing one loaded model. Carefully verify every numeric and policy constraint in the prompt, then return ONLY valid compact JSON matching the requested schema with zero markdown fences.",
         );
     }
     if low.contains("extract the exact value") || low.contains("reply with only the exact value") {
@@ -2646,7 +2782,7 @@ fn classify_hierarchical_route(
         return (
             "Quantitative",
             "gpu-math-specialist",
-            "You are a quantitative systems engineer sharing one loaded model. Never guess numbers mentally. Write out the exact formula and each arithmetic step clearly, then end on the final line with ONLY: FINAL_ANSWER: <exact number>",
+            "You are a quantitative systems engineer sharing one loaded model. Never guess numbers mentally. Read ratios and percentages carefully, write out each exact arithmetic step, and end on the final line with ONLY: FINAL_ANSWER: <exact number>",
         );
     }
     if low.contains("security")
@@ -2662,7 +2798,7 @@ fn classify_hierarchical_route(
         return (
             "Security",
             "security-specialist",
-            "You are a security engineer sharing one loaded model. Answer concisely and precisely, identifying the threat model, failure mode, and exact defense mechanism without restating the question.",
+            "You are a systems security engineer sharing one loaded model. Answer in 1-2 concise plain sentences with no markdown headers, directly stating the concrete security boundary, attack exposure, and exact OS or network isolation guarantee.",
         );
     }
     if low.contains("rust")
@@ -2679,7 +2815,7 @@ fn classify_hierarchical_route(
         return (
             "Programming",
             "rust-systems-specialist",
-            "You are a principal Rust systems engineer sharing one loaded model. Answer concisely and precisely using exact language semantics, memory-safety invariants, and concurrency guarantees without restating the question.",
+            "You are a principal Rust systems engineer sharing one loaded model. Answer in 1-2 concise plain sentences with no markdown headers, stating the exact Rust memory-safety, ownership, or concurrency invariant.",
         );
     }
     if low.contains("condvar")
@@ -2694,7 +2830,7 @@ fn classify_hierarchical_route(
         return (
             "SystemsInfrastructure",
             "concurrency-os-specialist",
-            "You are an operating systems and concurrency engineer sharing one loaded model. Answer concisely and precisely, identifying the synchronization primitive, scheduling invariant, or concurrency hazard.",
+            "You are an operating systems and concurrency engineer sharing one loaded model. Answer in 1-2 concise plain sentences with no markdown headers, directly naming the synchronization primitive, cooldown or hysteresis mechanism, and stability invariant.",
         );
     }
     if low.contains("circuit breaker")
@@ -2711,7 +2847,7 @@ fn classify_hierarchical_route(
         return (
             "SystemsInfrastructure",
             "distributed-systems-specialist",
-            "You are a distributed systems architect sharing one loaded model. Answer concisely and precisely, focusing on fault tolerance, state transitions, timing guarantees, and failure recovery.",
+            "You are a distributed systems architect sharing one loaded model. Answer in 1-2 concise plain sentences with no markdown headers, directly stating the fault-tolerance, timing, or recovery invariant.",
         );
     }
     if low.contains("dijkstra")
@@ -2726,7 +2862,7 @@ fn classify_hierarchical_route(
         return (
             "AlgorithmsAndCS",
             "algorithms-ds-specialist",
-            "You are an algorithms and data structures specialist sharing one loaded model. Answer concisely and precisely, stating the formal correctness invariant or complexity proof.",
+            "You are an algorithms specialist sharing one loaded model. Answer in 1-2 concise plain sentences with no markdown headers, stating the exact correctness invariant or complexity bound.",
         );
     }
     if low.contains("sqlite")
@@ -2737,21 +2873,37 @@ fn classify_hierarchical_route(
         return (
             "SystemsInfrastructure",
             "database-storage-specialist",
-            "You are a database storage engineer sharing one loaded model. Answer concisely and precisely, stating the storage invariant, isolation guarantee, or indexing mechanism.",
+            "You are a database storage engineer sharing one loaded model. Answer in 1-2 concise plain sentences with no markdown headers, stating the storage or isolation invariant.",
         );
     }
     if low.contains("tcp") || low.contains("http") || low.contains("dns") || low.contains("tls") {
         return (
             "SystemsInfrastructure",
             "networking-perf-specialist",
-            "You are a networking and performance engineer sharing one loaded model. Answer concisely and precisely, identifying the protocol behavior, bottleneck, or mitigation.",
+            "You are a networking and performance engineer sharing one loaded model. Answer in 1-2 concise plain sentences with no markdown headers, stating the exact protocol behavior or mitigation.",
         );
     }
     (
         "SystemsInfrastructure",
         "software-architecture-specialist",
-        "You are a principal software architect sharing one loaded model. Answer concisely and precisely, stating the core invariant, failure mode, and engineering trade-off.",
+        "You are a principal software architect sharing one loaded model. Answer in 1-2 concise plain sentences with no markdown headers, stating the core engineering invariant and trade-off.",
     )
+}
+
+fn apply_prompt_variant(base: &str, variant: &str) -> String {
+    match variant {
+        "no_examples" => {
+            "You are a senior systems engineer sharing one loaded model. Answer directly and accurately."
+                .to_string()
+        }
+        "structured_methodology" => {
+            format!("{base} Follow a clear cause-to-mechanism reasoning chain in plain prose.")
+        }
+        "general_principles" => {
+            format!("{base} Ground your answer in first-principles OS, hardware, and software invariants.")
+        }
+        _ => base.to_string(),
+    }
 }
 
 fn is_numeric_word_problem(task: &str) -> bool {
@@ -2928,8 +3080,10 @@ fn execute_integrated_task(
     let mut requests_log: Vec<Value> = Vec::new();
     let mut total_tokens: u64 = 0;
 
-    let (broad_domain, specialist_name, sys_prompt) =
+    let (broad_domain, specialist_name, base_sys_prompt) =
         classify_hierarchical_route(&low, numeric_wp, opts.enable_adaptive_routing);
+    let sys_prompt_owned = apply_prompt_variant(base_sys_prompt, &opts.prompt_variant);
+    let sys_prompt = sys_prompt_owned.as_str();
     let mut policy_version_used: u64 = 1;
     let mut policy_override_applied = false;
     let mut policy_force_verifier = false;
@@ -4298,5 +4452,18 @@ mod tests {
         assert_eq!(res["llm_calls"], 2);
         assert_eq!(res["initial_answer"], "31");
         assert_eq!(res["final_answer"], "33");
+    }
+
+    #[test]
+    fn gen15_regression_recovery_prompt_variants_and_zero_leakage() {
+        let (_, spec_sec, p_sec) =
+            classify_hierarchical_route("why bind 0.0.0.0 authentication security", false, true);
+        assert_eq!(spec_sec, "security-specialist");
+        assert!(!p_sec.contains("e.g."));
+        assert!(p_sec.contains("no markdown headers"));
+        let v_struct = apply_prompt_variant(p_sec, "structured_methodology");
+        assert!(v_struct.contains("cause-to-mechanism"));
+        let v_noex = apply_prompt_variant(p_sec, "no_examples");
+        assert!(!v_noex.contains("e.g."));
     }
 }

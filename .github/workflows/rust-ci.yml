@@ -50,7 +50,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-14]
 
     steps:
       - uses: actions/checkout@v4
@@ -79,6 +79,7 @@ jobs:
           rustc --version
           cargo --version
           python --version
+          python -c "import platform; print('RUNNER_ARCH:', platform.system(), platform.machine())"
 
       - name: Secret and personal-path scan
         run: |
