@@ -405,6 +405,12 @@ pub fn try_deterministic_solve(task: &str) -> Option<String> {
     if let Some(ans) = try_memory_budget(task) {
         return Some(ans);
     }
+    if let Some(ans) = try_percentage(task) {
+        return Some(ans);
+    }
+    if let Some(ans) = try_fraction_arith(task) {
+        return Some(ans);
+    }
     let cleaned = task
         .replace("Compute", "")
         .replace("compute", "")
@@ -435,6 +441,203 @@ pub fn try_deterministic_solve(task: &str) -> Option<String> {
         return None;
     }
     Some(val.to_string())
+}
+
+#[derive(Clone, Debug)]
+pub struct CostBenefitDecision {
+    pub should_escalate: bool,
+    pub expected_gain: f64,
+    pub est_additional_tokens: u64,
+    pub stopping_reason: String,
+    pub escalation_reason: Option<String>,
+}
+
+impl CostBenefitDecision {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "should_escalate": self.should_escalate,
+            "expected_gain": (self.expected_gain * 1000.0).round() / 1000.0,
+            "est_additional_tokens": self.est_additional_tokens,
+            "stopping_reason": self.stopping_reason,
+            "escalation_reason": self.escalation_reason
+        })
+    }
+}
+
+/// Generation XI (Sections 12 & 16): Cost-aware escalation & evidence-based early stopping.
+pub fn evaluate_escalation_cost_benefit(
+    answer_complete: bool,
+    objective_validation_passed: bool,
+    high_risk_domain: bool,
+    remaining_token_budget: u64,
+    est_additional_tokens: u64,
+    predicted_failure_prob: f64,
+) -> CostBenefitDecision {
+    if !answer_complete || !objective_validation_passed {
+        if remaining_token_budget >= 32 {
+            return CostBenefitDecision {
+                should_escalate: true,
+                expected_gain: 0.45,
+                est_additional_tokens: est_additional_tokens.min(remaining_token_budget),
+                stopping_reason: "escalating_for_correction".to_string(),
+                escalation_reason: Some("objective_validation_or_completeness_failed".to_string()),
+            };
+        }
+        return CostBenefitDecision {
+            should_escalate: false,
+            expected_gain: 0.0,
+            est_additional_tokens: 0,
+            stopping_reason: "computational_budget_exhausted".to_string(),
+            escalation_reason: None,
+        };
+    }
+
+    if high_risk_domain
+        && predicted_failure_prob >= 0.15
+        && remaining_token_budget >= est_additional_tokens.max(32)
+    {
+        return CostBenefitDecision {
+            should_escalate: true,
+            expected_gain: predicted_failure_prob,
+            est_additional_tokens,
+            stopping_reason: "escalating_for_independent_verification".to_string(),
+            escalation_reason: Some("high_risk_domain_expected_gain_exceeds_cost".to_string()),
+        };
+    }
+
+    let stop_reason = if remaining_token_budget < 32 {
+        "computational_budget_exhausted"
+    } else {
+        "objective_validation_passed_low_expected_gain"
+    };
+    CostBenefitDecision {
+        should_escalate: false,
+        expected_gain: 0.02,
+        est_additional_tokens: 0,
+        stopping_reason: stop_reason.to_string(),
+        escalation_reason: None,
+    }
+}
+
+fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        let t = a % b;
+        a = b;
+        b = t;
+    }
+    a.max(1)
+}
+
+fn parse_signed_fraction(tok: &str) -> Option<(i64, i64)> {
+    let (n_str, d_str) = tok.split_once('/')?;
+    if d_str.contains('/') {
+        return None;
+    }
+    let n: i64 = n_str.trim().parse().ok()?;
+    let d: i64 = d_str.trim().parse().ok()?;
+    if d == 0 {
+        return None;
+    }
+    if d < 0 {
+        Some((n.checked_neg()?, d.checked_neg()?))
+    } else {
+        Some((n, d))
+    }
+}
+
+fn try_percentage(task: &str) -> Option<String> {
+    let trimmed = task.trim().trim_end_matches(['.', '?', '!', ':', ';']);
+    let body = trimmed
+        .strip_prefix("Compute ")
+        .or_else(|| trimmed.strip_prefix("compute "))
+        .or_else(|| trimmed.strip_prefix("Calculate "))
+        .or_else(|| trimmed.strip_prefix("calculate "))
+        .or_else(|| trimmed.strip_prefix("What is "))
+        .or_else(|| trimmed.strip_prefix("what is "))
+        .unwrap_or(trimmed)
+        .trim();
+    let parts: Vec<&str> = body.split_whitespace().collect();
+    if parts.len() == 3 && parts[1].eq_ignore_ascii_case("of") {
+        let pct_str = parts[0].strip_suffix('%')?;
+        let pct: i64 = pct_str.parse().ok()?;
+        let base: i64 = parts[2].parse().ok()?;
+        let prod = pct.checked_mul(base)?;
+        if prod % 100 != 0 {
+            return None;
+        }
+        return Some((prod / 100).to_string());
+    }
+    if parts.len() == 4
+        && (parts[0].eq_ignore_ascii_case("increase") || parts[0].eq_ignore_ascii_case("decrease"))
+        && parts[2].eq_ignore_ascii_case("by")
+    {
+        let base: i64 = parts[1].parse().ok()?;
+        let pct_str = parts[3].strip_suffix('%')?;
+        let pct: i64 = pct_str.parse().ok()?;
+        let prod = base.checked_mul(pct)?;
+        if prod % 100 != 0 {
+            return None;
+        }
+        let delta = prod / 100;
+        let out = if parts[0].eq_ignore_ascii_case("increase") {
+            base.checked_add(delta)?
+        } else {
+            base.checked_sub(delta)?
+        };
+        return Some(out.to_string());
+    }
+    None
+}
+
+fn try_fraction_arith(task: &str) -> Option<String> {
+    let trimmed = task.trim().trim_end_matches(['.', '?', '!', ':', ';']);
+    let body = trimmed
+        .strip_prefix("Fraction:")
+        .or_else(|| trimmed.strip_prefix("fraction:"))
+        .or_else(|| trimmed.strip_prefix("Compute "))
+        .or_else(|| trimmed.strip_prefix("compute "))
+        .unwrap_or(trimmed)
+        .trim();
+    let parts: Vec<&str> = body.split_whitespace().collect();
+    if parts.len() != 3 || !parts[0].contains('/') || !parts[2].contains('/') {
+        return None;
+    }
+    let (a, b) = parse_signed_fraction(parts[0])?;
+    let (c, d) = parse_signed_fraction(parts[2])?;
+    let (raw_n, raw_d) = match parts[1] {
+        "+" => (
+            a.checked_mul(d)?.checked_add(c.checked_mul(b)?)?,
+            b.checked_mul(d)?,
+        ),
+        "-" => (
+            a.checked_mul(d)?.checked_sub(c.checked_mul(b)?)?,
+            b.checked_mul(d)?,
+        ),
+        "*" => (a.checked_mul(c)?, b.checked_mul(d)?),
+        "/" => {
+            if c == 0 {
+                return None;
+            }
+            (a.checked_mul(d)?, b.checked_mul(c)?)
+        }
+        _ => return None,
+    };
+    if raw_d == 0 {
+        return None;
+    }
+    let (norm_n, norm_d) = if raw_d < 0 {
+        (raw_n.checked_neg()?, raw_d.checked_neg()?)
+    } else {
+        (raw_n, raw_d)
+    };
+    let g = gcd_u64(norm_n.unsigned_abs(), norm_d.unsigned_abs()) as i64;
+    let rn = norm_n / g;
+    let rd = norm_d / g;
+    if rd == 1 {
+        Some(rn.to_string())
+    } else {
+        Some(format!("{rn}/{rd}"))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -773,5 +976,63 @@ mod tests {
             None
         );
         assert_eq!(try_deterministic_solve("Memory budget: reserve=2048"), None);
+    }
+
+    #[test]
+    fn gen11_percentages_fractions_and_cost_benefit_early_stopping() {
+        // Checked percentages
+        assert_eq!(
+            try_deterministic_solve("Compute 15% of 200").as_deref(),
+            Some("30")
+        );
+        assert_eq!(
+            try_deterministic_solve("Increase 80 by 25%").as_deref(),
+            Some("100")
+        );
+        assert_eq!(
+            try_deterministic_solve("Decrease 200 by 15%").as_deref(),
+            Some("170")
+        );
+        // Non-exact percentage or overflow rejected
+        assert_eq!(try_deterministic_solve("Compute 15% of 13"), None);
+        assert_eq!(
+            try_deterministic_solve("Compute 9223372036854775807% of 200"),
+            None
+        );
+
+        // Checked exact fractions
+        assert_eq!(
+            try_deterministic_solve("Fraction: 3/4 + 1/8").as_deref(),
+            Some("7/8")
+        );
+        assert_eq!(
+            try_deterministic_solve("Compute 2/3 * 3/4").as_deref(),
+            Some("1/2")
+        );
+        assert_eq!(
+            try_deterministic_solve("Fraction: 3/4 / 1/4").as_deref(),
+            Some("3")
+        );
+        assert_eq!(try_deterministic_solve("Fraction: 3/0 + 1/2"), None);
+        assert_eq!(try_deterministic_solve("Fraction: 3/4 / 0/5"), None);
+
+        // Cost-aware early stopping
+        let stop = evaluate_escalation_cost_benefit(true, true, false, 128, 64, 0.08);
+        assert!(!stop.should_escalate);
+        assert_eq!(
+            stop.stopping_reason,
+            "objective_validation_passed_low_expected_gain"
+        );
+        let esc_fail = evaluate_escalation_cost_benefit(true, false, false, 128, 64, 0.08);
+        assert!(esc_fail.should_escalate);
+        assert_eq!(
+            esc_fail.escalation_reason.as_deref(),
+            Some("objective_validation_or_completeness_failed")
+        );
+        let esc_risk = evaluate_escalation_cost_benefit(true, true, true, 128, 64, 0.18);
+        assert!(esc_risk.should_escalate);
+        let budget_out = evaluate_escalation_cost_benefit(false, false, true, 16, 64, 0.45);
+        assert!(!budget_out.should_escalate);
+        assert_eq!(budget_out.stopping_reason, "computational_budget_exhausted");
     }
 }

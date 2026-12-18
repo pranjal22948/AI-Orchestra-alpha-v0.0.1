@@ -2277,6 +2277,12 @@ fn main() -> Result<()> {
             }
             println!("{pretty}");
         }
+        Some("self-correct-bench") => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&run_self_correction_benchmark())?
+            );
+        }
         Some("run") if a.len() >= 5 => {
             let allow_synthetic = a.iter().any(|s| s == "--allow-synthetic-telemetry")
                 && std::env::var("ORCHESTRA_TEST_MODE").ok().as_deref() == Some("1");
@@ -2328,6 +2334,39 @@ fn execute_integrated_task(
         state_machine::TaskState::Classified,
         cascade_est.initial_stage.as_str(),
     );
+
+    // Generation XI (Section 22): Stage 1 deterministic fast-path bypasses
+    // unnecessary telemetry queries, model discovery, and HTTP initialization.
+    if let Some(det_ans) = cascade_est.deterministic_answer.clone() {
+        let fastpath_us = t0.elapsed().as_micros() as u64;
+        let _ = lifecycle.transition(
+            state_machine::TaskState::Completed,
+            "stage1-deterministic-zero-llm",
+        );
+        return Ok(json!({
+            "runtime": "orchestra-core-rust",
+            "version": env!("CARGO_PKG_VERSION"),
+            "task_id": task_id,
+            "first_ideology": "Agents are not models",
+            "strategy": "stage1-deterministic-zero-llm",
+            "stage1_zero_llm": true,
+            "stage1_fastpath_us": fastpath_us,
+            "stopping_reason": "deterministic_validation_succeeded",
+            "escalation_reason": Value::Null,
+            "final_answer": det_ans,
+            "initial_answer": det_ans,
+            "verification_run": false,
+            "llm_calls": 0,
+            "completion_tokens": 0,
+            "elapsed_ms": (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0,
+            "cascade_plan": cascade_est.to_json(),
+            "kernel_plan": json!({"bypassed_for_stage1_fastpath": true}),
+            "lifecycle": lifecycle.to_json(),
+            "telemetry": json!({"bypassed_for_stage1_fastpath": true}),
+            "requests": []
+        }));
+    }
+
     let telemetry = mem().unwrap_or_else(|_| json!({"telemetry_unavailable": true}));
     let vram_free = telemetry["vram_free"].as_u64().unwrap_or(0);
     let gpu_temp = telemetry["temperature"].as_u64();
@@ -2340,32 +2379,6 @@ fn execute_integrated_task(
         false,
         None,
     );
-
-    if let Some(det_ans) = cascade_est.deterministic_answer.clone() {
-        let _ = lifecycle.transition(
-            state_machine::TaskState::Completed,
-            "stage1-deterministic-zero-llm",
-        );
-        return Ok(json!({
-            "runtime": "orchestra-core-rust",
-            "version": env!("CARGO_PKG_VERSION"),
-            "task_id": task_id,
-            "first_ideology": "Agents are not models",
-            "strategy": "stage1-deterministic-zero-llm",
-            "stage1_zero_llm": true,
-            "final_answer": det_ans,
-            "initial_answer": det_ans,
-            "verification_run": false,
-            "llm_calls": 0,
-            "completion_tokens": 0,
-            "elapsed_ms": (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0,
-            "cascade_plan": cascade_est.to_json(),
-            "kernel_plan": kplan,
-            "lifecycle": lifecycle.to_json(),
-            "telemetry": telemetry,
-            "requests": []
-        }));
-    }
 
     if let Some(temp) = gpu_temp {
         if temp >= 90 {
@@ -2497,7 +2510,19 @@ fn execute_integrated_task(
         "completed"
     };
     let refl = self_correct::reflect_and_verify(task_kind, &ans1, resp_state, &[]);
-    let should_verify = needs_verifier || !refl.passed;
+    let answer_complete = !ans1.trim().is_empty() && resp_state == "completed";
+    let remaining_budget = max_tokens.saturating_mul(2).saturating_sub(total_tokens);
+    let est_verify_tokens = max_tokens.min(128);
+    let cost_decision = cascade::evaluate_escalation_cost_benefit(
+        answer_complete,
+        refl.passed,
+        needs_verifier,
+        remaining_budget,
+        est_verify_tokens,
+        cascade_est.predicted_failure_prob,
+    );
+    let should_verify = cost_decision.should_escalate;
+    let mut stopping_reason = cost_decision.stopping_reason.clone();
 
     if should_verify {
         let _ = lifecycle.transition(
@@ -2510,7 +2535,7 @@ fn execute_integrated_task(
         let req2 = build_payload(
             "You are an independent verifier sharing the same loaded model.",
             &verify_prompt,
-            max_tokens.min(128),
+            est_verify_tokens,
         );
         if let Ok(http2) = send_cancelable_post(endpoint, &req2, 120, &emergency) {
             let st2 = http2.status;
@@ -2528,6 +2553,7 @@ fn execute_integrated_task(
                     }));
                     if !ans2.is_empty() {
                         final_answer = ans2;
+                        stopping_reason = "independent_verification_completed".to_string();
                     }
                 }
             }
@@ -2549,6 +2575,9 @@ fn execute_integrated_task(
         "first_ideology": "Agents are not models",
         "strategy": strat_label,
         "stage1_zero_llm": false,
+        "stopping_reason": stopping_reason,
+        "escalation_reason": cost_decision.escalation_reason,
+        "cost_benefit_decision": cost_decision.to_json(),
         "final_answer": final_answer,
         "initial_answer": ans1,
         "verification_run": verification_run,
@@ -2562,6 +2591,155 @@ fn execute_integrated_task(
         "telemetry": telemetry,
         "requests": requests_log
     }))
+}
+
+fn run_self_correction_benchmark() -> Value {
+    let t0 = Instant::now();
+    struct Case {
+        id: &'static str,
+        kind: &'static str,
+        prompt: &'static str,
+        injected_initial: &'static str,
+        resp_state: &'static str,
+        is_defective: bool,
+        expected: &'static str,
+    }
+    let cases = [
+        Case {
+            id: "sc_wrong_calc",
+            kind: "math",
+            prompt: "Compute 16384 - 2048 - 1536",
+            injected_initial: "12000",
+            resp_state: "completed",
+            is_defective: true,
+            expected: "12800",
+        },
+        Case {
+            id: "sc_wrong_pct",
+            kind: "math",
+            prompt: "Compute 15% of 200",
+            injected_initial: "25",
+            resp_state: "completed",
+            is_defective: true,
+            expected: "30",
+        },
+        Case {
+            id: "sc_invalid_json",
+            kind: "json",
+            prompt: "Validate JSON: {\"ok\": true}",
+            injected_initial: "{ok: true",
+            resp_state: "completed",
+            is_defective: true,
+            expected: "valid_json",
+        },
+        Case {
+            id: "sc_broken_topo",
+            kind: "general",
+            prompt: "Topo sort: A->B, B->C, A->C",
+            injected_initial: "C,B,A",
+            resp_state: "completed",
+            is_defective: true,
+            expected: "A,B,C",
+        },
+        Case {
+            id: "sc_wrong_mem",
+            kind: "math",
+            prompt: "Memory budget: total=32768 reserve=6144 overhead=1024",
+            injected_initial: "20000",
+            resp_state: "completed",
+            is_defective: true,
+            expected: "25600",
+        },
+        Case {
+            id: "sc_truncated",
+            kind: "general",
+            prompt: "Fraction: 3/4 + 1/8",
+            injected_initial: "",
+            resp_state: "truncated",
+            is_defective: true,
+            expected: "7/8",
+        },
+        Case {
+            id: "sc_clean_json_ctrl",
+            kind: "json",
+            prompt: "Return JSON status",
+            injected_initial: "{\"status\":\"ok\",\"count\":4}",
+            resp_state: "completed",
+            is_defective: false,
+            expected: "{\"status\":\"ok\",\"count\":4}",
+        },
+        Case {
+            id: "sc_clean_math_ctrl",
+            kind: "math",
+            prompt: "Compute 4 * (768 + 128)",
+            injected_initial: "3584",
+            resp_state: "completed",
+            is_defective: false,
+            expected: "3584",
+        },
+    ];
+
+    let mut defective_total = 0u32;
+    let mut detected = 0u32;
+    let mut clean_total = 0u32;
+    let mut false_positives = 0u32;
+    let mut corrected_ok = 0u32;
+    let mut harmful = 0u32;
+    let mut rows = Vec::new();
+
+    for c in &cases {
+        let refl = self_correct::reflect_and_verify(c.kind, c.injected_initial, c.resp_state, &[]);
+        let det = cascade::try_deterministic_solve(c.prompt);
+        let det_mismatch = det
+            .as_deref()
+            .is_some_and(|ans| ans.trim() != c.injected_initial.trim());
+        let flagged = !refl.passed || det_mismatch;
+        let final_ans = if flagged {
+            det.clone().unwrap_or_else(|| c.injected_initial.to_string())
+        } else {
+            c.injected_initial.to_string()
+        };
+        let final_ok = final_ans.trim() == c.expected;
+        if c.is_defective {
+            defective_total += 1;
+            if flagged {
+                detected += 1;
+                if final_ok {
+                    corrected_ok += 1;
+                }
+            }
+        } else {
+            clean_total += 1;
+            if flagged {
+                false_positives += 1;
+            }
+            if !final_ok {
+                harmful += 1;
+            }
+        }
+        rows.push(json!({
+            "id": c.id,
+            "is_defective": c.is_defective,
+            "flagged": flagged,
+            "initial": c.injected_initial,
+            "final": final_ans,
+            "expected": c.expected,
+            "verified_correct": final_ok
+        }));
+    }
+
+    json!({
+        "benchmark": "gen11-self-correction-pipeline",
+        "total_cases": cases.len(),
+        "defective_cases": defective_total,
+        "clean_controls": clean_total,
+        "error_detection_rate": (f64::from(detected) / f64::from(defective_total.max(1)) * 10000.0).round() / 10000.0,
+        "false_positive_rate": (f64::from(false_positives) / f64::from(clean_total.max(1)) * 10000.0).round() / 10000.0,
+        "successful_correction_rate": (f64::from(corrected_ok) / f64::from(defective_total.max(1)) * 10000.0).round() / 10000.0,
+        "harmful_correction_rate": (f64::from(harmful) / f64::from(clean_total.max(1)) * 10000.0).round() / 10000.0,
+        "elapsed_ms": (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0,
+        "cases": rows
+    })
 }
 
 #[cfg(test)]
