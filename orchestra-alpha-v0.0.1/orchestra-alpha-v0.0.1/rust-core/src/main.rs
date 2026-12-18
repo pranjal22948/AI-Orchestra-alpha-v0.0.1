@@ -2226,6 +2226,57 @@ fn main() -> Result<()> {
             })
             .map_err(|e| err(&e))?;
         }
+        Some("execute") => {
+            let mut endpoint = "http://127.0.0.1:11434/v1/chat/completions".to_string();
+            let mut model = "qwen3:8b".to_string();
+            let mut task = String::new();
+            let mut profile = "balanced".to_string();
+            let mut max_tokens: u64 = 192;
+            let mut trace_out: Option<PathBuf> = None;
+            let mut idx = 1;
+            while idx < a.len() {
+                match a[idx].as_str() {
+                    "--endpoint" if idx + 1 < a.len() => {
+                        endpoint = a[idx + 1].clone();
+                        idx += 2;
+                    }
+                    "--model" if idx + 1 < a.len() => {
+                        model = a[idx + 1].clone();
+                        idx += 2;
+                    }
+                    "--task" if idx + 1 < a.len() => {
+                        task = a[idx + 1].clone();
+                        idx += 2;
+                    }
+                    "--task-file" if idx + 1 < a.len() => {
+                        task = fs::read_to_string(&a[idx + 1])?;
+                        idx += 2;
+                    }
+                    "--profile" if idx + 1 < a.len() => {
+                        profile = a[idx + 1].clone();
+                        idx += 2;
+                    }
+                    "--max-tokens" if idx + 1 < a.len() => {
+                        max_tokens = a[idx + 1].parse().unwrap_or(192);
+                        idx += 2;
+                    }
+                    "--trace-out" if idx + 1 < a.len() => {
+                        trace_out = Some(PathBuf::from(&a[idx + 1]));
+                        idx += 2;
+                    }
+                    _ => idx += 1,
+                }
+            }
+            if task.trim().is_empty() {
+                return Err(err("execute requires --task TEXT or --task-file PATH"));
+            }
+            let out = execute_integrated_task(&endpoint, &model, &task, &profile, max_tokens)?;
+            let pretty = serde_json::to_string_pretty(&out)?;
+            if let Some(tp) = trace_out {
+                atomic(&tp, &pretty)?;
+            }
+            println!("{pretty}");
+        }
         Some("run") if a.len() >= 5 => {
             let allow_synthetic = a.iter().any(|s| s == "--allow-synthetic-telemetry")
                 && std::env::var("ORCHESTRA_TEST_MODE").ok().as_deref() == Some("1");
@@ -2252,6 +2303,235 @@ fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn execute_integrated_task(
+    endpoint: &str,
+    model: &str,
+    task: &str,
+    profile: &str,
+    max_tokens: u64,
+) -> Result<Value> {
+    let t0 = Instant::now();
+    let task_id = format!(
+        "exec-{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis()
+    );
+    let mut lifecycle = state_machine::TaskLifecycle::new(&task_id);
+    let _ = lifecycle.transition(state_machine::TaskState::Validated, "execute args valid");
+
+    let cascade_est = cascade::predict_and_cascade(task);
+    let _ = lifecycle.transition(
+        state_machine::TaskState::Classified,
+        cascade_est.initial_stage.as_str(),
+    );
+    let telemetry = mem().unwrap_or_else(|_| json!({"telemetry_unavailable": true}));
+    let vram_free = telemetry["vram_free"].as_u64().unwrap_or(0);
+    let gpu_temp = telemetry["temperature"].as_u64();
+
+    let kplan = kernel::kernel_plan(
+        task,
+        kernel::EnergyProfile::parse(profile),
+        Some(model),
+        vram_free,
+        false,
+        None,
+    );
+
+    if let Some(det_ans) = cascade_est.deterministic_answer.clone() {
+        let _ = lifecycle.transition(
+            state_machine::TaskState::Completed,
+            "stage1-deterministic-zero-llm",
+        );
+        return Ok(json!({
+            "runtime": "orchestra-core-rust",
+            "version": env!("CARGO_PKG_VERSION"),
+            "task_id": task_id,
+            "first_ideology": "Agents are not models",
+            "strategy": "stage1-deterministic-zero-llm",
+            "stage1_zero_llm": true,
+            "final_answer": det_ans,
+            "initial_answer": det_ans,
+            "verification_run": false,
+            "llm_calls": 0,
+            "completion_tokens": 0,
+            "elapsed_ms": (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0,
+            "cascade_plan": cascade_est.to_json(),
+            "kernel_plan": kplan,
+            "lifecycle": lifecycle.to_json(),
+            "telemetry": telemetry,
+            "requests": []
+        }));
+    }
+
+    if let Some(temp) = gpu_temp {
+        if temp >= 90 {
+            let _ = lifecycle.transition(
+                state_machine::TaskState::Paused,
+                "gpu_thermal_emergency_guard",
+            );
+            return Err(err(&format!(
+                "refusing inference: GPU temperature {temp}C >= 90C thermal safety guard"
+            )));
+        }
+    }
+
+    let _ = lifecycle.transition(state_machine::TaskState::Planned, "kernel plan ready");
+    let _ = lifecycle.transition(state_machine::TaskState::Ready, "resource admission ok");
+    let _ = lifecycle.transition(
+        state_machine::TaskState::Executing,
+        "dispatching shared model",
+    );
+
+    let low = task.to_ascii_lowercase();
+    let is_code_or_risk = low.contains("trace this python")
+        || low.contains("deadlock")
+        || low.contains("security")
+        || low.contains("vulnerability")
+        || cascade_est.initial_stage >= cascade::CascadeStage::IndependentVerifier;
+    let is_extraction_or_json = low.contains("extract the exact value")
+        || low.contains("return only valid json")
+        || low.contains("reply with only the exact value");
+    let needs_verifier = is_code_or_risk && !is_extraction_or_json;
+    let task_kind = if low.contains("return only valid json") {
+        "json"
+    } else {
+        "general"
+    };
+
+    let emergency = std::sync::atomic::AtomicBool::new(false);
+    let mut requests_log: Vec<Value> = Vec::new();
+    let mut total_tokens: u64 = 0;
+
+    let sys_prompt = if needs_verifier {
+        "You are a careful specialist engineer sharing one loaded model. Solve step by step and end with the exact final answer."
+    } else {
+        "You are a concise, precise specialist assistant. Follow formatting instructions strictly."
+    };
+    let req1 = json!({
+        "model": model,
+        "messages": [
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": task}
+        ],
+        "temperature": 0.0,
+        "max_tokens": max_tokens,
+        "stream": false
+    });
+    let (st1, _, resp1) = send_cancelable_post(endpoint, &req1, 120, &emergency)
+        .map_err(|e| err(&format!("primary inference failed: {}", e.message)))?;
+    if st1 >= 400 {
+        let _ = lifecycle.transition(state_machine::TaskState::Failed, "http_error_primary");
+        return Err(err(&format!("inference endpoint returned HTTP {st1}")));
+    }
+    let ans1 = resp1["choices"][0]["message"]["content"]
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let finish1 = resp1["choices"][0]["finish_reason"]
+        .as_str()
+        .unwrap_or("stop")
+        .to_string();
+    let tok1 = resp1["usage"]["completion_tokens"].as_u64().unwrap_or(0);
+    total_tokens = total_tokens.saturating_add(tok1);
+    requests_log.push(json!({
+        "role": "primary_specialist",
+        "http_status": st1,
+        "finish_reason": finish1,
+        "completion_tokens": tok1
+    }));
+
+    let mut final_answer = ans1.clone();
+    let mut verification_run = false;
+    let mut llm_calls: u32 = 1;
+
+    let _ = lifecycle.transition(state_machine::TaskState::Verifying, "evaluating answer");
+    let resp_state = if finish1 == "length" {
+        "truncated"
+    } else {
+        "completed"
+    };
+    let refl = self_correct::reflect_and_verify(task_kind, &ans1, resp_state, &[]);
+    let should_verify = needs_verifier || !refl.passed;
+
+    if should_verify {
+        let _ = lifecycle.transition(
+            state_machine::TaskState::Correcting,
+            "selective independent verification",
+        );
+        let verify_prompt = format!(
+            "Task:\n{task}\n\nProposed solution:\n{ans1}\n\nVerify every step independently for errors. Reply with ONLY the verified final answer."
+        );
+        let req2 = json!({
+            "model": model,
+            "messages": [
+                {"role": "system", "content": "You are an independent verifier sharing the same loaded model."},
+                {"role": "user", "content": verify_prompt}
+            ],
+            "temperature": 0.0,
+            "max_tokens": max_tokens.min(128),
+            "stream": false
+        });
+        if let Ok((st2, _, resp2)) = send_cancelable_post(endpoint, &req2, 120, &emergency) {
+            if st2 < 400 {
+                let ans2 = resp2["choices"][0]["message"]["content"]
+                    .as_str()
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let finish2 = resp2["choices"][0]["finish_reason"]
+                    .as_str()
+                    .unwrap_or("stop")
+                    .to_string();
+                let tok2 = resp2["usage"]["completion_tokens"].as_u64().unwrap_or(0);
+                total_tokens = total_tokens.saturating_add(tok2);
+                llm_calls += 1;
+                verification_run = true;
+                requests_log.push(json!({
+                    "role": "independent_verifier",
+                    "http_status": st2,
+                    "finish_reason": finish2,
+                    "completion_tokens": tok2
+                }));
+                if !ans2.is_empty() {
+                    final_answer = ans2;
+                }
+            }
+        }
+        let _ = lifecycle.transition(state_machine::TaskState::Verifying, "post-verify check");
+    }
+
+    let _ = lifecycle.transition(state_machine::TaskState::Completed, "integrated run done");
+    let strat_label = if verification_run {
+        "rust-integrated-selective-verifier"
+    } else {
+        "rust-integrated-direct-fastpath"
+    };
+
+    Ok(json!({
+        "runtime": "orchestra-core-rust",
+        "version": env!("CARGO_PKG_VERSION"),
+        "task_id": task_id,
+        "first_ideology": "Agents are not models",
+        "strategy": strat_label,
+        "stage1_zero_llm": false,
+        "final_answer": final_answer,
+        "initial_answer": ans1,
+        "verification_run": verification_run,
+        "reflection_report": refl.to_json(),
+        "llm_calls": llm_calls,
+        "completion_tokens": total_tokens,
+        "elapsed_ms": (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0,
+        "cascade_plan": cascade_est.to_json(),
+        "kernel_plan": kplan,
+        "lifecycle": lifecycle.to_json(),
+        "telemetry": telemetry,
+        "requests": requests_log
+    }))
 }
 
 #[cfg(test)]
@@ -2866,5 +3146,60 @@ mod tests {
             assert!(brier.is_finite() && (0.0..=1.0).contains(&brier));
             assert!(ece.is_finite() && (0.0..=1.0).contains(&ece));
         }
+    }
+
+    #[test]
+    fn execute_integrated_task_handles_stage1_and_live_http_verification() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let s1 = execute_integrated_task(
+            "http://127.0.0.1:1/v1/chat/completions",
+            "mock-model",
+            "Compute 16384 - 2048 - 1536 - 512 - 1024. Reply with ONLY the integer.",
+            "balanced",
+            64,
+        )
+        .unwrap();
+        assert_eq!(s1["stage1_zero_llm"], true);
+        assert_eq!(s1["llm_calls"], 0);
+        assert_eq!(s1["final_answer"], "11264");
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = std::thread::spawn(move || {
+            for idx in 0..2 {
+                if let Ok((mut s, _)) = listener.accept() {
+                    let mut buf = [0u8; 4096];
+                    let _ = s.read(&mut buf);
+                    let content = if idx == 0 { "31" } else { "33" };
+                    let body = json!({
+                        "choices": [{"message": {"content": content}, "finish_reason": "stop"}],
+                        "usage": {"completion_tokens": 8}
+                    })
+                    .to_string();
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = s.write_all(resp.as_bytes());
+                }
+            }
+        });
+        let res = execute_integrated_task(
+            &format!("http://{addr}/v1/chat/completions"),
+            "mock-model",
+            "Trace this Python function and fix security deadlock",
+            "balanced",
+            64,
+        )
+        .unwrap();
+        let _ = srv.join();
+        assert_eq!(res["stage1_zero_llm"], false);
+        assert_eq!(res["verification_run"], true);
+        assert_eq!(res["llm_calls"], 2);
+        assert_eq!(res["initial_answer"], "31");
+        assert_eq!(res["final_answer"], "33");
     }
 }

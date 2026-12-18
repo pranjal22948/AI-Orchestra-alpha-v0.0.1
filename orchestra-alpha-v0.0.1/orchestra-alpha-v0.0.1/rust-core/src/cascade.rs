@@ -740,4 +740,41 @@ mod tests {
             None
         );
     }
+
+    #[test]
+    fn gen10_deterministic_solver_adversarial_safety_matrix() {
+        // Operator precedence & negative numbers
+        assert_eq!(
+            try_deterministic_solve("Compute 2 + 3 * 4").as_deref(),
+            Some("14")
+        );
+        assert_eq!(
+            try_deterministic_solve("Compute -10 + 25 * 2").as_deref(),
+            Some("40")
+        );
+        // Overflow & division by zero strictly rejected
+        assert_eq!(
+            try_deterministic_solve("Compute 9223372036854775807 + 1"),
+            None
+        );
+        assert_eq!(try_deterministic_solve("Compute 100 / (5 - 5)"), None);
+        // Malformed expressions strictly rejected
+        assert_eq!(try_deterministic_solve("Compute (1 + 2"), None);
+        assert_eq!(try_deterministic_solve("Compute 1 + * 2"), None);
+        // Incompatible / invalid unit conversions strictly rejected
+        assert_eq!(try_deterministic_solve("Convert 16 GiB to ms"), None);
+        assert_eq!(try_deterministic_solve("Convert abc GiB to MiB"), None);
+        // Missing graph nodes / malformed edges strictly rejected
+        assert_eq!(try_deterministic_solve("Topo sort: A->"), None);
+        assert_eq!(try_deterministic_solve("Topo sort: ->B"), None);
+        // Invalid memory calculations strictly rejected
+        assert_eq!(
+            try_deterministic_solve("Memory budget: total=16384 reserve=-500"),
+            None
+        );
+        assert_eq!(
+            try_deterministic_solve("Memory budget: reserve=2048"),
+            None
+        );
+    }
 }
