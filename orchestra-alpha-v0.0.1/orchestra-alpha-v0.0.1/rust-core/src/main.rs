@@ -2411,16 +2411,66 @@ fn execute_integrated_task(
     } else {
         "You are a concise, precise specialist assistant. Follow formatting instructions strictly."
     };
-    let req1 = json!({
-        "model": model,
-        "messages": [
-            {"role": "system", "content": sys_prompt},
-            {"role": "user", "content": task}
-        ],
-        "temperature": 0.0,
-        "max_tokens": max_tokens,
-        "stream": false
-    });
+    let is_ollama_chat = endpoint.ends_with("/api/chat");
+    let build_payload = |sys: &str, user: &str, max_tok: u64| -> Value {
+        if is_ollama_chat {
+            json!({
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": sys},
+                    {"role": "user", "content": user}
+                ],
+                "stream": false,
+                "think": false,
+                "options": {
+                    "temperature": 0.0,
+                    "num_ctx": 8192,
+                    "num_predict": max_tok
+                }
+            })
+        } else {
+            json!({
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": format!("{sys}\n/no_think")},
+                    {"role": "user", "content": user}
+                ],
+                "temperature": 0.0,
+                "max_tokens": max_tok,
+                "think": false,
+                "stream": false
+            })
+        }
+    };
+    let extract_reply = |resp: &Value| -> (String, String, u64) {
+        if is_ollama_chat {
+            let content = resp["message"]["content"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let reason = resp["done_reason"]
+                .as_str()
+                .unwrap_or("stop")
+                .to_string();
+            let toks = resp["eval_count"].as_u64().unwrap_or(0);
+            (content, reason, toks)
+        } else {
+            let content = resp["choices"][0]["message"]["content"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let reason = resp["choices"][0]["finish_reason"]
+                .as_str()
+                .unwrap_or("stop")
+                .to_string();
+            let toks = resp["usage"]["completion_tokens"].as_u64().unwrap_or(0);
+            (content, reason, toks)
+        }
+    };
+
+    let req1 = build_payload(sys_prompt, task, max_tokens);
     let http1 = send_cancelable_post(endpoint, &req1, 120, &emergency)
         .map_err(|e| err(&format!("primary inference failed: {}", e.message)))?;
     let st1 = http1.status;
@@ -2430,16 +2480,7 @@ fn execute_integrated_task(
     }
     let resp1: Value = serde_json::from_slice(&http1.body)
         .map_err(|e| err(&format!("invalid JSON from primary inference: {e}")))?;
-    let ans1 = resp1["choices"][0]["message"]["content"]
-        .as_str()
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    let finish1 = resp1["choices"][0]["finish_reason"]
-        .as_str()
-        .unwrap_or("stop")
-        .to_string();
-    let tok1 = resp1["usage"]["completion_tokens"].as_u64().unwrap_or(0);
+    let (ans1, finish1, tok1) = extract_reply(&resp1);
     total_tokens = total_tokens.saturating_add(tok1);
     requests_log.push(json!({
         "role": "primary_specialist",
@@ -2469,30 +2510,16 @@ fn execute_integrated_task(
         let verify_prompt = format!(
             "Task:\n{task}\n\nProposed solution:\n{ans1}\n\nVerify every step independently for errors. Reply with ONLY the verified final answer."
         );
-        let req2 = json!({
-            "model": model,
-            "messages": [
-                {"role": "system", "content": "You are an independent verifier sharing the same loaded model."},
-                {"role": "user", "content": verify_prompt}
-            ],
-            "temperature": 0.0,
-            "max_tokens": max_tokens.min(128),
-            "stream": false
-        });
+        let req2 = build_payload(
+            "You are an independent verifier sharing the same loaded model.",
+            &verify_prompt,
+            max_tokens.min(128),
+        );
         if let Ok(http2) = send_cancelable_post(endpoint, &req2, 120, &emergency) {
             let st2 = http2.status;
             if st2 < 400 {
                 if let Ok(resp2) = serde_json::from_slice::<Value>(&http2.body) {
-                    let ans2 = resp2["choices"][0]["message"]["content"]
-                        .as_str()
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
-                    let finish2 = resp2["choices"][0]["finish_reason"]
-                        .as_str()
-                        .unwrap_or("stop")
-                        .to_string();
-                    let tok2 = resp2["usage"]["completion_tokens"].as_u64().unwrap_or(0);
+                    let (ans2, finish2, tok2) = extract_reply(&resp2);
                     total_tokens = total_tokens.saturating_add(tok2);
                     llm_calls += 1;
                     verification_run = true;
