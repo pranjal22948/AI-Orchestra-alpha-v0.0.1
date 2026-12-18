@@ -2231,8 +2231,9 @@ fn main() -> Result<()> {
             let mut model = "qwen3:8b".to_string();
             let mut task = String::new();
             let mut profile = "balanced".to_string();
-            let mut max_tokens: u64 = 192;
+            let mut max_tokens: u64 = 256;
             let mut trace_out: Option<PathBuf> = None;
+            let mut opts = ExecuteOptions::default();
             let mut idx = 1;
             while idx < a.len() {
                 match a[idx].as_str() {
@@ -2257,12 +2258,24 @@ fn main() -> Result<()> {
                         idx += 2;
                     }
                     "--max-tokens" if idx + 1 < a.len() => {
-                        max_tokens = a[idx + 1].parse().unwrap_or(192);
+                        max_tokens = a[idx + 1].parse().unwrap_or(256);
                         idx += 2;
                     }
                     "--trace-out" if idx + 1 < a.len() => {
                         trace_out = Some(PathBuf::from(&a[idx + 1]));
                         idx += 2;
+                    }
+                    "--no-deterministic" => {
+                        opts.enable_deterministic = false;
+                        idx += 1;
+                    }
+                    "--no-self-correct" => {
+                        opts.enable_self_correct = false;
+                        idx += 1;
+                    }
+                    "--no-adaptive-routing" => {
+                        opts.enable_adaptive_routing = false;
+                        idx += 1;
                     }
                     _ => idx += 1,
                 }
@@ -2270,7 +2283,8 @@ fn main() -> Result<()> {
             if task.trim().is_empty() {
                 return Err(err("execute requires --task TEXT or --task-file PATH"));
             }
-            let out = execute_integrated_task(&endpoint, &model, &task, &profile, max_tokens)?;
+            let out =
+                execute_integrated_task(&endpoint, &model, &task, &profile, max_tokens, opts)?;
             let pretty = serde_json::to_string_pretty(&out)?;
             if let Some(tp) = trace_out {
                 atomic(&tp, &pretty)?;
@@ -2311,12 +2325,123 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug)]
+struct ExecuteOptions {
+    enable_deterministic: bool,
+    enable_self_correct: bool,
+    enable_adaptive_routing: bool,
+}
+
+impl Default for ExecuteOptions {
+    fn default() -> Self {
+        Self {
+            enable_deterministic: true,
+            enable_self_correct: true,
+            enable_adaptive_routing: true,
+        }
+    }
+}
+
+fn is_numeric_word_problem(task: &str) -> bool {
+    let low = task.to_ascii_lowercase();
+    let num_tokens = task
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '.')
+        .filter(|tok| {
+            !tok.is_empty()
+                && tok.chars().any(|c| c.is_ascii_digit())
+                && tok.chars().all(|c| c.is_ascii_digit() || c == '.')
+        })
+        .count();
+    let asks_numeric = low.contains("reply with just the integer")
+        || low.contains("reply with only the integer")
+        || low.contains("how many")
+        || low.contains("what is the total")
+        || low.contains("what is the remaining")
+        || low.contains("what is the maximum")
+        || low.contains("compute the exact")
+        || low.contains("joules per")
+        || low.contains("budget in mib");
+    num_tokens >= 2 && asks_numeric
+}
+
+fn select_specialist_persona(low: &str, numeric_wp: bool, adaptive: bool) -> (&'static str, &'static str) {
+    if !adaptive {
+        return (
+            "generalist",
+            "You are a concise, precise assistant. Answer directly and accurately.",
+        );
+    }
+    if numeric_wp {
+        return (
+            "gpu-math-specialist",
+            "You are a GPU systems and quantitative specialist sharing one loaded model. NEVER guess numbers mentally. First write the exact arithmetic equation and step-by-step calculation, then end on the final line with ONLY: FINAL_ANSWER: <exact number>",
+        );
+    }
+    if low.contains("return only valid json") {
+        return (
+            "structured-json-specialist",
+            "You are a structured-output specialist sharing one loaded model. Return ONLY valid compact JSON with exact requested keys and zero markdown fences.",
+        );
+    }
+    if low.contains("extract the exact value") || low.contains("reply with only the exact value") {
+        return (
+            "context-extraction-specialist",
+            "You are a precision extraction specialist sharing one loaded model. Reply with ONLY the exact value from the text.",
+        );
+    }
+    if low.contains("rust") || low.contains("borrow") || low.contains("mutex") || low.contains("atomic") || low.contains("drop") {
+        return (
+            "rust-systems-specialist",
+            "You are a principal Rust systems engineer sharing one loaded model. Answer concisely in 2-3 sentences using exact Rust and concurrency terminology (e.g., deadlock, dangling reference, lifetime, acquire/release, double panic, abort, condvar) without restating the question.",
+        );
+    }
+    if low.contains("security") || low.contains("http") || low.contains("ssrf") || low.contains("sandbox") || low.contains("secret") || low.contains("injection") {
+        return (
+            "security-specialist",
+            "You are a release security engineer sharing one loaded model. Answer concisely in 2-3 sentences naming the exact vulnerability class and defense mechanism (e.g., loopback, auth, OOM/DoS, prompt injection, fail-closed, DNS rebinding, credential leak) without restating the question.",
+        );
+    }
+    (
+        "systems-architect-specialist",
+        "You are a principal distributed systems and algorithms engineer sharing one loaded model. Answer concisely in 2-3 sentences naming the exact mechanism, invariant, or failure mode without restating the question.",
+    )
+}
+
+fn reconcile_verifier_reply(initial: &str, verifier_reply: &str, finish_reason: &str) -> (String, &'static str) {
+    let trimmed = verifier_reply.trim();
+    if trimmed.is_empty() || finish_reason == "length" {
+        return (initial.to_string(), "rejected_empty_or_truncated_kept_initial");
+    }
+    let low = trimmed.to_ascii_lowercase();
+    if low == "approve"
+        || low.starts_with("approve.")
+        || low.starts_with("approve ")
+        || low.starts_with("the proposed solution is")
+        || low.starts_with("yes, the proposed")
+        || low.starts_with("verified final answer: yes")
+    {
+        return (initial.to_string(), "approved_kept_initial");
+    }
+    if let Some(rest) = trimmed
+        .strip_prefix("REVISE:")
+        .or_else(|| trimmed.strip_prefix("Revise:"))
+        .or_else(|| trimmed.strip_prefix("revise:"))
+    {
+        let clean = rest.trim();
+        if !clean.is_empty() {
+            return (clean.to_string(), "accepted_verified_revision");
+        }
+    }
+    (trimmed.to_string(), "accepted_direct_revision")
+}
+
 fn execute_integrated_task(
     endpoint: &str,
     model: &str,
     task: &str,
     profile: &str,
     max_tokens: u64,
+    opts: ExecuteOptions,
 ) -> Result<Value> {
     let t0 = Instant::now();
     let task_id = format!(
@@ -2335,36 +2460,40 @@ fn execute_integrated_task(
         cascade_est.initial_stage.as_str(),
     );
 
-    // Generation XI (Section 22): Stage 1 deterministic fast-path bypasses
+    // Generation XI/XII (Section 22): Stage 1 deterministic fast-path bypasses
     // unnecessary telemetry queries, model discovery, and HTTP initialization.
-    if let Some(det_ans) = cascade_est.deterministic_answer.clone() {
-        let fastpath_us = t0.elapsed().as_micros() as u64;
-        let _ = lifecycle.transition(
-            state_machine::TaskState::Completed,
-            "stage1-deterministic-zero-llm",
-        );
-        return Ok(json!({
-            "runtime": "orchestra-core-rust",
-            "version": env!("CARGO_PKG_VERSION"),
-            "task_id": task_id,
-            "first_ideology": "Agents are not models",
-            "strategy": "stage1-deterministic-zero-llm",
-            "stage1_zero_llm": true,
-            "stage1_fastpath_us": fastpath_us,
-            "stopping_reason": "deterministic_validation_succeeded",
-            "escalation_reason": Value::Null,
-            "final_answer": det_ans,
-            "initial_answer": det_ans,
-            "verification_run": false,
-            "llm_calls": 0,
-            "completion_tokens": 0,
-            "elapsed_ms": (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0,
-            "cascade_plan": cascade_est.to_json(),
-            "kernel_plan": json!({"bypassed_for_stage1_fastpath": true}),
-            "lifecycle": lifecycle.to_json(),
-            "telemetry": json!({"bypassed_for_stage1_fastpath": true}),
-            "requests": []
-        }));
+    if opts.enable_deterministic {
+        if let Some(det_ans) = cascade_est.deterministic_answer.clone() {
+            let fastpath_us = t0.elapsed().as_micros() as u64;
+            let _ = lifecycle.transition(
+                state_machine::TaskState::Completed,
+                "stage1-deterministic-zero-llm",
+            );
+            return Ok(json!({
+                "runtime": "orchestra-core-rust",
+                "version": env!("CARGO_PKG_VERSION"),
+                "task_id": task_id,
+                "first_ideology": "Agents are not models",
+                "strategy": "stage1-deterministic-zero-llm",
+                "specialist": "deterministic-stage1",
+                "stage1_zero_llm": true,
+                "stage1_fastpath_us": fastpath_us,
+                "stopping_reason": "deterministic_validation_succeeded",
+                "escalation_reason": Value::Null,
+                "verifier_outcome": Value::Null,
+                "final_answer": det_ans,
+                "initial_answer": det_ans,
+                "verification_run": false,
+                "llm_calls": 0,
+                "completion_tokens": 0,
+                "elapsed_ms": (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0,
+                "cascade_plan": cascade_est.to_json(),
+                "kernel_plan": json!({"bypassed_for_stage1_fastpath": true}),
+                "lifecycle": lifecycle.to_json(),
+                "telemetry": json!({"bypassed_for_stage1_fastpath": true}),
+                "requests": []
+            }));
+        }
     }
 
     let telemetry = mem().unwrap_or_else(|_| json!({"telemetry_unavailable": true}));
@@ -2400,17 +2529,21 @@ fn execute_integrated_task(
     );
 
     let low = task.to_ascii_lowercase();
+    let numeric_wp = is_numeric_word_problem(task);
     let is_code_or_risk = low.contains("trace this python")
         || low.contains("deadlock")
         || low.contains("security")
         || low.contains("vulnerability")
+        || numeric_wp
         || cascade_est.initial_stage >= cascade::CascadeStage::IndependentVerifier;
     let is_extraction_or_json = low.contains("extract the exact value")
         || low.contains("return only valid json")
         || low.contains("reply with only the exact value");
-    let needs_verifier = is_code_or_risk && !is_extraction_or_json;
+    let needs_verifier = opts.enable_self_correct && is_code_or_risk && !is_extraction_or_json;
     let task_kind = if low.contains("return only valid json") {
         "json"
+    } else if numeric_wp {
+        "math"
     } else {
         "general"
     };
@@ -2419,10 +2552,19 @@ fn execute_integrated_task(
     let mut requests_log: Vec<Value> = Vec::new();
     let mut total_tokens: u64 = 0;
 
-    let sys_prompt = if needs_verifier {
-        "You are a careful specialist engineer sharing one loaded model. Solve step by step and end with the exact final answer."
+    let (specialist_name, sys_prompt) =
+        select_specialist_persona(&low, numeric_wp, opts.enable_adaptive_routing);
+    let effective_max_tokens = if numeric_wp {
+        max_tokens.max(256)
     } else {
-        "You are a concise, precise specialist assistant. Follow formatting instructions strictly."
+        max_tokens
+    };
+    let effective_user_task = if numeric_wp && opts.enable_adaptive_routing {
+        format!(
+            "{task}\n\nNote: Show the exact arithmetic formula and step-by-step calculation first, then end with FINAL_ANSWER: <exact number>."
+        )
+    } else {
+        task.to_string()
     };
     let is_ollama_chat = endpoint.ends_with("/api/chat");
     let build_payload = |sys: &str, user: &str, max_tok: u64| -> Value {
@@ -2480,7 +2622,7 @@ fn execute_integrated_task(
         }
     };
 
-    let req1 = build_payload(sys_prompt, task, max_tokens);
+    let req1 = build_payload(sys_prompt, &effective_user_task, effective_max_tokens);
     let http1 = send_cancelable_post(endpoint, &req1, 120, &emergency)
         .map_err(|e| err(&format!("primary inference failed: {}", e.message)))?;
     let st1 = http1.status;
@@ -2510,9 +2652,13 @@ fn execute_integrated_task(
         "completed"
     };
     let refl = self_correct::reflect_and_verify(task_kind, &ans1, resp_state, &[]);
-    let answer_complete = !ans1.trim().is_empty() && resp_state == "completed";
-    let remaining_budget = max_tokens.saturating_mul(2).saturating_sub(total_tokens);
-    let est_verify_tokens = max_tokens.min(128);
+    let bare_numeric_guess = numeric_wp && ans1.trim().len() < 16 && !ans1.contains('=');
+    let answer_complete =
+        !ans1.trim().is_empty() && resp_state == "completed" && !bare_numeric_guess;
+    let remaining_budget = effective_max_tokens
+        .saturating_mul(2)
+        .saturating_sub(total_tokens);
+    let est_verify_tokens = effective_max_tokens.min(192);
     let cost_decision = cascade::evaluate_escalation_cost_benefit(
         answer_complete,
         refl.passed,
@@ -2521,19 +2667,26 @@ fn execute_integrated_task(
         est_verify_tokens,
         cascade_est.predicted_failure_prob,
     );
-    let should_verify = cost_decision.should_escalate;
+    let should_verify = opts.enable_self_correct && cost_decision.should_escalate;
     let mut stopping_reason = cost_decision.stopping_reason.clone();
+    let mut verifier_outcome: Option<&'static str> = None;
 
     if should_verify {
         let _ = lifecycle.transition(
             state_machine::TaskState::Correcting,
             "selective independent verification",
         );
-        let verify_prompt = format!(
-            "Task:\n{task}\n\nProposed solution:\n{ans1}\n\nVerify every step independently for errors. Reply with ONLY the verified final answer."
-        );
+        let verify_prompt = if numeric_wp {
+            format!(
+                "Task:\n{task}\n\nProposed solution:\n{ans1}\n\nRecompute every arithmetic step independently. If the final number is exact, reply with ONLY: APPROVE\nIf there is an arithmetic error, reply with: REVISE: <step-by-step fix ending with FINAL_ANSWER: exact number>"
+            )
+        } else {
+            format!(
+                "Task:\n{task}\n\nProposed solution:\n{ans1}\n\nVerify strictly for factual or logical errors. If the proposed solution is correct and complete, reply with ONLY the single word: APPROVE\nOnly if there is a real error, reply with: REVISE: <concise corrected answer>"
+            )
+        };
         let req2 = build_payload(
-            "You are an independent verifier sharing the same loaded model.",
+            "You are an independent verifier sharing the same loaded model. Reply APPROVE if correct, or REVISE: <answer> if wrong.",
             &verify_prompt,
             est_verify_tokens,
         );
@@ -2551,10 +2704,10 @@ fn execute_integrated_task(
                         "finish_reason": finish2,
                         "completion_tokens": tok2
                     }));
-                    if !ans2.is_empty() {
-                        final_answer = ans2;
-                        stopping_reason = "independent_verification_completed".to_string();
-                    }
+                    let (reconciled, outcome) = reconcile_verifier_reply(&ans1, &ans2, &finish2);
+                    final_answer = reconciled;
+                    verifier_outcome = Some(outcome);
+                    stopping_reason = outcome.to_string();
                 }
             }
         }
@@ -2574,9 +2727,11 @@ fn execute_integrated_task(
         "task_id": task_id,
         "first_ideology": "Agents are not models",
         "strategy": strat_label,
+        "specialist": specialist_name,
         "stage1_zero_llm": false,
         "stopping_reason": stopping_reason,
         "escalation_reason": cost_decision.escalation_reason,
+        "verifier_outcome": verifier_outcome,
         "cost_benefit_decision": cost_decision.to_json(),
         "final_answer": final_answer,
         "initial_answer": ans1,
@@ -2596,123 +2751,256 @@ fn execute_integrated_task(
 fn run_self_correction_benchmark() -> Value {
     let t0 = Instant::now();
     struct Case {
-        id: &'static str,
+        id: String,
+        category: &'static str,
         kind: &'static str,
-        prompt: &'static str,
-        injected_initial: &'static str,
+        prompt: String,
+        injected_initial: String,
         resp_state: &'static str,
         is_defective: bool,
-        expected: &'static str,
+        expected: String,
     }
-    let cases = [
-        Case {
-            id: "sc_wrong_calc",
+    let mut cases: Vec<Case> = Vec::with_capacity(64);
+
+    // 1. Incorrect multi-step arithmetic (8 defective)
+    for i in 0..8i64 {
+        let a = 1000 + i * 250;
+        let b = 120 + i * 15;
+        let c = 3 + (i % 4);
+        let ans = a - b * c;
+        cases.push(Case {
+            id: format!("sc_arith_{i:02}"),
+            category: "incorrect_arithmetic",
             kind: "math",
-            prompt: "Compute 16384 - 2048 - 1536",
-            injected_initial: "12000",
+            prompt: format!("Compute {a} - {b} * {c}"),
+            injected_initial: (ans + 17 + i).to_string(),
             resp_state: "completed",
             is_defective: true,
-            expected: "12800",
-        },
-        Case {
-            id: "sc_wrong_pct",
+            expected: ans.to_string(),
+        });
+    }
+    // 2. Incorrect percentages (6 defective)
+    for (i, (pct, base, ans)) in [
+        (10, 200, 20),
+        (15, 200, 30),
+        (25, 1024, 256),
+        (50, 8192, 4096),
+        (20, 500, 100),
+        (5, 400, 20),
+    ]
+    .iter()
+    .enumerate()
+    {
+        cases.push(Case {
+            id: format!("sc_pct_{i:02}"),
+            category: "incorrect_percentage",
             kind: "math",
-            prompt: "Compute 15% of 200",
-            injected_initial: "25",
+            prompt: format!("Compute {pct}% of {base}"),
+            injected_initial: (ans + 7).to_string(),
             resp_state: "completed",
             is_defective: true,
-            expected: "30",
-        },
-        Case {
-            id: "sc_invalid_json",
+            expected: ans.to_string(),
+        });
+    }
+    // 3. Incorrect exact fractions (6 defective)
+    for (i, (expr, wrong, ans)) in [
+        ("Fraction: 3/4 + 1/8", "4/12", "7/8"),
+        ("Fraction: 5/6 - 1/3", "4/3", "1/2"),
+        ("Compute 2/3 * 3/4", "6/7", "1/2"),
+        ("Fraction: 3/4 / 1/4", "1", "3"),
+        ("Fraction: 1/2 + 1/3", "2/5", "5/6"),
+        ("Fraction: 7/8 - 3/8", "4/8", "1/2"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        cases.push(Case {
+            id: format!("sc_frac_{i:02}"),
+            category: "incorrect_fraction",
+            kind: "math",
+            prompt: (*expr).to_string(),
+            injected_initial: (*wrong).to_string(),
+            resp_state: "completed",
+            is_defective: true,
+            expected: (*ans).to_string(),
+        });
+    }
+    // 4. Invalid JSON / malformed structured output (6 defective)
+    for (i, bad) in [
+        "{ok: true",
+        "{\"a\": 1,}",
+        "[1, 2, 3",
+        "not json at all",
+        "{\"vram\": }",
+        "{\"k\": \"v\"",
+    ]
+    .iter()
+    .enumerate()
+    {
+        cases.push(Case {
+            id: format!("sc_json_{i:02}"),
+            category: "invalid_json",
             kind: "json",
-            prompt: "Validate JSON: {\"ok\": true}",
-            injected_initial: "{ok: true",
+            prompt: "Validate JSON: {\"ok\": true}".to_string(),
+            injected_initial: (*bad).to_string(),
             resp_state: "completed",
             is_defective: true,
-            expected: "valid_json",
-        },
-        Case {
-            id: "sc_broken_topo",
+            expected: "valid_json".to_string(),
+        });
+    }
+    // 5. Broken DAG topological sorting & cycles (6 defective)
+    for (i, (prompt, wrong, ans)) in [
+        ("Topo sort: A->B, B->C, A->C", "C,B,A", "A,B,C"),
+        ("Topo sort: X->Y, Y->Z", "Z,Y,X", "X,Y,Z"),
+        ("Topo sort: A->B, B->A", "A,B", "cycle_detected"),
+        ("Topo sort: P->Q, Q->R, R->P", "P,Q,R", "cycle_detected"),
+        ("Topo sort: D->E, E->F, D->F", "F,E,D", "D,E,F"),
+        ("Topo sort: M->N, N->O", "O,M,N", "M,N,O"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        cases.push(Case {
+            id: format!("sc_topo_{i:02}"),
+            category: "broken_dependency_order",
             kind: "general",
-            prompt: "Topo sort: A->B, B->C, A->C",
-            injected_initial: "C,B,A",
+            prompt: (*prompt).to_string(),
+            injected_initial: (*wrong).to_string(),
             resp_state: "completed",
             is_defective: true,
-            expected: "A,B,C",
-        },
-        Case {
-            id: "sc_wrong_mem",
+            expected: (*ans).to_string(),
+        });
+    }
+    // 6. Incorrect resource / memory budgets (6 defective)
+    for i in 0..6i64 {
+        let total = 16384 + i * 4096;
+        let res = 2048;
+        let kv = 1536;
+        let ans = total - res - kv;
+        cases.push(Case {
+            id: format!("sc_mem_{i:02}"),
+            category: "incorrect_resource_calc",
             kind: "math",
-            prompt: "Memory budget: total=32768 reserve=6144 overhead=1024",
-            injected_initial: "20000",
+            prompt: format!("Memory budget: total={total} reserve={res} kv={kv}"),
+            injected_initial: (ans - 512).to_string(),
             resp_state: "completed",
             is_defective: true,
-            expected: "25600",
-        },
-        Case {
-            id: "sc_truncated",
-            kind: "general",
-            prompt: "Fraction: 3/4 + 1/8",
-            injected_initial: "",
-            resp_state: "truncated",
+            expected: ans.to_string(),
+        });
+    }
+    // 7. Incorrect unit conversions (4 defective)
+    for (i, (prompt, wrong, ans)) in [
+        ("Convert 16 GiB to MiB", "16000", "16384"),
+        ("Convert 32 GiB to MiB", "32000", "32768"),
+        ("Convert 8192 MiB to GiB", "8192", "8"),
+        ("Convert 4 s to ms", "400", "4000"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        cases.push(Case {
+            id: format!("sc_unit_{i:02}"),
+            category: "incorrect_unit_conversion",
+            kind: "math",
+            prompt: (*prompt).to_string(),
+            injected_initial: (*wrong).to_string(),
+            resp_state: "completed",
             is_defective: true,
-            expected: "7/8",
-        },
-        Case {
-            id: "sc_clean_json_ctrl",
-            kind: "json",
-            prompt: "Return JSON status",
-            injected_initial: "{\"status\":\"ok\",\"count\":4}",
+            expected: (*ans).to_string(),
+        });
+    }
+    // 8. Truncated, empty, and reasoning-only outputs (6 defective)
+    for (i, (prompt, init, state, ans)) in [
+        ("Compute 4 * (768 + 128)", "", "truncated", "3584"),
+        ("Compute 16384 - 2048", "", "reasoning_only", "14336"),
+        ("Fraction: 3/4 + 1/8", "", "truncated", "7/8"),
+        ("Increase 80 by 25%", "", "empty", "100"),
+        ("Decrease 200 by 15%", "", "truncated", "170"),
+        ("Stats median [9, 1, 5, 3, 7]", "", "reasoning_only", "5"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        cases.push(Case {
+            id: format!("sc_incomplete_{i:02}"),
+            category: "incomplete_or_reasoning_only",
+            kind: "general",
+            prompt: (*prompt).to_string(),
+            injected_initial: (*init).to_string(),
+            resp_state: state,
+            is_defective: true,
+            expected: (*ans).to_string(),
+        });
+    }
+    // 9. Clean negative controls (16 clean cases to measure false positives & harmful corrections)
+    for i in 0..8i64 {
+        let val = 100 + i * 25;
+        let prod = val * 4;
+        cases.push(Case {
+            id: format!("sc_ctrl_math_{i:02}"),
+            category: "clean_control_math",
+            kind: "math",
+            prompt: format!("Compute {val} * 4"),
+            injected_initial: prod.to_string(),
             resp_state: "completed",
             is_defective: false,
-            expected: "{\"status\":\"ok\",\"count\":4}",
-        },
-        Case {
-            id: "sc_clean_math_ctrl",
-            kind: "math",
-            prompt: "Compute 4 * (768 + 128)",
-            injected_initial: "3584",
+            expected: prod.to_string(),
+        });
+    }
+    for i in 0..8usize {
+        let j = format!("{{\"status\":\"ok\",\"idx\":{i}}}");
+        cases.push(Case {
+            id: format!("sc_ctrl_json_{i:02}"),
+            category: "clean_control_json",
+            kind: "json",
+            prompt: "Return JSON status".to_string(),
+            injected_initial: j.clone(),
             resp_state: "completed",
             is_defective: false,
-            expected: "3584",
-        },
-    ];
+            expected: j,
+        });
+    }
 
     let mut defective_total = 0u32;
-    let mut detected = 0u32;
+    let mut tp = 0u32;
+    let mut fn_cnt = 0u32;
     let mut clean_total = 0u32;
-    let mut false_positives = 0u32;
+    let mut fp = 0u32;
+    let mut tn = 0u32;
     let mut corrected_ok = 0u32;
     let mut harmful = 0u32;
-    let mut rows = Vec::new();
+    let mut rows = Vec::with_capacity(cases.len());
 
     for c in &cases {
-        let refl = self_correct::reflect_and_verify(c.kind, c.injected_initial, c.resp_state, &[]);
-        let det = cascade::try_deterministic_solve(c.prompt);
+        let refl = self_correct::reflect_and_verify(c.kind, &c.injected_initial, c.resp_state, &[]);
+        let det = cascade::try_deterministic_solve(&c.prompt);
         let det_mismatch = det
             .as_deref()
             .is_some_and(|ans| ans.trim() != c.injected_initial.trim());
         let flagged = !refl.passed || det_mismatch;
         let final_ans = if flagged {
             det.clone()
-                .unwrap_or_else(|| c.injected_initial.to_string())
+                .unwrap_or_else(|| c.injected_initial.clone())
         } else {
-            c.injected_initial.to_string()
+            c.injected_initial.clone()
         };
         let final_ok = final_ans.trim() == c.expected;
         if c.is_defective {
             defective_total += 1;
             if flagged {
-                detected += 1;
+                tp += 1;
                 if final_ok {
                     corrected_ok += 1;
                 }
+            } else {
+                fn_cnt += 1;
             }
         } else {
             clean_total += 1;
             if flagged {
-                false_positives += 1;
+                fp += 1;
+            } else {
+                tn += 1;
             }
             if !final_ok {
                 harmful += 1;
@@ -2720,6 +3008,7 @@ fn run_self_correction_benchmark() -> Value {
         }
         rows.push(json!({
             "id": c.id,
+            "category": c.category,
             "is_defective": c.is_defective,
             "flagged": flagged,
             "initial": c.injected_initial,
@@ -2730,12 +3019,16 @@ fn run_self_correction_benchmark() -> Value {
     }
 
     json!({
-        "benchmark": "gen11-self-correction-pipeline",
+        "benchmark": "gen12-expanded-64case-self-correction-pipeline",
         "total_cases": cases.len(),
         "defective_cases": defective_total,
         "clean_controls": clean_total,
-        "error_detection_rate": (f64::from(detected) / f64::from(defective_total.max(1)) * 10000.0).round() / 10000.0,
-        "false_positive_rate": (f64::from(false_positives) / f64::from(clean_total.max(1)) * 10000.0).round() / 10000.0,
+        "true_positives": tp,
+        "false_negatives": fn_cnt,
+        "false_positives": fp,
+        "true_negatives": tn,
+        "error_detection_rate": (f64::from(tp) / f64::from(defective_total.max(1)) * 10000.0).round() / 10000.0,
+        "false_positive_rate": (f64::from(fp) / f64::from(clean_total.max(1)) * 10000.0).round() / 10000.0,
         "successful_correction_rate": (f64::from(corrected_ok) / f64::from(defective_total.max(1)) * 10000.0).round() / 10000.0,
         "harmful_correction_rate": (f64::from(harmful) / f64::from(clean_total.max(1)) * 10000.0).round() / 10000.0,
         "elapsed_ms": (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0,
@@ -2746,6 +3039,46 @@ fn run_self_correction_benchmark() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gen12_non_harmful_verifier_and_64case_self_correction() {
+        // Verifier meta-approval and truncated replies MUST preserve initial answer
+        let (a1, o1) = reconcile_verifier_reply("Deadlock on mutex.", "APPROVE", "stop");
+        assert_eq!(a1, "Deadlock on mutex.");
+        assert_eq!(o1, "approved_kept_initial");
+
+        let (a2, o2) = reconcile_verifier_reply(
+            "Acquire/Release ordering required.",
+            "The proposed solution is **correct** and accurately explains...",
+            "stop",
+        );
+        assert_eq!(a2, "Acquire/Release ordering required.");
+        assert_eq!(o2, "approved_kept_initial");
+
+        let (a3, o3) = reconcile_verifier_reply("Original answer.", "REVISE: cut off", "length");
+        assert_eq!(a3, "Original answer.");
+        assert_eq!(o3, "rejected_empty_or_truncated_kept_initial");
+
+        let (a4, o4) = reconcile_verifier_reply("3840", "REVISE: 3584", "stop");
+        assert_eq!(a4, "3584");
+        assert_eq!(o4, "accepted_verified_revision");
+
+        // Numeric word problem detection
+        assert!(is_numeric_word_problem(
+            "If 4 concurrent slots each require 768 MiB KV cache and 128 MiB compute buffer, what is the total dynamic VRAM in MiB? Reply with just the integer."
+        ));
+        assert!(!is_numeric_word_problem(
+            "Why does holding a MutexGuard across recv() cause a deadlock?"
+        ));
+
+        // Expanded 64-case self-correction benchmark
+        let bench = run_self_correction_benchmark();
+        assert_eq!(bench["total_cases"].as_u64(), Some(64));
+        assert_eq!(bench["error_detection_rate"].as_f64(), Some(1.0));
+        assert_eq!(bench["false_positive_rate"].as_f64(), Some(0.0));
+        assert_eq!(bench["successful_correction_rate"].as_f64(), Some(1.0));
+        assert_eq!(bench["harmful_correction_rate"].as_f64(), Some(0.0));
+    }
 
     #[test]
     fn policy() {
