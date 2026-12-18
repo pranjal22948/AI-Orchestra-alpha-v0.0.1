@@ -443,6 +443,26 @@ pub fn try_deterministic_solve(task: &str) -> Option<String> {
     Some(val.to_string())
 }
 
+pub fn eval_checked_arith(expr: &str) -> Option<i64> {
+    let norm = expr.replace('×', "*").replace('÷', "/").replace('−', "-");
+    let toks = tokenize_arith(norm.trim())?;
+    let has_op = toks.iter().any(|t| {
+        matches!(
+            t,
+            ExprTok::Plus | ExprTok::Minus | ExprTok::Star | ExprTok::Slash
+        )
+    });
+    if !has_op {
+        return None;
+    }
+    let mut pos = 0;
+    let val = parse_expr(&toks, &mut pos)?;
+    if pos != toks.len() {
+        return None;
+    }
+    Some(val)
+}
+
 #[derive(Clone, Debug)]
 pub struct CostBenefitDecision {
     pub should_escalate: bool,

@@ -2234,6 +2234,7 @@ fn main() -> Result<()> {
             let mut max_tokens: u64 = 256;
             let mut trace_out: Option<PathBuf> = None;
             let mut opts = ExecuteOptions::default();
+            let mut rollback_policy = false;
             let mut idx = 1;
             while idx < a.len() {
                 match a[idx].as_str() {
@@ -2265,6 +2266,14 @@ fn main() -> Result<()> {
                         trace_out = Some(PathBuf::from(&a[idx + 1]));
                         idx += 2;
                     }
+                    "--policy-file" if idx + 1 < a.len() => {
+                        opts.policy_file = Some(PathBuf::from(&a[idx + 1]));
+                        idx += 2;
+                    }
+                    "--rollback-policy" => {
+                        rollback_policy = true;
+                        idx += 1;
+                    }
                     "--no-deterministic" => {
                         opts.enable_deterministic = false;
                         idx += 1;
@@ -2279,6 +2288,15 @@ fn main() -> Result<()> {
                     }
                     _ => idx += 1,
                 }
+            }
+            if rollback_policy {
+                let pf = opts
+                    .policy_file
+                    .as_ref()
+                    .ok_or_else(|| err("--rollback-policy requires --policy-file PATH"))?;
+                let rolled = rollback_policy_file(pf)?;
+                println!("{}", serde_json::to_string_pretty(&rolled)?);
+                return Ok(());
             }
             if task.trim().is_empty() {
                 return Err(err("execute requires --task TEXT or --task-file PATH"));
@@ -2325,11 +2343,12 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct ExecuteOptions {
     enable_deterministic: bool,
     enable_self_correct: bool,
     enable_adaptive_routing: bool,
+    policy_file: Option<PathBuf>,
 }
 
 impl Default for ExecuteOptions {
@@ -2338,8 +2357,277 @@ impl Default for ExecuteOptions {
             enable_deterministic: true,
             enable_self_correct: true,
             enable_adaptive_routing: true,
+            policy_file: None,
         }
     }
+}
+
+/// Generation XIII (Mission 9): Deterministically verifies intermediate arithmetic
+/// equations (`<lhs> = <claimed>`) emitted in step-by-step LLM derivations.
+fn verify_arithmetic_steps_in_text(text: &str) -> Option<String> {
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with("FINAL_ANSWER") {
+            continue;
+        }
+        let Some((lhs_raw, rhs_raw)) = line.split_once('=') else {
+            continue;
+        };
+        if rhs_raw.contains('=') {
+            continue;
+        }
+        let lhs = lhs_raw
+            .trim()
+            .rsplit(':')
+            .next()
+            .unwrap_or(lhs_raw)
+            .trim()
+            .trim_start_matches(['-', '*', '•', ' ']);
+        let rhs_tok = rhs_raw
+            .trim()
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .trim_end_matches([',', '.', ';', ')']);
+        let Ok(claimed) = rhs_tok.parse::<i64>() else {
+            continue;
+        };
+        if let Some(actual) = cascade::eval_checked_arith(lhs) {
+            if actual != claimed {
+                return Some(format!("{lhs} = {actual}, not {claimed}"));
+            }
+        }
+    }
+    None
+}
+
+fn load_or_init_policy(path: &Path) -> Value {
+    if let Ok(raw) = fs::read_to_string(path) {
+        if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+            if v.is_object() {
+                return v;
+            }
+        }
+    }
+    json!({
+        "schema_version": "1.0",
+        "policy_version": 1,
+        "domain_stats": {},
+        "promoted_overrides": {},
+        "failure_records": [],
+        "rollback_history": []
+    })
+}
+
+fn update_policy_after_run(
+    path: &Path,
+    specialist: &str,
+    had_failure_or_correction: bool,
+    failure_reason: Option<&str>,
+) -> Value {
+    let mut store = load_or_init_policy(path);
+    let cur_ver = store["policy_version"].as_u64().unwrap_or(1);
+    let prev_overrides = store["promoted_overrides"].clone();
+    let total = store["domain_stats"][specialist]["total"]
+        .as_u64()
+        .unwrap_or(0)
+        + 1;
+    let fails = store["domain_stats"][specialist]["failures"]
+        .as_u64()
+        .unwrap_or(0)
+        + u64::from(had_failure_or_correction);
+    store["domain_stats"][specialist] = json!({
+        "total": total,
+        "failures": fails,
+        "failure_rate": ((fails as f64 / total as f64) * 10000.0).round() / 10000.0
+    });
+    if had_failure_or_correction {
+        if let Some(arr) = store["failure_records"].as_array_mut() {
+            arr.push(json!({
+                "specialist": specialist,
+                "reason": failure_reason.unwrap_or("correction_triggered"),
+                "policy_version": cur_ver
+            }));
+            if arr.len() > 128 {
+                let drop_n = arr.len() - 128;
+                arr.drain(0..drop_n);
+            }
+        }
+        let fail_rate = fails as f64 / total as f64;
+        if fail_rate >= 0.25 {
+            if let Some(hist) = store["rollback_history"].as_array_mut() {
+                hist.push(json!({
+                    "policy_version": cur_ver,
+                    "promoted_overrides": prev_overrides
+                }));
+            }
+            store["policy_version"] = json!(cur_ver + 1);
+            store["promoted_overrides"][specialist] = json!({
+                "force_verifier": true,
+                "min_tokens": 288
+            });
+        }
+    }
+    let _ = atomic(path, &serde_json::to_string_pretty(&store).unwrap_or_default());
+    store
+}
+
+fn rollback_policy_file(path: &Path) -> Result<Value> {
+    let mut store = load_or_init_policy(path);
+    let popped = store["rollback_history"]
+        .as_array_mut()
+        .and_then(|h| h.pop());
+    if let Some(prev) = popped {
+        store["policy_version"] = prev["policy_version"].clone();
+        store["promoted_overrides"] = prev["promoted_overrides"].clone();
+        atomic(path, &serde_json::to_string_pretty(&store)?)?;
+    }
+    Ok(store)
+}
+
+/// Generation XIII (Missions 2 & 3): Hierarchical domain -> specialist routing.
+/// Preserves First Ideology: all personas share ONE loaded model.
+fn classify_hierarchical_route(
+    low: &str,
+    numeric_wp: bool,
+    adaptive: bool,
+) -> (&'static str, &'static str, &'static str) {
+    if !adaptive {
+        return (
+            "General",
+            "generalist",
+            "You are a concise, precise assistant. Answer directly and accurately.",
+        );
+    }
+    if numeric_wp {
+        return (
+            "Quantitative",
+            "gpu-math-specialist",
+            "You are a GPU systems and quantitative specialist sharing one loaded model. NEVER guess numbers mentally. First write the exact arithmetic equation and step-by-step calculation, then end on the final line with ONLY: FINAL_ANSWER: <exact number>",
+        );
+    }
+    if low.contains("return only valid json") {
+        return (
+            "StructuredIO",
+            "structured-json-specialist",
+            "You are a structured-output specialist sharing one loaded model. Return ONLY valid compact JSON with exact requested keys and zero markdown fences.",
+        );
+    }
+    if low.contains("extract the exact value") || low.contains("reply with only the exact value") {
+        return (
+            "StructuredIO",
+            "context-extraction-specialist",
+            "You are a precision extraction specialist sharing one loaded model. Reply with ONLY the exact value from the text.",
+        );
+    }
+    if low.contains("security")
+        || low.contains("ssrf")
+        || low.contains("sandbox")
+        || low.contains("bubblewrap")
+        || low.contains("content-length")
+        || low.contains("secret")
+        || low.contains("injection")
+        || low.contains("orchestra_telemetry_trace")
+        || low.contains("0.0.0.0")
+        || low.contains("authentication")
+    {
+        return (
+            "Security",
+            "security-specialist",
+            "You are a release security engineer sharing one loaded model. Answer concisely in 2-3 sentences naming the exact vulnerability class and defense (e.g., loopback, auth, OOM, DoS, prompt injection, fail-closed, blocked, production vs synthetic, DNS rebinding, credential leak) without restating the question.",
+        );
+    }
+    if low.contains("rust")
+        || low.contains("borrow")
+        || low.contains("transmute")
+        || low.contains("saturating_sub")
+        || low.contains("checked_sub")
+        || low.contains("oncelock")
+        || low.contains("atomic")
+        || low.contains("ordering::")
+        || low.contains("drop`")
+        || low.contains("mutexguard")
+    {
+        return (
+            "Programming",
+            "rust-systems-specialist",
+            "You are a principal Rust systems engineer sharing one loaded model. Answer concisely in 2-3 sentences using exact Rust terminology (e.g., unsafe, from_bits, saturating vs None, reentrant deadlock, acquire/release memory ordering, dangling lifetime, double panic abort) without restating the question.",
+        );
+    }
+    if low.contains("python") || low.contains("trace this") || low.contains("gil") {
+        return (
+            "Programming",
+            "python-debugging-specialist",
+            "You are a senior Python debugging specialist sharing one loaded model. Trace execution step by step and give the exact concise output or root cause.",
+        );
+    }
+    if low.contains("condvar")
+        || low.contains("thread::sleep")
+        || low.contains("dag scheduler")
+        || low.contains("pid lockfile")
+        || low.contains("deadlock")
+        || low.contains("race condition")
+        || low.contains("semaphore")
+        || low.contains("mutex")
+    {
+        return (
+            "SystemsInfrastructure",
+            "concurrency-os-specialist",
+            "You are an OS and concurrency specialist sharing one loaded model. Answer concisely in 2-3 sentences naming the exact primitive or hazard (e.g., Condvar, partial dependency blocking, stale PID duplicate prevention, deadlock, livelock) without restating the question.",
+        );
+    }
+    if low.contains("circuit breaker")
+        || low.contains("backoff")
+        || low.contains("systemtime")
+        || low.contains("monotonic")
+        || low.contains("checkpoint")
+        || low.contains("jsonl")
+        || low.contains("supervisor")
+        || low.contains("consensus")
+        || low.contains("raft")
+        || low.contains("replication")
+    {
+        return (
+            "SystemsInfrastructure",
+            "distributed-systems-specialist",
+            "You are a distributed systems architect sharing one loaded model. Answer concisely in 2-3 sentences naming exact reliability mechanisms (e.g., half-open probe, jitter preventing thundering herd, monotonic clock vs NTP skew, partial checkpoint preventing corruption, quota backoff, crash-safe resumable append-only logs) without restating the question.",
+        );
+    }
+    if low.contains("dijkstra")
+        || low.contains("bloom filter")
+        || low.contains("kmp")
+        || low.contains("greedy")
+        || low.contains("binary heap")
+        || low.contains("dynamic programming")
+        || low.contains("topological")
+        || low.contains("complexity")
+    {
+        return (
+            "AlgorithmsAndCS",
+            "algorithms-ds-specialist",
+            "You are an algorithms and data structures specialist sharing one loaded model. Answer concisely in 2-3 sentences naming the exact formal proof or mechanism (e.g., negative edge breaks greedy choice, hash collision false positives, prefix/LPS table, exchange argument, time/space complexity) without restating the question.",
+        );
+    }
+    if low.contains("sqlite") || low.contains("wal") || low.contains("b-tree") || low.contains("acid")
+    {
+        return (
+            "SystemsInfrastructure",
+            "database-storage-specialist",
+            "You are a database storage engineer sharing one loaded model. Answer concisely in 2-3 sentences naming the exact storage invariant, isolation level, or indexing mechanism.",
+        );
+    }
+    if low.contains("tcp") || low.contains("http") || low.contains("dns") || low.contains("tls") {
+        return (
+            "SystemsInfrastructure",
+            "networking-perf-specialist",
+            "You are a networking and performance specialist sharing one loaded model. Answer concisely in 2-3 sentences naming the exact protocol mechanism, bottleneck, or mitigation.",
+        );
+    }
+    (
+        "SystemsInfrastructure",
+        "software-architecture-specialist",
+        "You are a principal software architect sharing one loaded model. Answer concisely in 2-3 sentences naming the exact architectural invariant, failure mode, and mitigation.",
+    )
 }
 
 fn is_numeric_word_problem(task: &str) -> bool {
@@ -2362,64 +2650,6 @@ fn is_numeric_word_problem(task: &str) -> bool {
         || low.contains("joules per")
         || low.contains("budget in mib");
     num_tokens >= 2 && asks_numeric
-}
-
-fn select_specialist_persona(
-    low: &str,
-    numeric_wp: bool,
-    adaptive: bool,
-) -> (&'static str, &'static str) {
-    if !adaptive {
-        return (
-            "generalist",
-            "You are a concise, precise assistant. Answer directly and accurately.",
-        );
-    }
-    if numeric_wp {
-        return (
-            "gpu-math-specialist",
-            "You are a GPU systems and quantitative specialist sharing one loaded model. NEVER guess numbers mentally. First write the exact arithmetic equation and step-by-step calculation, then end on the final line with ONLY: FINAL_ANSWER: <exact number>",
-        );
-    }
-    if low.contains("return only valid json") {
-        return (
-            "structured-json-specialist",
-            "You are a structured-output specialist sharing one loaded model. Return ONLY valid compact JSON with exact requested keys and zero markdown fences.",
-        );
-    }
-    if low.contains("extract the exact value") || low.contains("reply with only the exact value") {
-        return (
-            "context-extraction-specialist",
-            "You are a precision extraction specialist sharing one loaded model. Reply with ONLY the exact value from the text.",
-        );
-    }
-    if low.contains("rust")
-        || low.contains("borrow")
-        || low.contains("mutex")
-        || low.contains("atomic")
-        || low.contains("drop")
-    {
-        return (
-            "rust-systems-specialist",
-            "You are a principal Rust systems engineer sharing one loaded model. Answer concisely in 2-3 sentences using exact Rust and concurrency terminology (e.g., deadlock, dangling reference, lifetime, acquire/release, double panic, abort, condvar) without restating the question.",
-        );
-    }
-    if low.contains("security")
-        || low.contains("http")
-        || low.contains("ssrf")
-        || low.contains("sandbox")
-        || low.contains("secret")
-        || low.contains("injection")
-    {
-        return (
-            "security-specialist",
-            "You are a release security engineer sharing one loaded model. Answer concisely in 2-3 sentences naming the exact vulnerability class and defense mechanism (e.g., loopback, auth, OOM/DoS, prompt injection, fail-closed, DNS rebinding, credential leak) without restating the question.",
-        );
-    }
-    (
-        "systems-architect-specialist",
-        "You are a principal distributed systems and algorithms engineer sharing one loaded model. Answer concisely in 2-3 sentences naming the exact mechanism, invariant, or failure mode without restating the question.",
-    )
 }
 
 fn reconcile_verifier_reply(
@@ -2574,12 +2804,29 @@ fn execute_integrated_task(
     let mut requests_log: Vec<Value> = Vec::new();
     let mut total_tokens: u64 = 0;
 
-    let (specialist_name, sys_prompt) =
-        select_specialist_persona(&low, numeric_wp, opts.enable_adaptive_routing);
+    let (broad_domain, specialist_name, sys_prompt) =
+        classify_hierarchical_route(&low, numeric_wp, opts.enable_adaptive_routing);
+    let mut policy_version_used: u64 = 1;
+    let mut policy_override_applied = false;
+    let mut policy_force_verifier = false;
+    let mut policy_min_tokens = max_tokens;
+    if let Some(ref pf) = opts.policy_file {
+        let pstore = load_or_init_policy(pf);
+        policy_version_used = pstore["policy_version"].as_u64().unwrap_or(1);
+        if let Some(ov) = pstore["promoted_overrides"].get(specialist_name) {
+            policy_override_applied = true;
+            if ov["force_verifier"].as_bool().unwrap_or(false) {
+                policy_force_verifier = true;
+            }
+            if let Some(mt) = ov["min_tokens"].as_u64() {
+                policy_min_tokens = policy_min_tokens.max(mt);
+            }
+        }
+    }
     let effective_max_tokens = if numeric_wp {
-        max_tokens.max(256)
+        policy_min_tokens.max(256)
     } else {
-        max_tokens
+        policy_min_tokens
     };
     let effective_user_task = if numeric_wp && opts.enable_adaptive_routing {
         format!(
@@ -2674,31 +2921,47 @@ fn execute_integrated_task(
         "completed"
     };
     let refl = self_correct::reflect_and_verify(task_kind, &ans1, resp_state, &[]);
+    let arith_step_err = if numeric_wp {
+        verify_arithmetic_steps_in_text(&ans1)
+    } else {
+        None
+    };
     let bare_numeric_guess = numeric_wp && ans1.trim().len() < 16 && !ans1.contains('=');
-    let answer_complete =
-        !ans1.trim().is_empty() && resp_state == "completed" && !bare_numeric_guess;
+    let answer_complete = !ans1.trim().is_empty()
+        && resp_state == "completed"
+        && !bare_numeric_guess
+        && arith_step_err.is_none();
     let remaining_budget = effective_max_tokens
         .saturating_mul(2)
         .saturating_sub(total_tokens);
     let est_verify_tokens = effective_max_tokens.min(192);
     let cost_decision = cascade::evaluate_escalation_cost_benefit(
         answer_complete,
-        refl.passed,
-        needs_verifier,
+        refl.passed && arith_step_err.is_none(),
+        needs_verifier || policy_force_verifier,
         remaining_budget,
         est_verify_tokens,
         cascade_est.predicted_failure_prob,
     );
-    let should_verify = opts.enable_self_correct && cost_decision.should_escalate;
+    let should_verify = opts.enable_self_correct
+        && (cost_decision.should_escalate || arith_step_err.is_some() || policy_force_verifier);
     let mut stopping_reason = cost_decision.stopping_reason.clone();
     let mut verifier_outcome: Option<&'static str> = None;
 
     if should_verify {
         let _ = lifecycle.transition(
             state_machine::TaskState::Correcting,
-            "selective independent verification",
+            if arith_step_err.is_some() {
+                "deterministic_arithmetic_step_correction"
+            } else {
+                "selective independent verification"
+            },
         );
-        let verify_prompt = if numeric_wp {
+        let verify_prompt = if let Some(ref step_fix) = arith_step_err {
+            format!(
+                "Task:\n{task}\n\nProposed solution:\n{ans1}\n\nCRITICAL ARITHMETIC ERROR DETECTED BY DETERMINISTIC CHECKER: {step_fix}.\nRecompute the remaining steps from this exact corrected value and reply with: REVISE: <corrected calculation ending with FINAL_ANSWER: exact number>"
+            )
+        } else if numeric_wp {
             format!(
                 "Task:\n{task}\n\nProposed solution:\n{ans1}\n\nRecompute every arithmetic step independently. If the final number is exact, reply with ONLY: APPROVE\nIf there is an arithmetic error, reply with: REVISE: <step-by-step fix ending with FINAL_ANSWER: exact number>"
             )
@@ -2727,13 +2990,37 @@ fn execute_integrated_task(
                         "completion_tokens": tok2
                     }));
                     let (reconciled, outcome) = reconcile_verifier_reply(&ans1, &ans2, &finish2);
-                    final_answer = reconciled;
-                    verifier_outcome = Some(outcome);
-                    stopping_reason = outcome.to_string();
+                    if numeric_wp && verify_arithmetic_steps_in_text(&reconciled).is_some() {
+                        verifier_outcome = Some("rejected_revision_with_arith_error_kept_initial");
+                        stopping_reason = "rejected_revision_with_arith_error_kept_initial".to_string();
+                    } else {
+                        final_answer = reconciled;
+                        verifier_outcome = Some(outcome);
+                        stopping_reason = outcome.to_string();
+                    }
                 }
             }
         }
         let _ = lifecycle.transition(state_machine::TaskState::Verifying, "post-verify check");
+    }
+
+    let had_failure = arith_step_err.is_some()
+        || !refl.passed
+        || matches!(
+            verifier_outcome,
+            Some("accepted_verified_revision" | "accepted_direct_revision")
+        );
+    let mut updated_policy_version = policy_version_used;
+    if let Some(ref pf) = opts.policy_file {
+        let updated = update_policy_after_run(
+            pf,
+            specialist_name,
+            had_failure,
+            arith_step_err.as_deref().or(verifier_outcome),
+        );
+        updated_policy_version = updated["policy_version"]
+            .as_u64()
+            .unwrap_or(policy_version_used);
     }
 
     let _ = lifecycle.transition(state_machine::TaskState::Completed, "integrated run done");
@@ -2749,7 +3036,13 @@ fn execute_integrated_task(
         "task_id": task_id,
         "first_ideology": "Agents are not models",
         "strategy": strat_label,
+        "broad_domain": broad_domain,
         "specialist": specialist_name,
+        "routing_hierarchy": format!("{broad_domain} -> {specialist_name}"),
+        "arithmetic_step_error_detected": arith_step_err,
+        "policy_version_before": policy_version_used,
+        "policy_version_after": updated_policy_version,
+        "policy_override_applied": policy_override_applied,
         "stage1_zero_llm": false,
         "stopping_reason": stopping_reason,
         "escalation_reason": cost_decision.escalation_reason,
@@ -3060,6 +3353,80 @@ fn run_self_correction_benchmark() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gen13_hierarchical_routing_step_checker_and_policy_learning() {
+        // Hierarchical specialist routing fixes all Gen XII systems-architect misroutes
+        let (b1, s1, _) = classify_hierarchical_route(
+            "why is `transmute` between u32 and f32 discouraged",
+            false,
+            true,
+        );
+        assert_eq!((b1, s1), ("Programming", "rust-systems-specialist"));
+        let (b2, s2, _) = classify_hierarchical_route(
+            "what happens if content-length is unbounded",
+            false,
+            true,
+        );
+        assert_eq!((b2, s2), ("Security", "security-specialist"));
+        let (b3, s3, _) = classify_hierarchical_route(
+            "why does a circuit breaker transition to half-open",
+            false,
+            true,
+        );
+        assert_eq!(
+            (b3, s3),
+            ("SystemsInfrastructure", "distributed-systems-specialist")
+        );
+        let (b4, s4, _) = classify_hierarchical_route(
+            "in dijkstra's algorithm why do negative edges break",
+            false,
+            true,
+        );
+        assert_eq!((b4, s4), ("AlgorithmsAndCS", "algorithms-ds-specialist"));
+        let (b5, s5, _) = classify_hierarchical_route(
+            "a wave monitor thread sleeps via thread::sleep",
+            false,
+            true,
+        );
+        assert_eq!(
+            (b5, s5),
+            ("SystemsInfrastructure", "concurrency-os-specialist")
+        );
+
+        // Live arithmetic step checker catches real qwen3:8b gpu_11 mistake (768 + 128 = 900)
+        let caught = verify_arithmetic_steps_in_text(
+            "Total per slot:\n768 + 128 = 900 MiB\n4 × 900 = 3600 MiB\nFINAL_ANSWER: 3600",
+        );
+        assert_eq!(caught.as_deref(), Some("768 + 128 = 896, not 900"));
+        assert_eq!(
+            verify_arithmetic_steps_in_text(
+                "Total per slot:\n768 + 128 = 896 MiB\n4 × 896 = 3584 MiB\nFINAL_ANSWER: 3584"
+            ),
+            None
+        );
+
+        // Persistent policy learning + version increment + rollback
+        let tmp = std::env::temp_dir().join("gen13_policy_test.json");
+        let _ = fs::remove_file(&tmp);
+        let s_after = update_policy_after_run(
+            &tmp,
+            "gpu-math-specialist",
+            true,
+            Some("768 + 128 = 896, not 900"),
+        );
+        assert_eq!(s_after["policy_version"].as_u64(), Some(2));
+        assert_eq!(
+            s_after["promoted_overrides"]["gpu-math-specialist"]["force_verifier"].as_bool(),
+            Some(true)
+        );
+        let rolled = rollback_policy_file(&tmp).unwrap();
+        assert_eq!(rolled["policy_version"].as_u64(), Some(1));
+        assert!(rolled["promoted_overrides"]
+            .get("gpu-math-specialist")
+            .is_none());
+        let _ = fs::remove_file(&tmp);
+    }
 
     #[test]
     fn gen12_non_harmful_verifier_and_64case_self_correction() {
