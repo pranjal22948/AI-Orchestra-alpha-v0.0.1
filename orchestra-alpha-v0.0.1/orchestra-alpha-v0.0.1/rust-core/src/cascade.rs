@@ -51,28 +51,168 @@ impl CascadeStage {
     }
 }
 
-/// Stage 1 Zero-LLM Deterministic Solver for trivial binary integer arithmetic
-/// (`a + b`, `a - b`, `a * b`) to avoid unnecessary GPU/LLM inference calls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExprTok {
+    Num(i64),
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    LParen,
+    RParen,
+}
+
+fn tokenize_arith(s: &str) -> Option<Vec<ExprTok>> {
+    let mut out = Vec::new();
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        match b {
+            b'+' => {
+                out.push(ExprTok::Plus);
+                i += 1;
+            }
+            b'-' => {
+                out.push(ExprTok::Minus);
+                i += 1;
+            }
+            b'*' => {
+                out.push(ExprTok::Star);
+                i += 1;
+            }
+            b'/' => {
+                out.push(ExprTok::Slash);
+                i += 1;
+            }
+            b'(' => {
+                out.push(ExprTok::LParen);
+                i += 1;
+            }
+            b')' => {
+                out.push(ExprTok::RParen);
+                i += 1;
+            }
+            b'0'..=b'9' => {
+                let start = i;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                let val: i64 = std::str::from_utf8(&bytes[start..i]).ok()?.parse().ok()?;
+                out.push(ExprTok::Num(val));
+            }
+            _ => return None,
+        }
+    }
+    if out.is_empty() {
+        return None;
+    }
+    Some(out)
+}
+
+fn parse_expr(toks: &[ExprTok], pos: &mut usize) -> Option<i64> {
+    let mut val = parse_term(toks, pos)?;
+    while *pos < toks.len() {
+        match toks[*pos] {
+            ExprTok::Plus => {
+                *pos += 1;
+                let rhs = parse_term(toks, pos)?;
+                val = val.checked_add(rhs)?;
+            }
+            ExprTok::Minus => {
+                *pos += 1;
+                let rhs = parse_term(toks, pos)?;
+                val = val.checked_sub(rhs)?;
+            }
+            _ => break,
+        }
+    }
+    Some(val)
+}
+
+fn parse_term(toks: &[ExprTok], pos: &mut usize) -> Option<i64> {
+    let mut val = parse_factor(toks, pos)?;
+    while *pos < toks.len() {
+        match toks[*pos] {
+            ExprTok::Star => {
+                *pos += 1;
+                let rhs = parse_factor(toks, pos)?;
+                val = val.checked_mul(rhs)?;
+            }
+            ExprTok::Slash => {
+                *pos += 1;
+                let rhs = parse_factor(toks, pos)?;
+                if rhs == 0 {
+                    return None;
+                }
+                val = val.checked_div(rhs)?;
+            }
+            _ => break,
+        }
+    }
+    Some(val)
+}
+
+fn parse_factor(toks: &[ExprTok], pos: &mut usize) -> Option<i64> {
+    let tok = *toks.get(*pos)?;
+    match tok {
+        ExprTok::Minus => {
+            *pos += 1;
+            parse_factor(toks, pos)?.checked_neg()
+        }
+        ExprTok::Num(n) => {
+            *pos += 1;
+            Some(n)
+        }
+        ExprTok::LParen => {
+            *pos += 1;
+            let val = parse_expr(toks, pos)?;
+            if *toks.get(*pos)? != ExprTok::RParen {
+                return None;
+            }
+            *pos += 1;
+            Some(val)
+        }
+        _ => None,
+    }
+}
+
+/// Stage 1 Zero-LLM Deterministic Solver for checked multi-step integer
+/// arithmetic (`+`, `-`, `*`, `/`, parentheses, unary minus) to eliminate
+/// unnecessary GPU/LLM inference calls and prevent multi-step arithmetic drift.
 pub fn try_deterministic_solve(task: &str) -> Option<String> {
     let cleaned = task
         .replace("Compute", "")
         .replace("compute", "")
+        .replace("Calculate", "")
+        .replace("calculate", "")
+        .replace("Evaluate", "")
+        .replace("evaluate", "")
+        .replace("What is", "")
+        .replace("what is", "")
         .replace("Reply with ONLY the integer.", "")
+        .replace("Reply with just the integer.", "")
         .replace('?', "");
-    let tokens: Vec<&str> = cleaned.split_whitespace().collect();
-    if tokens.len() == 3 {
-        let a: i64 = tokens[0].parse().ok()?;
-        let op = tokens[1];
-        let b: i64 = tokens[2].parse().ok()?;
-        let val = match op {
-            "+" => a.checked_add(b)?,
-            "-" => a.checked_sub(b)?,
-            "*" => a.checked_mul(b)?,
-            _ => return None,
-        };
-        return Some(val.to_string());
+    let toks = tokenize_arith(cleaned.trim())?;
+    let has_op = toks.iter().any(|t| {
+        matches!(
+            t,
+            ExprTok::Plus | ExprTok::Minus | ExprTok::Star | ExprTok::Slash
+        )
+    });
+    if !has_op {
+        return None;
     }
-    None
+    let mut pos = 0;
+    let val = parse_expr(&toks, &mut pos)?;
+    if pos != toks.len() {
+        return None;
+    }
+    Some(val.to_string())
 }
 
 #[derive(Clone, Debug)]
@@ -284,5 +424,27 @@ mod tests {
             evaluate_canary_promotion(&prod, &worse)["decision"],
             "rollback_candidate_regression_detected"
         );
+    }
+
+    #[test]
+    fn multistep_resource_arithmetic_and_safety_guards() {
+        assert_eq!(
+            try_deterministic_solve("Compute 16384 - 2048 - 1536 - 512 - 1024").as_deref(),
+            Some("11264")
+        );
+        assert_eq!(
+            try_deterministic_solve("Calculate 4 * (768 + 128)").as_deref(),
+            Some("3584")
+        );
+        assert_eq!(
+            try_deterministic_solve("Evaluate (32768 - 6144 - 1024) / 256").as_deref(),
+            Some("100")
+        );
+        assert_eq!(try_deterministic_solve("Compute 1 / 0"), None);
+        assert_eq!(
+            try_deterministic_solve("Compute 9999999999999999999 * 999999999999999"),
+            None
+        );
+        assert_eq!(try_deterministic_solve("42"), None);
     }
 }
