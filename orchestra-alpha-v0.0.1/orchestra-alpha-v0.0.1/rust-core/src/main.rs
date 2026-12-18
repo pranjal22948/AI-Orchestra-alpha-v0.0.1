@@ -2421,12 +2421,15 @@ fn execute_integrated_task(
         "max_tokens": max_tokens,
         "stream": false
     });
-    let (st1, _, resp1) = send_cancelable_post(endpoint, &req1, 120, &emergency)
+    let http1 = send_cancelable_post(endpoint, &req1, 120, &emergency)
         .map_err(|e| err(&format!("primary inference failed: {}", e.message)))?;
+    let st1 = http1.status;
     if st1 >= 400 {
         let _ = lifecycle.transition(state_machine::TaskState::Failed, "http_error_primary");
         return Err(err(&format!("inference endpoint returned HTTP {st1}")));
     }
+    let resp1: Value = serde_json::from_slice(&http1.body)
+        .map_err(|e| err(&format!("invalid JSON from primary inference: {e}")))?;
     let ans1 = resp1["choices"][0]["message"]["content"]
         .as_str()
         .unwrap_or("")
@@ -2476,29 +2479,32 @@ fn execute_integrated_task(
             "max_tokens": max_tokens.min(128),
             "stream": false
         });
-        if let Ok((st2, _, resp2)) = send_cancelable_post(endpoint, &req2, 120, &emergency) {
+        if let Ok(http2) = send_cancelable_post(endpoint, &req2, 120, &emergency) {
+            let st2 = http2.status;
             if st2 < 400 {
-                let ans2 = resp2["choices"][0]["message"]["content"]
-                    .as_str()
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
-                let finish2 = resp2["choices"][0]["finish_reason"]
-                    .as_str()
-                    .unwrap_or("stop")
-                    .to_string();
-                let tok2 = resp2["usage"]["completion_tokens"].as_u64().unwrap_or(0);
-                total_tokens = total_tokens.saturating_add(tok2);
-                llm_calls += 1;
-                verification_run = true;
-                requests_log.push(json!({
-                    "role": "independent_verifier",
-                    "http_status": st2,
-                    "finish_reason": finish2,
-                    "completion_tokens": tok2
-                }));
-                if !ans2.is_empty() {
-                    final_answer = ans2;
+                if let Ok(resp2) = serde_json::from_slice::<Value>(&http2.body) {
+                    let ans2 = resp2["choices"][0]["message"]["content"]
+                        .as_str()
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    let finish2 = resp2["choices"][0]["finish_reason"]
+                        .as_str()
+                        .unwrap_or("stop")
+                        .to_string();
+                    let tok2 = resp2["usage"]["completion_tokens"].as_u64().unwrap_or(0);
+                    total_tokens = total_tokens.saturating_add(tok2);
+                    llm_calls += 1;
+                    verification_run = true;
+                    requests_log.push(json!({
+                        "role": "independent_verifier",
+                        "http_status": st2,
+                        "finish_reason": finish2,
+                        "completion_tokens": tok2
+                    }));
+                    if !ans2.is_empty() {
+                        final_answer = ans2;
+                    }
                 }
             }
         }
