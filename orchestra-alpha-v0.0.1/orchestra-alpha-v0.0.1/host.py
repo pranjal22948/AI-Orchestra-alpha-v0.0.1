@@ -1,5 +1,5 @@
 """Read-only platform adapters; unknown sensors remain unknown."""
-import os, platform, subprocess, json, shutil, pathlib, time, functools
+import os, sys, platform, subprocess, json, shutil, pathlib, time, functools
 WINDOWS=os.name=='nt'
 WSL=not WINDOWS and 'microsoft' in platform.release().lower()
 HOST=WINDOWS or WSL
