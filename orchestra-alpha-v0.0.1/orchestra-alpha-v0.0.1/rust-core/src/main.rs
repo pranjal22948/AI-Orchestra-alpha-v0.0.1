@@ -2475,6 +2475,39 @@ fn main() -> Result<()> {
             );
             println!("{}", serde_json::to_string_pretty(&adv)?);
         }
+        Some("select-plan") => {
+            let mut task = String::new();
+            let mut resident = "qwen3:8b".to_string();
+            let mut vram_mib: u64 = 14848;
+            let mut profile = "balanced".to_string();
+            let mut idx = 1;
+            while idx < a.len() {
+                match a[idx].as_str() {
+                    "--task" if idx + 1 < a.len() => {
+                        task = a[idx + 1].clone();
+                        idx += 2;
+                    }
+                    "--resident-model" if idx + 1 < a.len() => {
+                        resident = a[idx + 1].clone();
+                        idx += 2;
+                    }
+                    "--vram-mib" if idx + 1 < a.len() => {
+                        vram_mib = a[idx + 1].parse().unwrap_or(14848);
+                        idx += 2;
+                    }
+                    "--profile" if idx + 1 < a.len() => {
+                        profile = a[idx + 1].clone();
+                        idx += 2;
+                    }
+                    _ => idx += 1,
+                }
+            }
+            if task.trim().is_empty() {
+                return Err(err("select-plan requires --task TEXT"));
+            }
+            let plan = select_adaptive_strategy_and_model(&task, &resident, vram_mib, &profile);
+            println!("{}", serde_json::to_string_pretty(&plan)?);
+        }
         Some("run") if a.len() >= 5 => {
             let allow_synthetic = a.iter().any(|s| s == "--allow-synthetic-telemetry")
                 && std::env::var("ORCHESTRA_TEST_MODE").ok().as_deref() == Some("1");
@@ -2895,6 +2928,79 @@ fn classify_hierarchical_route(
     )
 }
 
+/// Generation XVI (Missions 1, 2, 6): Unified workload-specific strategy & model selection.
+/// Grounded in physical L4 measurements (Gen XV): qwen3:8b dominates reasoning/energy (2.09x speed,
+/// -51.8% J/corr), while qwen3:14b achieves 100% (12/12) on isolated Bubblewrap coding tasks.
+fn select_adaptive_strategy_and_model(
+    task: &str,
+    resident_model: &str,
+    available_vram_mib: u64,
+    profile: &str,
+) -> Value {
+    let low = task.to_ascii_lowercase();
+    let numeric_wp = is_numeric_word_problem(task);
+    let (broad_domain, specialist, _) = classify_hierarchical_route(&low, numeric_wp, true);
+    let is_coding = specialist == "python-debugging-specialist"
+        || low.contains("write a python")
+        || low.contains("fix this python")
+        || low.contains("implement a python")
+        || low.contains("bug in this")
+        || low.contains("rust function");
+    let is_complex_reasoning = specialist == "security-specialist"
+        || specialist == "concurrency-os-specialist"
+        || specialist == "distributed-systems-specialist"
+        || specialist == "software-architecture-specialist";
+
+    let selected_variant = if profile == "eco" || specialist == "structured-json-specialist" {
+        "concise_principles"
+    } else if is_complex_reasoning {
+        "structured_methodology"
+    } else {
+        "concise_principles"
+    };
+
+    let can_fit_14b = available_vram_mib >= 10240;
+    let wants_14b = is_coding && can_fit_14b && profile != "eco";
+    let selected_model = if wants_14b {
+        "qwen3:14b"
+    } else if resident_model == "qwen3:14b" && is_coding && can_fit_14b {
+        "qwen3:14b"
+    } else {
+        "qwen3:8b"
+    };
+    let switch_justified = selected_model != resident_model;
+    let active_self_review = (is_complex_reasoning || low.contains("contradiction"))
+        && profile != "eco"
+        && !is_coding;
+
+    let est_switch_s = if switch_justified && selected_model == "qwen3:14b" {
+        24.1
+    } else if switch_justified {
+        3.8
+    } else {
+        0.0
+    };
+
+    json!({
+        "first_ideology": "Agents are not models — specialists share one loaded model.",
+        "broad_domain": broad_domain,
+        "specialist": specialist,
+        "profile": profile,
+        "resident_model": resident_model,
+        "selected_model": selected_model,
+        "switch_justified": switch_justified,
+        "estimated_switch_cost_s": est_switch_s,
+        "selected_prompt_variant": selected_variant,
+        "active_self_review_recommended": active_self_review,
+        "available_vram_mib": available_vram_mib,
+        "rationale": if wants_14b {
+            "coding_task_within_vram_budget_escalates_to_14b_for_100pct_bwrap_accuracy"
+        } else {
+            "shared_8b_model_optimal_for_reasoning_throughput_and_energy"
+        }
+    })
+}
+
 fn apply_prompt_variant(base: &str, variant: &str) -> String {
     match variant {
         "no_examples" => {
@@ -3087,7 +3193,20 @@ fn execute_integrated_task(
 
     let (broad_domain, specialist_name, base_sys_prompt) =
         classify_hierarchical_route(&low, numeric_wp, opts.enable_adaptive_routing);
-    let sys_prompt_owned = apply_prompt_variant(base_sys_prompt, &opts.prompt_variant);
+    let effective_variant = if opts.prompt_variant == "adaptive" {
+        if specialist_name == "security-specialist"
+            || specialist_name == "concurrency-os-specialist"
+            || specialist_name == "distributed-systems-specialist"
+            || specialist_name == "software-architecture-specialist"
+        {
+            "structured_methodology"
+        } else {
+            "concise_principles"
+        }
+    } else {
+        opts.prompt_variant.as_str()
+    };
+    let sys_prompt_owned = apply_prompt_variant(base_sys_prompt, effective_variant);
     let sys_prompt = sys_prompt_owned.as_str();
     let mut policy_version_used: u64 = 1;
     let mut policy_override_applied = false;
@@ -4470,5 +4589,39 @@ mod tests {
         assert!(v_struct.contains("cause-to-mechanism"));
         let v_noex = apply_prompt_variant(p_sec, "no_examples");
         assert!(!v_noex.contains("e.g."));
+    }
+
+    #[test]
+    fn gen16_adaptive_strategy_and_model_selection() {
+        let p_reason = select_adaptive_strategy_and_model(
+            "Explain why binding 0.0.0.0 without authentication is a security hazard",
+            "qwen3:8b",
+            14848,
+            "balanced",
+        );
+        assert_eq!(p_reason["selected_model"], json!("qwen3:8b"));
+        assert_eq!(p_reason["switch_justified"], json!(false));
+        assert_eq!(
+            p_reason["selected_prompt_variant"],
+            json!("structured_methodology")
+        );
+
+        let p_code = select_adaptive_strategy_and_model(
+            "Write a Python function merge_intervals(intervals) that merges overlapping intervals",
+            "qwen3:8b",
+            14848,
+            "balanced",
+        );
+        assert_eq!(p_code["selected_model"], json!("qwen3:14b"));
+        assert_eq!(p_code["switch_justified"], json!(true));
+
+        let p_low_vram = select_adaptive_strategy_and_model(
+            "Write a Python function merge_intervals(intervals)",
+            "qwen3:8b",
+            8192,
+            "balanced",
+        );
+        assert_eq!(p_low_vram["selected_model"], json!("qwen3:8b"));
+        assert_eq!(p_low_vram["switch_justified"], json!(false));
     }
 }

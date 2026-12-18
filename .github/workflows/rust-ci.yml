@@ -136,6 +136,18 @@ jobs:
         run: |
           python -c "import datetime, json, pathlib, subprocess; out={'audited_at_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(), 'tool': subprocess.check_output(['cargo-audit', '--version'], text=True).strip(), 'crates': {}}; [out['crates'].__setitem__(c, json.loads(subprocess.run(['cargo-audit', 'audit', '--json', '-f', f'{c}/Cargo.lock'], capture_output=True, text=True).stdout or '{}')) for c in ('rust-core', 'desktop')]; p=pathlib.Path('validation-ci/rustsec-audit.json'); p.parent.mkdir(parents=True, exist_ok=True); p.write_text(json.dumps(out, indent=2) + '\n', encoding='utf-8'); print('RUSTSEC_AUDIT_COMPLETED', {k: len(v.get('vulnerabilities', {}).get('list', [])) for k, v in out['crates'].items()})"
 
+      - name: Probe macOS Apple Silicon & Metal capability (read-only)
+        if: runner.os == 'macOS'
+        run: |
+          python -c "import json, pathlib, platform, subprocess; out={'os': platform.platform(), 'arch': platform.machine(), 'cpu_brand': subprocess.run(['sysctl','-n','machdep.cpu.brand_string'],capture_output=True,text=True).stdout.strip(), 'hw_memsize_bytes': int(subprocess.run(['sysctl','-n','hw.memsize'],capture_output=True,text=True).stdout.strip() or '0'), 'displays_raw': subprocess.run(['system_profiler','SPDisplaysDataType'],capture_output=True,text=True).stdout[:2000], 'metal_detected': 'Metal' in subprocess.run(['system_profiler','SPDisplaysDataType'],capture_output=True,text=True).stdout, 'physical_metal_inference_verified': False}; p=pathlib.Path('validation-ci/macos-metal-probe.json'); p.parent.mkdir(parents=True,exist_ok=True); p.write_text(json.dumps(out,indent=2)+'\n',encoding='utf-8'); print('MACOS_METAL_PROBE:', out['cpu_brand'], 'metal_detected=', out['metal_detected'])"
+
+      - name: Package unsigned macOS .app bundle
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p "validation-ci/AI Orchestra.app/Contents/MacOS"
+          cp desktop/target/release/ai-orchestra-desktop "validation-ci/AI Orchestra.app/Contents/MacOS/ai-orchestra-desktop"
+          printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>CFBundleName</key><string>AI Orchestra</string><key>CFBundleIdentifier</key><string>org.aiorchestra.desktop</string><key>CFBundleVersion</key><string>0.0.5-gen16</string><key>CFBundleExecutable</key><string>ai-orchestra-desktop</string><key>NSHighResolutionCapable</key><true/></dict></plist>\n' > "validation-ci/AI Orchestra.app/Contents/Info.plist"
+
       - name: Verify standalone release archive (extracted into fresh repo)
         run: python scripts/verify_standalone_archive.py
 

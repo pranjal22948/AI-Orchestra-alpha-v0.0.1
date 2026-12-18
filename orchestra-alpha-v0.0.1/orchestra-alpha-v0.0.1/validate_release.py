@@ -121,7 +121,9 @@ def main():
     from short_benchmark import run as short_bench
     if memory_mib()[1]>=4096:record('short-python-benchmark',short_bench)
     else:results.append(dict(id='short-python-benchmark',status='BLOCKED',evidence='RAM below 4 GiB reserve'))
-    if not WINDOWS:record('installer-dry-run',lambda:command('installer-dry-run',['bash','install.sh','--profile','headless','--dry-run']))
+    if not WINDOWS:
+        inst_cmd=['bash','install-macos.sh','--dry-run'] if sys.platform=='darwin' else ['bash','install.sh','--profile','headless','--dry-run']
+        record('installer-dry-run',lambda:command('installer-dry-run',inst_cmd))
     if a.rust:
         def cargo():
             if not shutil.which('cargo'):raise Blocked('Cargo unavailable')
@@ -244,6 +246,9 @@ def main():
                     raise RuntimeError(f'Optimizer hardware scoping or accuracy separation failed: t4={t4_opt} rtx={rtx_opt}')
 
             # 4. Synthetic telemetry guard + live AdaptiveScheduler + in-flight monitor + Thinking retry + Truncated DAG block
+            hw_live=json.loads(subprocess.check_output([str(e),'hardware'],timeout=30))
+            if (hw_live.get('available') or 0) < 4096:
+                raise Blocked(f"Rust live RAM ({hw_live.get('available')} MiB) below configured 4096 MiB reserve; safety guard preserved")
             with tempfile.TemporaryDirectory() as td:
                 tdp=pathlib.Path(td); cfg_dir=tdp/'config'; repo=tdp/'repo'; cfg_dir.mkdir(); repo.mkdir()
                 (repo/'app.py').write_text('def x(): return 1\n',encoding='utf-8')
