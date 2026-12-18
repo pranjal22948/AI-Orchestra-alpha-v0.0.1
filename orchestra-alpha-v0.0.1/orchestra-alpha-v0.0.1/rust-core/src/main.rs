@@ -2364,7 +2364,11 @@ fn is_numeric_word_problem(task: &str) -> bool {
     num_tokens >= 2 && asks_numeric
 }
 
-fn select_specialist_persona(low: &str, numeric_wp: bool, adaptive: bool) -> (&'static str, &'static str) {
+fn select_specialist_persona(
+    low: &str,
+    numeric_wp: bool,
+    adaptive: bool,
+) -> (&'static str, &'static str) {
     if !adaptive {
         return (
             "generalist",
@@ -2389,13 +2393,24 @@ fn select_specialist_persona(low: &str, numeric_wp: bool, adaptive: bool) -> (&'
             "You are a precision extraction specialist sharing one loaded model. Reply with ONLY the exact value from the text.",
         );
     }
-    if low.contains("rust") || low.contains("borrow") || low.contains("mutex") || low.contains("atomic") || low.contains("drop") {
+    if low.contains("rust")
+        || low.contains("borrow")
+        || low.contains("mutex")
+        || low.contains("atomic")
+        || low.contains("drop")
+    {
         return (
             "rust-systems-specialist",
             "You are a principal Rust systems engineer sharing one loaded model. Answer concisely in 2-3 sentences using exact Rust and concurrency terminology (e.g., deadlock, dangling reference, lifetime, acquire/release, double panic, abort, condvar) without restating the question.",
         );
     }
-    if low.contains("security") || low.contains("http") || low.contains("ssrf") || low.contains("sandbox") || low.contains("secret") || low.contains("injection") {
+    if low.contains("security")
+        || low.contains("http")
+        || low.contains("ssrf")
+        || low.contains("sandbox")
+        || low.contains("secret")
+        || low.contains("injection")
+    {
         return (
             "security-specialist",
             "You are a release security engineer sharing one loaded model. Answer concisely in 2-3 sentences naming the exact vulnerability class and defense mechanism (e.g., loopback, auth, OOM/DoS, prompt injection, fail-closed, DNS rebinding, credential leak) without restating the question.",
@@ -2407,10 +2422,17 @@ fn select_specialist_persona(low: &str, numeric_wp: bool, adaptive: bool) -> (&'
     )
 }
 
-fn reconcile_verifier_reply(initial: &str, verifier_reply: &str, finish_reason: &str) -> (String, &'static str) {
+fn reconcile_verifier_reply(
+    initial: &str,
+    verifier_reply: &str,
+    finish_reason: &str,
+) -> (String, &'static str) {
     let trimmed = verifier_reply.trim();
     if trimmed.is_empty() || finish_reason == "length" {
-        return (initial.to_string(), "rejected_empty_or_truncated_kept_initial");
+        return (
+            initial.to_string(),
+            "rejected_empty_or_truncated_kept_initial",
+        );
     }
     let low = trimmed.to_ascii_lowercase();
     if low == "approve"
@@ -2979,8 +3001,7 @@ fn run_self_correction_benchmark() -> Value {
             .is_some_and(|ans| ans.trim() != c.injected_initial.trim());
         let flagged = !refl.passed || det_mismatch;
         let final_ans = if flagged {
-            det.clone()
-                .unwrap_or_else(|| c.injected_initial.clone())
+            det.clone().unwrap_or_else(|| c.injected_initial.clone())
         } else {
             c.injected_initial.clone()
         };
