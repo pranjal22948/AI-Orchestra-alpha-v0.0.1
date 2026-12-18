@@ -2969,9 +2969,8 @@ fn select_adaptive_strategy_and_model(
         "qwen3:8b"
     };
     let switch_justified = selected_model != resident_model;
-    let active_self_review = (is_complex_reasoning || low.contains("contradiction"))
-        && profile != "eco"
-        && !is_coding;
+    let active_self_review =
+        (is_complex_reasoning || low.contains("contradiction")) && profile != "eco" && !is_coding;
 
     let est_switch_s = if switch_justified && selected_model == "qwen3:14b" {
         24.1
