@@ -217,7 +217,11 @@ pub fn apple_silicon_model_advisor(total_unified_gib: u64, available_unified_gib
         } else if plan_4b["admitted"].as_bool().unwrap_or(false) {
             ("qwen3:4b-q4_k_m", "mlx-community/Qwen3-4B-4bit", "q8_0")
         } else {
-            ("cpu_only_deterministic_or_1_5b", "blocked_low_memory", "q8_0")
+            (
+                "cpu_only_deterministic_or_1_5b",
+                "blocked_low_memory",
+                "q8_0",
+            )
         };
 
     json!({

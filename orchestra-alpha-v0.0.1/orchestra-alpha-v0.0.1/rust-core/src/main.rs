@@ -70,7 +70,12 @@ fn macos_mem() -> Result<Value> {
         .output()
         .ok()
         .filter(|o| o.status.success())
-        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u64>().ok())
+        .and_then(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .trim()
+                .parse::<u64>()
+                .ok()
+        })
         .ok_or_else(|| err("failed to read macOS hw.memsize"))?;
     let total_mib = total_bytes / (1024 * 1024);
     let vm_out = Command::new("vm_stat")
