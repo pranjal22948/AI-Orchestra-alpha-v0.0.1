@@ -2961,9 +2961,8 @@ fn select_adaptive_strategy_and_model(
 
     let can_fit_14b = available_vram_mib >= 10240;
     let wants_14b = is_coding && can_fit_14b && profile != "eco";
-    let selected_model = if wants_14b {
-        "qwen3:14b"
-    } else if resident_model == "qwen3:14b" && is_coding && can_fit_14b {
+    let selected_model = if wants_14b || (resident_model == "qwen3:14b" && is_coding && can_fit_14b)
+    {
         "qwen3:14b"
     } else {
         "qwen3:8b"
