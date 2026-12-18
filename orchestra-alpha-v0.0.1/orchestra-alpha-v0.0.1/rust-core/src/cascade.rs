@@ -772,9 +772,6 @@ mod tests {
             try_deterministic_solve("Memory budget: total=16384 reserve=-500"),
             None
         );
-        assert_eq!(
-            try_deterministic_solve("Memory budget: reserve=2048"),
-            None
-        );
+        assert_eq!(try_deterministic_solve("Memory budget: reserve=2048"), None);
     }
 }
