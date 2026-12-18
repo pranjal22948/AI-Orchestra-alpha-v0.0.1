@@ -2315,6 +2315,28 @@ fn main() -> Result<()> {
                 serde_json::to_string_pretty(&run_self_correction_benchmark())?
             );
         }
+        Some("shadow-eval") => {
+            let mut outcomes_path: Option<PathBuf> = None;
+            let mut policy_path: Option<PathBuf> = None;
+            let mut idx = 1;
+            while idx < a.len() {
+                match a[idx].as_str() {
+                    "--outcomes" if idx + 1 < a.len() => {
+                        outcomes_path = Some(PathBuf::from(&a[idx + 1]));
+                        idx += 2;
+                    }
+                    "--policy-file" if idx + 1 < a.len() => {
+                        policy_path = Some(PathBuf::from(&a[idx + 1]));
+                        idx += 2;
+                    }
+                    _ => idx += 1,
+                }
+            }
+            let op = outcomes_path.ok_or_else(|| err("shadow-eval requires --outcomes PATH"))?;
+            let pp = policy_path.ok_or_else(|| err("shadow-eval requires --policy-file PATH"))?;
+            let report = run_shadow_policy_learning(&op, &pp)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        }
         Some("run") if a.len() >= 5 => {
             let allow_synthetic = a.iter().any(|s| s == "--allow-synthetic-telemetry")
                 && std::env::var("ORCHESTRA_TEST_MODE").ok().as_deref() == Some("1");
@@ -2487,8 +2509,101 @@ fn rollback_policy_file(path: &Path) -> Result<Value> {
     Ok(store)
 }
 
-/// Generation XIII (Missions 2 & 3): Hierarchical domain -> specialist routing.
-/// Preserves First Ideology: all personas share ONE loaded model.
+/// Generation XIV (Missions 7 & 8): Autonomous Bayesian shadow-evaluated policy learning.
+/// Reads verified dev outcomes JSONL, computes Beta(1,1) smoothed failure rates, evaluates
+/// a candidate policy in shadow mode against the trusted policy, and promotes only when
+/// expected net benefit is positive (preserving full rollback history).
+fn run_shadow_policy_learning(outcomes_path: &Path, policy_path: &Path) -> Result<Value> {
+    let raw = fs::read_to_string(outcomes_path)?;
+    let mut stats: BTreeMap<String, (u64, u64, u64)> = BTreeMap::new();
+    let mut rows_read: u64 = 0;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        if v["split"].as_str() == Some("held_out") {
+            continue;
+        }
+        let spec = v["specialist"]
+            .as_str()
+            .or_else(|| v["domain"].as_str())
+            .unwrap_or("generalist")
+            .to_string();
+        let ok = v["correct"].as_bool().unwrap_or(false);
+        let toks = v["completion_tokens"].as_u64().unwrap_or(0);
+        let entry = stats.entry(spec).or_insert((0, 0, 0));
+        entry.0 += 1;
+        if !ok {
+            entry.1 += 1;
+        }
+        entry.2 += toks;
+        rows_read += 1;
+    }
+
+    let mut store = load_or_init_policy(policy_path);
+    let cur_ver = store["policy_version"].as_u64().unwrap_or(1);
+    let prev_overrides = store["promoted_overrides"].clone();
+    let mut candidate_overrides = prev_overrides.clone();
+    let mut shadow_evaluations = Vec::new();
+    let mut promoted_specialists = Vec::new();
+
+    for (spec, (total, fails, toks)) in &stats {
+        let bayes_p_fail = (*fails as f64 + 1.0) / (*total as f64 + 2.0);
+        let mean_toks = *toks as f64 / (*total).max(1) as f64;
+        let expected_fix_prob = 0.45;
+        let expected_gain = bayes_p_fail * expected_fix_prob;
+        let token_penalty = (mean_toks / 2000.0).min(0.08);
+        let net_utility = expected_gain - token_penalty;
+        let promote_spec = *total >= 3 && bayes_p_fail >= 0.25 && net_utility > 0.05;
+        if promote_spec {
+            candidate_overrides[spec] = json!({
+                "force_verifier": true,
+                "min_tokens": 320,
+                "bayes_p_fail": (bayes_p_fail * 10000.0).round() / 10000.0
+            });
+            promoted_specialists.push(spec.clone());
+        }
+        shadow_evaluations.push(json!({
+            "specialist": spec,
+            "dev_samples": total,
+            "dev_failures": fails,
+            "bayes_p_fail": (bayes_p_fail * 10000.0).round() / 10000.0,
+            "expected_net_utility": (net_utility * 10000.0).round() / 10000.0,
+            "shadow_decision": if promote_spec { "promote_override" } else { "keep_trusted" }
+        }));
+    }
+
+    let promoted = !promoted_specialists.is_empty() && candidate_overrides != prev_overrides;
+    if promoted {
+        if let Some(hist) = store["rollback_history"].as_array_mut() {
+            hist.push(json!({
+                "policy_version": cur_ver,
+                "promoted_overrides": prev_overrides
+            }));
+        }
+        store["policy_version"] = json!(cur_ver + 1);
+        store["promoted_overrides"] = candidate_overrides;
+        atomic(policy_path, &serde_json::to_string_pretty(&store)?)?;
+    }
+
+    Ok(json!({
+        "learning_mode": "bayesian_shadow_evaluation",
+        "held_out_excluded": true,
+        "rows_evaluated": rows_read,
+        "policy_version_before": cur_ver,
+        "policy_version_after": store["policy_version"].as_u64().unwrap_or(cur_ver),
+        "promoted": promoted,
+        "promoted_specialists": promoted_specialists,
+        "shadow_evaluations": shadow_evaluations
+    }))
+}
+
+/// Generation XIV (Missions 1, 2, 3, 6): Zero-leakage hierarchical domain -> specialist routing.
+/// Pure engineering role instructions (zero benchmark keyword lists); all personas share ONE model.
 fn classify_hierarchical_route(
     low: &str,
     numeric_wp: bool,
@@ -2501,25 +2616,37 @@ fn classify_hierarchical_route(
             "You are a concise, precise assistant. Answer directly and accurately.",
         );
     }
-    if numeric_wp {
-        return (
-            "Quantitative",
-            "gpu-math-specialist",
-            "You are a GPU systems and quantitative specialist sharing one loaded model. NEVER guess numbers mentally. First write the exact arithmetic equation and step-by-step calculation, then end on the final line with ONLY: FINAL_ANSWER: <exact number>",
-        );
-    }
     if low.contains("return only valid json") {
         return (
             "StructuredIO",
             "structured-json-specialist",
-            "You are a structured-output specialist sharing one loaded model. Return ONLY valid compact JSON with exact requested keys and zero markdown fences.",
+            "You are a structured-output specialist sharing one loaded model. Return ONLY valid compact JSON matching the requested schema with zero markdown fences.",
         );
     }
     if low.contains("extract the exact value") || low.contains("reply with only the exact value") {
         return (
             "StructuredIO",
             "context-extraction-specialist",
-            "You are a precision extraction specialist sharing one loaded model. Reply with ONLY the exact value from the text.",
+            "You are a precision extraction specialist sharing one loaded model. Reply with ONLY the exact requested value from the provided text.",
+        );
+    }
+    if low.contains("def ")
+        || low.contains("trace this python")
+        || low.contains("write a python")
+        || low.contains("fix this python")
+        || low.contains("python function")
+    {
+        return (
+            "Programming",
+            "python-debugging-specialist",
+            "You are a senior Python software engineer sharing one loaded model. For coding or bug-fix tasks, output clean, complete, bug-free Python code handling all edge cases. For code traces, compute each step accurately and end with the exact final output.",
+        );
+    }
+    if numeric_wp {
+        return (
+            "Quantitative",
+            "gpu-math-specialist",
+            "You are a quantitative systems engineer sharing one loaded model. Never guess numbers mentally. Write out the exact formula and each arithmetic step clearly, then end on the final line with ONLY: FINAL_ANSWER: <exact number>",
         );
     }
     if low.contains("security")
@@ -2529,14 +2656,13 @@ fn classify_hierarchical_route(
         || low.contains("content-length")
         || low.contains("secret")
         || low.contains("injection")
-        || low.contains("orchestra_telemetry_trace")
         || low.contains("0.0.0.0")
         || low.contains("authentication")
     {
         return (
             "Security",
             "security-specialist",
-            "You are a release security engineer sharing one loaded model. Answer concisely in 2-3 sentences naming the exact vulnerability class and defense (e.g., loopback, auth, OOM, DoS, prompt injection, fail-closed, blocked, production vs synthetic, DNS rebinding, credential leak) without restating the question.",
+            "You are a security engineer sharing one loaded model. Answer concisely and precisely, identifying the threat model, failure mode, and exact defense mechanism without restating the question.",
         );
     }
     if low.contains("rust")
@@ -2553,14 +2679,7 @@ fn classify_hierarchical_route(
         return (
             "Programming",
             "rust-systems-specialist",
-            "You are a principal Rust systems engineer sharing one loaded model. Answer concisely in 2-3 sentences using exact Rust terminology (e.g., unsafe, from_bits, saturating vs None, reentrant deadlock, acquire/release memory ordering, dangling lifetime, double panic abort) without restating the question.",
-        );
-    }
-    if low.contains("python") || low.contains("trace this") || low.contains("gil") {
-        return (
-            "Programming",
-            "python-debugging-specialist",
-            "You are a senior Python debugging specialist sharing one loaded model. Trace execution step by step and give the exact concise output or root cause.",
+            "You are a principal Rust systems engineer sharing one loaded model. Answer concisely and precisely using exact language semantics, memory-safety invariants, and concurrency guarantees without restating the question.",
         );
     }
     if low.contains("condvar")
@@ -2575,7 +2694,7 @@ fn classify_hierarchical_route(
         return (
             "SystemsInfrastructure",
             "concurrency-os-specialist",
-            "You are an OS and concurrency specialist sharing one loaded model. Answer concisely in 2-3 sentences naming the exact primitive or hazard (e.g., Condvar, partial dependency blocking, stale PID duplicate prevention, deadlock, livelock) without restating the question.",
+            "You are an operating systems and concurrency engineer sharing one loaded model. Answer concisely and precisely, identifying the synchronization primitive, scheduling invariant, or concurrency hazard.",
         );
     }
     if low.contains("circuit breaker")
@@ -2592,7 +2711,7 @@ fn classify_hierarchical_route(
         return (
             "SystemsInfrastructure",
             "distributed-systems-specialist",
-            "You are a distributed systems architect sharing one loaded model. Answer concisely in 2-3 sentences naming exact reliability mechanisms (e.g., half-open probe, jitter preventing thundering herd, monotonic clock vs NTP skew, partial checkpoint preventing corruption, quota backoff, crash-safe resumable append-only logs) without restating the question.",
+            "You are a distributed systems architect sharing one loaded model. Answer concisely and precisely, focusing on fault tolerance, state transitions, timing guarantees, and failure recovery.",
         );
     }
     if low.contains("dijkstra")
@@ -2607,7 +2726,7 @@ fn classify_hierarchical_route(
         return (
             "AlgorithmsAndCS",
             "algorithms-ds-specialist",
-            "You are an algorithms and data structures specialist sharing one loaded model. Answer concisely in 2-3 sentences naming the exact formal proof or mechanism (e.g., negative edge breaks greedy choice, hash collision false positives, prefix/LPS table, exchange argument, time/space complexity) without restating the question.",
+            "You are an algorithms and data structures specialist sharing one loaded model. Answer concisely and precisely, stating the formal correctness invariant or complexity proof.",
         );
     }
     if low.contains("sqlite")
@@ -2618,20 +2737,20 @@ fn classify_hierarchical_route(
         return (
             "SystemsInfrastructure",
             "database-storage-specialist",
-            "You are a database storage engineer sharing one loaded model. Answer concisely in 2-3 sentences naming the exact storage invariant, isolation level, or indexing mechanism.",
+            "You are a database storage engineer sharing one loaded model. Answer concisely and precisely, stating the storage invariant, isolation guarantee, or indexing mechanism.",
         );
     }
     if low.contains("tcp") || low.contains("http") || low.contains("dns") || low.contains("tls") {
         return (
             "SystemsInfrastructure",
             "networking-perf-specialist",
-            "You are a networking and performance specialist sharing one loaded model. Answer concisely in 2-3 sentences naming the exact protocol mechanism, bottleneck, or mitigation.",
+            "You are a networking and performance engineer sharing one loaded model. Answer concisely and precisely, identifying the protocol behavior, bottleneck, or mitigation.",
         );
     }
     (
         "SystemsInfrastructure",
         "software-architecture-specialist",
-        "You are a principal software architect sharing one loaded model. Answer concisely in 2-3 sentences naming the exact architectural invariant, failure mode, and mitigation.",
+        "You are a principal software architect sharing one loaded model. Answer concisely and precisely, stating the core invariant, failure mode, and engineering trade-off.",
     )
 }
 
@@ -3359,6 +3478,49 @@ fn run_self_correction_benchmark() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gen14_zero_leakage_personas_and_shadow_policy_learning() {
+        // Verify zero answer-hinting keyword lists ("e.g.,") in any specialist prompt
+        for sample in [
+            "security ssrf check",
+            "rust borrow lifetime",
+            "condvar mutex deadlock",
+            "circuit breaker backoff",
+            "dijkstra negative edge",
+            "trace this python code",
+        ] {
+            let (_, _, prompt) = classify_hierarchical_route(sample, false, true);
+            assert!(!prompt.contains("e.g.,"), "hint leak in prompt: {prompt}");
+        }
+        // Verify Python trace routes to python-debugging-specialist even when numeric_wp=true
+        let (b_py, s_py, _) = classify_hierarchical_route(
+            "trace this python code and reply with just the integer",
+            true,
+            true,
+        );
+        assert_eq!((b_py, s_py), ("Programming", "python-debugging-specialist"));
+
+        // Verify autonomous Bayesian shadow-evaluated policy learning + held_out exclusion
+        let tmp_out = std::env::temp_dir().join("gen14_shadow_outcomes.jsonl");
+        let tmp_pol = std::env::temp_dir().join("gen14_shadow_policy.json");
+        let _ = fs::remove_file(&tmp_out);
+        let _ = fs::remove_file(&tmp_pol);
+        let lines = [
+            json!({"split":"dev","specialist":"gpu-math-specialist","correct":false,"completion_tokens":80}).to_string(),
+            json!({"split":"dev","specialist":"gpu-math-specialist","correct":false,"completion_tokens":90}).to_string(),
+            json!({"split":"dev","specialist":"gpu-math-specialist","correct":true,"completion_tokens":100}).to_string(),
+            json!({"split":"held_out","specialist":"rust-systems-specialist","correct":false,"completion_tokens":50}).to_string(),
+        ]
+        .join("\n");
+        fs::write(&tmp_out, lines).unwrap();
+        let rep = run_shadow_policy_learning(&tmp_out, &tmp_pol).unwrap();
+        assert_eq!(rep["promoted"].as_bool(), Some(true));
+        assert_eq!(rep["rows_evaluated"].as_u64(), Some(3));
+        assert_eq!(rep["policy_version_after"].as_u64(), Some(2));
+        let _ = fs::remove_file(&tmp_out);
+        let _ = fs::remove_file(&tmp_pol);
+    }
 
     #[test]
     fn gen13_hierarchical_routing_step_checker_and_policy_learning() {
