@@ -5,6 +5,7 @@
 
 use serde_json::{json, Value};
 
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BackendStatus {
     Detected,
@@ -51,7 +52,7 @@ pub fn plan_apple_unified_memory(
     } else if total_unified_gib <= 16 {
         4096
     } else {
-        (total_mib / 7).max(4096).min(12288)
+        (total_mib / 7).clamp(4096, 12288)
     };
     let wired_gpu_cap_mib = (total_mib.saturating_mul(75)) / 100;
     let compression_headroom_mib = swap_used_mib / 2;
