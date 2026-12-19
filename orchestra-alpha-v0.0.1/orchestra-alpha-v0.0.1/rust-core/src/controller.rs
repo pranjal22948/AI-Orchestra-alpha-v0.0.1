@@ -11,6 +11,80 @@ use crate::cascade;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 
+/// Output type classification for output-type-aware verification (Gen XIX Mission 1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputType {
+    ExecutableCode,
+    MultiFilePatch,
+    StructuredJson,
+    MathematicalAnswer,
+    TechnicalExplanation,
+    NaturalLanguage,
+}
+
+impl OutputType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ExecutableCode => "executable_code",
+            Self::MultiFilePatch => "multi_file_patch",
+            Self::StructuredJson => "structured_json",
+            Self::MathematicalAnswer => "mathematical_answer",
+            Self::TechnicalExplanation => "technical_explanation",
+            Self::NaturalLanguage => "natural_language",
+        }
+    }
+}
+
+/// Classify expected output type so prose-based LLM verification never overwrites
+/// executable code, multi-file patches, or strict JSON outputs (Gen XIX Mission 1).
+pub fn classify_output_type(task: &str) -> OutputType {
+    let low = task.to_ascii_lowercase();
+    if low.contains("two-file python package")
+        || low.contains("multi-file")
+        || low.contains("patch") && (low.contains(".py") || low.contains(".rs"))
+    {
+        return OutputType::MultiFilePatch;
+    }
+    if low.contains("return only python code")
+        || low.contains("return only the fixed python function")
+        || low.contains("return only the python function")
+        || low.contains("return only rust code")
+        || low.contains("write a python function")
+        || low.contains("implement a python function")
+        || low.contains("fix this python function")
+        || low.contains("fix the rust function")
+    {
+        return OutputType::ExecutableCode;
+    }
+    if low.contains("return only valid json") || low.contains("json schema") {
+        return OutputType::StructuredJson;
+    }
+    if low.contains("reply with only the integer")
+        || low.contains("reply with just the integer")
+        || low.contains("compute ")
+    {
+        return OutputType::MathematicalAnswer;
+    }
+    if low.contains("explain")
+        || low.contains("deadlock")
+        || low.contains("security")
+        || low.contains("architecture")
+        || low.contains("vram")
+    {
+        return OutputType::TechnicalExplanation;
+    }
+    OutputType::NaturalLanguage
+}
+
+/// Prose-based LLM verification is strictly forbidden for executable code,
+/// multi-file patches, and structured JSON (prefer objective compilation/tests/parsing).
+pub fn prose_llm_verifier_allowed(out_type: OutputType) -> bool {
+    !matches!(
+        out_type,
+        OutputType::ExecutableCode | OutputType::MultiFilePatch | OutputType::StructuredJson
+    )
+}
+
 /// Eight explicit orchestration execution modes (Mission 4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExecutionMode {
@@ -111,6 +185,8 @@ pub struct UnifiedDecision {
     pub needs_llm: bool,
     pub deterministic_answer: Option<String>,
     pub broad_domain: String,
+    pub output_type: OutputType,
+    pub prose_llm_verifier_allowed: bool,
     pub is_pure_code_output: bool,
     pub selected_model: String,
     pub resident_model: String,
@@ -142,6 +218,8 @@ impl UnifiedDecision {
             "needs_llm": self.needs_llm,
             "deterministic_answer": self.deterministic_answer,
             "broad_domain": self.broad_domain,
+            "output_type": self.output_type.as_str(),
+            "prose_llm_verifier_allowed": self.prose_llm_verifier_allowed,
             "is_pure_code_output": self.is_pure_code_output,
             "selected_model": self.selected_model,
             "resident_model": self.resident_model,
@@ -503,6 +581,8 @@ pub fn lookup_model_policy(
 /// Authoritative Unified Intelligence Controller decision entry point (Mission 1).
 pub fn decide_unified(inp: &ControllerInput, learned_policy: Option<&Value>) -> UnifiedDecision {
     let (domain, is_pure_code) = classify_domain_and_code_intent(&inp.task);
+    let output_type = classify_output_type(&inp.task);
+    let prose_verifier_ok = prose_llm_verifier_allowed(output_type);
 
     // Stage 1: Zero-LLM Deterministic Execution (highest priority, zero GPU energy)
     if inp.enable_deterministic {
@@ -512,6 +592,8 @@ pub fn decide_unified(inp: &ControllerInput, learned_policy: Option<&Value>) -> 
                 needs_llm: false,
                 deterministic_answer: Some(det),
                 broad_domain: "deterministic".to_string(),
+                output_type: OutputType::MathematicalAnswer,
+                prose_llm_verifier_allowed: false,
                 is_pure_code_output: false,
                 selected_model: inp.resident_model.clone(),
                 resident_model: inp.resident_model.clone(),
@@ -630,6 +712,8 @@ pub fn decide_unified(inp: &ControllerInput, learned_policy: Option<&Value>) -> 
         needs_llm: true,
         deterministic_answer: None,
         broad_domain: domain.to_string(),
+        output_type,
+        prose_llm_verifier_allowed: prose_verifier_ok,
         is_pure_code_output: is_pure_code,
         selected_model,
         resident_model: inp.resident_model.clone(),
@@ -1046,6 +1130,10 @@ pub fn derive_and_shadow_evaluate_policy(
             continue;
         }
         let best_acc = eligible.iter().map(|x| x.1).fold(0.0_f64, f64::max);
+        // Gen XIX Mission 5: guard against noisy/contradictory evidence (reject low-confidence <0.70)
+        if best_acc < 0.70 {
+            continue;
+        }
         // Select cheapest (lowest J/correct) mode within 2pp of best accuracy
         let winner = eligible
             .iter()
@@ -1225,5 +1313,47 @@ mod tests {
             res["model_domain_overrides"]["qwen3:14b::programming"]["execution_mode"],
             "direct_inference"
         );
+    }
+
+    #[test]
+    fn gen19_output_type_blocks_prose_verifier_for_deadlock_code_and_patches() {
+        let code_deadlock = "Write a Python function canonical_lock_order(lock_names) to prevent deadlock. Return ONLY Python code.";
+        assert_eq!(
+            classify_output_type(code_deadlock),
+            OutputType::ExecutableCode
+        );
+        assert!(!prose_llm_verifier_allowed(classify_output_type(
+            code_deadlock
+        )));
+
+        let patch_task = "You are given a two-file Python package (scheduler/models.py and scheduler/planner.py). Fix plan_order.";
+        assert_eq!(classify_output_type(patch_task), OutputType::MultiFilePatch);
+        assert!(!prose_llm_verifier_allowed(classify_output_type(patch_task)));
+
+        let explain_task = "Explain why holding a Rust MutexGuard across await causes a deadlock.";
+        assert_eq!(
+            classify_output_type(explain_task),
+            OutputType::TechnicalExplanation
+        );
+        assert!(prose_llm_verifier_allowed(classify_output_type(
+            explain_task
+        )));
+    }
+
+    #[test]
+    fn gen19_policy_learning_rejects_noisy_small_sample_and_contradictory_evidence() {
+        // Contradictory 50/50 outcomes + small n=2 sample must NOT promote
+        let noisy = vec![
+            json!({"split": "dev", "model": "qwen3:8b", "domain": "security", "execution_mode": "direct_inference", "correct": true, "energy_j": 100.0}),
+            json!({"split": "dev", "model": "qwen3:8b", "domain": "security", "execution_mode": "direct_inference", "correct": false, "energy_j": 100.0}),
+            json!({"split": "dev", "model": "qwen3:8b", "domain": "security", "execution_mode": "direct_inference", "correct": true, "energy_j": 100.0}),
+            json!({"split": "dev", "model": "qwen3:8b", "domain": "security", "execution_mode": "direct_inference", "correct": false, "energy_j": 100.0}),
+            json!({"split": "dev", "model": "qwen3:8b", "domain": "planning", "execution_mode": "single_specialist", "correct": true, "energy_j": 100.0}),
+            json!({"split": "dev", "model": "qwen3:8b", "domain": "planning", "execution_mode": "single_specialist", "correct": true, "energy_j": 100.0}),
+        ];
+        let cur = json!({"policy_version": 1, "model_domain_overrides": {}});
+        let res = derive_and_shadow_evaluate_policy(&noisy, &cur).unwrap();
+        assert_eq!(res["promoted"], false);
+        assert_eq!(res["policy_version"], 1);
     }
 }

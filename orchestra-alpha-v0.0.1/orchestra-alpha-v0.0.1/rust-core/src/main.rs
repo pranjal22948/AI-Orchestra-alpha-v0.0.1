@@ -3655,7 +3655,12 @@ fn execute_integrated_task(
     let is_extraction_or_json = low.contains("extract the exact value")
         || low.contains("return only valid json")
         || low.contains("reply with only the exact value");
-    let needs_verifier = opts.enable_self_correct && is_code_or_risk && !is_extraction_or_json;
+    let output_type = controller::classify_output_type(task);
+    let prose_verifier_allowed = controller::prose_llm_verifier_allowed(output_type);
+    let needs_verifier = opts.enable_self_correct
+        && is_code_or_risk
+        && !is_extraction_or_json
+        && prose_verifier_allowed;
     let task_kind = if low.contains("return only valid json") {
         "json"
     } else if numeric_wp {
