@@ -701,6 +701,71 @@ pub fn composite_score_multi_objective(
         / 1000.0
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParetoCandidate {
+    pub id: String,
+    pub accuracy: f64,
+    pub correct_tasks_per_sec: f64,
+    pub peak_vram_mib: u64,
+    pub p95_latency_ms: f64,
+    pub stability: f64,
+}
+
+impl ParetoCandidate {
+    /// Returns true if `self` Pareto-dominates `other` (at least as good on all
+    /// objectives and strictly better on at least one).
+    pub fn dominates(&self, other: &Self) -> bool {
+        let ge_all = self.accuracy >= other.accuracy
+            && self.correct_tasks_per_sec >= other.correct_tasks_per_sec
+            && self.peak_vram_mib <= other.peak_vram_mib
+            && self.p95_latency_ms <= other.p95_latency_ms
+            && self.stability >= other.stability;
+        let gt_one = self.accuracy > other.accuracy
+            || self.correct_tasks_per_sec > other.correct_tasks_per_sec
+            || self.peak_vram_mib < other.peak_vram_mib
+            || self.p95_latency_ms < other.p95_latency_ms
+            || self.stability > other.stability;
+        ge_all && gt_one
+    }
+}
+
+/// Mission 8 (v0.0.2): Exact non-dominated Pareto frontier over verified
+/// accuracy, useful throughput, peak VRAM, latency, and stability.
+pub fn compute_pareto_frontier(candidates: &[ParetoCandidate]) -> Vec<ParetoCandidate> {
+    let mut front = Vec::new();
+    for (i, cand) in candidates.iter().enumerate() {
+        let dominated = candidates
+            .iter()
+            .enumerate()
+            .any(|(j, other)| i != j && other.dominates(cand));
+        if !dominated {
+            front.push(cand.clone());
+        }
+    }
+    front.sort_by(|a, b| {
+        b.accuracy
+            .total_cmp(&a.accuracy)
+            .then_with(|| b.correct_tasks_per_sec.total_cmp(&a.correct_tasks_per_sec))
+    });
+    front
+}
+
+pub fn pareto_frontier_json(candidates: &[ParetoCandidate]) -> Value {
+    let front = compute_pareto_frontier(candidates);
+    json!({
+        "total_candidates": candidates.len(),
+        "pareto_optimal_count": front.len(),
+        "frontier": front.iter().map(|c| json!({
+            "id": c.id,
+            "accuracy": c.accuracy,
+            "correct_tasks_per_sec": c.correct_tasks_per_sec,
+            "peak_vram_mib": c.peak_vram_mib,
+            "p95_latency_ms": c.p95_latency_ms,
+            "stability": c.stability
+        })).collect::<Vec<_>>()
+    })
+}
+
 pub fn propose_advisory_for_suite(
     db_path: &Path,
     hardware_key: &str,
@@ -1018,5 +1083,40 @@ mod tests {
         );
 
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn pareto_frontier_eliminates_dominated_configurations() {
+        let cands = vec![
+            ParetoCandidate {
+                id: "fast-high-acc".into(),
+                accuracy: 0.953,
+                correct_tasks_per_sec: 0.601,
+                peak_vram_mib: 7311,
+                p95_latency_ms: 6573.0,
+                stability: 1.0,
+            },
+            ParetoCandidate {
+                id: "strictly-dominated".into(),
+                accuracy: 0.812,
+                correct_tasks_per_sec: 0.187,
+                peak_vram_mib: 7311,
+                p95_latency_ms: 17713.0,
+                stability: 0.95,
+            },
+            ParetoCandidate {
+                id: "ultra-fast-direct".into(),
+                accuracy: 0.477,
+                correct_tasks_per_sec: 0.886,
+                peak_vram_mib: 7307,
+                p95_latency_ms: 523.0,
+                stability: 1.0,
+            },
+        ];
+        let front = compute_pareto_frontier(&cands);
+        assert_eq!(front.len(), 2);
+        assert!(front.iter().any(|c| c.id == "fast-high-acc"));
+        assert!(front.iter().any(|c| c.id == "ultra-fast-direct"));
+        assert!(!front.iter().any(|c| c.id == "strictly-dominated"));
     }
 }

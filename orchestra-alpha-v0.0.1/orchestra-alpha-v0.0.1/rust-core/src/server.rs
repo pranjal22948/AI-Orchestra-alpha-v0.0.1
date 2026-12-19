@@ -1,0 +1,724 @@
+// SPDX-License-Identifier: Apache-2.0
+// Headless Intelligence Service (Section 85)
+// Loopback-by-default HTTP/1.1 JSON API with zero external crate dependencies,
+// fail-closed non-loopback authentication, bounded request/header limits,
+// per-window rate limiting, and TaskLifecycle + Cascade integration.
+
+use crate::{cascade, kernel, state_machine};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, VecDeque};
+use std::io::{self, Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub const DEFAULT_BIND_ADDR: &str = "127.0.0.1:8787";
+pub const MAX_HEADER_BYTES: usize = 8 * 1024;
+pub const MAX_BODY_BYTES: usize = 64 * 1024;
+pub const MAX_RETAINED_JOBS: usize = 256;
+pub const MIN_AUTH_TOKEN_LEN: usize = 16;
+
+#[derive(Clone, Debug)]
+pub struct ServerConfig {
+    pub bind_addr: String,
+    pub auth_token: Option<String>,
+    pub rate_limit_per_min: usize,
+    pub max_requests: Option<u64>,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            bind_addr: DEFAULT_BIND_ADDR.to_string(),
+            auth_token: None,
+            rate_limit_per_min: 60,
+            max_requests: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct JobRecord {
+    pub id: String,
+    pub task: String,
+    pub profile: String,
+    pub status: String,
+    pub created_unix_ms: u128,
+    pub updated_unix_ms: u128,
+    pub cascade_stage: String,
+    pub deterministic_answer: Option<String>,
+    pub kernel_plan: Value,
+    pub lifecycle: Value,
+    pub cancelled: bool,
+}
+
+impl JobRecord {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "task": self.task,
+            "profile": self.profile,
+            "status": self.status,
+            "created_unix_ms": self.created_unix_ms,
+            "updated_unix_ms": self.updated_unix_ms,
+            "cascade_stage": self.cascade_stage,
+            "deterministic_answer": self.deterministic_answer,
+            "kernel_plan": self.kernel_plan,
+            "lifecycle": self.lifecycle,
+            "cancelled": self.cancelled,
+        })
+    }
+}
+
+struct ServiceState {
+    started_at: Instant,
+    bind_addr: String,
+    auth_token: Option<String>,
+    rate_limit_per_min: usize,
+    request_timestamps: VecDeque<Instant>,
+    jobs: BTreeMap<String, JobRecord>,
+    job_order: VecDeque<String>,
+    next_job_seq: u64,
+    total_requests: u64,
+}
+
+impl ServiceState {
+    fn new(cfg: &ServerConfig, actual_bind: String) -> Self {
+        Self {
+            started_at: Instant::now(),
+            bind_addr: actual_bind,
+            auth_token: cfg.auth_token.clone(),
+            rate_limit_per_min: cfg.rate_limit_per_min.max(1),
+            request_timestamps: VecDeque::new(),
+            jobs: BTreeMap::new(),
+            job_order: VecDeque::new(),
+            next_job_seq: 1,
+            total_requests: 0,
+        }
+    }
+
+    fn check_rate_limit(&mut self) -> bool {
+        let now = Instant::now();
+        let cutoff = Duration::from_secs(60);
+        while let Some(&front) = self.request_timestamps.front() {
+            if now.duration_since(front) > cutoff {
+                self.request_timestamps.pop_front();
+            } else {
+                break;
+            }
+        }
+        if self.request_timestamps.len() >= self.rate_limit_per_min {
+            return false;
+        }
+        self.request_timestamps.push_back(now);
+        true
+    }
+
+    fn insert_job(&mut self, record: JobRecord) {
+        let id = record.id.clone();
+        self.jobs.insert(id.clone(), record);
+        self.job_order.push_back(id);
+        while self.job_order.len() > MAX_RETAINED_JOBS {
+            if let Some(old_id) = self.job_order.pop_front() {
+                self.jobs.remove(&old_id);
+            }
+        }
+    }
+}
+
+pub fn validate_server_config(cfg: &ServerConfig) -> std::result::Result<SocketAddr, String> {
+    let addr: SocketAddr = cfg
+        .bind_addr
+        .parse()
+        .map_err(|e| format!("invalid bind address '{}': {e}", cfg.bind_addr))?;
+    let is_loopback = match addr.ip() {
+        IpAddr::V4(v4) => v4.is_loopback(),
+        IpAddr::V6(v6) => v6.is_loopback(),
+    };
+    if !is_loopback {
+        match cfg.auth_token.as_deref() {
+            None => {
+                return Err(
+                    "refusing to bind non-loopback address without --auth-token / ORCHESTRA_API_TOKEN"
+                        .to_string(),
+                );
+            }
+            Some(tok) if tok.len() < MIN_AUTH_TOKEN_LEN => {
+                return Err(format!(
+                    "non-loopback auth token must be at least {MIN_AUTH_TOKEN_LEN} characters"
+                ));
+            }
+            Some(_) => {}
+        }
+    } else if let Some(tok) = cfg.auth_token.as_deref() {
+        if tok.is_empty() {
+            return Err("auth token cannot be empty string".to_string());
+        }
+    }
+    Ok(addr)
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff: u8 = 0;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn now_unix_ms() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+}
+
+struct HttpRequest {
+    method: String,
+    path: String,
+    headers: BTreeMap<String, String>,
+    body: Vec<u8>,
+}
+
+enum ParseError {
+    BadRequest(&'static str),
+    PayloadTooLarge(&'static str),
+    Io,
+}
+
+fn read_http_request(stream: &mut TcpStream) -> std::result::Result<HttpRequest, ParseError> {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+
+    let mut buf = Vec::with_capacity(1024);
+    let mut chunk = [0u8; 1024];
+    let header_end = loop {
+        if buf.len() > MAX_HEADER_BYTES {
+            return Err(ParseError::PayloadTooLarge("request headers exceed 8 KiB"));
+        }
+        let n = stream.read(&mut chunk).map_err(|_| ParseError::Io)?;
+        if n == 0 {
+            return Err(ParseError::BadRequest("empty request"));
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos + 4;
+        }
+    };
+
+    let header_str = std::str::from_utf8(&buf[..header_end - 4])
+        .map_err(|_| ParseError::BadRequest("invalid UTF-8 in headers"))?;
+    let mut lines = header_str.split("\r\n");
+    let req_line = lines
+        .next()
+        .ok_or(ParseError::BadRequest("missing request line"))?;
+    let mut parts = req_line.split_whitespace();
+    let method = parts
+        .next()
+        .ok_or(ParseError::BadRequest("missing HTTP method"))?
+        .to_string();
+    let raw_path = parts
+        .next()
+        .ok_or(ParseError::BadRequest("missing HTTP path"))?;
+    let path = raw_path.split('?').next().unwrap_or(raw_path).to_string();
+
+    let mut headers = BTreeMap::new();
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+        }
+    }
+
+    let content_length: usize = match headers.get("content-length") {
+        Some(v) => v
+            .parse::<usize>()
+            .map_err(|_| ParseError::BadRequest("invalid Content-Length"))?,
+        None => 0,
+    };
+    if content_length > MAX_BODY_BYTES {
+        return Err(ParseError::PayloadTooLarge(
+            "request body exceeds 64 KiB limit",
+        ));
+    }
+
+    let mut body = buf[header_end..].to_vec();
+    while body.len() < content_length {
+        let remaining = content_length - body.len();
+        let to_read = remaining.min(chunk.len());
+        let n = stream
+            .read(&mut chunk[..to_read])
+            .map_err(|_| ParseError::Io)?;
+        if n == 0 {
+            return Err(ParseError::BadRequest("truncated request body"));
+        }
+        body.extend_from_slice(&chunk[..n]);
+    }
+    body.truncate(content_length);
+
+    Ok(HttpRequest {
+        method,
+        path,
+        headers,
+        body,
+    })
+}
+
+fn write_json_response(stream: &mut TcpStream, status: u16, reason: &str, payload: &Value) {
+    let body = serde_json::to_vec(payload).unwrap_or_else(|_| b"{}".to_vec());
+    let header = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\nX-Orchestra-Service: headless-v1\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(header.as_bytes());
+    let _ = stream.write_all(&body);
+    let _ = stream.flush();
+}
+
+fn handle_request(
+    req: &HttpRequest,
+    state: &Arc<Mutex<ServiceState>>,
+    resource_provider: &dyn Fn() -> Value,
+) -> (u16, &'static str, Value) {
+    let mut guard = match state.lock() {
+        Ok(g) => g,
+        Err(_) => {
+            return (
+                500,
+                "Internal Server Error",
+                json!({"error": "service state poisoned"}),
+            );
+        }
+    };
+    guard.total_requests = guard.total_requests.saturating_add(1);
+
+    if !guard.check_rate_limit() {
+        return (
+            429,
+            "Too Many Requests",
+            json!({
+                "error": "rate_limit_exceeded",
+                "limit_per_min": guard.rate_limit_per_min
+            }),
+        );
+    }
+
+    if let Some(expected_token) = guard.auth_token.as_deref() {
+        let provided = req
+            .headers
+            .get("authorization")
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .unwrap_or("");
+        if !constant_time_eq(provided.as_bytes(), expected_token.as_bytes()) {
+            return (
+                401,
+                "Unauthorized",
+                json!({"error": "missing or invalid Bearer token"}),
+            );
+        }
+    }
+
+    match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/health") => {
+            let active_jobs = guard
+                .jobs
+                .values()
+                .filter(|j| j.status == "queued" || j.status == "running")
+                .count();
+            (
+                200,
+                "OK",
+                json!({
+                    "status": "ok",
+                    "service": "ai-orchestra-headless",
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "first_ideology": "Agents are not models",
+                    "uptime_secs": guard.started_at.elapsed().as_secs(),
+                    "bind_addr": guard.bind_addr,
+                    "auth_required": guard.auth_token.is_some(),
+                    "active_jobs": active_jobs,
+                    "retained_jobs": guard.jobs.len(),
+                    "total_requests": guard.total_requests,
+                }),
+            )
+        }
+        ("GET", "/api/resources") => {
+            drop(guard);
+            let res = resource_provider();
+            (200, "OK", res)
+        }
+        ("GET", "/api/jobs") => {
+            let list: Vec<Value> = guard
+                .job_order
+                .iter()
+                .rev()
+                .filter_map(|id| guard.jobs.get(id).map(JobRecord::to_json))
+                .collect();
+            (200, "OK", json!({"count": list.len(), "jobs": list}))
+        }
+        ("POST", "/api/jobs") => {
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(e) => {
+                    return (
+                        400,
+                        "Bad Request",
+                        json!({"error": format!("invalid JSON body: {e}")}),
+                    );
+                }
+            };
+            let task = match parsed.get("task").and_then(|v| v.as_str()) {
+                Some(t) if !t.trim().is_empty() => t.trim().to_string(),
+                _ => {
+                    return (
+                        400,
+                        "Bad Request",
+                        json!({"error": "field 'task' must be a non-empty string"}),
+                    );
+                }
+            };
+            let profile = parsed
+                .get("profile")
+                .and_then(|v| v.as_str())
+                .unwrap_or("balanced")
+                .to_string();
+
+            let seq = guard.next_job_seq;
+            guard.next_job_seq = guard.next_job_seq.saturating_add(1);
+            let job_id = format!("job-{seq:06}");
+            let ts = now_unix_ms();
+
+            let mut lifecycle = state_machine::TaskLifecycle::new(&job_id);
+            let _ = lifecycle.transition(state_machine::TaskState::Validated, "api request valid");
+            let cascade_est = cascade::predict_and_cascade(&task);
+            let _ = lifecycle.transition(
+                state_machine::TaskState::Classified,
+                cascade_est.initial_stage.as_str(),
+            );
+            let kplan = kernel::kernel_plan(
+                &task,
+                kernel::EnergyProfile::parse(&profile),
+                None,
+                0,
+                false,
+                None,
+            );
+
+            let (status, det_answer) = if let Some(ans) = cascade_est.deterministic_answer.clone() {
+                let _ = lifecycle.transition(
+                    state_machine::TaskState::Completed,
+                    "stage1 deterministic zero-llm solver",
+                );
+                ("completed".to_string(), Some(ans))
+            } else {
+                let _ = lifecycle.transition(
+                    state_machine::TaskState::Planned,
+                    "awaiting inference worker",
+                );
+                ("queued".to_string(), None)
+            };
+
+            let record = JobRecord {
+                id: job_id,
+                task,
+                profile,
+                status,
+                created_unix_ms: ts,
+                updated_unix_ms: ts,
+                cascade_stage: cascade_est.initial_stage.as_str().to_string(),
+                deterministic_answer: det_answer,
+                kernel_plan: kplan,
+                lifecycle: lifecycle.to_json(),
+                cancelled: false,
+            };
+            let out = record.to_json();
+            guard.insert_job(record);
+            (201, "Created", out)
+        }
+        ("GET", p) if p.starts_with("/api/jobs/") => {
+            let id = &p["/api/jobs/".len()..];
+            match guard.jobs.get(id) {
+                Some(job) => (200, "OK", job.to_json()),
+                None => (
+                    404,
+                    "Not Found",
+                    json!({"error": "job not found", "id": id}),
+                ),
+            }
+        }
+        ("POST", p) if p.starts_with("/api/jobs/") && p.ends_with("/cancel") => {
+            let id = &p["/api/jobs/".len()..p.len() - "/cancel".len()];
+            match guard.jobs.get_mut(id) {
+                Some(job) => {
+                    if job.status == "completed" || job.status == "cancelled" {
+                        return (
+                            409,
+                            "Conflict",
+                            json!({
+                                "error": "job already in terminal state",
+                                "id": id,
+                                "status": job.status
+                            }),
+                        );
+                    }
+                    job.status = "cancelled".to_string();
+                    job.cancelled = true;
+                    job.updated_unix_ms = now_unix_ms();
+                    (200, "OK", job.to_json())
+                }
+                None => (
+                    404,
+                    "Not Found",
+                    json!({"error": "job not found", "id": id}),
+                ),
+            }
+        }
+        _ => (
+            404,
+            "Not Found",
+            json!({"error": "route not found", "method": req.method, "path": req.path}),
+        ),
+    }
+}
+
+pub fn run_server_with_listener<F>(
+    listener: TcpListener,
+    cfg: ServerConfig,
+    shutdown: Arc<AtomicBool>,
+    resource_provider: Arc<F>,
+) -> io::Result<u64>
+where
+    F: Fn() -> Value + Send + Sync + 'static,
+{
+    let actual_bind = listener
+        .local_addr()
+        .map(|a| a.to_string())
+        .unwrap_or_else(|_| cfg.bind_addr.clone());
+    let state = Arc::new(Mutex::new(ServiceState::new(&cfg, actual_bind)));
+    let handled = Arc::new(AtomicU64::new(0));
+    listener.set_nonblocking(true)?;
+
+    loop {
+        if shutdown.load(Ordering::SeqCst) {
+            break;
+        }
+        if let Some(max) = cfg.max_requests {
+            if handled.load(Ordering::SeqCst) >= max {
+                break;
+            }
+        }
+        match listener.accept() {
+            Ok((mut stream, _peer)) => {
+                let _ = stream.set_nonblocking(false);
+                match read_http_request(&mut stream) {
+                    Ok(req) => {
+                        let (status, reason, body) =
+                            handle_request(&req, &state, resource_provider.as_ref());
+                        write_json_response(&mut stream, status, reason, &body);
+                    }
+                    Err(ParseError::PayloadTooLarge(msg)) => {
+                        write_json_response(
+                            &mut stream,
+                            413,
+                            "Payload Too Large",
+                            &json!({"error": msg}),
+                        );
+                    }
+                    Err(ParseError::BadRequest(msg)) => {
+                        write_json_response(
+                            &mut stream,
+                            400,
+                            "Bad Request",
+                            &json!({"error": msg}),
+                        );
+                    }
+                    Err(ParseError::Io) => {}
+                }
+                handled.fetch_add(1, Ordering::SeqCst);
+            }
+            Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(handled.load(Ordering::SeqCst))
+}
+
+pub fn serve<F>(cfg: ServerConfig, resource_provider: F) -> std::result::Result<(), String>
+where
+    F: Fn() -> Value + Send + Sync + 'static,
+{
+    let addr = validate_server_config(&cfg)?;
+    let listener = TcpListener::bind(addr).map_err(|e| format!("failed to bind {addr}: {e}"))?;
+    let actual = listener
+        .local_addr()
+        .map(|a| a.to_string())
+        .unwrap_or_else(|_| addr.to_string());
+    println!(
+        "{}",
+        json!({
+            "event": "headless_service_started",
+            "bind_addr": actual,
+            "auth_required": cfg.auth_token.is_some(),
+            "rate_limit_per_min": cfg.rate_limit_per_min
+        })
+    );
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let _ = run_server_with_listener(listener, cfg, shutdown, Arc::new(resource_provider))
+        .map_err(|e| format!("server error: {e}"))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn raw_http_call(addr: SocketAddr, request: &str) -> (u16, Value) {
+        let mut s = TcpStream::connect(addr).expect("connect to test server");
+        s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        s.write_all(request.as_bytes()).unwrap();
+        s.flush().unwrap();
+        let mut resp = String::new();
+        s.read_to_string(&mut resp).unwrap();
+        let (head, body) = resp.split_once("\r\n\r\n").expect("valid HTTP response");
+        let status: u16 = head
+            .lines()
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse()
+            .unwrap();
+        let json: Value = serde_json::from_str(body).expect("JSON body");
+        (status, json)
+    }
+
+    #[test]
+    fn non_loopback_bind_requires_strong_auth_token() {
+        let no_token = ServerConfig {
+            bind_addr: "0.0.0.0:8787".into(),
+            auth_token: None,
+            ..Default::default()
+        };
+        assert!(validate_server_config(&no_token).is_err());
+
+        let weak_token = ServerConfig {
+            bind_addr: "0.0.0.0:8787".into(),
+            auth_token: Some("short".into()),
+            ..Default::default()
+        };
+        assert!(validate_server_config(&weak_token).is_err());
+
+        let strong_token = ServerConfig {
+            bind_addr: "0.0.0.0:8787".into(),
+            auth_token: Some("orchestra-secret-token-2026".into()),
+            ..Default::default()
+        };
+        assert!(validate_server_config(&strong_token).is_ok());
+    }
+
+    #[test]
+    fn headless_service_end_to_end_jobs_cancel_auth_and_limits() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let shutdown_bg = shutdown.clone();
+        let cfg = ServerConfig {
+            bind_addr: addr.to_string(),
+            auth_token: Some("test-token-1234567890".into()),
+            rate_limit_per_min: 10,
+            max_requests: Some(9),
+        };
+        let handle = std::thread::spawn(move || {
+            run_server_with_listener(
+                listener,
+                cfg,
+                shutdown_bg,
+                Arc::new(|| json!({"available_ram_mib": 12000, "vram_free_mib": 14000})),
+            )
+            .unwrap()
+        });
+
+        // 1. Missing token -> 401
+        let (st, _) = raw_http_call(addr, "GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assert_eq!(st, 401);
+
+        // 2. Authorized GET /health -> 200
+        let (st, j) = raw_http_call(
+            addr,
+            "GET /health HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer test-token-1234567890\r\n\r\n",
+        );
+        assert_eq!(st, 200);
+        assert_eq!(j["status"], "ok");
+        assert_eq!(j["first_ideology"], "Agents are not models");
+
+        // 3. GET /api/resources -> 200
+        let (st, j) = raw_http_call(
+            addr,
+            "GET /api/resources HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer test-token-1234567890\r\n\r\n",
+        );
+        assert_eq!(st, 200);
+        assert_eq!(j["available_ram_mib"], 12000);
+
+        // 4. POST /api/jobs with deterministic Stage 1 arithmetic -> 201 completed
+        let body1 = r#"{"task":"Compute 17 * 23","profile":"balanced"}"#;
+        let req1 = format!(
+            "POST /api/jobs HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer test-token-1234567890\r\nContent-Length: {}\r\n\r\n{}",
+            body1.len(),
+            body1
+        );
+        let (st, j) = raw_http_call(addr, &req1);
+        assert_eq!(st, 201);
+        assert_eq!(j["status"], "completed");
+        assert_eq!(j["deterministic_answer"], "391");
+
+        // 5. POST /api/jobs with complex non-deterministic task -> 201 queued
+        let body2 = r#"{"task":"Design a distributed consensus protocol for edge nodes"}"#;
+        let req2 = format!(
+            "POST /api/jobs HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer test-token-1234567890\r\nContent-Length: {}\r\n\r\n{}",
+            body2.len(),
+            body2
+        );
+        let (st, j2) = raw_http_call(addr, &req2);
+        assert_eq!(st, 201);
+        assert_eq!(j2["status"], "queued");
+        let job2_id = j2["id"].as_str().unwrap().to_string();
+
+        // 6. GET /api/jobs/<id> -> 200
+        let req3 = format!(
+            "GET /api/jobs/{job2_id} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer test-token-1234567890\r\n\r\n"
+        );
+        let (st, j3) = raw_http_call(addr, &req3);
+        assert_eq!(st, 200);
+        assert_eq!(j3["id"], job2_id);
+
+        // 7. POST /api/jobs/<id>/cancel -> 200 cancelled
+        let req4 = format!(
+            "POST /api/jobs/{job2_id}/cancel HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer test-token-1234567890\r\n\r\n"
+        );
+        let (st, j4) = raw_http_call(addr, &req4);
+        assert_eq!(st, 200);
+        assert_eq!(j4["status"], "cancelled");
+        assert_eq!(j4["cancelled"], true);
+
+        // 8. Re-cancel terminal job -> 409 Conflict
+        let (st, _) = raw_http_call(addr, &req4);
+        assert_eq!(st, 409);
+
+        // 9. Oversized Content-Length -> 413 Payload Too Large
+        let (st, _) = raw_http_call(
+            addr,
+            "POST /api/jobs HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer test-token-1234567890\r\nContent-Length: 999999\r\n\r\n{}",
+        );
+        assert_eq!(st, 413);
+
+        shutdown.store(true, Ordering::SeqCst);
+        let count = handle.join().unwrap();
+        assert_eq!(count, 9);
+    }
+}
