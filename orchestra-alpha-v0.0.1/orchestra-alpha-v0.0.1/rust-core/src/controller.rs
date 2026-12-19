@@ -273,8 +273,7 @@ pub fn compute_dynamic_concurrency(inp: &ConcurrencyInput) -> (usize, String) {
         _ => (2048, 6144, 2, 80, 6000.0),
     };
 
-    let mem_pressure =
-        inp.avail_vram_mib < vram_reserve_mib || inp.avail_ram_mib < ram_reserve_mib;
+    let mem_pressure = inp.avail_vram_mib < vram_reserve_mib || inp.avail_ram_mib < ram_reserve_mib;
     let thermal_critical = inp.gpu_temp_c >= temp_cap_c;
 
     if inp.profile.eq_ignore_ascii_case("gaming") && (mem_pressure || thermal_critical) {
@@ -412,8 +411,9 @@ pub fn lookup_model_policy(
             reasoning_budget_tokens: 0,
             verification_justified: false,
             correction_justified: true,
-            rationale: "14b_direct_code_policy_prevents_specialist_critique_and_compression_regression"
-                .to_string(),
+            rationale:
+                "14b_direct_code_policy_prevents_specialist_critique_and_compression_regression"
+                    .to_string(),
         };
     }
 
@@ -860,12 +860,15 @@ pub fn plan_predictive_residency(
                 *same_model_ready
                     .iter()
                     .max_by(|&&a, &&b| {
-                        remaining[a].priority.cmp(&remaining[b].priority).then_with(|| {
-                            remaining[b]
-                                .deadline_s
-                                .partial_cmp(&remaining[a].deadline_s)
-                                .unwrap_or(std::cmp::Ordering::Equal)
-                        })
+                        remaining[a]
+                            .priority
+                            .cmp(&remaining[b].priority)
+                            .then_with(|| {
+                                remaining[b]
+                                    .deadline_s
+                                    .partial_cmp(&remaining[a].deadline_s)
+                                    .unwrap_or(std::cmp::Ordering::Equal)
+                            })
                     })
                     .unwrap()
             } else {
@@ -873,12 +876,15 @@ pub fn plan_predictive_residency(
                 *ready_indices
                     .iter()
                     .max_by(|&&a, &&b| {
-                        remaining[a].priority.cmp(&remaining[b].priority).then_with(|| {
-                            remaining[b]
-                                .deadline_s
-                                .partial_cmp(&remaining[a].deadline_s)
-                                .unwrap_or(std::cmp::Ordering::Equal)
-                        })
+                        remaining[a]
+                            .priority
+                            .cmp(&remaining[b].priority)
+                            .then_with(|| {
+                                remaining[b]
+                                    .deadline_s
+                                    .partial_cmp(&remaining[a].deadline_s)
+                                    .unwrap_or(std::cmp::Ordering::Equal)
+                            })
                     })
                     .unwrap()
             }
