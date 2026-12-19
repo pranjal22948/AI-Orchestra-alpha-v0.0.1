@@ -1328,7 +1328,9 @@ mod tests {
 
         let patch_task = "You are given a two-file Python package (scheduler/models.py and scheduler/planner.py). Fix plan_order.";
         assert_eq!(classify_output_type(patch_task), OutputType::MultiFilePatch);
-        assert!(!prose_llm_verifier_allowed(classify_output_type(patch_task)));
+        assert!(!prose_llm_verifier_allowed(classify_output_type(
+            patch_task
+        )));
 
         let explain_task = "Explain why holding a Rust MutexGuard across await causes a deadlock.";
         assert_eq!(
