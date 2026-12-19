@@ -970,9 +970,15 @@ pub fn derive_and_shadow_evaluate_policy(
     let mut held_out_rejected: u64 = 0;
     let mut dev_used: u64 = 0;
 
-    // Group by (model, domain) -> strategy -> (correct, total, total_j, total_s)
-    let mut stats: BTreeMap<(String, String), BTreeMap<String, (u64, u64, f64, f64)>> =
-        BTreeMap::new();
+    #[derive(Default)]
+    struct ModeStats {
+        correct: u64,
+        total: u64,
+        energy_j: f64,
+        elapsed_s: f64,
+    }
+    type DomainModeMap = BTreeMap<(String, String), BTreeMap<String, ModeStats>>;
+    let mut stats: DomainModeMap = BTreeMap::new();
 
     for rec in outcomes {
         let split = rec["split"].as_str().unwrap_or("dev");
@@ -1003,13 +1009,13 @@ pub fn derive_and_shadow_evaluate_policy(
             .entry((model.to_string(), domain.to_string()))
             .or_default()
             .entry(mode.to_string())
-            .or_insert((0, 0, 0.0, 0.0));
+            .or_default();
         if correct {
-            entry.0 += 1;
+            entry.correct += 1;
         }
-        entry.1 += 1;
-        entry.2 += energy_j;
-        entry.3 += elapsed_s;
+        entry.total += 1;
+        entry.energy_j += energy_j;
+        entry.elapsed_s += elapsed_s;
     }
 
     if dev_used == 0 {
@@ -1025,11 +1031,15 @@ pub fn derive_and_shadow_evaluate_policy(
         // Require at least 3 verified samples per candidate mode
         let eligible: Vec<(&String, f64, f64, u64)> = mode_map
             .iter()
-            .filter(|(_, (_, n, _, _))| *n >= 3)
-            .map(|(m, (c, n, ej, _es))| {
-                let acc = (*c as f64) / (*n as f64);
-                let j_per_corr = if *c > 0 { *ej / (*c as f64) } else { 1e9 };
-                (m, acc, j_per_corr, *n)
+            .filter(|(_, s)| s.total >= 3)
+            .map(|(m, s)| {
+                let acc = (s.correct as f64) / (s.total as f64);
+                let j_per_corr = if s.correct > 0 {
+                    s.energy_j / (s.correct as f64)
+                } else {
+                    1e9
+                };
+                (m, acc, j_per_corr, s.total)
             })
             .collect();
         if eligible.is_empty() {
