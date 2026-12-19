@@ -1,13 +1,13 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "version": 2,
+  "version": 1,
   "metadata": {
-    "timestamp": "2026-12-17T15:13:31.284524+00:00",
+    "timestamp": "2026-12-19T15:01:40.117295+00:00",
     "component": {
       "type": "application",
       "name": "ai-orchestra",
-      "version": "0.0.2-alpha",
+      "version": "0.1.0-alpha",
       "licenses": [
         {
           "license": {
@@ -77,12 +77,6 @@
           "content": "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba"
         }
       ]
-    },
-    {
-      "type": "application",
-      "name": "ai-orchestra-desktop",
-      "version": "0.0.1",
-      "purl": "pkg:cargo/ai-orchestra-desktop@0.0.1"
     },
     {
       "type": "library",
@@ -2351,12 +2345,6 @@
           "content": "5df339f526ea9a60e371768d50efc2f2508c7203290731565d1f7a6f71d21747"
         }
       ]
-    },
-    {
-      "type": "application",
-      "name": "orchestra-core",
-      "version": "0.0.1",
-      "purl": "pkg:cargo/orchestra-core@0.0.1"
     },
     {
       "type": "library",

@@ -1,51 +1,36 @@
-# Installation Guide — AI Orchestra Alpha v0.0.1
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Installation Guide — AI Orchestra v0.1.0-alpha
 
 ## Prerequisites
 
-- **Rust:** `1.89.0` or newer (`rustup toolchain install 1.89.0`)
-- **Python:** `3.12` or newer (standard library only; no external `pip` packages required)
-- **Linux Desktop Build Libraries (Ubuntu/Debian):**
+- **Prebuilt Binaries:** No compiler required. Verify SHA-256 checksums against `SHA256SUMS.txt`.
+- **Optional Inference Engine (for LLM tasks):** Ollama (`http://127.0.0.1:11434`) or `llama.cpp` (`llama-server` on `127.0.0.1:8080`). Stage 1 deterministic tasks run without an LLM.
+- **Building from Source:** Rust `1.89.0+`, Python `3.12+`, and on Linux:
   ```bash
   sudo apt-get update
   sudo apt-get install -y libgl1-mesa-dev libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev pkg-config bubblewrap
   ```
-- **Inference Engine (Optional, for physical inference):** `llama.cpp` (`llama-server`) or Ollama running on loopback (`127.0.0.1`).
 
-## Option 1 — Build from Source (Recommended)
+## Option 1 — Prebuilt Release Archives (Recommended)
+
+- **Windows (`x86_64`):** Extract `orchestra-v0.1.0-alpha-windows-x86_64.zip` (`orchestra-core.exe`, `ai-orchestra-desktop.exe`).
+- **Linux (`x86_64`):** Extract `orchestra-v0.1.0-alpha-linux-x86_64.tar.gz` (`orchestra-core`, `ai-orchestra-desktop`).
+- **macOS (`ARM64`):** Extract `orchestra-v0.1.0-alpha-macos-arm64.zip` (`orchestra-core`, `ai-orchestra-desktop`, unsigned `AI Orchestra.app`).
+  - *Note:* `AI Orchestra.app` is unsigned and un-notarized.
+
+## Option 2 — Build from Standalone Source
 
 ```bash
-git clone https://github.com/pranjal22948/AI-Orchestra-alpha-v0.0.1.git
-cd AI-Orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1
+unzip orchestra-v0.1.0-alpha-source.zip
+cd orchestra-v0.1.0-alpha
 
-# Build Rust runtime and desktop app with locked dependencies
 cargo build --release --locked --manifest-path rust-core/Cargo.toml
 cargo build --release --locked --manifest-path desktop/Cargo.toml
-```
 
-Binaries are produced at:
-- Linux: `rust-core/target/release/orchestra-core` and `desktop/target/release/ai-orchestra-desktop`
-- Windows: `rust-core\target\release\orchestra-core.exe` and `desktop\target\release\ai-orchestra-desktop.exe`
-
-## Option 2 — Prebuilt Release Executables
-
-Download the Linux (`orchestra-ubuntu-latest`) or Windows (`orchestra-windows-latest`) release artifacts from the GitHub Release page and verify the accompanying `.sha256` checksum before running.
-
-## Verification
-
-```bash
-# Run Rust unit & integration tests
+# Verify
+./rust-core/target/release/orchestra-core --version
 cargo test --locked --manifest-path rust-core/Cargo.toml
 cargo test --locked --manifest-path desktop/Cargo.toml
-
-# Run Python regression tests
-python -m unittest discover -s tests -v
-
-# Check hardware profile & hybrid offload planner
-./rust-core/target/release/orchestra-core constrain-plan --profile config/hardware-profiles/l4-24g-constrained-to-rtx5080-14_5g.json --topology dense --model-gib 19.8 --layers 64 --ctx 2048 --concurrency 4
+python3 -m unittest discover -s tests -v
 ```
-
-## Troubleshooting
-
-- **`cargo build --locked` fails with toolchain version error:** Ensure Rust `1.89.0` is active (`rustup override set 1.89.0`).
-- **Sandbox tests report `BLOCKED` on Windows or non-Bubblewrap Linux:** Expected fail-closed behavior. Install `bubblewrap` on Linux for OS-enforced untrusted code evaluation.
-- **Port conflict on `8080`:** Override the monitoring/inference port via CLI flags to an unused loopback port (e.g., `18080`).

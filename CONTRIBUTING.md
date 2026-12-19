@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
 # Contributing to AI Orchestra
 
 Thank you for your interest in contributing to **AI Orchestra**.
@@ -10,7 +12,7 @@ Thank you for your interest in contributing to **AI Orchestra**.
 
 ## Development Workflow
 
-1. Fork the repository and create a feature branch from `ci-validation` (or `main` after initial release).
+1. Fork the repository and create a feature branch from `main` (or active development branch).
 2. Keep changes focused and include deterministic regression tests.
 3. Verify formatting, linting, and tests before opening a pull request:
    ```bash
