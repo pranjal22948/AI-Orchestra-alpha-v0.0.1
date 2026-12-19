@@ -2,7 +2,7 @@ name: AI Orchestra Cross-Platform Rust CI
 
 on:
   push:
-    branches: [ci-validation, v0.0.2-dev, v0.0.3-dev, v0.0.4-gen3, v0.0.5-gen4-8]
+    branches: [ci-validation, v0.0.2-dev, v0.0.3-dev, v0.0.4-gen3, v0.0.5-gen4-8, main]
   pull_request:
     branches: [ci-validation, v0.0.2-dev, v0.0.3-dev, v0.0.4-gen3, v0.0.5-gen4-8, main]
   workflow_dispatch:
@@ -146,7 +146,7 @@ jobs:
         run: |
           mkdir -p "validation-ci/AI Orchestra.app/Contents/MacOS"
           cp desktop/target/release/ai-orchestra-desktop "validation-ci/AI Orchestra.app/Contents/MacOS/ai-orchestra-desktop"
-          printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>CFBundleName</key><string>AI Orchestra</string><key>CFBundleIdentifier</key><string>org.aiorchestra.desktop</string><key>CFBundleVersion</key><string>0.0.5-gen16</string><key>CFBundleExecutable</key><string>ai-orchestra-desktop</string><key>NSHighResolutionCapable</key><true/></dict></plist>\n' > "validation-ci/AI Orchestra.app/Contents/Info.plist"
+          printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>CFBundleName</key><string>AI Orchestra</string><key>CFBundleIdentifier</key><string>org.aiorchestra.desktop</string><key>CFBundleVersion</key><string>0.1.0-alpha</string><key>CFBundleShortVersionString</key><string>0.1.0-alpha</string><key>CFBundleExecutable</key><string>ai-orchestra-desktop</string><key>NSHighResolutionCapable</key><true/></dict></plist>\n' > "validation-ci/AI Orchestra.app/Contents/Info.plist"
 
       - name: Verify standalone release archive (extracted into fresh repo)
         run: python scripts/verify_standalone_archive.py

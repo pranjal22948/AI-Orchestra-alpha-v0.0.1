@@ -1979,6 +1979,9 @@ fn parse_supervise(args: &[String]) -> Result<()> {
 fn main() -> Result<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
     match a.first().map(String::as_str) {
+        Some("version" | "--version" | "-V") => {
+            println!("orchestra-core {}", env!("CARGO_PKG_VERSION"));
+        }
         Some("hardware") => println!("{}", platform::hardware()),
         Some("bench") => println!("{}", platform::bench()),
         Some("monitor") => platform::serve(a.get(1).map(|s| s.parse()).transpose()?.unwrap_or(8766))?,

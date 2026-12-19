@@ -810,8 +810,9 @@ fn main() -> eframe::Result<()> {
             .with_min_inner_size([840.0, 560.0]),
         ..Default::default()
     };
+    let title = format!("AI Orchestra v{}", env!("CARGO_PKG_VERSION"));
     eframe::run_native(
-        "AI Orchestra",
+        &title,
         options,
         Box::new(move |_| {
             Ok(Box::new(App {
