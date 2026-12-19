@@ -1,0 +1,24 @@
+name: Gen XVIII Isolated Bubblewrap Evaluation
+on:
+  push:
+    branches: [isolated-code-eval-gen18]
+jobs:
+  bwrap-eval:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Bubblewrap
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+      - name: Verify bwrap & rustc
+        run: bwrap --version && rustc --version
+      - name: Run isolated Bubblewrap 48-task coding + 12-task multi-file SWE evaluation
+        run: |
+          python3 gen18_eval/eval_gen18_bwrap.py             gen18_eval/gen18-coding48-fixed14b.jsonl             gen18_eval/gen18-swe-multifile-raw.jsonl             gen18_eval/gen18-bwrap-results.json
+      - name: Upload Bubblewrap evaluation artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gen18-bwrap-results
+          path: gen18_eval/gen18-bwrap-results.json
