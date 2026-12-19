@@ -48,7 +48,6 @@ SWE_TASKS = [
             "Return only Python code for `scheduler/planner.py`."
         ),
         "hidden_test": (
-            "import pytest\n"
             "from scheduler.models import Job\n"
             "from scheduler.planner import plan_order\n"
             "jobs = [Job('c', ['a', 'b'], priority=10), Job('a', [], priority=1), Job('b', ['a'], priority=5)]\n"
@@ -114,7 +113,7 @@ SWE_TASKS = [
             "        if alloc.try_reserve(100):\n"
             "            nonlocal_c += 1\n"
             "    with lk:\n"
-            "        nonlocal ok_count\n"
+            "        global ok_count\n"
             "        ok_count += nonlocal_c\n"
             "threads = [threading.Thread(target=worker) for _ in range(8)]\n"
             "for t in threads: t.start()\n"
