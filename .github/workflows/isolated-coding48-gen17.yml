@@ -1,0 +1,58 @@
+﻿name: Isolated Bubblewrap 192-Program Fair Baselines Evaluation (Gen XVII Missions 1, 2, 3)
+on:
+  push:
+    branches: [isolated-code-eval-gen17]
+permissions:
+  contents: read
+jobs:
+  eval-bwrap-192:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Bubblewrap
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+      - name: Evaluate 192 candidate Python programs in isolated Bubblewrap sandbox
+        run: |
+          python - <<'PY'
+          import json, sys, collections
+          from pathlib import Path
+          sys.path.insert(0, "orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/scripts")
+          import coding_48_suite as c48
+
+          tasks = {t["id"]: t for t in c48.build_coding_48_suite()}
+          arts = [json.loads(l) for l in Path("gen17-coding48-baselines.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+          rows = []
+          by_cfg = collections.defaultdict(lambda: {"total": 0, "correct": 0, "blocked": 0, "incorrect": 0, "timed_out": 0, "by_split": collections.defaultdict(lambda: [0, 0])})
+          for a in arts:
+              t = tasks[a["task_id"]]
+              ok, detail = c48.verify_response(t, a["candidate_response"])
+              m = by_cfg[a["config"]]
+              m["total"] += 1
+              status = "correct" if ok else ("blocked" if "BLOCKED" in detail or "Operation not permitted" in detail else ("timed_out" if "timeout" in detail.lower() else "incorrect"))
+              m[status] += 1
+              m["by_split"][a["split"]][1] += 1
+              m["by_split"][a["split"]][0] += int(ok)
+              rows.append({
+                  "config": a["config"], "model": a["model"], "task_id": a["task_id"],
+                  "domain": a["domain"], "split": a["split"], "status": status, "correct": ok,
+                  "detail": detail[:200], "completion_tokens": a["completion_tokens"], "elapsed_s": a["elapsed_s"],
+              })
+          summary = {}
+          for cfg, m in by_cfg.items():
+              summary[cfg] = {
+                  "total": m["total"], "correct": m["correct"], "accuracy": round(m["correct"] / max(m["total"], 1), 4),
+                  "blocked": m["blocked"], "incorrect": m["incorrect"], "timed_out": m["timed_out"],
+                  "by_split": {k: {"correct": v[0], "total": v[1], "accuracy": round(v[0]/v[1], 4)} for k, v in m["by_split"].items()},
+              }
+          out = {"environment": "github-actions-disposable-ubuntu-latest-bubblewrap", "total_evaluated": len(rows), "by_config": summary, "rows": rows}
+          Path("isolated-coding48-baselines-gen17.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
+          print("GEN17_BWRAP_192:", json.dumps(summary, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: isolated-coding48-baselines-gen17
+          path: isolated-coding48-baselines-gen17.json
