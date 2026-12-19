@@ -5,6 +5,7 @@ mod apple_silicon;
 mod calibration;
 mod cascade;
 mod context;
+mod controller;
 mod engine;
 mod fingerprints;
 mod intelligence;
@@ -2517,6 +2518,8 @@ fn main() -> Result<()> {
             let mut resident = "qwen3:8b".to_string();
             let mut vram_mib: u64 = 14848;
             let mut profile = "balanced".to_string();
+            let mut predictive = false;
+            let mut min_residency_s: f64 = 30.0;
             let mut idx = 1;
             while idx < a.len() {
                 match a[idx].as_str() {
@@ -2536,13 +2539,258 @@ fn main() -> Result<()> {
                         profile = a[idx + 1].clone();
                         idx += 2;
                     }
+                    "--predictive" => {
+                        predictive = true;
+                        idx += 1;
+                    }
+                    "--min-residency-s" if idx + 1 < a.len() => {
+                        min_residency_s = a[idx + 1].parse().unwrap_or(30.0);
+                        idx += 2;
+                    }
                     _ => idx += 1,
                 }
             }
             let tf = tasks_file.ok_or_else(|| err("plan-residency requires --tasks-file PATH"))?;
             let raw_tasks: Vec<Value> = serde_json::from_str(&fs::read_to_string(tf)?)?;
-            let out = plan_residency_grouped_batch(&raw_tasks, &resident, vram_mib, &profile);
+            let out = if predictive {
+                controller::plan_predictive_residency(
+                    &raw_tasks,
+                    &resident,
+                    vram_mib,
+                    &profile,
+                    min_residency_s,
+                )
+            } else {
+                plan_residency_grouped_batch(&raw_tasks, &resident, vram_mib, &profile)
+            };
             println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Some("unified-plan") => {
+            let mut task = String::new();
+            let mut resident = "qwen3:8b".to_string();
+            let mut quant = "q4_k_m".to_string();
+            let mut engine_name = "ollama".to_string();
+            let mut profile = "balanced".to_string();
+            let mut vram_mib: u64 = 14848;
+            let mut ram_mib: u64 = 24576;
+            let mut gpu_temp_c: u64 = 60;
+            let mut queue_len: usize = 1;
+            let mut p95_ms: f64 = 2200.0;
+            let mut context_tokens: u64 = 4096;
+            let mut max_output: u64 = 512;
+            let mut policy_file: Option<PathBuf> = None;
+            let mut idx = 1;
+            while idx < a.len() {
+                match a[idx].as_str() {
+                    "--task" if idx + 1 < a.len() => {
+                        task = a[idx + 1].clone();
+                        idx += 2;
+                    }
+                    "--resident-model" if idx + 1 < a.len() => {
+                        resident = a[idx + 1].clone();
+                        idx += 2;
+                    }
+                    "--quantization" if idx + 1 < a.len() => {
+                        quant = a[idx + 1].clone();
+                        idx += 2;
+                    }
+                    "--engine" if idx + 1 < a.len() => {
+                        engine_name = a[idx + 1].clone();
+                        idx += 2;
+                    }
+                    "--profile" if idx + 1 < a.len() => {
+                        profile = a[idx + 1].clone();
+                        idx += 2;
+                    }
+                    "--vram-mib" if idx + 1 < a.len() => {
+                        vram_mib = a[idx + 1].parse().unwrap_or(14848);
+                        idx += 2;
+                    }
+                    "--ram-mib" if idx + 1 < a.len() => {
+                        ram_mib = a[idx + 1].parse().unwrap_or(24576);
+                        idx += 2;
+                    }
+                    "--gpu-temp-c" if idx + 1 < a.len() => {
+                        gpu_temp_c = a[idx + 1].parse().unwrap_or(60);
+                        idx += 2;
+                    }
+                    "--queue-len" if idx + 1 < a.len() => {
+                        queue_len = a[idx + 1].parse().unwrap_or(1);
+                        idx += 2;
+                    }
+                    "--p95-ms" if idx + 1 < a.len() => {
+                        p95_ms = a[idx + 1].parse().unwrap_or(2200.0);
+                        idx += 2;
+                    }
+                    "--context-tokens" if idx + 1 < a.len() => {
+                        context_tokens = a[idx + 1].parse().unwrap_or(4096);
+                        idx += 2;
+                    }
+                    "--max-output" if idx + 1 < a.len() => {
+                        max_output = a[idx + 1].parse().unwrap_or(512);
+                        idx += 2;
+                    }
+                    "--policy-file" if idx + 1 < a.len() => {
+                        policy_file = Some(PathBuf::from(&a[idx + 1]));
+                        idx += 2;
+                    }
+                    _ => idx += 1,
+                }
+            }
+            if task.trim().is_empty() {
+                return Err(err("unified-plan requires --task TEXT"));
+            }
+            let learned = policy_file.as_deref().map(load_or_init_policy);
+            let dec = controller::decide_unified(
+                &controller::ControllerInput {
+                    task,
+                    resident_model: resident,
+                    quantization: quant,
+                    engine: engine_name,
+                    profile,
+                    avail_vram_mib: vram_mib,
+                    avail_ram_mib: ram_mib,
+                    gpu_temp_c,
+                    queue_len,
+                    observed_p95_latency_ms: p95_ms,
+                    context_tokens,
+                    max_output_tokens: max_output,
+                    enable_deterministic: true,
+                    enable_bypass: true,
+                },
+                learned.as_ref(),
+            );
+            println!("{}", serde_json::to_string_pretty(&dec.to_json())?);
+        }
+        Some("dynamic-concurrency") => {
+            let mut model = "qwen3:8b".to_string();
+            let mut context_tokens: u64 = 4096;
+            let mut kv_quant = "q8_0".to_string();
+            let mut avail_vram_mib: u64 = 14848;
+            let mut avail_ram_mib: u64 = 24576;
+            let mut gpu_temp_c: u64 = 60;
+            let mut queue_len: usize = 4;
+            let mut p95_ms: f64 = 2200.0;
+            let mut profile = "balanced".to_string();
+            let mut idx = 1;
+            while idx < a.len() {
+                match a[idx].as_str() {
+                    "--model" if idx + 1 < a.len() => {
+                        model = a[idx + 1].clone();
+                        idx += 2;
+                    }
+                    "--context-tokens" if idx + 1 < a.len() => {
+                        context_tokens = a[idx + 1].parse().unwrap_or(4096);
+                        idx += 2;
+                    }
+                    "--kv-quant" if idx + 1 < a.len() => {
+                        kv_quant = a[idx + 1].clone();
+                        idx += 2;
+                    }
+                    "--avail-vram-mib" if idx + 1 < a.len() => {
+                        avail_vram_mib = a[idx + 1].parse().unwrap_or(14848);
+                        idx += 2;
+                    }
+                    "--avail-ram-mib" if idx + 1 < a.len() => {
+                        avail_ram_mib = a[idx + 1].parse().unwrap_or(24576);
+                        idx += 2;
+                    }
+                    "--gpu-temp-c" if idx + 1 < a.len() => {
+                        gpu_temp_c = a[idx + 1].parse().unwrap_or(60);
+                        idx += 2;
+                    }
+                    "--queue-len" if idx + 1 < a.len() => {
+                        queue_len = a[idx + 1].parse().unwrap_or(4);
+                        idx += 2;
+                    }
+                    "--p95-ms" if idx + 1 < a.len() => {
+                        p95_ms = a[idx + 1].parse().unwrap_or(2200.0);
+                        idx += 2;
+                    }
+                    "--profile" if idx + 1 < a.len() => {
+                        profile = a[idx + 1].clone();
+                        idx += 2;
+                    }
+                    _ => idx += 1,
+                }
+            }
+            let model_vram_mib = controller::estimated_model_vram_mib(&model);
+            let (slots, rationale) =
+                controller::compute_dynamic_concurrency(&controller::ConcurrencyInput {
+                    model_id: model.clone(),
+                    model_vram_mib,
+                    context_tokens,
+                    kv_quant: kv_quant.clone(),
+                    avail_vram_mib,
+                    avail_ram_mib,
+                    gpu_temp_c,
+                    queue_len,
+                    observed_p95_latency_ms: p95_ms,
+                    profile: profile.clone(),
+                });
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({
+                    "model": model,
+                    "estimated_model_vram_mib": model_vram_mib,
+                    "context_tokens": context_tokens,
+                    "kv_quant": kv_quant,
+                    "avail_vram_mib": avail_vram_mib,
+                    "avail_ram_mib": avail_ram_mib,
+                    "gpu_temp_c": gpu_temp_c,
+                    "queue_len": queue_len,
+                    "observed_p95_latency_ms": p95_ms,
+                    "profile": profile,
+                    "admitted_concurrency_slots": slots,
+                    "rationale": rationale
+                }))?
+            );
+        }
+        Some("learn-policy") => {
+            let mut outcomes_file: Option<PathBuf> = None;
+            let mut policy_file: Option<PathBuf> = None;
+            let mut out_file: Option<PathBuf> = None;
+            let mut idx = 1;
+            while idx < a.len() {
+                match a[idx].as_str() {
+                    "--outcomes-file" if idx + 1 < a.len() => {
+                        outcomes_file = Some(PathBuf::from(&a[idx + 1]));
+                        idx += 2;
+                    }
+                    "--policy-file" if idx + 1 < a.len() => {
+                        policy_file = Some(PathBuf::from(&a[idx + 1]));
+                        idx += 2;
+                    }
+                    "--out" if idx + 1 < a.len() => {
+                        out_file = Some(PathBuf::from(&a[idx + 1]));
+                        idx += 2;
+                    }
+                    _ => idx += 1,
+                }
+            }
+            let of = outcomes_file.ok_or_else(|| err("learn-policy requires --outcomes-file PATH"))?;
+            let raw = fs::read_to_string(&of)?;
+            let outcomes: Vec<Value> = if raw.trim_start().starts_with('[') {
+                serde_json::from_str(&raw)?
+            } else {
+                raw.lines()
+                    .filter(|l| !l.trim().is_empty())
+                    .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+                    .collect()
+            };
+            let cur_pol = policy_file
+                .as_deref()
+                .map(load_or_init_policy)
+                .unwrap_or_else(|| json!({"policy_version": 1, "model_domain_overrides": {}}));
+            let res = controller::derive_and_shadow_evaluate_policy(&outcomes, &cur_pol)
+                .map_err(|e| err(&e))?;
+            if let Some(op) = out_file {
+                if let Some(parent) = op.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                fs::write(op, serde_json::to_string_pretty(&res)?)?;
+            }
+            println!("{}", serde_json::to_string_pretty(&res)?);
         }
         Some("profile-policy") => {
             let mut profile = "balanced".to_string();
@@ -3420,6 +3668,31 @@ fn execute_integrated_task(
     let mut requests_log: Vec<Value> = Vec::new();
     let mut total_tokens: u64 = 0;
 
+    let learned_policy_val = opts.policy_file.as_deref().map(load_or_init_policy);
+    let unified = controller::decide_unified(
+        &controller::ControllerInput {
+            task: task.to_string(),
+            resident_model: model.to_string(),
+            quantization: "q4_k_m".to_string(),
+            engine: if endpoint.ends_with("/api/chat") {
+                "ollama".to_string()
+            } else {
+                "openai-compat".to_string()
+            },
+            profile: profile.to_string(),
+            avail_vram_mib: telemetry["vram_free"].as_u64().unwrap_or(14848),
+            avail_ram_mib: telemetry["available"].as_u64().unwrap_or(24576),
+            gpu_temp_c: telemetry["temperature"].as_u64().unwrap_or(60),
+            queue_len: 1,
+            observed_p95_latency_ms: 2200.0,
+            context_tokens: 8192,
+            max_output_tokens: max_tokens,
+            enable_deterministic: false,
+            enable_bypass: opts.enable_bypass,
+        },
+        learned_policy_val.as_ref(),
+    );
+
     let (broad_domain, specialist_name, base_sys_prompt) =
         classify_hierarchical_route(&low, numeric_wp, opts.enable_adaptive_routing);
     let effective_variant = if opts.prompt_variant == "adaptive" {
@@ -3435,7 +3708,13 @@ fn execute_integrated_task(
     } else {
         opts.prompt_variant.as_str()
     };
-    let sys_prompt_owned = apply_prompt_variant(base_sys_prompt, effective_variant);
+    let sys_prompt_owned = if unified.system_prompt_policy == "none_direct_code" {
+        // Gen XVIII Mission 2 fix: on 14B+ pure code generation, omit conflicting
+        // specialist/reviewer framing so the model emits clean executable code directly.
+        String::new()
+    } else {
+        apply_prompt_variant(base_sys_prompt, effective_variant)
+    };
     let sys_prompt = sys_prompt_owned.as_str();
     let mut policy_version_used: u64 = 1;
     let mut policy_override_applied = false;
@@ -3469,12 +3748,17 @@ fn execute_integrated_task(
     let is_ollama_chat = endpoint.ends_with("/api/chat");
     let build_payload = |sys: &str, user: &str, max_tok: u64| -> Value {
         if is_ollama_chat {
-            json!({
-                "model": model,
-                "messages": [
+            let msgs = if sys.trim().is_empty() {
+                json!([{"role": "user", "content": user}])
+            } else {
+                json!([
                     {"role": "system", "content": sys},
                     {"role": "user", "content": user}
-                ],
+                ])
+            };
+            json!({
+                "model": model,
+                "messages": msgs,
                 "stream": false,
                 "think": false,
                 "options": {
@@ -3484,12 +3768,17 @@ fn execute_integrated_task(
                 }
             })
         } else {
-            json!({
-                "model": model,
-                "messages": [
+            let msgs = if sys.trim().is_empty() {
+                json!([{"role": "user", "content": format!("{user}\n/no_think")}])
+            } else {
+                json!([
                     {"role": "system", "content": format!("{sys}\n/no_think")},
                     {"role": "user", "content": user}
-                ],
+                ])
+            };
+            json!({
+                "model": model,
+                "messages": msgs,
                 "temperature": 0.0,
                 "max_tokens": max_tok,
                 "think": false,
@@ -3688,6 +3977,7 @@ fn execute_integrated_task(
         "completion_tokens": total_tokens,
         "elapsed_ms": (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0,
         "cascade_plan": cascade_est.to_json(),
+        "unified_decision": unified.to_json(),
         "kernel_plan": kplan,
         "lifecycle": lifecycle.to_json(),
         "telemetry": telemetry,
