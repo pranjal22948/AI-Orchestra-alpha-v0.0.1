@@ -1,0 +1,67 @@
+{
+  "schema": "ai-orchestra-2.0.resource-usage.v1",
+  "recorded_at_utc": "2026-12-22",
+  "scope": "Iteration 1 (Phase A) development session resource accounting",
+  "services_purchased": [],
+  "paid_api_calls": [],
+  "public_tunnels_created": [],
+  "external_services_used": [
+    {
+      "name": "crates.io / static.crates.io",
+      "purpose": "Fetch desktop GUI dependency crates into the WSL cargo cache for offline-locked desktop build/test",
+      "cost": "free (public registry)",
+      "notes": "No new dependencies added; Cargo.lock dependency set unchanged, only root package version bumped"
+    },
+    {
+      "name": "GitHub (api.github.com, raw.githubusercontent.com)",
+      "purpose": "Primary-source reading of OpenCode, NVIDIA NOCA, NVIDIA OpenShell and Colab MCP documentation/source",
+      "cost": "free (unauthenticated public reads)",
+      "notes": "No repositories cloned or installed"
+    }
+  ],
+  "local_compute": {
+    "platform": "Windows host + WSL2 Ubuntu",
+    "rust_toolchain": "rustc 1.89.0 / cargo 1.89.0 (WSL)",
+    "python": "3.12 (Windows)",
+    "cargo_target_dirs": [
+      "$HOME/orchestra2-target (rust-core, debug+release)",
+      "$HOME/orchestra2-desktop-target (desktop, debug+release)"
+    ],
+    "approx_build_times": {
+      "rust_core_test_iteration": "~0.5 s after incremental compile; clean compile earlier in session",
+      "rust_core_release_build": "1m 11s",
+      "desktop_first_test_build_including_crate_download": "1m 33s",
+      "desktop_release_build": "1m 09s",
+      "python_unittest_discover": "36.452 s"
+    },
+    "approx_artifact_sizes": {
+      "desktop_release_binary_bytes": 9747728,
+      "rust_core_release_binary": "not recorded (not copied into the repository)"
+    },
+    "network_requests": {
+      "note": "No outbound probes were made to non-loopback hosts by orchestra-core itself during tests; adapter tests use loopback TcpListener stubs. Live adapter smoke probed 127.0.0.1 ports only."
+    }
+  },
+  "authorized_resources_not_used": [
+    {
+      "name": "Azure for Students",
+      "reason": "access unconfirmed; out of scope per requirements"
+    },
+    {
+      "name": "Microsoft Copilot Studio",
+      "reason": "access unconfirmed; out of scope per requirements"
+    },
+    {
+      "name": "websearch provider",
+      "reason": "returned HTTP 402 payment required; not purchased"
+    },
+    {
+      "name": "NVIDIA NOCA / NVIDIA OpenShell / Colab MCP",
+      "reason": "not installed; end-to-end use requires an authorized disposable environment and was not attempted"
+    }
+  ],
+  "preserved_untouched": [
+    "D:\\AI-Orchestra-Windows-Test (unversioned copy, logs, prebuilt binaries)",
+    "Historical v0.1.0-alpha documentation and validation evidence in the Git tree"
+  ]
+}

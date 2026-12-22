@@ -2,6 +2,36 @@
 
 # Changelog — AI Orchestra
 
+## [2.0.0-alpha.1] — 2026-12-22 (Development prerelease, branch `orchestra-2.0-dev`)
+
+Everything below this section is the preserved `v0.1.0-alpha` history and was not modified.
+
+### Added
+- **Shield authorization layer (`rust-core/src/shield.rs`, `orchestra-core shield`):** ordered first-match-wins `allow`/`ask`/`deny` policy evaluation with fail-closed default deny, lexical path/URL/shell normalization, credential-path and destructive-command denials, and a locked SHA-256 hash-chained JSONL audit log (`shield evaluate`, `shield audit-verify`, `shield default-policy`). Decision/audit layer only — not an OS sandbox.
+- **Verified Experience Engine (`rust-core/src/vex.rs`, `orchestra-core vex`):** SQLite experience store with hash chain; `verified_success` requires an independent verifier and evidence (self-claim verifiers rejected); similarity retrieval (`add`, `list`, `recommend`, `stats`, `verify`) reuses verified successes only.
+- **Hardware-Aware Governor planner (`rust-core/src/governor.rs`, `orchestra-core governor-plan`):** combines the existing resource guard, deterministic cascade and routing plan with eco/balanced/performance/deep profiles, explicit admission/block reasons, execution mode, concurrency and budgets; always reports `measured: false` and never launches inference.
+- **External adapter discovery (`rust-core/src/adapters.rs`, `orchestra-core adapters status`):** loopback-only probes for OpenCode HTTP API, Ollama and OpenAI-compatible local endpoints plus presence/config checks for NVIDIA NOCA, OpenShell and Colab MCP; `verified_end_to_end` is always `false`.
+- **`constrain-plan` named-flag form** (`--profile NAME --topology ... --layers ... --per-layer ... --base ... --kv ... [--actual-vram ...]`) alongside the existing positional form.
+- Phase A and 2.0 tracking documents: `CURRENT-STATE.md`, `ARCHITECTURE-AUDIT.md`, `FEATURE-MATURITY.csv`, `DEVELOPMENT-BACKLOG.md`, `TEST-RESULTS.md`, `PROGRESS.md`, `NEXT-TASKS.md`, `BLOCKERS.md`, `DECISIONS.md`, `SECURITY-STATUS.md`, `RESOURCE-USAGE.json`, plus a dated 2.0 addendum in `SECURITY-AUDIT.md`.
+- Desktop advisory buttons for Governor (live hardware), Adapter Status (no probe) and VEX Statistics.
+- CI: `orchestra-2.0-dev` branch triggers and a Linux CLI smoke step for the 2.0 commands (not yet executed on GitHub Actions at the time of writing).
+
+### Changed
+- Crate identity bumped to `2.0.0-alpha.1` (`rust-core`, `desktop` manifests and `Cargo.lock` root entries); desktop sidebar shows `CARGO_PKG_VERSION` instead of hardcoded "Generation II".
+- Desktop "RTX 5080 Constrained Plan" button now calls `constrain-plan` with the CLI-supported named flags (previously could never succeed); CLI flags and profile name corrected together.
+- Desktop `core_path` adds candidates `ORCHESTRA_CORE_BIN`, `target/release`, `bin/` and the executable directory; missing binaries and non-zero exits now report path, exit code and bounded stderr/stdout instead of one generic message.
+- macOS CI bundle plist version updated to `2.0.0-alpha.1`.
+
+### Verification
+- `rust-core`: `cargo test --locked --offline` → 93 passed, 0 failed; `cargo clippy --all-targets --locked --offline -- -D warnings` clean; `cargo fmt --check` clean; debug and release builds succeeded; CLI smoke tests passed (see `TEST-RESULTS.md`).
+- `desktop`: `cargo test --locked` → 8 passed, 0 failed; `cargo clippy --all-targets --locked -- -D warnings` clean; `cargo fmt --check` clean; release build succeeded in WSL (GUI crates fetched online).
+- Python: `python -m unittest discover -s tests` → 76 tests OK (skipped=1, Linux Bubblewrap only).
+
+### Not included / not claimed
+- No real LLM inference or multi-model comparison; no end-to-end NVIDIA NOCA / OpenShell / Colab MCP tasks; no interactive GUI evidence; no native Windows rebuild; no local `cargo-audit` re-run; no Azure for Students or Copilot Studio use. See `BLOCKERS.md`.
+
+
+
 ## [0.1.0-alpha] — 2026-12-19 (Pre-release)
 
 ### Added

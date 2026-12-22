@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod adapters;
 mod advisor;
 mod apple_silicon;
 mod calibration;
@@ -8,6 +9,7 @@ mod context;
 mod controller;
 mod engine;
 mod fingerprints;
+mod governor;
 mod intelligence;
 mod kernel;
 mod kv_budget;
@@ -20,7 +22,9 @@ mod routing;
 mod scheduler;
 mod self_correct;
 mod server;
+mod shield;
 mod state_machine;
+mod vex;
 
 use fs2::FileExt;
 use rusqlite::{params, Connection};
@@ -2064,6 +2068,44 @@ fn main() -> Result<()> {
                 serde_json::to_string_pretty(&engine::select_engine(&hw, basalt_ok, llama_ok))?
             );
         }
+        Some("constrain-plan") if a.len() >= 2 && a[1].starts_with("--") => {
+            let flag = |name: &str| {
+                a.windows(2)
+                    .find(|w| w[0] == name)
+                    .map(|w| w[1].clone())
+            };
+            let profile_name = flag("--profile").unwrap_or_else(|| "rtx5080-constrained".into());
+            let target = resource::constrained_profile(&profile_name)
+                .ok_or_else(|| err(&format!("unknown constrained hardware profile: {profile_name}")))?;
+            let topo_name = flag("--topology").unwrap_or_else(|| "dense".into());
+            let topo = engine::ModelTopology::from_name(&topo_name)
+                .ok_or_else(|| err("topology must be dense or moe"))?;
+            let layers: u64 = flag("--layers")
+                .map(|s| s.parse())
+                .transpose()?
+                .ok_or_else(|| err("constrain-plan flags require --layers"))?;
+            let per_layer: u64 = flag("--per-layer")
+                .map(|s| s.parse())
+                .transpose()?
+                .ok_or_else(|| err("constrain-plan flags require --per-layer"))?;
+            let base_mib: u64 = flag("--base")
+                .map(|s| s.parse())
+                .transpose()?
+                .ok_or_else(|| err("constrain-plan flags require --base"))?;
+            let kv_mib: u64 = flag("--kv")
+                .map(|s| s.parse())
+                .transpose()?
+                .ok_or_else(|| err("constrain-plan flags require --kv"))?;
+            let actual_vram: Option<u64> = flag("--actual-vram").map(|s| s.parse()).transpose()?;
+            let live = platform::hardware();
+            let phys = hw_profile_from_telemetry(&live);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&engine::plan_constrained_placement(
+                    &phys, &target, topo, layers, per_layer, None, base_mib, kv_mib, actual_vram
+                ))?
+            );
+        }
         Some("constrain-plan") if a.len() >= 7 => {
             let target = resource::constrained_profile(&a[1])
                 .ok_or_else(|| err("unknown constrained hardware profile"))?;
@@ -2259,6 +2301,155 @@ fn main() -> Result<()> {
                 "{}",
                 json!({"slots": n, "context_pool": n * 8192, "min_ram_mib": 6144})
             );
+        }
+        Some("shield") if a.len() >= 2 => match a[1].as_str() {
+            "default-policy" => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&shield::Policy::default_policy().to_json())?
+                );
+            }
+            "evaluate" if a.len() >= 4 => {
+                let flag = |name: &str| {
+                    a.windows(2)
+                        .find(|w| w[0] == name)
+                        .map(|w| w[1].clone())
+                };
+                let policy = match flag("--policy") {
+                    Some(p) => shield::Policy::load(Path::new(&p)).map_err(|e| err(&e))?,
+                    None => shield::Policy::default_policy(),
+                };
+                let actor = flag("--actor").unwrap_or_else(|| "cli".into());
+                let decision = shield::evaluate(&policy, &a[2], &a[3]).map_err(|e| err(&e))?;
+                let mut out = decision.to_json();
+                if let Some(audit_path) = flag("--audit") {
+                    let entry = shield::append_audit(Path::new(&audit_path), &actor, &decision)
+                        .map_err(|e| err(&e))?;
+                    out["audit_entry"] = entry.to_json();
+                }
+                println!("{}", serde_json::to_string_pretty(&out)?);
+            }
+            "audit-verify" if a.len() >= 3 => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(
+                        &shield::verify_audit(Path::new(&a[2])).map_err(|e| err(&e))?
+                    )?
+                );
+            }
+            _ => {
+                return Err(err(
+                    "usage: shield default-policy | shield evaluate ACTION RESOURCE [--policy FILE] [--actor NAME] [--audit FILE] | shield audit-verify AUDIT.jsonl",
+                ))
+            }
+        },
+        Some("vex") if a.len() >= 3 => {
+            let flag = |name: &str| {
+                a.windows(2)
+                    .find(|w| w[0] == name)
+                    .map(|w| w[1].clone())
+            };
+            let db = Path::new(&a[2]);
+            match a[1].as_str() {
+                "add" => {
+                    let input = vex::NewExperience {
+                        task: flag("--task").ok_or_else(|| err("vex add requires --task"))?,
+                        model: flag("--model")
+                            .ok_or_else(|| err("vex add requires --model"))?,
+                        strategy: flag("--strategy").unwrap_or_else(|| "single_agent".into()),
+                        outcome: flag("--outcome").ok_or_else(|| err("vex add requires --outcome"))?,
+                        verifier: flag("--verifier").unwrap_or_default(),
+                        evidence: flag("--evidence").unwrap_or_default(),
+                        tokens: flag("--tokens").and_then(|s| s.parse().ok()),
+                        latency_ms: flag("--latency-ms").and_then(|s| s.parse().ok()),
+                    };
+                    let conn = vex::open(db).map_err(|e| err(&e))?;
+                    let rec = vex::add_experience(&conn, &input).map_err(|e| err(&e))?;
+                    println!("{}", serde_json::to_string_pretty(&rec.to_json())?);
+                }
+                "list" => {
+                    let limit = flag("--limit").and_then(|s| s.parse().ok()).unwrap_or(20);
+                    let outcome = flag("--outcome");
+                    let conn = vex::open(db).map_err(|e| err(&e))?;
+                    let rows = vex::list_experiences(&conn, limit, outcome.as_deref())
+                        .map_err(|e| err(&e))?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(
+                            &json!({"count": rows.len(), "experiences": rows.iter().map(|r| r.to_json()).collect::<Vec<_>>()})
+                        )?
+                    );
+                }
+                "verify" => {
+                    let conn = vex::open(db).map_err(|e| err(&e))?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&vex::verify_chain(&conn).map_err(|e| err(&e))?)?
+                    );
+                }
+                "stats" => {
+                    let conn = vex::open(db).map_err(|e| err(&e))?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&vex::stats(&conn).map_err(|e| err(&e))?)?
+                    );
+                }
+                "recommend" if a.len() >= 4 => {
+                    let limit = flag("--limit").and_then(|s| s.parse().ok()).unwrap_or(3);
+                    let conn = vex::open(db).map_err(|e| err(&e))?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(
+                            &vex::recommend(&conn, &a[3], limit).map_err(|e| err(&e))?
+                        )?
+                    );
+                }
+                _ => {
+                    return Err(err(
+                        "usage: vex add DB --task T --model M --outcome verified_success|failed|unverified [--strategy S] --verifier V --evidence E [--tokens N] [--latency-ms N] | vex list DB [--limit N] [--outcome X] | vex verify DB | vex stats DB | vex recommend DB TASK [--limit N]",
+                    ))
+                }
+            }
+        }
+        Some("governor-plan") if a.len() >= 2 => {
+            let flag = |name: &str| {
+                a.windows(2)
+                    .find(|w| w[0] == name)
+                    .map(|w| w[1].clone())
+            };
+            let hw = match flag("--scenario") {
+                Some(name) => resource::simulation_profile(&name)
+                    .ok_or_else(|| err(&format!("unknown simulation profile: {name}")))?,
+                None => hw_profile_from_telemetry(&platform::hardware()),
+            };
+            let profile = flag("--profile").unwrap_or_else(|| "balanced".into());
+            let base_output: u64 = flag("--output")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(512);
+            let loaded_model = flag("--loaded-model");
+            let out = governor::plan_governor(
+                &a[1],
+                &hw,
+                &profile,
+                base_output,
+                a.iter().any(|s| s == "--reasoning-supported"),
+                loaded_model.as_deref(),
+            )
+            .map_err(|e| err(&e))?;
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Some("adapters") if a.len() == 1 || a.get(1).map(String::as_str) == Some("status") => {
+            let flag = |name: &str| {
+                a.windows(2)
+                    .find(|w| w[0] == name)
+                    .map(|w| w[1].clone())
+            };
+            let root = flag("--root").map(PathBuf::from);
+            let probe = !a.iter().any(|s| s == "--no-probe");
+            let opencode_url = flag("--opencode-url")
+                .unwrap_or_else(|| "http://127.0.0.1:4099".into());
+            let out = adapters::status(root.as_deref(), probe, &opencode_url);
+            println!("{}", serde_json::to_string_pretty(&out)?);
         }
         Some("telemetry") => println!("{}", serde_json::to_string_pretty(&mem()?)?),
         Some("serve") => {

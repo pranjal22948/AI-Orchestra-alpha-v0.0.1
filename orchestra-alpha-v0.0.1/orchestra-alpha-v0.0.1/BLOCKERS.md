@@ -1,0 +1,20 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# AI Orchestra 2.0 — Blockers and Environment Limits
+
+Recorded 2026-12-22. A blocker here means something that could not be verified or done in this environment; it is not silently assumed to work.
+
+| ID | Blocker | Impact | Workaround used | What would unblock it |
+|---|---|---|---|---|
+| B-1 | Native Windows `cargo`/`rustc` are not on PATH | Windows-native Rust rebuild/tests and Windows desktop exe rebuild not performed this iteration | All Rust builds/tests run in WSL Ubuntu (`rustc`/`cargo` 1.89.0); prebuilt Windows binaries under `D:\AI-Orchestra-Windows-Test` preserved untouched | Install Rust 1.89.0 toolchain on Windows and run the same commands from `rust-core/` and `desktop/` |
+| B-2 | WSL cannot write to the `/mnt/d` checkout (files owned by `nobody`; `cargo fmt` → `Permission denied`) | In-place `cargo fmt`/builds on the checkout fail | Format on a writable copy in WSL home and copy back via `\\wsl.localhost\Ubuntu\...`; `CARGO_TARGET_DIR=$HOME/...` | Fix mount/permissions (e.g. `metadata` option) or work from a WSL-native clone |
+| B-3 | NVIDIA NOCA and NVIDIA OpenShell not installed; no disposable authorized sandbox target | Adapter discovery only; no end-to-end computer-use or isolation evidence | Reviewed upstream docs/source via GitHub; adapter reports presence only, `verified_end_to_end: false` | Authorized disposable environment; install pinned release, record version/commit, run one bounded harmless task |
+| B-4 | Colab MCP not installed; browser handshake is interactive | Config detection unit-tested only; no end-to-end MCP session | Document both documented `mcp` layouts and detect them | Manual documented `uvx` setup in an OpenCode config with interactive browser authorization |
+| B-5 | No local inference server running (Ollama, llama.cpp, OpenAI-compatible) and no completion requested from OpenCode | No real LLM inference, quality, latency or multi-model comparison claims | Governor/VEX tested with simulated profiles and synthetic experience rows; adapter probes tested with loopback stubs | Start an authorized local model endpoint and run a bounded, recorded verification harness |
+| B-6 | `websearch` tool returns HTTP 402 (payment required); no search provider configured | No search-engine research | Read primary sources directly via `webfetch` (GitHub API/raw files, official docs) | Configure an available search provider or continue primary-source-only research |
+| B-7 | `opencode.ps1` cannot run (PowerShell script execution disabled) | PowerShell wrapper unusable | Use `opencode.cmd` via `cmd /c` or WSL `opencode` | Adjust execution policy by user decision, or keep using the `.cmd` shim |
+| B-8 | No interactive desktop session / GUI rendering or click-through test performed | Desktop verified by compile, clippy, fmt and 8 unit tests only | Release binary built in WSL; historical `desktop-run.log` preserved | Run the desktop on a real display and record screenshot/interaction evidence |
+| B-9 | `cargo-audit` not available offline; desktop GUI crates fetched online | RustSec audit not re-run for this iteration; only root package versions changed (no new deps) | Historical `validation-ci/rustsec-audit.json` preserved; offline registry used for core | Run CI Linux job (which installs `cargo-audit`) or `cargo install cargo-audit` in an authorized environment |
+| B-10 | GitHub Actions workflow changes not executed yet | CI smoke step is `IMPLEMENTED_UNVERIFIED` until first push/run | Ruff/Python YAML sanity only; commands mirror local smoke script | Push `orchestra-2.0-dev` (with user's remote permissions) and observe the workflow run |
+| B-11 | No physical RTX 5080 / Apple Silicon / macOS host; no signing certificates | Hardware-specific tuning and signing/notarization remain unverified/blocked | Simulated hardware profiles only; unsigned builds | Physical hardware and certificates/accounts |
+| B-12 | Azure for Students and Microsoft Copilot Studio access unconfirmed | Not used at all | Out of scope | Explicit confirmation of authorized access |

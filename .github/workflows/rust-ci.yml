@@ -2,9 +2,9 @@ name: AI Orchestra Cross-Platform Rust CI
 
 on:
   push:
-    branches: [ci-validation, v0.0.2-dev, v0.0.3-dev, v0.0.4-gen3, v0.0.5-gen4-8, main]
+    branches: [ci-validation, v0.0.2-dev, v0.0.3-dev, v0.0.4-gen3, v0.0.5-gen4-8, orchestra-2.0-dev, main]
   pull_request:
-    branches: [ci-validation, v0.0.2-dev, v0.0.3-dev, v0.0.4-gen3, v0.0.5-gen4-8, main]
+    branches: [ci-validation, v0.0.2-dev, v0.0.3-dev, v0.0.4-gen3, v0.0.5-gen4-8, orchestra-2.0-dev, main]
   workflow_dispatch:
 
 permissions:
@@ -109,6 +109,30 @@ jobs:
       - name: Build Rust core
         run: cargo build --release --locked --manifest-path rust-core/Cargo.toml
 
+      - name: CLI smoke tests for 2.0 commands (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          BIN=rust-core/target/debug/orchestra-core
+          cargo build --locked --manifest-path rust-core/Cargo.toml
+          "$BIN" version
+          "$BIN" shield evaluate fs.read workspace/src/main.rs | python -c "import json,sys; d=json.load(sys.stdin); assert d['effect']=='allow', d"
+          "$BIN" shield evaluate fs.read 'workspace/../.ssh/id_rsa' | python -c "import json,sys; d=json.load(sys.stdin); assert d['effect']=='deny', d"
+          TMP=$(mktemp -d)
+          "$BIN" shield evaluate shell.exec "cargo test --locked" --actor ci --audit "$TMP/audit.jsonl" >/dev/null
+          "$BIN" shield evaluate shell.exec "rm -rf /" --actor ci --audit "$TMP/audit.jsonl" >/dev/null
+          "$BIN" shield audit-verify "$TMP/audit.jsonl" | python -c "import json,sys; d=json.load(sys.stdin); assert d['valid'] and d['entries']==2, d"
+          DB="$TMP/vex.sqlite"
+          "$BIN" vex add "$DB" --task "Add bearer auth and rate limiting to the loopback HTTP server" --model local/qwen3-8b --outcome verified_success --verifier cargo-test --evidence "rust tests passed" >/dev/null
+          if "$BIN" vex add "$DB" --task "self claim" --model local/qwen3-8b --outcome verified_success --verifier self --evidence "model says ok" >/dev/null 2>&1; then
+            echo "self-claim verifier was not rejected"; exit 1
+          fi
+          "$BIN" vex recommend "$DB" "Add rate limiting and bearer auth to the loopback HTTP server" | python -c "import json,sys; d=json.load(sys.stdin); assert d['reuse_recommended'] and d['verified_only'], d"
+          "$BIN" vex verify "$DB" | python -c "import json,sys; d=json.load(sys.stdin); assert d['valid'] and d['entries']==1, d"
+          "$BIN" governor-plan "Compute 42 * 13" --scenario cpu-16 | python -c "import json,sys; d=json.load(sys.stdin); assert d['execution']['mode']=='deterministic_zero_llm' and d['cascade']['deterministic_answer']=='546', d"
+          "$BIN" adapters status --no-probe | python -c "import json,sys; d=json.load(sys.stdin); assert d['probe_enabled'] is False and d['verified_end_to_end'] is False, d"
+          rm -rf "$TMP"
+
       - name: Check desktop application
         run: cargo check --locked --manifest-path desktop/Cargo.toml
 
@@ -146,7 +170,7 @@ jobs:
         run: |
           mkdir -p "validation-ci/AI Orchestra.app/Contents/MacOS"
           cp desktop/target/release/ai-orchestra-desktop "validation-ci/AI Orchestra.app/Contents/MacOS/ai-orchestra-desktop"
-          printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>CFBundleName</key><string>AI Orchestra</string><key>CFBundleIdentifier</key><string>org.aiorchestra.desktop</string><key>CFBundleVersion</key><string>0.1.0-alpha</string><key>CFBundleShortVersionString</key><string>0.1.0-alpha</string><key>CFBundleExecutable</key><string>ai-orchestra-desktop</string><key>NSHighResolutionCapable</key><true/></dict></plist>\n' > "validation-ci/AI Orchestra.app/Contents/Info.plist"
+          printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>CFBundleName</key><string>AI Orchestra</string><key>CFBundleIdentifier</key><string>org.aiorchestra.desktop</string><key>CFBundleVersion</key><string>2.0.0-alpha.1</string><key>CFBundleShortVersionString</key><string>2.0.0-alpha.1</string><key>CFBundleExecutable</key><string>ai-orchestra-desktop</string><key>NSHighResolutionCapable</key><true/></dict></plist>\n' > "validation-ci/AI Orchestra.app/Contents/Info.plist"
 
       - name: Verify standalone release archive (extracted into fresh repo)
         run: python scripts/verify_standalone_archive.py

@@ -1,10 +1,10 @@
 [package]
 name = "ai-orchestra-desktop"
-version = "0.1.0-alpha"
+version = "2.0.0-alpha.1"
 edition = "2021"
 rust-version = "1.88"
 license = "Apache-2.0"
 repository = "https://github.com/pranjal22948/AI-Orchestra-alpha-v0.0.1"
-description = "Lightweight native Rust desktop control center for AI Orchestra v0.1.0-alpha"
+description = "Lightweight native Rust desktop control center for AI Orchestra 2.0"
 [dependencies]
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
