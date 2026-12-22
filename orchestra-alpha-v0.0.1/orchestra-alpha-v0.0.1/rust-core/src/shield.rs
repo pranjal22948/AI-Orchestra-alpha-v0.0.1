@@ -20,6 +20,11 @@ use std::collections::HashMap;
 use std::io::Write;
 
 const POLICY_VERSION: u64 = 1;
+const MAX_POLICY_BYTES: usize = 1024 * 1024;
+const MAX_POLICY_RULES: usize = 4096;
+const MAX_POLICY_FIELD_CHARS: usize = 1024;
+/// Maximum characters of free-text detail stored in an audit entry.
+pub const MAX_AUDIT_DETAIL_CHARS: usize = 400;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
@@ -369,9 +374,34 @@ impl Policy {
             .get("rules")
             .and_then(Value::as_array)
             .ok_or_else(|| "policy requires a 'rules' array".to_string())?;
+        if raw_rules.len() > MAX_POLICY_RULES {
+            return Err(format!(
+                "policy has {} rules; limit is {MAX_POLICY_RULES}",
+                raw_rules.len()
+            ));
+        }
+        let valid_action_pattern = |s: &str| {
+            !s.is_empty()
+                && s.chars().all(|c| {
+                    c.is_ascii_lowercase()
+                        || c.is_ascii_digit()
+                        || matches!(c, '.' | '_' | '-' | '*' | '?')
+                })
+        };
         let mut rules = Vec::with_capacity(raw_rules.len());
         let mut seen = std::collections::HashSet::new();
         for (idx, r) in raw_rules.iter().enumerate() {
+            let obj = r
+                .as_object()
+                .ok_or_else(|| format!("rule #{idx} must be a JSON object"))?;
+            for key in obj.keys() {
+                if !matches!(
+                    key.as_str(),
+                    "id" | "action" | "resource" | "effect" | "reason"
+                ) {
+                    return Err(format!("rule #{idx} has unknown key '{key}'"));
+                }
+            }
             let id = r
                 .get("id")
                 .and_then(Value::as_str)
@@ -388,6 +418,9 @@ impl Policy {
                 .map(|s| s.trim().to_ascii_lowercase())
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| format!("rule '{id}' requires a non-empty 'action'"))?;
+            if !valid_action_pattern(&action) {
+                return Err(format!("rule '{id}' has invalid action pattern '{action}'"));
+            }
             let resource = r
                 .get("resource")
                 .and_then(Value::as_str)
@@ -395,6 +428,14 @@ impl Policy {
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| format!("rule '{id}' requires a non-empty 'resource'"))?
                 .to_string();
+            if resource.len() > MAX_POLICY_FIELD_CHARS {
+                return Err(format!("rule '{id}' resource pattern is too long"));
+            }
+            if resource.chars().any(|c| c == '\0' || c.is_control()) {
+                return Err(format!(
+                    "rule '{id}' resource pattern contains control characters"
+                ));
+            }
             let effect_s = r
                 .get("effect")
                 .and_then(Value::as_str)
@@ -402,6 +443,15 @@ impl Policy {
             let effect = Effect::parse(effect_s)
                 .ok_or_else(|| format!("rule '{id}' has invalid effect '{effect_s}'"))?;
             let reason = r.get("reason").and_then(Value::as_str).map(str::to_string);
+            if let Some(reason) = &reason {
+                if reason.len() > MAX_POLICY_FIELD_CHARS
+                    || reason.chars().any(|c| c == '\0' || c.is_control())
+                {
+                    return Err(format!(
+                        "rule '{id}' reason is too long or contains control characters"
+                    ));
+                }
+            }
             rules.push(Rule {
                 id,
                 action,
@@ -418,11 +468,25 @@ impl Policy {
     }
 
     pub fn load(path: &Path) -> std::result::Result<Self, String> {
+        let meta = fs::metadata(path)
+            .map_err(|e| format!("cannot stat policy {}: {e}", path.display()))?;
+        if meta.len() > MAX_POLICY_BYTES as u64 {
+            return Err(format!(
+                "policy {} is {} bytes; limit is {MAX_POLICY_BYTES}",
+                path.display(),
+                meta.len()
+            ));
+        }
         let raw = fs::read_to_string(path)
             .map_err(|e| format!("cannot read policy {}: {e}", path.display()))?;
         let v: Value = serde_json::from_str(&raw)
             .map_err(|e| format!("policy {} is not valid JSON: {e}", path.display()))?;
         Self::from_json(&v)
+    }
+
+    /// Stable SHA-256 fingerprint of the policy content (for approval binding).
+    pub fn hash(&self) -> String {
+        sha256_hex(&self.to_json().to_string())
     }
 
     pub fn to_json(&self) -> Value {
@@ -477,8 +541,23 @@ fn normalize_action(raw: &str) -> std::result::Result<String, String> {
     Ok(action)
 }
 
+/// Normalize a filesystem path lexically for policy matching.
+///
+/// Handles Windows device prefixes (`\\\\?\\`, `\\\\.\\`, `//?/`, `//./`),
+/// UNC paths, mixed separators, `.`/`..`, and per-segment Windows quirks
+/// (trailing dots/spaces are stripped and NTFS alternate-data-stream suffixes
+/// are removed before matching, mirroring how Windows resolves names).
+/// This is a lexical normalization only; it does not resolve symlinks or
+/// junctions (the exec runner resolves the executable separately).
 fn normalize_path(raw: &str) -> String {
-    let replaced = raw.replace('\\', "/");
+    let mut replaced = raw.replace('\\', "/");
+    // Windows verbatim/device prefixes.
+    let lower = replaced.to_ascii_lowercase();
+    if lower.starts_with("//?/unc/") {
+        replaced = format!("//{}", &replaced[8..]);
+    } else if lower.starts_with("//?/") || lower.starts_with("//./") {
+        replaced = replaced[4..].to_string();
+    }
     let (prefix, rest) = if let Some(r) = replaced.strip_prefix("//") {
         ("//".to_string(), r)
     } else if replaced.starts_with('/') {
@@ -492,14 +571,29 @@ fn normalize_path(raw: &str) -> String {
             (String::new(), replaced.as_str())
         }
     };
-    let mut stack: Vec<&str> = Vec::new();
+    let mut stack: Vec<String> = Vec::new();
     for seg in rest.split('/') {
         match seg {
             "" | "." => {}
             ".." => {
                 stack.pop();
             }
-            other => stack.push(other),
+            other => {
+                let mut cleaned = other.to_string();
+                // NTFS alternate data stream: `name:stream` resolves to `name`.
+                // Applied to relative paths too because Windows accepts ADS on
+                // relative paths; erring toward the shorter name is stricter.
+                if let Some(pos) = cleaned.find(':') {
+                    cleaned.truncate(pos);
+                }
+                // Windows strips trailing dots and spaces from path segments.
+                let trimmed = cleaned.trim_end_matches([' ', '.']);
+                if trimmed.is_empty() {
+                    continue;
+                }
+                cleaned = trimmed.to_string();
+                stack.push(cleaned);
+            }
         }
     }
     let joined = stack.join("/");
@@ -625,8 +719,13 @@ fn path_segments_match(p: &[&str], t: &[&str]) -> bool {
 
 fn resource_matches(action: &str, pattern: &str, resource: &str) -> bool {
     if action.starts_with("fs.") {
-        let p: Vec<&str> = pattern.split('/').collect();
-        let t: Vec<&str> = resource.split('/').collect();
+        // Filesystem matching is case-insensitive (Windows/macOS semantics) so
+        // `WORKSPACE/.SSH/ID_RSA` cannot dodge a deny rule on case-sensitive
+        // comparison. The normalized resource string keeps its original case.
+        let p_owned: Vec<String> = pattern.split('/').map(str::to_ascii_lowercase).collect();
+        let t_owned: Vec<String> = resource.split('/').map(str::to_ascii_lowercase).collect();
+        let p: Vec<&str> = p_owned.iter().map(String::as_str).collect();
+        let t: Vec<&str> = t_owned.iter().map(String::as_str).collect();
         path_segments_match(&p, &t)
     } else {
         glob_match(pattern, resource)
@@ -690,21 +789,76 @@ pub struct AuditEntry {
     pub effect: Effect,
     pub rule_id: Option<String>,
     pub policy_version: u64,
+    /// Optional lifecycle event (`exec-start`, `exec-result`, `approval`).
+    /// Omitted from the JSON and hash for plain decision entries so audit logs
+    /// written by earlier builds still verify unchanged.
+    pub event: Option<String>,
+    /// Optional outcome (`allowed`, `denied`, `success`, `failed`, ...).
+    pub outcome: Option<String>,
+    /// Optional bounded, redacted free-text detail. Never contains raw child
+    /// stdout/stderr or secrets.
+    pub detail: Option<String>,
     pub prev_hash: String,
     pub hash: String,
 }
 
-fn sha256_hex(input: &str) -> String {
+pub fn sha256_hex(input: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(input.as_bytes());
     let digest = hasher.finalize();
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Hash the audit entry fields (excluding `hash` itself). Callers construct
-/// the entry first with an empty hash, then fill it in.
+/// Redact common secret shapes from text before it is written to an audit
+/// log or returned in execution summaries. Best-effort defense in depth: it
+/// cannot catch every secret format, so callers must also avoid putting
+/// secrets in resource strings, arguments and environment variables.
+pub fn redact_sensitive(raw: &str) -> String {
+    let mut out = raw.to_string();
+    let patterns: &[(&str, &str)] = &[
+        (
+            r"(?i)\b(bearer\s+)[A-Za-z0-9._~+/\-]{8,}=*",
+            "${1}[REDACTED]",
+        ),
+        (r"(?i)\b(basic\s+)[A-Za-z0-9+/]{8,}=*", "${1}[REDACTED]"),
+        (
+            r"(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|authorization)(\s*[=:]\s*)\S+",
+            "${1}${2}[REDACTED]",
+        ),
+        (
+            r"\b(ghp_|gho_|ghu_|ghs_|ghr_|github_pat_)[A-Za-z0-9_]{8,}",
+            "[REDACTED]",
+        ),
+        (r"\bsk-[A-Za-z0-9_\-]{8,}", "[REDACTED]"),
+        (r"\bAKIA[0-9A-Z]{12,}", "[REDACTED]"),
+        (r"\bya29\.[0-9A-Za-z_\-]{8,}", "[REDACTED]"),
+        (
+            r"(?i)(-----BEGIN [A-Z ]*PRIVATE KEY-----)[\s\S]*",
+            "${1}[REDACTED]",
+        ),
+    ];
+    for (pat, rep) in patterns {
+        if let Ok(re) = regex::Regex::new(pat) {
+            out = re.replace_all(&out, *rep).into_owned();
+        }
+    }
+    out
+}
+
+fn bounded_redacted(s: &str, max_chars: usize) -> String {
+    let redacted = redact_sensitive(s);
+    let trimmed = redacted.trim();
+    if trimmed.chars().count() <= max_chars {
+        trimmed.to_string()
+    } else {
+        format!("{}...", trimmed.chars().take(max_chars).collect::<String>())
+    }
+}
+
+/// Hash the audit entry fields (excluding `hash` itself). Optional lifecycle
+/// fields are included only when present, preserving hashes of older entries.
 fn audit_hash(entry: &AuditEntry) -> String {
-    let payload = json!({
+    let mut payload = json!({
         "seq": entry.seq,
         "ts_unix": entry.ts_unix,
         "actor": entry.actor,
@@ -715,12 +869,23 @@ fn audit_hash(entry: &AuditEntry) -> String {
         "policy_version": entry.policy_version,
         "prev_hash": entry.prev_hash,
     });
+    if let Some(obj) = payload.as_object_mut() {
+        if let Some(event) = &entry.event {
+            obj.insert("event".into(), json!(event));
+        }
+        if let Some(outcome) = &entry.outcome {
+            obj.insert("outcome".into(), json!(outcome));
+        }
+        if let Some(detail) = &entry.detail {
+            obj.insert("detail".into(), json!(detail));
+        }
+    }
     sha256_hex(&payload.to_string())
 }
 
 impl AuditEntry {
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut v = json!({
             "seq": self.seq,
             "ts_unix": self.ts_unix,
             "actor": self.actor,
@@ -731,7 +896,17 @@ impl AuditEntry {
             "policy_version": self.policy_version,
             "prev_hash": self.prev_hash,
             "hash": self.hash,
-        })
+        });
+        if let (Some(obj), Some(event)) = (v.as_object_mut(), &self.event) {
+            obj.insert("event".into(), json!(event));
+        }
+        if let (Some(obj), Some(outcome)) = (v.as_object_mut(), &self.outcome) {
+            obj.insert("outcome".into(), json!(outcome));
+        }
+        if let (Some(obj), Some(detail)) = (v.as_object_mut(), &self.detail) {
+            obj.insert("detail".into(), json!(detail));
+        }
+        v
     }
 }
 
@@ -777,6 +952,9 @@ fn parse_audit_line(line: &str) -> std::result::Result<AuditEntry, String> {
         .and_then(Value::as_str)
         .ok_or("missing hash")?
         .to_string();
+    let event = v.get("event").and_then(Value::as_str).map(str::to_string);
+    let outcome = v.get("outcome").and_then(Value::as_str).map(str::to_string);
+    let detail = v.get("detail").and_then(Value::as_str).map(str::to_string);
     Ok(AuditEntry {
         seq,
         ts_unix,
@@ -786,19 +964,49 @@ fn parse_audit_line(line: &str) -> std::result::Result<AuditEntry, String> {
         effect,
         rule_id,
         policy_version,
+        event,
+        outcome,
+        detail,
         prev_hash,
         hash,
     })
 }
 
 /// Append a decision to a hash-chained JSONL audit log.
+///
+/// The file is locked exclusively for the whole read-last-entry + append
+/// sequence so concurrent writers on the same host produce one linear chain.
+/// Actor and resource are redacted before writing.
 pub fn append_audit(
     path: &Path,
     actor: &str,
     decision: &Decision,
 ) -> std::result::Result<AuditEntry, String> {
-    let actor = actor.trim();
-    if actor.is_empty() {
+    append_entry(path, actor, decision, None, None, None)
+}
+
+/// Append a decision plus optional lifecycle event/outcome/detail.
+pub fn append_event(
+    path: &Path,
+    actor: &str,
+    decision: &Decision,
+    event: &str,
+    outcome: &str,
+    detail: Option<&str>,
+) -> std::result::Result<AuditEntry, String> {
+    append_entry(path, actor, decision, Some(event), Some(outcome), detail)
+}
+
+fn append_entry(
+    path: &Path,
+    actor: &str,
+    decision: &Decision,
+    event: Option<&str>,
+    outcome: Option<&str>,
+    detail: Option<&str>,
+) -> std::result::Result<AuditEntry, String> {
+    let actor_clean = bounded_redacted(actor, 120);
+    if actor_clean.is_empty() {
         return Err("audit actor must not be empty".into());
     }
     if let Some(parent) = path.parent() {
@@ -815,38 +1023,45 @@ pub fn append_audit(
         .map_err(|e| format!("cannot open audit log {}: {e}", path.display()))?;
     file.lock_exclusive()
         .map_err(|e| format!("cannot lock audit log: {e}"))?;
-    let existing = fs::read_to_string(path).map_err(|e| format!("cannot read audit log: {e}"))?;
-    let mut prev_hash = "0".repeat(64);
-    let mut prev_seq = 0u64;
-    for line in existing.lines().filter(|l| !l.trim().is_empty()) {
-        let entry =
-            parse_audit_line(line).map_err(|e| format!("existing audit log is corrupt: {e}"))?;
-        prev_hash = entry.hash;
-        prev_seq = entry.seq;
-    }
-    let ts_unix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let mut entry = AuditEntry {
-        seq: prev_seq + 1,
-        ts_unix,
-        actor: actor.to_string(),
-        action: decision.action.clone(),
-        resource: decision.resource.clone(),
-        effect: decision.effect,
-        rule_id: decision.rule_id.clone(),
-        policy_version: decision.policy_version,
-        prev_hash,
-        hash: String::new(),
-    };
-    entry.hash = audit_hash(&entry);
-    let line = format!("{}\n", entry.to_json());
-    file.write_all(line.as_bytes())
-        .map_err(|e| format!("cannot write audit log: {e}"))?;
-    let _ = file.sync_all();
+    let result = (|| -> std::result::Result<AuditEntry, String> {
+        let existing =
+            fs::read_to_string(path).map_err(|e| format!("cannot read audit log: {e}"))?;
+        let mut prev_hash = "0".repeat(64);
+        let mut prev_seq = 0u64;
+        for line in existing.lines().filter(|l| !l.trim().is_empty()) {
+            let entry = parse_audit_line(line)
+                .map_err(|e| format!("existing audit log is corrupt: {e}"))?;
+            prev_hash = entry.hash;
+            prev_seq = entry.seq;
+        }
+        let ts_unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let mut entry = AuditEntry {
+            seq: prev_seq + 1,
+            ts_unix,
+            actor: actor_clean,
+            action: bounded_redacted(&decision.action, 80),
+            resource: bounded_redacted(&decision.resource, 600),
+            effect: decision.effect,
+            rule_id: decision.rule_id.clone(),
+            policy_version: decision.policy_version,
+            event: event.map(|s| bounded_redacted(s, 60)),
+            outcome: outcome.map(|s| bounded_redacted(s, 60)),
+            detail: detail.map(|s| bounded_redacted(s, MAX_AUDIT_DETAIL_CHARS)),
+            prev_hash,
+            hash: String::new(),
+        };
+        entry.hash = audit_hash(&entry);
+        let line = format!("{}\n", entry.to_json());
+        file.write_all(line.as_bytes())
+            .map_err(|e| format!("cannot write audit log: {e}"))?;
+        let _ = file.sync_all();
+        Ok(entry)
+    })();
     let _ = FileExt::unlock(&file);
-    Ok(entry)
+    result
 }
 
 /// Verify the audit log hash chain from the first entry to the last.

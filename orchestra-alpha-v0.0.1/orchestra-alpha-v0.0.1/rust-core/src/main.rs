@@ -7,6 +7,7 @@ mod calibration;
 mod cascade;
 mod context;
 mod controller;
+mod enforce;
 mod engine;
 mod fingerprints;
 mod governor;
@@ -2337,9 +2338,85 @@ fn main() -> Result<()> {
                     )?
                 );
             }
+            "approve" | "exec" => {
+                let idx = a.iter().position(|s| s == "--");
+                let (before, argv): (&[String], Vec<String>) = match idx {
+                    Some(i) => (&a[..i], a[i + 1..].to_vec()),
+                    None => (&a[..], Vec::new()),
+                };
+                if before.len() < 2 || argv.is_empty() {
+                    return Err(err(
+                        "usage: shield approve [--policy FILE] [--actor NAME] [--audit FILE] [--approvals DB] [--ttl-secs N] -- PROGRAM [ARGS...] | shield exec [--policy FILE] [--actor NAME] [--audit FILE] [--approvals DB] [--approval TOKEN] [--timeout-ms N] [--max-output-bytes N] [--cwd DIR] -- PROGRAM [ARGS...]",
+                    ));
+                }
+                let flag = |name: &str| {
+                    before
+                        .windows(2)
+                        .find(|w| w[0] == name)
+                        .map(|w| w[1].clone())
+                };
+                let policy = match flag("--policy") {
+                    Some(p) => shield::Policy::load(Path::new(&p)).map_err(|e| err(&e))?,
+                    None => shield::Policy::default_policy(),
+                };
+                let audit = flag("--audit").map(PathBuf::from);
+                let approvals_db = flag("--approvals")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(enforce::default_approvals_db);
+                if a[1] == "approve" {
+                    let actor = flag("--actor").unwrap_or_else(|| "approver".into());
+                    let ttl_secs = flag("--ttl-secs")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or_else(enforce::default_ttl_secs);
+                    let req = enforce::ApproveRequest {
+                        argv,
+                        policy,
+                        approver: actor,
+                        audit,
+                        approvals_db,
+                        ttl_secs,
+                    };
+                    let out = enforce::approve_request(&req)?;
+                    println!("{}", serde_json::to_string_pretty(&out)?);
+                } else {
+                    let actor = flag("--actor").unwrap_or_else(|| "cli".into());
+                    let timeout_ms = flag("--timeout-ms")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or_else(enforce::default_timeout_ms);
+                    let max_output_bytes = flag("--max-output-bytes")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or_else(enforce::default_max_output_bytes);
+                    let cwd = flag("--cwd")
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+                    let req = enforce::ExecRequest {
+                        argv,
+                        policy,
+                        actor,
+                        audit,
+                        approvals_db,
+                        approval_token: flag("--approval"),
+                        timeout_ms,
+                        max_output_bytes,
+                        cwd,
+                    };
+                    let out = enforce::exec_request(&req)?;
+                    let status = out["status"].as_str().unwrap_or("").to_string();
+                    let code: i32 = match status.as_str() {
+                        "success" => 0,
+                        "timed_out" => 124,
+                        "failed" => out["exit_code"].as_i64().unwrap_or(2) as i32,
+                        _ => 2,
+                    };
+                    println!("{}", serde_json::to_string_pretty(&out)?);
+                    if code != 0 {
+                        std::process::exit(code);
+                    }
+                }
+            }
             _ => {
                 return Err(err(
-                    "usage: shield default-policy | shield evaluate ACTION RESOURCE [--policy FILE] [--actor NAME] [--audit FILE] | shield audit-verify AUDIT.jsonl",
+                    "usage: shield default-policy | shield evaluate ACTION RESOURCE [--policy FILE] [--actor NAME] [--audit FILE] | shield audit-verify AUDIT.jsonl | shield approve [flags] -- PROGRAM [ARGS...] | shield exec [flags] -- PROGRAM [ARGS...]",
                 ))
             }
         },
