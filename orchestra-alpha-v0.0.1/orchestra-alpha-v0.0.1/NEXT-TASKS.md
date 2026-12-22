@@ -2,31 +2,31 @@
 
 # AI Orchestra 2.0 — Next Tasks
 
-Status date: 2026-12-22. Full backlog with acceptance criteria: `DEVELOPMENT-BACKLOG.md`.
+Status date: 2026-12-22 (after Iteration 2). Full backlog with acceptance criteria: `DEVELOPMENT-BACKLOG.md`.
 
 ## Immediate next task (exact)
 
-**Phase B-2/B-3 — gated execution for Shield.**
-1. Add `shield evaluate --require-approval` (or `shield approve`) so an `ask` decision can produce a single-use, time-bounded approval token recorded in the audit chain, and `shield authorize` to validate it. Unit tests: reuse rejected, expiry rejected, tampered token rejected.
-2. Add `shield exec ACTION RESOURCE -- argv...`: evaluate the decision, refuse unless `allow` or a valid approval token, spawn the literal argv (never through a shell), bound stdout/stderr, and append the outcome to the audit chain. Tests: deny path spawns nothing; allow path runs a harmless command; audit entries verify.
-3. Keep the existing `shield evaluate` behaviour unchanged.
-
-Rationale: Shield currently decides and audits, but nothing enforces the decision. Until a gated runner exists, Shield must not be presented as a sandbox or enforcement mechanism.
+**Phase B-1/B-4/B-5 — policy example + lint + CLI integration tests.**
+1. Add `config/shield-policy.example.json` that matches `Policy::default_policy()` and a test asserting load/equivalence.
+2. Add `shield lint POLICY` that reports allow rules shadowed by earlier deny/ask rules, catch-all rules before specific allows, and unreachable rules; unit tests for each hazard.
+3. Add Rust integration tests (`rust-core/tests/cli_2_0.rs`) spawning the built `orchestra-core` binary for `shield evaluate|approve|exec|audit-verify`, `vex ...`, `governor-run`, `adapters opencode` (against a Rust/Python loopback mock), and `mcp probe` so CLI/desktop contract drift is caught.
 
 ## Then, in order
 
-1. **B-1/B-4** — `config/shield-policy.example.json` matching the built-in policy plus `shield lint` for shadowed allow rules and ordering hazards.
-2. **B-5** — Rust integration tests spawning the built `orchestra-core` binary for the 2.0 CLI commands (so CI catches CLI/desktop contract drift like the original `constrain-plan` bug).
-3. **H-3** — normalization adversarial cases: Windows device paths (`\\?\`), UNC paths, mixed separators, unicode lookalikes, trailing dots/spaces.
-4. **C-3** — VEX redaction/max-size guard so task/evidence text cannot store obvious secrets.
-5. **F-2/F-3** — move desktop advisory commands off the UI thread onto the existing channel pattern; replace key-scanning telemetry parsing.
-6. **G-1** — installer/version checks for `2.0.0-alpha.1`.
-7. **E-1** — OpenCode HTTP client behind Shield approval, tested against a loopback mock server only (no real credentials in tests).
+1. **Shield follow-ups** — route MCP server spawn (`mcp.rs`) and desktop/core child launches through the Shield approval/audit model; add approval for `--cwd` confinement and a policy option to deny interpreters entirely; document literal-argv runner limits in user-facing docs.
+2. **B-1/B-3 hardening** — fuzz/adversarial tests for policy parser and normalize_path (unicode lookalikes, mixed separators, overlong paths); audit-chain external anchoring design note (chain rewrite by a writer with DB/log access is undetectable without an external anchor).
+3. **E-1/E-2 OpenCode adapter follow-ups** — poll session status/messages with bounded wait for a prompt turn; optional `--wait-ms` that returns timeout without claiming completion; never run paid prompts in tests; use `ORCHESTRA_OPENCODE_AUTH`/`OPENCODE_SERVER_PASSWORD` only.
+4. **D-2 MCP live prerequisite** — when `uvx` is installed by the user with explicit authorization, run `mcp probe --command <abs uvx> --arg git+https://github.com/googlecolab/colab-mcp` and record live handshake evidence; keep live Colab tasks out of automated tests.
+5. **D-3 Governor runtime** — design an explicit, opt-in local-endpoint model execution path behind Shield approval + resource guard, with VEX recording only after independent verification; keep `governor-run` fail-closed until then.
+6. **F-2/F-3 desktop** — add 2.0 panel entries for `governor-run` (deterministic only), `shield exec` approval flow, and `adapters opencode` status; move advisory commands off the UI thread onto the existing channel pattern; replace key-scanning telemetry parsing.
+7. **G-1/H-1** — installer/version checks for `2.0.0-alpha.1`; re-run `cargo-audit` in CI; Windows packaging script/CI job.
+8. **Priority 2 investigation (not started)** — read NVIDIA NOCA / OpenShell docs/source via primary URLs and write a threat-model note; installation only in an authorized disposable environment.
 
 ## Explicitly not next (blocked on prerequisites)
 
 - NVIDIA NOCA / OpenShell end-to-end installation and tasks (`BLOCKERS.md` B-3).
-- Real LLM inference verification and multi-model comparison.
-- Physical RTX 5080 / Apple Silicon validation.
+- Real LLM inference verification and multi-model comparison (`BLOCKERS.md` B-5).
+- Physical RTX 5080 / Apple Silicon validation (`BLOCKERS.md` B-11).
+- GitHub Actions execution of the workflow (`BLOCKERS.md` B-10 — origin is a local WSL repo).
 - Azure for Students / Microsoft Copilot Studio (access unconfirmed — out of scope).
-- Interactive GUI click-through automation and native Windows rebuild.
+- Interactive GUI click-through automation and native Windows rebuild (`BLOCKERS.md` B-1, B-8).

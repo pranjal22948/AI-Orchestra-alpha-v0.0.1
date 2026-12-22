@@ -1,7 +1,7 @@
 {
   "schema": "ai-orchestra-2.0.resource-usage.v1",
   "recorded_at_utc": "2026-12-22",
-  "scope": "Iteration 1 (Phase A) development session resource accounting",
+  "scope": "Iterations 1-2 (Phase A + enforcement and live integration) development session resource accounting",
   "services_purchased": [],
   "paid_api_calls": [],
   "public_tunnels_created": [],
@@ -41,6 +41,31 @@
     "network_requests": {
       "note": "No outbound probes were made to non-loopback hosts by orchestra-core itself during tests; adapter tests use loopback TcpListener stubs. Live adapter smoke probed 127.0.0.1 ports only."
     }
+  },
+  "iteration_2": {
+    "date": "2026-12-22",
+    "scope": "Enforcement and live integration: Shield approval/exec, VEX lifecycle, OpenCode HTTP adapter, MCP stdio client, Governor deterministic execution",
+    "new_dependencies_added": [],
+    "services_purchased": [],
+    "paid_api_calls": [],
+    "model_inference_calls": [],
+    "public_tunnels_created": [],
+    "external_services_used": [],
+    "local_services_started": [
+      {
+        "name": "opencode serve 2.6.6",
+        "binding": "127.0.0.1:4099 (loopback, temporary)",
+        "purpose": "Read-only OpenAPI fetch (/openapi.json) and live API contract check (create/get/messages/delete session, 401 auth check) via Python urllib",
+        "model_requests_made": 0,
+        "stopped_after_use": true
+      },
+      {
+        "name": "Python loopback mock servers (temporary)",
+        "purpose": "CLI smoke tests for adapters opencode and MCP stdio client; unit-test scripted HTTP and stdio stubs",
+        "external_network": false
+      }
+    ],
+    "local_compute_note": "All Rust compilation/tests ran in WSL Ubuntu with CARGO_TARGET_DIR=$HOME/orchestra2-target; the WSL home vhdx had ~948 GiB free and ~15.6 GiB RAM at check time. One cargo build hit a transient rustc SIGBUS and succeeded with CARGO_INCREMENTAL=0. Final-tree re-runs: core release build 12.10 s; desktop cargo test (cached) 0.07 s; Python suite 28.803 s on Windows."
   },
   "authorized_resources_not_used": [
     {

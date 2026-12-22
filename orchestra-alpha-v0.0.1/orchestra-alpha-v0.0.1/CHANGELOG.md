@@ -6,6 +6,23 @@
 
 Everything below this section is the preserved `v0.1.0-alpha` history and was not modified.
 
+### Iteration 2 — Enforcement and live integration (2026-12-22, same version `2.0.0-alpha.1`)
+
+#### Added
+- **Shield enforcement (`rust-core/src/enforce.rs`, `shield approve` / `shield exec`):** single-use, short-TTL SQLite-backed approval tokens bound to exact literal argv + policy hash (stored hashed only); fail-closed gated literal-argv runner (no shell) with deny/ask-without-token spawning nothing, interpreter/shebang/script-wrapper escalation to approval, absolute-program resolution, stripped injection env vars, timeout + kill, bounded output with redaction. Audit chain gained backward-compatible optional hashed `event`/`outcome`/`detail` fields and redaction; policy loading hardened (size/rule/field limits, unknown-key and action-pattern validation, control-char rejection); Windows device/UNC/ADS/trailing-dot-space normalization and case-insensitive fs matching.
+- **VEX lifecycle and safety (`vex`):** `quarantine`, `delete` (re-chains remaining rows), `expire`; status columns migrated backward-compatibly; `recommend` refuses chain-invalid stores and returns advisory-only matches with provenance; task/evidence redaction; expanded self-claim verifier rejection. 2 new tests.
+- **OpenCode HTTP adapter (`adapters opencode create|prompt|interrupt|get|messages|delete`):** documented v2.6 loopback routes, env-only Basic auth, strict `ses...` id validation, bounded responses, auth errors without credential leakage. 3 mock-server tests.
+- **MCP stdio client (`rust-core/src/mcp.rs`, `mcp probe` / `mcp call`):** JSON-RPC 2.0 newline transport over an explicitly absolute server command (no PATH lookup, no shell), handshake, `tools/list`, advertised-only `tools/call`, timeout/kill, 1 MiB line cap. 3 mock-server tests.
+- **Governor execution (`governor-run`):** executes deterministic zero-LLM tasks with recompute verification, refuses model-backed execution fail-closed, records VEX only when verified with an independent `--verifier`. 2 new tests.
+
+#### Verification (Iteration 2)
+- `rust-core`: `cargo test --locked --offline` → **111 passed, 0 failed**; clippy `-D warnings` and `cargo fmt --check` clean; debug build succeeded; release build succeeded (12.10 s, `orchestra-core 2.0.0-alpha.1`); new CLI smokes passed (see `TEST-RESULTS.md` section 7).
+- OpenCode 2.6.6 loopback contract checked with Python urllib (create/get/messages/delete, 401 without or with wrong auth); Rust adapter live binary check blocked by WSL↔Windows loopback limitation (BLOCKERS B-14).
+- Re-run on final tree: desktop `cargo test --locked` → 8 passed; Python suite → 76 tests OK (skipped=1). Desktop clippy/fmt/release build and `cargo-audit` were **not** re-run in Iteration 2 (BLOCKERS B-13).
+
+#### Not claimed (Iteration 2)
+- Shield literal-argv runner is **not a sandbox**; approved interpreters run unrestricted, children can escape policy, no OS isolation. Audit/VEX chains are tamper-evident only. No live Colab MCP, no real LLM prompt/completion, no NOCA/OpenShell work, no desktop panel work, no Windows packaging/CI.
+
 ### Added
 - **Shield authorization layer (`rust-core/src/shield.rs`, `orchestra-core shield`):** ordered first-match-wins `allow`/`ask`/`deny` policy evaluation with fail-closed default deny, lexical path/URL/shell normalization, credential-path and destructive-command denials, and a locked SHA-256 hash-chained JSONL audit log (`shield evaluate`, `shield audit-verify`, `shield default-policy`). Decision/audit layer only — not an OS sandbox.
 - **Verified Experience Engine (`rust-core/src/vex.rs`, `orchestra-core vex`):** SQLite experience store with hash chain; `verified_success` requires an independent verifier and evidence (self-claim verifiers rejected); similarity retrieval (`add`, `list`, `recommend`, `stats`, `verify`) reuses verified successes only.

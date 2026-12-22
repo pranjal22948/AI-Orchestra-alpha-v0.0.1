@@ -4,6 +4,24 @@
 
 Newest first. Each decision records context, choice and consequences. Historical decisions remain in Git history and prior docs.
 
+## D-2.0-015 — Shield approval tokens are hashed, single-use and bound to the exact argv + policy
+- Date: 2026-12-22. Status: accepted.
+- Context: `ask` decisions need a human-approved way to run a specific command without turning into a blanket allow, and without storing bearer secrets in audit logs.
+- Decision: `shield approve` stores only `SHA-256(token)` in SQLite alongside action, canonical resource, `argv_hash`, `policy_hash`, approver and expiry. `shield exec` validates policy first (deny never resolves/spawns), then atomically consumes the token inside an `IMMEDIATE` transaction only when every binding matches. Interpreters/shebang scripts/script wrappers are escalated to `ask` even if policy allows them; relative program paths, relative/empty PATH entries and Windows non-`.exe` targets are refused. The raw token is returned once to the approver and never logged.
+- Consequence: Editing any argument, the policy, or replaying after use/expiry fails closed (`approval_invalid`) without consuming a valid token for the wrong argv. Tokens are bearer secrets for the TTL window (default 300 s) — treat them like one-time passwords.
+
+## D-2.0-014 — Shield literal-argv runner is explicitly not a sandbox
+- Date: 2026-12-22. Status: accepted.
+- Context: The requirement forbids presenting a command runner as isolation or as stronger than it is.
+- Decision: `run_literal_argv` spawns without a shell and strips known injection env vars, bounds output and kills on timeout, but allowed programs can still spawn arbitrary children and access anything the user account can. Approved interpreters run unrestricted. Child-process escape, TOCTOU between resolution and exec, and same-user filesystem access are not prevented. Audit chain is tamper-evident only: a writer with access to the log can recompute the whole chain; external anchoring is not implemented.
+- Consequence: Docs, `SECURITY-STATUS.md` and CLI output keep "not a sandbox" language. Future work: route all child spawns (MCP, desktop) through Shield and consider OS-level sandboxing separately.
+
+## D-2.0-013 — VEX lifecycle is metadata outside the hash chain; delete re-chains
+- Date: 2026-12-22. Status: accepted.
+- Context: Old experiences may become wrong (code changed, advice quarantined) and must stop being recommended without destroying evidence or invalidating historical content hashes.
+- Decision: `status` (`active`/`expired`/`quarantined`) and `status_reason` are columns excluded from `entry_hash`; schema migration adds defaults for existing DBs. `quarantine` flips status; `expire` flips old rows; `delete` removes the row and rebuilds hashes/links over remaining rows (any previously exported chain head no longer matches — reported in output). `recommend` first verifies the chain and returns no matches if invalid. Secrets in task/evidence are redacted with `shield::redact_sensitive` before insert. Recommend output is advisory-only with `policy_authority: "shield"`.
+- Consequence: Tampering with lifecycle fields is not detected by the hash chain (documented); content tampering is. Deletion is destructive to chain continuity by design and is visibly reported.
+
 ## D-2.0-012 — Desktop crate tested and built in WSL by fetching GUI crates online
 - Date: 2026-12-22. Status: accepted for this iteration.
 - Context: The offline WSL cache lacked `eframe`/`egui` and system libs for a desktop build; network access to `crates.io` was available.
