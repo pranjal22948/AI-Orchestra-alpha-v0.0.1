@@ -1,0 +1,519 @@
+// SPDX-License-Identifier: Apache-2.0
+//! AI Orchestra 2.0 — deterministic MCP stdio client (JSON-RPC 2.0).
+//!
+//! Implements the Model Context Protocol stdio transport: newline-delimited
+//! JSON-RPC messages over a child process's stdin/stdout. The server command
+//! must be an explicit absolute path and is spawned without a shell; bare
+//! command names are never resolved through PATH.
+//!
+//! This module is a protocol client only. It does not install or download
+//! servers, does not touch credentials, and does not claim that a live Colab
+//! session was exercised. Live Colab MCP execution requires `uvx` plus the
+//! Google Colab MCP server and user-authorized Google credentials, which are
+//! outside this module's scope.
+#![allow(dead_code)]
+
+use super::*;
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
+
+pub const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
+const DEFAULT_TIMEOUT_MS: u64 = 20_000;
+const MAX_TIMEOUT_MS: u64 = 120_000;
+const MAX_LINE_BYTES: usize = 1024 * 1024;
+const MAX_ARGS: usize = 64;
+const MAX_ARG_CHARS: usize = 4096;
+const MAX_SKIPPED_NOTIFICATIONS: usize = 200;
+
+fn now_ms() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
+}
+
+fn validate_command(command: &str, args: &[String]) -> std::result::Result<PathBuf, String> {
+    let command = command.trim();
+    if command.is_empty() {
+        return Err("MCP server command must not be empty".into());
+    }
+    if command.chars().any(|c| c.is_control()) {
+        return Err("MCP server command contains control characters".into());
+    }
+    let path = PathBuf::from(command);
+    if !path.is_absolute() {
+        return Err(
+            "MCP server command must be an explicit absolute path (bare names are not resolved through PATH)"
+                .into(),
+        );
+    }
+    let meta = fs::metadata(&path).map_err(|e| {
+        format!(
+            "MCP server command '{}' is not accessible: {e}",
+            path.display()
+        )
+    })?;
+    if !meta.is_file() {
+        return Err(format!(
+            "MCP server command '{}' is not a regular file",
+            path.display()
+        ));
+    }
+    if args.len() > MAX_ARGS {
+        return Err(format!("too many MCP server arguments (max {MAX_ARGS})"));
+    }
+    for (idx, arg) in args.iter().enumerate() {
+        if arg.chars().any(|c| c.is_control()) {
+            return Err(format!(
+                "MCP server argument {idx} contains control characters"
+            ));
+        }
+        if arg.chars().count() > MAX_ARG_CHARS {
+            return Err(format!(
+                "MCP server argument {idx} exceeds {MAX_ARG_CHARS} characters"
+            ));
+        }
+    }
+    Ok(path)
+}
+
+struct LineReader {
+    rx: Receiver<std::result::Result<String, String>>,
+}
+
+impl LineReader {
+    fn spawn(stdout: impl std::io::Read + Send + 'static) -> Self {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            loop {
+                let mut line = String::new();
+                match reader.read_line(&mut line) {
+                    Ok(0) => break,
+                    Ok(n) if n > MAX_LINE_BYTES => {
+                        let _ = tx.send(Err(format!(
+                            "MCP server message exceeds {MAX_LINE_BYTES} bytes"
+                        )));
+                        break;
+                    }
+                    Ok(_) => {
+                        let trimmed = line.trim();
+                        if trimmed.is_empty() {
+                            continue;
+                        }
+                        if tx.send(Ok(trimmed.to_string())).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Err(format!("MCP stdout read failed: {e}")));
+                        break;
+                    }
+                }
+            }
+        });
+        Self { rx }
+    }
+}
+
+pub struct McpClient {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    reader: LineReader,
+    next_id: u64,
+    pub server_info: Value,
+    pub protocol_version: String,
+    pub tools: Vec<Value>,
+    closed: bool,
+}
+
+impl McpClient {
+    /// Spawn a server (explicit absolute path, no shell) and perform the MCP
+    /// `initialize` / `notifications/initialized` handshake.
+    pub fn connect(
+        command: &str,
+        args: &[String],
+        timeout_ms: u64,
+    ) -> std::result::Result<Self, String> {
+        let path = validate_command(command, args)?;
+        let timeout = timeout_ms.clamp(100, MAX_TIMEOUT_MS);
+        let mut child = Command::new(&path)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("cannot spawn MCP server '{}': {e}", path.display()))?;
+        let stdin = child.stdin.take().ok_or("MCP server stdin unavailable")?;
+        let stdout = child.stdout.take().ok_or("MCP server stdout unavailable")?;
+        let reader = LineReader::spawn(stdout);
+        let mut client = Self {
+            child,
+            stdin: Some(stdin),
+            reader,
+            next_id: 1,
+            server_info: Value::Null,
+            protocol_version: String::new(),
+            tools: Vec::new(),
+            closed: false,
+        };
+        let init = client.request(
+            "initialize",
+            json!({
+                "protocolVersion": MCP_PROTOCOL_VERSION,
+                "capabilities": {},
+                "clientInfo": {"name": "orchestra-mcp-client", "version": env!("CARGO_PKG_VERSION")},
+            }),
+            timeout,
+        )?;
+        let result = init.get("result").cloned().unwrap_or(Value::Null);
+        if result
+            .get("protocolVersion")
+            .and_then(Value::as_str)
+            .is_none()
+        {
+            client.shutdown();
+            return Err("MCP initialize response missing protocolVersion".into());
+        }
+        client.protocol_version = result["protocolVersion"].as_str().unwrap_or("").to_string();
+        client.server_info = result.get("serverInfo").cloned().unwrap_or(Value::Null);
+        client.notify("notifications/initialized", None)?;
+        Ok(client)
+    }
+
+    fn write_line(&mut self, value: &Value) -> std::result::Result<(), String> {
+        let stdin = self.stdin.as_mut().ok_or("MCP client is closed")?;
+        let mut line = serde_json::to_string(value).map_err(|e| format!("encode failed: {e}"))?;
+        line.push('\n');
+        if line.len() > MAX_LINE_BYTES {
+            return Err("outgoing MCP message exceeds size limit".into());
+        }
+        stdin
+            .write_all(line.as_bytes())
+            .and_then(|_| stdin.flush())
+            .map_err(|e| format!("MCP stdin write failed: {e}"))
+    }
+
+    fn notify(&mut self, method: &str, params: Option<Value>) -> std::result::Result<(), String> {
+        let mut msg = json!({"jsonrpc": "2.0", "method": method});
+        if let Some(p) = params {
+            msg["params"] = p;
+        }
+        self.write_line(&msg)
+    }
+
+    fn request(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout_ms: u64,
+    ) -> std::result::Result<Value, String> {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.write_line(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))?;
+        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+        let mut skipped = 0usize;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                self.shutdown();
+                return Err(format!(
+                    "MCP request '{method}' timed out after {timeout_ms}ms"
+                ));
+            }
+            let line = match self.reader.rx.recv_timeout(remaining) {
+                Ok(Ok(line)) => line,
+                Ok(Err(e)) => {
+                    self.shutdown();
+                    return Err(e);
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    self.shutdown();
+                    return Err(format!(
+                        "MCP request '{method}' timed out after {timeout_ms}ms"
+                    ));
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    let status = self.child.try_wait().ok().flatten().and_then(|s| s.code());
+                    self.shutdown();
+                    return Err(format!(
+                        "MCP server closed stdout before responding to '{method}' (exit: {status:?})"
+                    ));
+                }
+            };
+            let msg: Value = serde_json::from_str(&line)
+                .map_err(|_| format!("MCP server sent invalid JSON for '{method}'"))?;
+            // Server-initiated notifications/requests are ignored (bounded).
+            if msg.get("id").and_then(Value::as_u64) != Some(id) {
+                if msg.get("id").is_none() {
+                    skipped += 1;
+                    if skipped > MAX_SKIPPED_NOTIFICATIONS {
+                        self.shutdown();
+                        return Err(format!(
+                            "MCP server sent too many notifications before responding to '{method}'"
+                        ));
+                    }
+                    continue;
+                }
+                continue;
+            }
+            if let Some(err) = msg.get("error") {
+                return Err(format!(
+                    "MCP error for '{method}': {}",
+                    err.get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("unknown error")
+                ));
+            }
+            return Ok(msg);
+        }
+    }
+
+    /// Fetch the server's tool list (`tools/list`) and remember tool names so
+    /// `call_tool` only invokes tools the server actually advertised.
+    pub fn list_tools(&mut self, timeout_ms: u64) -> std::result::Result<Vec<Value>, String> {
+        let timeout = timeout_ms.clamp(100, MAX_TIMEOUT_MS);
+        let resp = self.request("tools/list", json!({}), timeout)?;
+        let tools = resp
+            .pointer("/result/tools")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let mut out = Vec::with_capacity(tools.len());
+        for t in &tools {
+            out.push(json!({
+                "name": t.get("name").cloned().unwrap_or(Value::Null),
+                "description_chars": t.get("description").and_then(Value::as_str).map(|s| s.chars().count()).unwrap_or(0),
+                "input_schema_present": t.get("inputSchema").is_some(),
+            }));
+        }
+        self.tools = tools.into_iter().take(512).collect();
+        Ok(out)
+    }
+
+    /// Invoke an advertised tool (`tools/call`). Unknown tools are refused
+    /// without sending anything to the server.
+    pub fn call_tool(
+        &mut self,
+        name: &str,
+        arguments: Value,
+        timeout_ms: u64,
+    ) -> std::result::Result<Value, String> {
+        if name.is_empty()
+            || name.chars().any(|c| c.is_control() || c.is_whitespace())
+            || name.len() > 128
+        {
+            return Err("invalid MCP tool name".into());
+        }
+        if !arguments.is_object() {
+            return Err("MCP tool arguments must be a JSON object".into());
+        }
+        if !self
+            .tools
+            .iter()
+            .any(|t| t.get("name").and_then(Value::as_str) == Some(name))
+        {
+            return Err(format!(
+                "MCP tool '{name}' was not advertised by the server; call tools/list first"
+            ));
+        }
+        let timeout = timeout_ms.clamp(100, MAX_TIMEOUT_MS);
+        let resp = self.request(
+            "tools/call",
+            json!({"name": name, "arguments": arguments}),
+            timeout,
+        )?;
+        Ok(json!({
+            "adapter": "mcp-stdio/2.0-experimental",
+            "protocol_version": self.protocol_version,
+            "tool": name,
+            "is_error": resp.pointer("/result/isError").and_then(Value::as_bool).unwrap_or(false),
+            "result": resp.get("result").cloned().unwrap_or(Value::Null),
+            "verified_end_to_end": false,
+        }))
+    }
+
+    /// Kill the server and reap the child process. Idempotent.
+    pub fn shutdown(&mut self) {
+        if self.closed {
+            return;
+        }
+        self.closed = true;
+        self.stdin.take();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for McpClient {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+/// One-shot helper used by the CLI: connect, list tools, and return the
+/// handshake/listing summary. The client is shut down before returning.
+pub fn probe_server(
+    command: &str,
+    args: &[String],
+    timeout_ms: u64,
+) -> std::result::Result<Value, String> {
+    let started = now_ms();
+    let mut client = McpClient::connect(command, args, timeout_ms)?;
+    let tools = client.list_tools(timeout_ms)?;
+    let protocol_version = client.protocol_version.clone();
+    let server_info = client.server_info.clone();
+    client.shutdown();
+    Ok(json!({
+        "adapter": "mcp-stdio/2.0-experimental",
+        "command": command,
+        "arg_count": args.len(),
+        "protocol_version": protocol_version,
+        "server_info": server_info,
+        "tool_count": tools.len(),
+        "tools": tools,
+        "duration_ms": now_ms().saturating_sub(started),
+        "verified_end_to_end": false,
+        "note": "Protocol handshake verified against the local server; no Colab or remote tool was executed.",
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn find_on_path(name: &str) -> Option<PathBuf> {
+        let paths = std::env::var_os("PATH")?;
+        std::env::split_paths(&paths)
+            .map(|dir| dir.join(name))
+            .find(|p| p.is_file())
+    }
+
+    fn mock_server_script(dir: &Path, body: &str) -> PathBuf {
+        let script = dir.join("mock_mcp.py");
+        fs::write(&script, body).unwrap();
+        script
+    }
+
+    const MOCK_SERVER: &str = r#"
+import sys, json
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n"); sys.stdout.flush()
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    method = msg.get("method")
+    mid = msg.get("id")
+    if method == "initialize":
+        send({"jsonrpc":"2.0","id":mid,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"mock-mcp","version":"0.1.0"}}})
+    elif method == "notifications/initialized":
+        # send an unrelated notification before the next response
+        send({"jsonrpc":"2.0","method":"notifications/message","params":{"level":"info","data":"ready"}})
+    elif method == "tools/list":
+        send({"jsonrpc":"2.0","id":mid,"result":{"tools":[{"name":"echo","description":"Echo text back","inputSchema":{"type":"object"}},{"name":"fail","description":"Return an error","inputSchema":{"type":"object"}}]}})
+    elif method == "tools/call":
+        name = msg["params"]["name"]; args = msg["params"].get("arguments", {})
+        if name == "echo":
+            send({"jsonrpc":"2.0","id":mid,"result":{"content":[{"type":"text","text":args.get("text","")}],"isError":False}})
+        elif name == "fail":
+            send({"jsonrpc":"2.0","id":mid,"result":{"content":[{"type":"text","text":"boom"}],"isError":True}})
+        else:
+            send({"jsonrpc":"2.0","id":mid,"error":{"code":-32601,"message":"unknown tool"}})
+    else:
+        if mid is not None:
+            send({"jsonrpc":"2.0","id":mid,"error":{"code":-32601,"message":"method not found"}})
+"#;
+
+    const HANG_SERVER: &str = r#"
+import sys, time
+for line in sys.stdin:
+    sys.stdin.readline()
+    time.sleep(60)
+"#;
+
+    #[test]
+    fn command_validation_requires_absolute_existing_path_without_control_chars() {
+        assert!(validate_command("python3", &[]).is_err());
+        assert!(validate_command("", &[]).is_err());
+        assert!(validate_command("/definitely/not/here", &[]).is_err());
+        assert!(validate_command("/bin/sh", &["bad\narg".to_string()]).is_err());
+        assert!(validate_command("/bin/sh", &vec!["a".to_string(); MAX_ARGS + 1]).is_err());
+        assert!(validate_command("/bin/sh", &["x".repeat(MAX_ARG_CHARS + 1)]).is_err());
+        assert!(validate_command("/bin/sh", &[]).is_ok());
+    }
+
+    #[test]
+    fn protocol_handshake_tool_listing_calls_and_notifications() {
+        let Some(python) = find_on_path("python3").or_else(|| find_on_path("python")) else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!(
+            "orchestra-mcp-test-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let script = mock_server_script(&dir, MOCK_SERVER);
+        let args = vec![script.display().to_string()];
+
+        let summary = probe_server(&python.display().to_string(), &args, 5000).unwrap();
+        assert_eq!(summary["protocol_version"], "2025-06-18");
+        assert_eq!(summary["server_info"]["name"], "mock-mcp");
+        assert_eq!(summary["tool_count"], 2);
+        assert_eq!(summary["tools"][0]["name"], "echo");
+        assert_eq!(summary["verified_end_to_end"], false);
+
+        let mut client = McpClient::connect(&python.display().to_string(), &args, 5000).unwrap();
+        // Calling a tool before tools/list is refused locally and sends nothing.
+        let err = client
+            .call_tool("echo", json!({"text": "hi"}), 2000)
+            .unwrap_err();
+        assert!(err.contains("not advertised"), "{err}");
+        client.list_tools(5000).unwrap();
+        let out = client
+            .call_tool("echo", json!({"text": "hello mcp"}), 5000)
+            .unwrap();
+        assert_eq!(out["is_error"], false);
+        assert_eq!(out["result"]["content"][0]["text"], "hello mcp");
+        let failed = client.call_tool("fail", json!({}), 5000).unwrap();
+        assert_eq!(failed["is_error"], true);
+        // Unknown tool / non-object arguments / bad tool names are refused.
+        assert!(client.call_tool("nope", json!({}), 2000).is_err());
+        assert!(client.call_tool("echo", json!("text"), 2000).is_err());
+        assert!(client.call_tool("echo x", json!({}), 2000).is_err());
+        client.shutdown();
+        // After shutdown requests fail cleanly.
+        assert!(client.call_tool("echo", json!({}), 1000).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unresponsive_mcp_server_times_out_and_is_killed() {
+        let Some(python) = find_on_path("python3").or_else(|| find_on_path("python")) else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!(
+            "orchestra-mcp-hang-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let script = mock_server_script(&dir, HANG_SERVER);
+        let args = vec![script.display().to_string()];
+        let started = Instant::now();
+        let err = match McpClient::connect(&python.display().to_string(), &args, 600) {
+            Ok(_) => panic!("hanging server must not complete handshake"),
+            Err(e) => e,
+        };
+        assert!(err.contains("timed out"), "{err}");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "timeout took too long"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

@@ -14,6 +14,7 @@ mod governor;
 mod intelligence;
 mod kernel;
 mod kv_budget;
+mod mcp;
 mod nvml;
 mod optimizer;
 mod platform;
@@ -2481,9 +2482,48 @@ fn main() -> Result<()> {
                         )?
                     );
                 }
+                "quarantine" if a.len() >= 4 => {
+                    let id: i64 = a[3]
+                        .parse()
+                        .map_err(|_| err("vex quarantine requires a numeric experience id"))?;
+                    let reason = flag("--reason").ok_or_else(|| err("vex quarantine requires --reason"))?;
+                    let conn = vex::open(db).map_err(|e| err(&e))?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(
+                            &vex::quarantine_experience(&conn, id, &reason).map_err(|e| err(&e))?
+                        )?
+                    );
+                }
+                "delete" if a.len() >= 4 => {
+                    let id: i64 = a[3]
+                        .parse()
+                        .map_err(|_| err("vex delete requires a numeric experience id"))?;
+                    let conn = vex::open(db).map_err(|e| err(&e))?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(
+                            &vex::delete_experience(&conn, id).map_err(|e| err(&e))?
+                        )?
+                    );
+                }
+                "expire" => {
+                    let older_than_secs: u64 = flag("--older-than-secs")
+                        .and_then(|s| s.parse().ok())
+                        .ok_or_else(|| err("vex expire requires --older-than-secs N"))?;
+                    let keep_verified = a.iter().any(|s| s == "--keep-verified");
+                    let conn = vex::open(db).map_err(|e| err(&e))?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(
+                            &vex::expire_experiences(&conn, older_than_secs, keep_verified)
+                                .map_err(|e| err(&e))?
+                        )?
+                    );
+                }
                 _ => {
                     return Err(err(
-                        "usage: vex add DB --task T --model M --outcome verified_success|failed|unverified [--strategy S] --verifier V --evidence E [--tokens N] [--latency-ms N] | vex list DB [--limit N] [--outcome X] | vex verify DB | vex stats DB | vex recommend DB TASK [--limit N]",
+                        "usage: vex add DB --task T --model M --outcome verified_success|failed|unverified [--strategy S] --verifier V --evidence E [--tokens N] [--latency-ms N] | vex list DB [--limit N] [--outcome X] | vex verify DB | vex stats DB | vex recommend DB TASK [--limit N] | vex quarantine DB ID --reason R | vex delete DB ID | vex expire DB --older-than-secs N [--keep-verified]",
                     ))
                 }
             }
@@ -2513,6 +2553,138 @@ fn main() -> Result<()> {
                 loaded_model.as_deref(),
             )
             .map_err(|e| err(&e))?;
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Some("governor-run") if a.len() >= 2 => {
+            let flag = |name: &str| {
+                a.windows(2)
+                    .find(|w| w[0] == name)
+                    .map(|w| w[1].clone())
+            };
+            let scenario = flag("--scenario");
+            let hw = match &scenario {
+                Some(name) => resource::simulation_profile(name)
+                    .ok_or_else(|| err(&format!("unknown simulation profile: {name}")))?,
+                None => hw_profile_from_telemetry(&platform::hardware()),
+            };
+            let profile = flag("--profile").unwrap_or_else(|| "balanced".into());
+            let base_output: u64 = flag("--output")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(512);
+            let loaded_model = flag("--loaded-model");
+            let vex_db = flag("--vex").map(PathBuf::from);
+            let verifier = flag("--verifier");
+            let out = governor::run_governor(&governor::GovernorRunConfig {
+                task: &a[1],
+                hw: &hw,
+                profile: &profile,
+                base_output_tokens: base_output,
+                supports_reasoning_budget: a.iter().any(|s| s == "--reasoning-supported"),
+                loaded_model: loaded_model.as_deref(),
+                simulated_hardware: scenario.is_some(),
+                vex_db: vex_db.as_deref(),
+                verifier: verifier.as_deref(),
+            })
+            .map_err(|e| err(&e))?;
+            let status = out["status"].as_str().unwrap_or("").to_string();
+            println!("{}", serde_json::to_string_pretty(&out)?);
+            if status != "completed" {
+                std::process::exit(2);
+            }
+        }
+        Some("mcp") if a.len() >= 2 => {
+            let flag = |name: &str| {
+                a.windows(2)
+                    .find(|w| w[0] == name)
+                    .map(|w| w[1].clone())
+            };
+            let command = flag("--command")
+                .ok_or_else(|| err("mcp requires --command ABSOLUTE_PATH (bare names are not resolved through PATH)"))?;
+            let mut cmd_args: Vec<String> = Vec::new();
+            let mut idx = 0;
+            while idx + 1 < a.len() {
+                if a[idx] == "--arg" {
+                    cmd_args.push(a[idx + 1].clone());
+                    idx += 2;
+                } else {
+                    idx += 1;
+                }
+            }
+            let timeout_ms: u64 = flag("--timeout-ms")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(20_000);
+            let out = match a[1].as_str() {
+                "probe" => mcp::probe_server(&command, &cmd_args, timeout_ms).map_err(|e| err(&e))?,
+                "call" => {
+                    let tool = flag("--tool").ok_or_else(|| err("mcp call requires --tool NAME"))?;
+                    let args_raw = flag("--args").unwrap_or_else(|| "{}".into());
+                    let arguments: Value = serde_json::from_str(&args_raw)
+                        .map_err(|_| err("mcp call --args must be a JSON object"))?;
+                    let mut client =
+                        mcp::McpClient::connect(&command, &cmd_args, timeout_ms).map_err(|e| err(&e))?;
+                    client.list_tools(timeout_ms).map_err(|e| err(&e))?;
+                    client.call_tool(&tool, arguments, timeout_ms).map_err(|e| err(&e))?
+                }
+                _ => {
+                    return Err(err(
+                        "usage: mcp probe --command ABS [--arg A ...] [--timeout-ms N] | mcp call --command ABS [--arg A ...] --tool NAME [--args JSON] [--timeout-ms N]",
+                    ))
+                }
+            };
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Some("adapters") if a.get(1).map(String::as_str) == Some("opencode") => {
+            let flag = |name: &str| {
+                a.windows(2)
+                    .find(|w| w[0] == name)
+                    .map(|w| w[1].clone())
+            };
+            let url = flag("--url").unwrap_or_else(|| "http://127.0.0.1:4099".into());
+            let timeout_ms: u64 = flag("--timeout-ms")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(30_000);
+            let auth = adapters::opencode_auth_header();
+            let op = a.get(2).map(String::as_str).unwrap_or("");
+            let out = match op {
+                "create" => {
+                    let title = flag("--title").unwrap_or_else(|| "orchestra-session".into());
+                    let directory = flag("--directory");
+                    let provider = flag("--provider");
+                    let model = flag("--model");
+                    let model_ref = match (provider.as_deref(), model.as_deref()) {
+                        (Some(p), Some(m)) => Some((p, m)),
+                        (None, None) => None,
+                        _ => return Err(err("opencode create requires both --provider and --model")),
+                    };
+                    adapters::opencode_create_session(
+                        &url,
+                        auth.as_deref(),
+                        &title,
+                        directory.as_deref(),
+                        model_ref,
+                        timeout_ms,
+                    )?
+                }
+                "prompt" => {
+                    let session = flag("--session").ok_or_else(|| err("opencode prompt requires --session"))?;
+                    let text = flag("--text").ok_or_else(|| err("opencode prompt requires --text"))?;
+                    adapters::opencode_prompt(&url, auth.as_deref(), &session, &text, timeout_ms)?
+                }
+                "interrupt" | "get" | "messages" | "delete" => {
+                    let session = flag("--session").ok_or_else(|| err("opencode operation requires --session"))?;
+                    match op {
+                        "interrupt" => adapters::opencode_interrupt(&url, auth.as_deref(), &session, timeout_ms)?,
+                        "get" => adapters::opencode_get_session(&url, auth.as_deref(), &session, timeout_ms)?,
+                        "messages" => adapters::opencode_messages(&url, auth.as_deref(), &session, timeout_ms)?,
+                        _ => adapters::opencode_delete_session(&url, auth.as_deref(), &session, timeout_ms)?,
+                    }
+                }
+                _ => {
+                    return Err(err(
+                        "usage: adapters opencode create --url URL [--title T] [--directory DIR] [--provider P --model M] [--timeout-ms N] | prompt --session ID --text TEXT | interrupt|get|messages|delete --session ID",
+                    ))
+                }
+            };
             println!("{}", serde_json::to_string_pretty(&out)?);
         }
         Some("adapters") if a.len() == 1 || a.get(1).map(String::as_str) == Some("status") => {

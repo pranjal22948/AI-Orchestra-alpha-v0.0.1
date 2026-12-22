@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: Apache-2.0
-//! AI Orchestra 2.0 — External adapter discovery (OpenCode, NVIDIA NOCA,
+﻿// SPDX-License-Identifier: Apache-2.0
+//! AI Orchestra 2.0 â€” External adapter discovery (OpenCode, NVIDIA NOCA,
 //! NVIDIA OpenShell, Colab MCP, local inference endpoints).
 //!
 //! Discovery only uses documented interfaces: executable presence/version
@@ -55,7 +55,7 @@ fn base64_encode(input: &[u8]) -> String {
 
 /// Optional OpenCode HTTP Basic credential, supplied only through environment
 /// variables so it never appears in process arguments or output.
-fn opencode_auth_header() -> Option<String> {
+pub fn opencode_auth_header() -> Option<String> {
     if let Ok(auth) = std::env::var("ORCHESTRA_OPENCODE_AUTH") {
         let auth = auth.trim();
         if !auth.is_empty() {
@@ -151,6 +151,303 @@ pub fn probe_opencode_api(base_url: &str, auth: Option<&str>, timeout_ms: u64) -
         "verified": verified,
         "error": resp.get("error").cloned().unwrap_or(Value::Null),
     })
+}
+
+// ---------------------------------------------------------------------------
+// OpenCode HTTP API adapter (v2.6.x, local `opencode serve`).
+//
+// Only loopback endpoints are accepted. Credentials come from environment
+// variables (`OPENCODE_SERVER_PASSWORD` or `ORCHESTRA_OPENCODE_AUTH`) and are
+// only ever placed in the Authorization header; they are never returned in
+// results, errors, or audit output.
+// ---------------------------------------------------------------------------
+
+const OPENCODE_ADAPTER_ID: &str = "opencode-http/2.0-experimental";
+
+/// Session ids are used as URL path segments; accept only the documented
+/// `ses...` shape so a crafted id cannot change the request path.
+fn valid_session_id(id: &str) -> bool {
+    let id = id.trim();
+    (4..=128).contains(&id.len())
+        && id.starts_with("ses")
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+fn bounded_clean_text(
+    field: &str,
+    text: &str,
+    max_chars: usize,
+) -> std::result::Result<String, String> {
+    if text.chars().any(|c| c.is_control()) {
+        return Err(format!("{field} contains control characters"));
+    }
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(format!("{field} must not be empty"));
+    }
+    if trimmed.chars().count() > max_chars {
+        return Err(format!("{field} exceeds {max_chars} characters"));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn http_json_method(
+    method: &str,
+    url: &str,
+    auth: Option<&str>,
+    body: Option<&Value>,
+    timeout_ms: u64,
+) -> Value {
+    let timeout = timeout_ms.clamp(100, 300_000);
+    let client = match reqwest::blocking::Client::builder()
+        .timeout(Duration::from_millis(timeout))
+        .no_proxy()
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => return json!({"reachable": false, "error": format!("http client error: {e}")}),
+    };
+    let m = match reqwest::Method::from_bytes(method.as_bytes()) {
+        Ok(m) => m,
+        Err(_) => return json!({"reachable": false, "error": "invalid HTTP method"}),
+    };
+    let mut req = client.request(m, url).header("Accept", "application/json");
+    if let Some(a) = auth {
+        req = req.header("Authorization", a);
+    }
+    if let Some(b) = body {
+        req = req.json(b);
+    }
+    match req.send() {
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            if resp
+                .content_length()
+                .is_some_and(|len| len as usize > MAX_PROBE_BODY_BYTES)
+            {
+                return json!({"reachable": true, "http_status": status, "parsed": Value::Null, "auth_required": status == 401 || status == 403, "error": "response body exceeds probe limit"});
+            }
+            let bytes = match resp.bytes() {
+                Ok(b) => b,
+                Err(e) => {
+                    return json!({"reachable": true, "http_status": status, "parsed": Value::Null, "error": format!("body read failed: {e}")})
+                }
+            };
+            if bytes.len() > MAX_PROBE_BODY_BYTES {
+                return json!({"reachable": true, "http_status": status, "parsed": Value::Null, "error": "response body exceeds probe limit"});
+            }
+            let parsed = if bytes.is_empty() {
+                Value::Null
+            } else {
+                serde_json::from_slice::<Value>(&bytes).unwrap_or_else(|_| {
+                    json!({"raw": String::from_utf8_lossy(&bytes).chars().take(512).collect::<String>()})
+                })
+            };
+            json!({
+                "reachable": true,
+                "http_status": status,
+                "auth_required": status == 401 || status == 403,
+                "parsed": parsed,
+            })
+        }
+        Err(e) => {
+            let msg: String = e.to_string().chars().take(200).collect();
+            json!({"reachable": false, "error": msg})
+        }
+    }
+}
+
+fn opencode_result(kind: &str, resp: Value, ok_status: u16) -> std::result::Result<Value, String> {
+    let status = resp["http_status"].as_u64().unwrap_or(0);
+    if resp["reachable"] != true {
+        return Err(format!(
+            "OpenCode endpoint unreachable: {}",
+            resp["error"].as_str().unwrap_or("connection failed")
+        ));
+    }
+    if resp["auth_required"] == true {
+        return Err(format!(
+            "OpenCode API authentication required or rejected (HTTP {status}); set OPENCODE_SERVER_PASSWORD or ORCHESTRA_OPENCODE_AUTH"
+        ));
+    }
+    if resp.get("error").is_some() {
+        return Err(format!(
+            "OpenCode API response rejected: {}",
+            resp["error"].as_str().unwrap_or("invalid response")
+        ));
+    }
+    let parsed = resp["parsed"].clone();
+    if status != ok_status as u64 {
+        let detail = parsed
+            .pointer("/error/message")
+            .or_else(|| parsed.get("message"))
+            .or_else(|| parsed.get("raw"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .chars()
+            .take(200)
+            .collect::<String>();
+        return Err(format!("OpenCode API returned HTTP {status}: {detail}"));
+    }
+    Ok(json!({
+        "adapter": OPENCODE_ADAPTER_ID,
+        "operation": kind,
+        "ok": true,
+        "http_status": status,
+        "data": parsed.get("data").cloned().unwrap_or(parsed),
+        "verified_end_to_end": false,
+    }))
+}
+
+/// Create an OpenCode session (`POST /api/session`). Optionally bound to a
+/// model `(providerID, modelID)` and an absolute working directory.
+pub fn opencode_create_session(
+    base_url: &str,
+    auth: Option<&str>,
+    title: &str,
+    directory: Option<&str>,
+    model: Option<(&str, &str)>,
+    timeout_ms: u64,
+) -> std::result::Result<Value, String> {
+    let base = loopback_base(base_url)?;
+    let title = bounded_clean_text("title", title, 200)?;
+    let mut body = json!({"title": title});
+    if let Some(dir) = directory {
+        let dir = dir.trim();
+        let absolute = dir.starts_with('/')
+            || (dir.len() >= 3
+                && dir.as_bytes()[1] == b':'
+                && (dir.as_bytes()[2] == b'\\' || dir.as_bytes()[2] == b'/'));
+        if !absolute || dir.chars().any(|c| c.is_control()) {
+            return Err("directory must be an absolute path without control characters".into());
+        }
+        body["location"] = json!({"directory": dir});
+    }
+    if let Some((provider, id)) = model {
+        let provider = bounded_clean_text("model provider", provider, 128)?;
+        let id = bounded_clean_text("model id", id, 200)?;
+        body["model"] = json!({"providerID": provider, "id": id});
+    }
+    let resp = http_json_method(
+        "POST",
+        &format!("{base}/api/session"),
+        auth,
+        Some(&body),
+        timeout_ms,
+    );
+    opencode_result("session.create", resp, 200)
+}
+
+/// Send a prompt to an existing OpenCode session (`POST /api/session/{id}/prompt`).
+/// Returns the queue receipt; this adapter does not claim the task completed.
+pub fn opencode_prompt(
+    base_url: &str,
+    auth: Option<&str>,
+    session_id: &str,
+    text: &str,
+    timeout_ms: u64,
+) -> std::result::Result<Value, String> {
+    let base = loopback_base(base_url)?;
+    if !valid_session_id(session_id) {
+        return Err("invalid OpenCode session id".into());
+    }
+    let text = bounded_clean_text("prompt text", text, 32_768)?;
+    let body = json!({"text": text});
+    let resp = http_json_method(
+        "POST",
+        &format!("{base}/api/session/{}/prompt", session_id.trim()),
+        auth,
+        Some(&body),
+        timeout_ms,
+    );
+    opencode_result("session.prompt", resp, 200)
+}
+
+/// Cancel/abort running work in a session (`POST /api/session/{id}/interrupt`).
+pub fn opencode_interrupt(
+    base_url: &str,
+    auth: Option<&str>,
+    session_id: &str,
+    timeout_ms: u64,
+) -> std::result::Result<Value, String> {
+    let base = loopback_base(base_url)?;
+    if !valid_session_id(session_id) {
+        return Err("invalid OpenCode session id".into());
+    }
+    let resp = http_json_method(
+        "POST",
+        &format!("{base}/api/session/{}/interrupt", session_id.trim()),
+        auth,
+        None,
+        timeout_ms,
+    );
+    opencode_result("session.interrupt", resp, 200)
+}
+
+/// Read a session's current state (`GET /api/session/{id}`).
+pub fn opencode_get_session(
+    base_url: &str,
+    auth: Option<&str>,
+    session_id: &str,
+    timeout_ms: u64,
+) -> std::result::Result<Value, String> {
+    let base = loopback_base(base_url)?;
+    if !valid_session_id(session_id) {
+        return Err("invalid OpenCode session id".into());
+    }
+    let resp = http_json_method(
+        "GET",
+        &format!("{base}/api/session/{}", session_id.trim()),
+        auth,
+        None,
+        timeout_ms,
+    );
+    opencode_result("session.get", resp, 200)
+}
+
+/// Read session messages (`GET /api/session/{id}/message`), bounded by the
+/// adapter response limit.
+pub fn opencode_messages(
+    base_url: &str,
+    auth: Option<&str>,
+    session_id: &str,
+    timeout_ms: u64,
+) -> std::result::Result<Value, String> {
+    let base = loopback_base(base_url)?;
+    if !valid_session_id(session_id) {
+        return Err("invalid OpenCode session id".into());
+    }
+    let resp = http_json_method(
+        "GET",
+        &format!("{base}/api/session/{}/message", session_id.trim()),
+        auth,
+        None,
+        timeout_ms,
+    );
+    opencode_result("session.messages", resp, 200)
+}
+
+/// Delete an OpenCode session (`DELETE /api/session/{id}`).
+pub fn opencode_delete_session(
+    base_url: &str,
+    auth: Option<&str>,
+    session_id: &str,
+    timeout_ms: u64,
+) -> std::result::Result<Value, String> {
+    let base = loopback_base(base_url)?;
+    if !valid_session_id(session_id) {
+        return Err("invalid OpenCode session id".into());
+    }
+    let resp = http_json_method(
+        "DELETE",
+        &format!("{base}/api/session/{}", session_id.trim()),
+        auth,
+        None,
+        timeout_ms,
+    );
+    opencode_result("session.delete", resp, 204)
 }
 
 /// Probe Ollama's documented local tag listing (`GET /api/tags`).
@@ -502,5 +799,254 @@ mod tests {
         assert_eq!(out["maturity"], "experimental");
         assert!(out["summary"]["detected_tools"].is_array());
         assert_eq!(out["colab_mcp"]["verified_end_to_end"], false);
+    }
+
+    type Captured = std::sync::Arc<std::sync::Mutex<Vec<(String, String, String, String)>>>;
+
+    struct ScriptedServer {
+        base: String,
+        captured: Captured,
+    }
+
+    /// Serve one HTTP response per scripted entry, capturing method, path,
+    /// Authorization header and body of each request.
+    fn spawn_scripted(responses: Vec<(&'static str, &'static str)>) -> ScriptedServer {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let captured = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let cap = captured.clone();
+        std::thread::spawn(move || {
+            for (status_line, body) in responses {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                let mut raw = Vec::new();
+                let mut buf = [0u8; 4096];
+                let mut content_length = 0usize;
+                loop {
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&buf[..n]);
+                    if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&raw[..pos]).to_ascii_lowercase();
+                        for line in head.lines() {
+                            if let Some(v) = line.strip_prefix("content-length:") {
+                                content_length = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                        if raw.len() >= pos + 4 + content_length {
+                            break;
+                        }
+                    }
+                }
+                let split = raw
+                    .windows(4)
+                    .position(|w| w == b"\r\n\r\n")
+                    .map(|p| (p, p + 4))
+                    .unwrap_or((raw.len(), raw.len()));
+                let head = String::from_utf8_lossy(&raw[..split.0]).into_owned();
+                let body_bytes = &raw[split.1..];
+                let mut lines = head.lines();
+                let request_line = lines.next().unwrap_or("").to_string();
+                let mut parts = request_line.split_whitespace();
+                let method = parts.next().unwrap_or("").to_string();
+                let path = parts.next().unwrap_or("").to_string();
+                let auth = head
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("authorization:")
+                            .map(|v| v.trim().to_string())
+                    })
+                    .unwrap_or_default();
+                cap.lock().unwrap().push((
+                    method,
+                    path,
+                    auth,
+                    String::from_utf8_lossy(body_bytes).into_owned(),
+                ));
+                let resp = format!(
+                    "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        ScriptedServer {
+            base: format!("http://{addr}"),
+            captured,
+        }
+    }
+
+    #[test]
+    fn opencode_adapter_lifecycle_uses_documented_routes_and_envelopes() {
+        let srv = spawn_scripted(vec![
+            (
+                "200 OK",
+                r#"{"data":{"id":"ses_abc123","title":"Orchestra smoke"}}"#,
+            ),
+            ("200 OK", r#"{"data":{"id":"msg_1","status":"queued"}}"#),
+            ("200 OK", r#"{"data":{"interrupted":true}}"#),
+            (
+                "200 OK",
+                r#"{"data":{"id":"ses_abc123","title":"Orchestra smoke"}}"#,
+            ),
+            ("200 OK", r#"{"data":[]}"#),
+            ("204 No Content", ""),
+        ]);
+        let auth = "Basic b3BlbmNvZGU6c2VjcmV0";
+        let created = opencode_create_session(
+            &srv.base,
+            Some(auth),
+            "Orchestra smoke",
+            Some("D:\\AI-Orchestra-Dev"),
+            Some(("local", "qwen3-8b")),
+            5000,
+        )
+        .unwrap();
+        assert_eq!(created["data"]["id"], "ses_abc123");
+        assert_eq!(created["verified_end_to_end"], false);
+        let prompted =
+            opencode_prompt(&srv.base, Some(auth), "ses_abc123", "Reply with ok", 5000).unwrap();
+        assert_eq!(prompted["data"]["status"], "queued");
+        opencode_interrupt(&srv.base, Some(auth), "ses_abc123", 5000).unwrap();
+        let got = opencode_get_session(&srv.base, Some(auth), "ses_abc123", 5000).unwrap();
+        assert_eq!(got["data"]["title"], "Orchestra smoke");
+        let msgs = opencode_messages(&srv.base, Some(auth), "ses_abc123", 5000).unwrap();
+        assert!(msgs["data"].as_array().unwrap().is_empty());
+        let deleted = opencode_delete_session(&srv.base, Some(auth), "ses_abc123", 5000).unwrap();
+        assert_eq!(deleted["http_status"], 204);
+
+        let reqs = srv.captured.lock().unwrap().clone();
+        assert_eq!(reqs.len(), 6);
+        assert_eq!(
+            (reqs[0].0.as_str(), reqs[0].1.as_str()),
+            ("POST", "/api/session")
+        );
+        let create_body: Value = serde_json::from_str(&reqs[0].3).unwrap();
+        assert_eq!(create_body["title"], "Orchestra smoke");
+        assert_eq!(create_body["model"]["providerID"], "local");
+        assert_eq!(create_body["model"]["id"], "qwen3-8b");
+        assert_eq!(create_body["location"]["directory"], "D:\\AI-Orchestra-Dev");
+        assert_eq!(
+            reqs[0].2.to_ascii_lowercase(),
+            auth.to_ascii_lowercase(),
+            "auth header must be sent"
+        );
+        assert_eq!(
+            (reqs[1].0.as_str(), reqs[1].1.as_str()),
+            ("POST", "/api/session/ses_abc123/prompt")
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&reqs[1].3).unwrap()["text"],
+            "Reply with ok"
+        );
+        assert_eq!(
+            (reqs[2].0.as_str(), reqs[2].1.as_str()),
+            ("POST", "/api/session/ses_abc123/interrupt")
+        );
+        assert_eq!(
+            (reqs[3].0.as_str(), reqs[3].1.as_str()),
+            ("GET", "/api/session/ses_abc123")
+        );
+        assert_eq!(
+            (reqs[4].0.as_str(), reqs[4].1.as_str()),
+            ("GET", "/api/session/ses_abc123/message")
+        );
+        assert_eq!(
+            (reqs[5].0.as_str(), reqs[5].1.as_str()),
+            ("DELETE", "/api/session/ses_abc123")
+        );
+    }
+
+    #[test]
+    fn opencode_adapter_rejects_injection_non_loopback_and_bad_input_before_network() {
+        // None of these may open a connection.
+        for bad_id in [
+            "",
+            "../api/info",
+            "ses/abc",
+            "msg_abc123",
+            "foo",
+            "ses_abc 123",
+            "ses_abc123?x=1",
+        ] {
+            assert!(
+                opencode_prompt("http://127.0.0.1:9", None, bad_id, "hi", 1000).is_err(),
+                "session id {bad_id:?} must be rejected"
+            );
+            assert!(opencode_interrupt("http://127.0.0.1:9", None, bad_id, 1000).is_err());
+            assert!(opencode_delete_session("http://127.0.0.1:9", None, bad_id, 1000).is_err());
+            assert!(opencode_get_session("http://127.0.0.1:9", None, bad_id, 1000).is_err());
+        }
+        for bad_base in [
+            "http://example.com:4099",
+            "https://127.0.0.1:4099",
+            "http://u:p@127.0.0.1:4099",
+        ] {
+            assert!(opencode_create_session(bad_base, None, "t", None, None, 1000).is_err());
+        }
+        assert!(
+            opencode_create_session("http://127.0.0.1:9", None, "  ", None, None, 1000).is_err()
+        );
+        assert!(
+            opencode_create_session("http://127.0.0.1:9", None, "bad\nline", None, None, 1000)
+                .is_err()
+        );
+        assert!(opencode_create_session(
+            "http://127.0.0.1:9",
+            None,
+            "t",
+            Some("relative/dir"),
+            None,
+            1000
+        )
+        .is_err());
+        assert!(opencode_prompt(
+            "http://127.0.0.1:9",
+            None,
+            "ses_abc123",
+            "bad\u{0000}text",
+            1000
+        )
+        .is_err());
+        let huge = "x".repeat(40_000);
+        assert!(opencode_prompt("http://127.0.0.1:9", None, "ses_abc123", &huge, 1000).is_err());
+    }
+
+    #[test]
+    fn opencode_adapter_auth_failures_and_errors_never_leak_credentials() {
+        let srv = spawn_scripted(vec![
+            (
+                "401 Unauthorized",
+                r#"{"error":{"message":"unauthorized"}}"#,
+            ),
+            (
+                "404 Not Found",
+                r#"{"error":{"message":"session not found"}}"#,
+            ),
+            ("500 Internal Server Error", "not json"),
+        ]);
+        let secret_auth = "Basic c2VjcmV0LXBhc3N3b3Jk";
+        let err =
+            opencode_get_session(&srv.base, Some(secret_auth), "ses_missing1", 5000).unwrap_err();
+        assert!(err.contains("authentication required"), "{err}");
+        assert!(
+            !err.contains("secret") && !err.contains(secret_auth),
+            "{err}"
+        );
+        let err =
+            opencode_prompt(&srv.base, Some(secret_auth), "ses_missing1", "hi", 5000).unwrap_err();
+        assert!(
+            err.contains("404") && err.contains("session not found"),
+            "{err}"
+        );
+        assert!(!err.contains(secret_auth));
+        let err =
+            opencode_interrupt(&srv.base, Some(secret_auth), "ses_missing1", 5000).unwrap_err();
+        assert!(err.contains("500") && !err.contains(secret_auth), "{err}");
     }
 }

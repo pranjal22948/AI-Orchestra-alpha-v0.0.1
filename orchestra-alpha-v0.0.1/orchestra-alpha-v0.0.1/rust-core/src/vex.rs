@@ -20,7 +20,22 @@ use std::collections::{HashMap, HashSet};
 pub const OUTCOMES: [&str; 3] = ["verified_success", "failed", "unverified"];
 const MAX_TASK_CHARS: usize = 8192;
 const MAX_FIELD_CHARS: usize = 4096;
-const SELF_CLAIM_VERIFIERS: [&str; 5] = ["self", "model", "llm", "none", "unverified"];
+const SELF_CLAIM_VERIFIERS: [&str; 14] = [
+    "self",
+    "model",
+    "llm",
+    "none",
+    "unverified",
+    "assistant",
+    "agent",
+    "ai",
+    "gpt",
+    "claude",
+    "gemini",
+    "self-claim",
+    "self_claim",
+    "selfclaim",
+];
 const STOPWORDS: [&str; 23] = [
     "the", "and", "for", "with", "that", "this", "from", "into", "your", "you", "are", "was",
     "were", "have", "has", "not", "but", "all", "can", "will", "use", "using", "please",
@@ -53,6 +68,10 @@ pub struct ExperienceRecord {
     pub latency_ms: Option<u64>,
     pub prev_hash: String,
     pub entry_hash: String,
+    /// Lifecycle state: `active`, `expired` or `quarantined`. Metadata only;
+    /// not part of the hash chain (so lifecycle changes never forge content).
+    pub status: String,
+    pub status_reason: String,
 }
 
 impl ExperienceRecord {
@@ -71,6 +90,17 @@ impl ExperienceRecord {
             "latency_ms": self.latency_ms,
             "prev_hash": self.prev_hash,
             "entry_hash": self.entry_hash,
+            "status": self.status,
+            "status_reason": self.status_reason,
+            "provenance": {
+                "source": "vex",
+                "record_id": self.id,
+                "entry_hash": self.entry_hash,
+                "created_at_unix": self.created_at_unix,
+                "model": self.model,
+                "strategy": self.strategy,
+                "verifier": self.verifier,
+            },
         })
     }
 }
@@ -144,12 +174,30 @@ pub fn open(path: &Path) -> std::result::Result<Connection, String> {
             tokens INTEGER,
             latency_ms INTEGER,
             prev_hash TEXT NOT NULL,
-            entry_hash TEXT NOT NULL
+            entry_hash TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'active',
+            status_reason TEXT NOT NULL DEFAULT ''
         );
         CREATE INDEX IF NOT EXISTS idx_experiences_task_hash ON experiences(task_hash);
         CREATE INDEX IF NOT EXISTS idx_experiences_outcome ON experiences(outcome);",
     )
     .map_err(|e| format!("cannot initialize experience schema: {e}"))?;
+    // Backward-compatible migration for databases created before lifecycle
+    // states existed. Existing rows default to `active`.
+    let existing_cols: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('experiences') WHERE name = 'status'",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| format!("cannot inspect experience schema: {e}"))?;
+    if existing_cols == 0 {
+        conn.execute_batch(
+            "ALTER TABLE experiences ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
+             ALTER TABLE experiences ADD COLUMN status_reason TEXT NOT NULL DEFAULT '';",
+        )
+        .map_err(|e| format!("cannot migrate experience schema: {e}"))?;
+    }
     Ok(conn)
 }
 
@@ -191,7 +239,15 @@ pub fn add_experience(
         ));
     }
     let verifier = clean_field("verifier", &input.verifier, 128)?;
-    let evidence = clean_field("evidence", &input.evidence, MAX_FIELD_CHARS)?;
+    // Redact common secret shapes before persistence: experience records are
+    // long-lived and may be exported or listed. The verifier is checked below
+    // against the original (trimmed) value.
+    let evidence = clean_field(
+        "evidence",
+        &crate::shield::redact_sensitive(&input.evidence),
+        MAX_FIELD_CHARS,
+    )?;
+    let task = crate::shield::redact_sensitive(&task);
     if outcome == "verified_success" {
         if verifier.is_empty() {
             return Err("verified_success requires an independent --verifier".into());
@@ -262,6 +318,8 @@ pub fn add_experience(
         latency_ms: input.latency_ms,
         prev_hash,
         entry_hash: entry_hash_s,
+        status: "active".into(),
+        status_reason: String::new(),
     })
 }
 
@@ -283,10 +341,12 @@ fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<ExperienceRecord> 
         latency_ms: latency.map(|l| l.max(0) as u64),
         prev_hash: row.get(11)?,
         entry_hash: row.get(12)?,
+        status: row.get(13)?,
+        status_reason: row.get(14)?,
     })
 }
 
-const SELECT_COLS: &str = "id, created_at_unix, task, task_hash, model, strategy, outcome, verifier, evidence, tokens, latency_ms, prev_hash, entry_hash";
+const SELECT_COLS: &str = "id, created_at_unix, task, task_hash, model, strategy, outcome, verifier, evidence, tokens, latency_ms, prev_hash, entry_hash, status, status_reason";
 
 pub fn list_experiences(
     conn: &Connection,
@@ -407,8 +467,23 @@ pub fn recommend(
         return Err("task must not be empty".into());
     }
     let limit = limit.clamp(1, 20);
+    // A tampered experience store is never trusted for reuse.
+    let chain = verify_chain(conn)?;
+    if chain["valid"] != true {
+        return Ok(json!({
+            "task_hash": task_hash(task),
+            "verified_only": true,
+            "chain_valid": false,
+            "reuse_recommended": false,
+            "matches": [],
+            "warning": "experience store failed hash-chain verification; run `vex verify` and repair/quarantine before reuse",
+            "chain": chain,
+            "advisory_only": true,
+            "policy_authority": "shield",
+        }));
+    }
     let sql = format!(
-        "SELECT {SELECT_COLS} FROM experiences WHERE outcome = 'verified_success' ORDER BY id DESC LIMIT 10000"
+        "SELECT {SELECT_COLS} FROM experiences WHERE outcome = 'verified_success' AND status = 'active' ORDER BY id DESC LIMIT 10000"
     );
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let rows = stmt
@@ -454,15 +529,140 @@ pub fn recommend(
                 "tokens": rec.tokens,
                 "latency_ms": rec.latency_ms,
                 "created_at_unix": rec.created_at_unix,
+                "provenance": {
+                    "source": "vex",
+                    "record_id": rec.id,
+                    "entry_hash": rec.entry_hash,
+                    "strategy": rec.strategy,
+                    "model": rec.model,
+                    "verifier": rec.verifier,
+                    "created_at_unix": rec.created_at_unix,
+                },
             })
         })
         .collect();
     Ok(json!({
         "task_hash": query_hash,
         "verified_only": true,
+        "chain_valid": true,
         "reuse_recommended": !matches.is_empty(),
         "matches": matches,
-        "caveat": "Advisory only: re-verify replayed experience against the current repository and environment.",
+        "advisory_only": true,
+        "policy_authority": "shield",
+        "caveat": "Advisory only: replayed experience never overrides Shield policy and must be re-verified against the current repository and environment.",
+    }))
+}
+
+/// Quarantine a record so it is no longer eligible for reuse. Keeps the row
+/// and its evidence for investigation; content hash chain is unchanged.
+pub fn quarantine_experience(
+    conn: &Connection,
+    id: i64,
+    reason: &str,
+) -> std::result::Result<Value, String> {
+    let reason = clean_field("reason", reason, 512)?;
+    let changed = conn
+        .execute(
+            "UPDATE experiences SET status = 'quarantined', status_reason = ?1 WHERE id = ?2",
+            params![reason, id],
+        )
+        .map_err(|e| format!("cannot quarantine experience: {e}"))?;
+    if changed == 0 {
+        return Err(format!("experience id {id} not found"));
+    }
+    Ok(json!({"id": id, "status": "quarantined", "reason": reason, "reusable": false}))
+}
+
+/// Delete a record and rebuild the hash chain over the remaining rows so the
+/// store still verifies. Returns what was removed (bounded, redacted).
+pub fn delete_experience(conn: &Connection, id: i64) -> std::result::Result<Value, String> {
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| format!("cannot begin delete transaction: {e}"))?;
+    let removed: Option<ExperienceRecord> = tx
+        .query_row(
+            &format!("SELECT {SELECT_COLS} FROM experiences WHERE id = ?1"),
+            params![id],
+            row_to_record,
+        )
+        .optional()
+        .map_err(|e| format!("cannot read experience: {e}"))?;
+    let Some(removed) = removed else {
+        return Err(format!("experience id {id} not found"));
+    };
+    tx.execute("DELETE FROM experiences WHERE id = ?1", params![id])
+        .map_err(|e| format!("cannot delete experience: {e}"))?;
+    let remaining: Vec<ExperienceRecord> = {
+        let sql = format!("SELECT {SELECT_COLS} FROM experiences ORDER BY id ASC");
+        let mut stmt = tx.prepare(&sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], row_to_record)
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| e.to_string())?);
+        }
+        out
+    };
+    let mut prev = "0".repeat(64);
+    let mut rehashed = 0u64;
+    for rec in &remaining {
+        let fields = NewExperience {
+            task: rec.task.clone(),
+            model: rec.model.clone(),
+            strategy: rec.strategy.clone(),
+            outcome: rec.outcome.clone(),
+            verifier: rec.verifier.clone(),
+            evidence: rec.evidence.clone(),
+            tokens: rec.tokens,
+            latency_ms: rec.latency_ms,
+        };
+        let new_hash = entry_hash(&prev, rec.created_at_unix, &rec.task_hash, &fields);
+        tx.execute(
+            "UPDATE experiences SET prev_hash = ?1, entry_hash = ?2 WHERE id = ?3",
+            params![prev, new_hash, rec.id],
+        )
+        .map_err(|e| format!("cannot rehash experience chain: {e}"))?;
+        prev = new_hash;
+        rehashed += 1;
+    }
+    tx.commit()
+        .map_err(|e| format!("cannot commit delete transaction: {e}"))?;
+    Ok(json!({
+        "deleted_id": id,
+        "deleted_outcome": removed.outcome,
+        "deleted_task_hash": removed.task_hash,
+        "rehashed_remaining": rehashed,
+        "note": "remaining rows were re-chained; any previously exported chain head no longer matches",
+    }))
+}
+
+/// Mark old records as `expired`. With `keep_verified = true`, verified
+/// successes stay active. Expired rows keep their content hash and are no
+/// longer reusable.
+pub fn expire_experiences(
+    conn: &Connection,
+    older_than_secs: u64,
+    keep_verified: bool,
+) -> std::result::Result<Value, String> {
+    let cutoff = now_unix().saturating_sub(older_than_secs) as i64;
+    let changed = if keep_verified {
+        conn.execute(
+            "UPDATE experiences SET status = 'expired', status_reason = 'age-policy' WHERE created_at_unix < ?1 AND status = 'active' AND outcome != 'verified_success'",
+            params![cutoff],
+        )
+    } else {
+        conn.execute(
+            "UPDATE experiences SET status = 'expired', status_reason = 'age-policy' WHERE created_at_unix < ?1 AND status = 'active'",
+            params![cutoff],
+        )
+    }
+    .map_err(|e| format!("cannot expire experiences: {e}"))?;
+    Ok(json!({
+        "expired": changed,
+        "older_than_secs": older_than_secs,
+        "keep_verified": keep_verified,
+        "cutoff_unix": cutoff,
     }))
 }
 
@@ -706,6 +906,158 @@ mod tests {
         conn.execute("DELETE FROM experiences WHERE id = 2", [])
             .unwrap();
         assert_eq!(verify_chain(&conn).unwrap()["valid"], true);
+        let _ = fs::remove_dir_all(db.parent().unwrap());
+    }
+
+    #[test]
+    fn lifecycle_quarantine_delete_expire_and_provenance() {
+        let db = temp_db("lifecycle");
+        let conn = open(&db).unwrap();
+        let task = "Add rate limiting and bearer auth to the loopback HTTP server";
+        let a = add_experience(
+            &conn,
+            &sample(
+                task,
+                "verified_success",
+                "cargo-test",
+                "tests passed",
+                Some(10),
+            ),
+        )
+        .unwrap();
+        let b = add_experience(
+            &conn,
+            &sample(
+                task,
+                "verified_success",
+                "ci-runner",
+                "job 123 green",
+                Some(20),
+            ),
+        )
+        .unwrap();
+        let c = add_experience(&conn, &sample(task, "failed", "", "boom", Some(30))).unwrap();
+
+        // Quarantined records are excluded from recommendations.
+        quarantine_experience(&conn, a.id, "suspected bad advice").unwrap();
+        let rec = recommend(&conn, task, 5).unwrap();
+        let matches = rec["matches"].as_array().unwrap();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0]["id"], b.id);
+        assert_eq!(matches[0]["provenance"]["record_id"], b.id);
+        assert_eq!(matches[0]["provenance"]["verifier"], "ci-runner");
+        assert_eq!(rec["advisory_only"], true);
+        assert_eq!(rec["policy_authority"], "shield");
+        assert_eq!(verify_chain(&conn).unwrap()["valid"], true);
+
+        // Expire old unverified/failed rows, keeping verified successes.
+        conn.execute("UPDATE experiences SET created_at_unix = 1", [])
+            .unwrap();
+        // Rehash is required because created_at is part of the hash.
+        let rows = list_experiences(&conn, 10, None).unwrap();
+        let mut prev = "0".repeat(64);
+        for rec in rows.iter().rev() {
+            let fields = NewExperience {
+                task: rec.task.clone(),
+                model: rec.model.clone(),
+                strategy: rec.strategy.clone(),
+                outcome: rec.outcome.clone(),
+                verifier: rec.verifier.clone(),
+                evidence: rec.evidence.clone(),
+                tokens: rec.tokens,
+                latency_ms: rec.latency_ms,
+            };
+            let h = entry_hash(&prev, 1, &rec.task_hash, &fields);
+            conn.execute(
+                "UPDATE experiences SET prev_hash = ?1, entry_hash = ?2 WHERE id = ?3",
+                params![prev, h, rec.id],
+            )
+            .unwrap();
+            prev = h;
+        }
+        assert_eq!(verify_chain(&conn).unwrap()["valid"], true);
+        let exp = expire_experiences(&conn, 60, true).unwrap();
+        assert_eq!(exp["expired"], 1);
+        let stats_after = stats(&conn).unwrap();
+        assert_eq!(stats_after["chain"]["valid"], true);
+
+        // Deleting a row rebuilds the chain over remaining rows.
+        delete_experience(&conn, b.id).unwrap();
+        assert_eq!(
+            verify_chain(&conn).unwrap()["valid"],
+            true,
+            "chain must verify after delete/rehash"
+        );
+        let remaining = list_experiences(&conn, 10, None).unwrap();
+        assert!(remaining.iter().all(|r| r.id != b.id));
+        assert!(remaining.iter().any(|r| r.id == c.id));
+
+        // Deleting a nonexistent id fails cleanly.
+        assert!(delete_experience(&conn, 999_999).is_err());
+        let _ = fs::remove_dir_all(db.parent().unwrap());
+    }
+
+    #[test]
+    fn malicious_records_tampering_and_secret_redaction() {
+        let db = temp_db("malicious");
+        let conn = open(&db).unwrap();
+        // Self-claim variants are rejected for verified_success.
+        for verifier in [
+            " Self ",
+            "SELF-CLAIM",
+            "assistant",
+            "AGENT",
+            "claude",
+            "unverified",
+        ] {
+            assert!(
+                add_experience(
+                    &conn,
+                    &sample("task", "verified_success", verifier, "model says ok", None)
+                )
+                .is_err(),
+                "verifier {verifier} should be rejected"
+            );
+        }
+        // Secrets in evidence and task are redacted before persistence.
+        let rec = add_experience(
+            &conn,
+            &sample(
+                "task with token ghp_abcdefgh12345678 in text",
+                "verified_success",
+                "cargo-test",
+                "passed with password=hunter2 and Bearer abcdef1234567890xyz",
+                None,
+            ),
+        )
+        .unwrap();
+        assert!(!rec.task.contains("ghp_abcdefgh12345678"), "{}", rec.task);
+        assert!(!rec.evidence.contains("hunter2"));
+        assert!(!rec.evidence.contains("abcdef1234567890xyz"));
+        assert!(rec.evidence.contains("[REDACTED]"));
+
+        // A retrieved record cannot override policy: recommendation is
+        // advisory-only metadata; a tampered store yields no recommendation.
+        let ok = recommend(&conn, "task with token in text", 3).unwrap();
+        assert_eq!(ok["reuse_recommended"], true);
+        assert_eq!(ok["policy_authority"], "shield");
+
+        // Tamper with the stored outcome of a failed row to verified_success
+        // without fixing the chain; recommend must refuse to use the store.
+        let failed = add_experience(
+            &conn,
+            &sample("task with token in text", "failed", "", "bad", None),
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE experiences SET outcome = 'verified_success', verifier = 'forged', evidence = 'forged' WHERE id = ?1",
+            params![failed.id],
+        )
+        .unwrap();
+        let tampered = recommend(&conn, "task with token in text", 3).unwrap();
+        assert_eq!(tampered["reuse_recommended"], false);
+        assert_eq!(tampered["chain_valid"], false);
+        assert!(tampered["matches"].as_array().unwrap().is_empty());
         let _ = fs::remove_dir_all(db.parent().unwrap());
     }
 }

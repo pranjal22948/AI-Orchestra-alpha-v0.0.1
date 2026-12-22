@@ -193,6 +193,119 @@ pub fn plan_governor(
     }))
 }
 
+pub struct GovernorRunConfig<'a> {
+    pub task: &'a str,
+    pub hw: &'a HardwareProfile,
+    pub profile: &'a str,
+    pub base_output_tokens: u64,
+    pub supports_reasoning_budget: bool,
+    pub loaded_model: Option<&'a str>,
+    pub simulated_hardware: bool,
+    /// Optional VEX database. A record is written only when the run produced
+    /// an independently verified success AND `verifier` names the independent
+    /// verifier (self-claims such as "model" or "agent" are rejected by VEX).
+    pub vex_db: Option<&'a Path>,
+    pub verifier: Option<&'a str>,
+}
+
+/// Execute the Governor plan. This iteration wires only the deterministic
+/// zero-LLM path: model-backed execution is explicitly refused (fail closed)
+/// rather than launching inference without an approved runtime.
+pub fn run_governor(cfg: &GovernorRunConfig<'_>) -> std::result::Result<Value, String> {
+    let plan = plan_governor(
+        cfg.task,
+        cfg.hw,
+        cfg.profile,
+        cfg.base_output_tokens,
+        cfg.supports_reasoning_budget,
+        cfg.loaded_model,
+    )?;
+    let status = plan["admission"]["status"].as_str().unwrap_or("blocked");
+    let mode = plan["execution"]["mode"].as_str().unwrap_or("blocked");
+    let mut run = json!({
+        "governor_run": "orchestra-governor-run/2.0-experimental",
+        "measured": false,
+        "simulated_hardware": cfg.simulated_hardware,
+        "plan": plan,
+        "executed": false,
+        "status": "blocked",
+        "answer": null,
+        "verification": {"performed": false, "verified": false},
+        "vex_record": null,
+    });
+    if status != "admitted" {
+        run["status"] = json!("blocked");
+        run["reason"] = json!("admission blocked by resource guard; nothing was executed");
+        return Ok(run);
+    }
+    if mode != "deterministic_zero_llm" {
+        run["status"] = json!("refused_runtime_unavailable");
+        run["reason"] = json!(
+            "model-backed execution is not wired into governor-run; refusing to launch inference (fail closed)"
+        );
+        return Ok(run);
+    }
+    let planned_answer = plan["cascade"]["deterministic_answer"]
+        .as_str()
+        .ok_or("deterministic plan is missing its answer")?
+        .to_string();
+    // Independent recomputation: a fresh pass over the task must produce the
+    // same answer before the result is considered verified.
+    let recomputed = cascade::predict_and_cascade(cfg.task).deterministic_answer;
+    let answer_hash = shield::sha256_hex(&planned_answer);
+    let verified = recomputed.as_deref() == Some(planned_answer.as_str());
+    run["executed"] = json!(true);
+    run["status"] = json!(if verified {
+        "completed"
+    } else {
+        "verification_failed"
+    });
+    run["answer"] = json!(planned_answer);
+    run["verification"] = json!({
+        "performed": true,
+        "verified": verified,
+        "method": "deterministic-recompute",
+        "answer_sha256": answer_hash,
+    });
+
+    if let Some(db) = cfg.vex_db {
+        if verified {
+            match cfg.verifier.map(str::trim).filter(|v| !v.is_empty()) {
+                Some(verifier) => {
+                    let conn = vex::open(db)?;
+                    let rec = vex::add_experience(
+                        &conn,
+                        &vex::NewExperience {
+                            task: cfg.task.to_string(),
+                            model: "deterministic-zero-llm".to_string(),
+                            strategy: format!("governor:{}", cfg.profile),
+                            outcome: "verified_success".to_string(),
+                            verifier: verifier.to_string(),
+                            evidence: format!(
+                                "governor deterministic recompute matched; answer_sha256={answer_hash}; simulated_hardware={}",
+                                cfg.simulated_hardware
+                            ),
+                            tokens: Some(0),
+                            latency_ms: None,
+                        },
+                    )?;
+                    run["vex_record"] =
+                        json!({"recorded": true, "id": rec.id, "entry_hash": rec.entry_hash});
+                }
+                None => {
+                    run["vex_record"] = json!({
+                        "recorded": false,
+                        "reason": "no independent verifier supplied (--verifier); verified outcomes are not recorded without one"
+                    });
+                }
+            }
+        } else {
+            run["vex_record"] = json!({"recorded": false, "reason": "verification failed"});
+        }
+    }
+    Ok(run)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,5 +419,130 @@ mod tests {
             .unwrap()
             .iter()
             .any(|v| v == "telemetry-stale-or-missing"));
+    }
+
+    #[test]
+    fn governor_run_executes_only_deterministic_tasks_and_fails_closed_otherwise() {
+        let hw = sim("legion-32");
+        let det = run_governor(&GovernorRunConfig {
+            task: "Compute 42 * 13",
+            hw: &hw,
+            profile: "balanced",
+            base_output_tokens: 512,
+            supports_reasoning_budget: true,
+            loaded_model: None,
+            simulated_hardware: true,
+            vex_db: None,
+            verifier: None,
+        })
+        .unwrap();
+        assert_eq!(det["status"], "completed");
+        assert_eq!(det["executed"], true);
+        assert_eq!(det["answer"], "546");
+        assert_eq!(det["verification"]["verified"], true);
+        assert_eq!(det["verification"]["method"], "deterministic-recompute");
+        assert_eq!(det["vex_record"], Value::Null);
+
+        // Model-required tasks are refused: no inference is launched.
+        let model_task = run_governor(&GovernorRunConfig {
+            task: "Fix the rust borrow checker error in controller.rs",
+            hw: &hw,
+            profile: "balanced",
+            base_output_tokens: 512,
+            supports_reasoning_budget: true,
+            loaded_model: Some("local/qwen3-8b"),
+            simulated_hardware: true,
+            vex_db: None,
+            verifier: None,
+        })
+        .unwrap();
+        assert_eq!(model_task["status"], "refused_runtime_unavailable");
+        assert_eq!(model_task["executed"], false);
+        assert!(model_task["answer"].is_null());
+
+        // Resource-guard blocks refuse before any execution.
+        let mut low_disk = sim("legion-32");
+        low_disk.disk_free_gib = Some(2.0);
+        let blocked = run_governor(&GovernorRunConfig {
+            task: "Compute 42 * 13",
+            hw: &low_disk,
+            profile: "balanced",
+            base_output_tokens: 512,
+            supports_reasoning_budget: true,
+            loaded_model: None,
+            simulated_hardware: true,
+            vex_db: None,
+            verifier: None,
+        })
+        .unwrap();
+        assert_eq!(blocked["status"], "blocked");
+        assert_eq!(blocked["executed"], false);
+    }
+
+    #[test]
+    fn governor_run_records_vex_only_with_independent_verifier() {
+        let hw = sim("legion-32");
+        let dir = std::env::temp_dir().join(format!(
+            "orchestra-governor-vex-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("vex.sqlite");
+
+        // No verifier supplied: run succeeds but nothing is recorded in VEX.
+        let unverified = run_governor(&GovernorRunConfig {
+            task: "Compute 42 * 13",
+            hw: &hw,
+            profile: "balanced",
+            base_output_tokens: 512,
+            supports_reasoning_budget: true,
+            loaded_model: None,
+            simulated_hardware: true,
+            vex_db: Some(&db),
+            verifier: None,
+        })
+        .unwrap();
+        assert_eq!(unverified["status"], "completed");
+        assert_eq!(unverified["vex_record"]["recorded"], false);
+
+        // Self-claim verifier names are rejected by VEX and never recorded.
+        let self_claim = run_governor(&GovernorRunConfig {
+            task: "Compute 42 * 13",
+            hw: &hw,
+            profile: "balanced",
+            base_output_tokens: 512,
+            supports_reasoning_budget: true,
+            loaded_model: None,
+            simulated_hardware: true,
+            vex_db: Some(&db),
+            verifier: Some("model"),
+        });
+        assert!(self_claim.is_err());
+
+        // Independent verifier: recorded as verified_success with provenance.
+        let recorded = run_governor(&GovernorRunConfig {
+            task: "Compute 42 * 13",
+            hw: &hw,
+            profile: "balanced",
+            base_output_tokens: 512,
+            supports_reasoning_budget: true,
+            loaded_model: None,
+            simulated_hardware: true,
+            vex_db: Some(&db),
+            verifier: Some("governor-recompute-test"),
+        })
+        .unwrap();
+        assert_eq!(recorded["vex_record"]["recorded"], true);
+        let conn = vex::open(&db).unwrap();
+        let rows = vex::list_experiences(&conn, 10, None).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].outcome, "verified_success");
+        assert_eq!(rows[0].verifier, "governor-recompute-test");
+        assert!(rows[0].evidence.contains("answer_sha256="));
+        let _ = fs::remove_dir_all(&dir);
     }
 }
