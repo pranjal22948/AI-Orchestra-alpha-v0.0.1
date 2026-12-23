@@ -1236,16 +1236,14 @@ impl App {
                     if new_name != "default" && new_name != self.active_conversation {
                         let old_path = self.chat_store_path.clone();
                         let new_path = state::conversation_file_path(&self.chats_dir, &new_name);
-                        if !new_path.exists() {
-                            if std::fs::rename(&old_path, &new_path).is_ok()
-                                || save_chat_history_jsonl(&new_path, &self.chat_history).is_ok()
-                            {
-                                self.active_conversation = new_name;
-                                self.chat_store_path = new_path;
-                                self.conversations =
-                                    state::list_conversation_names(&self.chats_dir);
-                                self.conversation_name_input.clear();
-                            }
+                        if !new_path.exists()
+                            && (std::fs::rename(&old_path, &new_path).is_ok()
+                                || save_chat_history_jsonl(&new_path, &self.chat_history).is_ok())
+                        {
+                            self.active_conversation = new_name;
+                            self.chat_store_path = new_path;
+                            self.conversations = state::list_conversation_names(&self.chats_dir);
+                            self.conversation_name_input.clear();
                         }
                     }
                 }
