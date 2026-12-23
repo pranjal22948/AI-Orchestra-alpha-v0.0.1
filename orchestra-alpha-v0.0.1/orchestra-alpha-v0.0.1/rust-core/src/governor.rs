@@ -752,10 +752,21 @@ pub fn run_hybrid_supervision(cfg: &HybridRunConfig<'_>) -> std::result::Result<
         && cfg.supervisor.is_some()
     {
         let sup = cfg.supervisor.as_ref().expect("checked is_some");
+        let clean_task: String = cfg
+            .task
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        let clean_draft: String = primary_answer
+            .as_str()
+            .unwrap_or("")
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
         let review_prompt = format!(
-            "Review and correct this initial draft for the task below.\n\nTASK:\n{}\n\nINITIAL DRAFT:\n{}",
-            cfg.task,
-            primary_answer.as_str().unwrap_or("")
+            "Review and correct this initial draft. TASK: {} | INITIAL DRAFT: {}",
+            clean_task.trim(),
+            clean_draft.trim()
         );
         let sr = invoke_shield_gated_opencode(sup, &review_prompt, "orchestra-hybrid-supervisor")?;
         if sr["executed"].as_bool() == Some(true) {
