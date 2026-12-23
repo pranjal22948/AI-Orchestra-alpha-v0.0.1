@@ -324,23 +324,45 @@ pub fn save_chat_history_jsonl(path: &Path, entries: &[ChatEntry]) -> Result<(),
             e.duration_ms,
         ));
     }
-    std::fs::write(&tmp, buf.as_bytes())
-        .map_err(|e| format!("cannot write temp chat store {}: {e}", tmp.display()))?;
-    #[cfg(windows)]
-    if path.exists() {
-        std::fs::remove_file(path)
-            .map_err(|e| format!("cannot replace existing chat store {}: {e}", path.display()))?;
+    {
+        use std::io::Write as _;
+        let mut f = std::fs::File::create(&tmp)
+            .map_err(|e| format!("cannot create temp chat store {}: {e}", tmp.display()))?;
+        f.write_all(buf.as_bytes())
+            .and_then(|_| f.sync_all())
+            .map_err(|e| format!("cannot flush temp chat store {}: {e}", tmp.display()))?;
     }
-    std::fs::rename(&tmp, path)
-        .map_err(|e| format!("cannot commit chat store {}: {e}", path.display()))?;
+    let bak = path.with_extension("jsonl.bak");
+    if path.exists() {
+        if bak.exists() {
+            let _ = std::fs::remove_file(&bak);
+        }
+        std::fs::rename(path, &bak)
+            .map_err(|e| format!("cannot back up chat store {}: {e}", path.display()))?;
+        if let Err(e) = std::fs::rename(&tmp, path) {
+            // Roll back immediately so existing history is never lost.
+            let _ = std::fs::rename(&bak, path);
+            return Err(format!("cannot commit chat store {}: {e}", path.display()));
+        }
+        let _ = std::fs::remove_file(&bak);
+    } else {
+        std::fs::rename(&tmp, path)
+            .map_err(|e| format!("cannot commit chat store {}: {e}", path.display()))?;
+    }
     Ok(())
 }
 
-/// Load persisted chat entries safely. Malformed lines are skipped and counted
-/// so a partial write never crashes startup.
+/// Load persisted chat entries safely. If `path` is missing after an
+/// interrupted swap, automatically recover from `path.jsonl.bak`. Malformed
+/// lines are skipped and counted so a partial write never crashes startup.
 pub fn load_chat_history_jsonl(path: &Path) -> (Vec<ChatEntry>, usize) {
-    let Ok(raw) = std::fs::read_to_string(path) else {
-        return (Vec::new(), 0);
+    let bak = path.with_extension("jsonl.bak");
+    let raw = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(_) => match std::fs::read_to_string(&bak) {
+            Ok(s) => s,
+            Err(_) => return (Vec::new(), 0),
+        },
     };
     let mut out = Vec::new();
     let mut skipped = 0usize;

@@ -2629,6 +2629,43 @@ fn main() -> Result<()> {
                 std::process::exit(2);
             }
         }
+        Some("governor-hybrid") if a.len() >= 2 => {
+            let flag = |name: &str| {
+                a.windows(2)
+                    .find(|w| w[0] == name)
+                    .map(|w| w[1].clone())
+            };
+            let hw = match flag("--scenario") {
+                Some(name) => resource::simulation_profile(&name)
+                    .ok_or_else(|| err(&format!("unknown simulation profile: {name}")))?,
+                None => hw_profile_from_telemetry(&platform::hardware()),
+            };
+            let mode_raw = flag("--mode").unwrap_or_else(|| "local-first".into());
+            let mode = governor::HybridMode::parse(&mode_raw).ok_or_else(|| {
+                err("unknown --mode; use local-only, cloud-only, local-first, cloud-supervised-local, quality-first, or efficiency-first")
+            })?;
+            let profile = flag("--profile").unwrap_or_else(|| "balanced".into());
+            let max_requests: u64 = flag("--max-requests")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(1);
+            let cloud_authorized = a.iter().any(|s| s == "--cloud-authorized");
+            let primary_verified = match flag("--primary-verified").as_deref() {
+                Some("true") => Some(true),
+                Some("false") => Some(false),
+                _ => None,
+            };
+            let out = governor::plan_hybrid_supervision(
+                &a[1],
+                &hw,
+                mode,
+                &profile,
+                max_requests,
+                cloud_authorized,
+                primary_verified,
+            )
+            .map_err(|e| err(&e))?;
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
         Some("mcp") if a.len() >= 2 => {
             let flag = |name: &str| {
                 a.windows(2)

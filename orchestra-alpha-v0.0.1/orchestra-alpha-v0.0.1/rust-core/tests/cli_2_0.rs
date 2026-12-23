@@ -366,6 +366,10 @@ fn spawn_mock_opencode(
         while !stop_c.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((mut stream, _)) => {
+                    // On Windows, accepted sockets inherit nonblocking mode from the listener.
+                    // Switch back to blocking with a bounded read timeout so the request is read cleanly.
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
                     let mut buf = [0u8; 4096];
                     let n = stream.read(&mut buf).unwrap_or(0);
                     let req = String::from_utf8_lossy(&buf[..n]);
@@ -397,6 +401,8 @@ fn spawn_mock_opencode(
                         body.len()
                     );
                     let _ = stream.write_all(resp.as_bytes());
+                    let _ = stream.flush();
+                    let _ = stream.shutdown(std::net::Shutdown::Write);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     thread::sleep(std::time::Duration::from_millis(10));

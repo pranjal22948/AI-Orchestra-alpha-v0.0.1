@@ -207,6 +207,29 @@ After Slice 3 CI passes, download the Windows artifact to `D:\AI-Orchestra-2.0-I
 
 After Iteration 6 CI passes, download the Windows artifact to `D:\AI-Orchestra-2.0-Iter6-Test`, verify the new **Computer Use** tab + **Stream Session (SSE)** + atomic budget enforcement, and then implement the multi-conversation sidebar + hybrid cloud–local verification workflow.
 
+## Iteration 7 — 2026-12-24 (Hybrid Supervision, Crash-Safe Persistence, Windows Loopback Fix & Unified Budget Gate)
+
+### Done (with evidence)
+
+- **Iteration 6 verified GREEN**: commit `9fcfc30`, 3-OS CI `51400721150` **SUCCESS** (Ubuntu `6m36s`, macOS `12m45s`, Windows `13m10s`), artifact verified at `D:\AI-Orchestra-2.0-Iter6-Test`.
+- **Root-cause fix for Windows loopback flake (`rust-core/tests/cli_2_0.rs`)**: accepted sockets on Windows inherit nonblocking mode from the listener; switched accepted stream back to blocking with a 2 s read timeout, `flush()`, and `shutdown(Shutdown::Write)`.
+- **Crash-safe chat persistence (`desktop/src/state.rs`, `desktop/src/main.rs`)**: writes & `sync_all()`s `.jsonl.tmp`, moves existing file to `.jsonl.bak` before swap, rolls back if rename fails, and automatically recovers from `.jsonl.bak` if primary is missing after an interrupted swap (unit-tested).
+- **Hybrid cloud–local supervision (`rust-core/src/governor.rs`, `rust-core/src/main.rs`)**:
+  - Added `HybridMode` (`local-only`, `cloud-only`, `local-first`, `cloud-supervised-local`, `quality-first`, `efficiency-first`) and `plan_hybrid_supervision()`.
+  - Zero-LLM tasks execute locally with 0 escalations; cloud-only refuses without explicit authorization; escalation requires independent verification failure (`--primary-verified false`), explicit `--cloud-authorized`, and `--max-requests >= 2`.
+  - Exposed CLI: `governor-hybrid TASK [--mode M] [--scenario NAME] [--max-requests N] [--cloud-authorized] [--primary-verified true|false]`.
+- **Unified request-budget enforcement**: extended `UsageTracker::try_reserve()` / `release()` to direct OpenCode **`Send Prompt`** in addition to AI Chat and Agents.
+- **Format check passed** before push: `CORE_FMT_OK`, `DESKTOP_FMT_OK`.
+
+### Not done / still open
+
+- Live verification against an actual running `opencode serve` / browser-authorized Colab MCP / NOCA / OpenShell sandbox (no external service active during CI run).
+- Multi-conversation sidebar, true interactive PTY, and approval-gated Git write operations remain open.
+
+### Exact next task
+
+After Iteration 7 CI passes, download the Windows artifact to `D:\AI-Orchestra-2.0-Iter7-Test`, verify `governor-hybrid` and live integrations against authorized services, and execute the first matched local-vs-hybrid evaluation.
+
 ## Iteration template for next sessions
 
 ```

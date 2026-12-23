@@ -842,6 +842,9 @@ impl App {
             }
             return;
         }
+        if res.kind == AsyncJobKind::OpenCode && res.label == "opencode prompt" {
+            self.usage.release();
+        }
         self.status = if res.cancelled {
             "Cancelled locally".into()
         } else if res.timed_out {
@@ -1981,25 +1984,36 @@ impl App {
                 ui.label("Direct Prompt:");
                 ui.text_edit_singleline(&mut self.opencode_prompt);
                 let can_prompt = !self.opencode_session_id.trim().is_empty()
-                    && !self.opencode_prompt.trim().is_empty();
+                    && !self.opencode_prompt.trim().is_empty()
+                    && !self.async_busy;
                 if m3_filled_button(ui, p, "Send Prompt", can_prompt).clicked() {
-                    self.run_core_async(
-                        AsyncJobKind::OpenCode,
-                        "opencode prompt",
-                        vec![
-                            "adapters".into(),
-                            "opencode".into(),
-                            "prompt".into(),
-                            "--url".into(),
-                            self.opencode_url.clone(),
-                            "--session".into(),
-                            self.opencode_session_id.trim().into(),
-                            "--text".into(),
-                            self.opencode_prompt.clone(),
-                            "--wait-ms".into(),
-                            self.chat_wait_ms.to_string(),
-                        ],
-                    );
+                    if !self.usage.try_reserve() {
+                        let cap = self.usage.budget_max_requests.unwrap_or(0);
+                        self.push_event(
+                            "Budget Exhausted",
+                            format!("Direct OpenCode prompt blocked: cap ({cap}) reached."),
+                            true,
+                        );
+                        self.status = format!("Budget exhausted ({cap} requests)");
+                    } else {
+                        self.run_core_async(
+                            AsyncJobKind::OpenCode,
+                            "opencode prompt",
+                            vec![
+                                "adapters".into(),
+                                "opencode".into(),
+                                "prompt".into(),
+                                "--url".into(),
+                                self.opencode_url.clone(),
+                                "--session".into(),
+                                self.opencode_session_id.trim().into(),
+                                "--text".into(),
+                                self.opencode_prompt.clone(),
+                                "--wait-ms".into(),
+                                self.chat_wait_ms.to_string(),
+                            ],
+                        );
+                    }
                 }
             });
             if !self.opencode_output.is_empty() {
@@ -2759,11 +2773,19 @@ mod tests {
         r.release();
         assert!(r.try_reserve());
 
-        // Overwriting an existing file must succeed cleanly (Windows-safe replace).
+        // Overwriting an existing file must succeed cleanly (Windows-safe bak-swap).
         save_chat_history_jsonl(&path, &entries).unwrap();
         let (reloaded, skipped3) = load_chat_history_jsonl(&path);
         assert_eq!(skipped3, 0);
         assert_eq!(reloaded.len(), 1);
+
+        // Simulated interrupted swap: primary missing, .jsonl.bak present.
+        let bak = path.with_extension("jsonl.bak");
+        std::fs::rename(&path, &bak).unwrap();
+        let (from_bak, skipped4) = load_chat_history_jsonl(&path);
+        assert_eq!(skipped4, 0);
+        assert_eq!(from_bak.len(), 1);
+        assert_eq!(from_bak[0].response, "42");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -417,6 +417,169 @@ pub fn run_governor(cfg: &GovernorRunConfig<'_>) -> std::result::Result<Value, S
     Ok(run)
 }
 
+/// Hybrid cloud-local execution policies. Never silently switches to a paid
+/// provider; escalation requires explicit authorization and remaining budget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HybridMode {
+    LocalOnly,
+    CloudOnly,
+    LocalFirst,
+    CloudSupervisedLocal,
+    QualityFirst,
+    EfficiencyFirst,
+}
+
+impl HybridMode {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().replace('_', "-").as_str() {
+            "local-only" => Some(Self::LocalOnly),
+            "cloud-only" => Some(Self::CloudOnly),
+            "local-first" => Some(Self::LocalFirst),
+            "cloud-supervised-local" => Some(Self::CloudSupervisedLocal),
+            "quality-first" => Some(Self::QualityFirst),
+            "efficiency-first" => Some(Self::EfficiencyFirst),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::LocalOnly => "local-only",
+            Self::CloudOnly => "cloud-only",
+            Self::LocalFirst => "local-first",
+            Self::CloudSupervisedLocal => "cloud-supervised-local",
+            Self::QualityFirst => "quality-first",
+            Self::EfficiencyFirst => "efficiency-first",
+        }
+    }
+}
+
+/// Build an explainable hybrid cloud-local execution & supervision plan.
+///
+/// Guarantees:
+/// - Deterministic zero-LLM tasks execute locally with 0 escalations.
+/// - Resource-guard blocks refuse before any model call.
+/// - Escalation is allowed only when authorized, justified by mode/risk, and
+///   within `max_requests`. Agreement by a second model is never treated as
+///   proof of correctness.
+pub fn plan_hybrid_supervision(
+    task: &str,
+    hw: &HardwareProfile,
+    mode: HybridMode,
+    profile: &str,
+    max_requests: u64,
+    cloud_authorized: bool,
+    primary_verified: Option<bool>,
+) -> std::result::Result<Value, String> {
+    let base = plan_governor(task, hw, profile, 512, true, None)?;
+    let admitted = base["admission"]["status"].as_str() == Some("admitted");
+    let deterministic = base["execution"]["mode"].as_str() == Some("deterministic_zero_llm");
+
+    if !admitted {
+        return Ok(json!({
+            "hybrid": "orchestra-hybrid/2.0-experimental",
+            "mode": mode.as_str(),
+            "status": "blocked",
+            "initial_tier": "none",
+            "escalate": false,
+            "requests_planned": 0,
+            "max_requests": max_requests,
+            "cloud_authorized": cloud_authorized,
+            "explanation": "Resource guard blocked admission; no model request permitted.",
+            "governor_plan": base,
+        }));
+    }
+
+    if deterministic {
+        return Ok(json!({
+            "hybrid": "orchestra-hybrid/2.0-experimental",
+            "mode": mode.as_str(),
+            "status": "deterministic_zero_llm",
+            "initial_tier": "zero_llm",
+            "escalate": false,
+            "requests_planned": 0,
+            "max_requests": max_requests,
+            "cloud_authorized": cloud_authorized,
+            "explanation": "Task solved deterministically with independent recomputation; zero model calls or escalation needed.",
+            "governor_plan": base,
+        }));
+    }
+
+    let initial_tier = match mode {
+        HybridMode::CloudOnly | HybridMode::QualityFirst => {
+            if cloud_authorized {
+                "cloud"
+            } else {
+                "blocked_cloud_unauthorized"
+            }
+        }
+        HybridMode::LocalOnly
+        | HybridMode::LocalFirst
+        | HybridMode::CloudSupervisedLocal
+        | HybridMode::EfficiencyFirst => "local",
+    };
+
+    if initial_tier == "blocked_cloud_unauthorized" {
+        return Ok(json!({
+            "hybrid": "orchestra-hybrid/2.0-experimental",
+            "mode": mode.as_str(),
+            "status": "refused_cloud_unauthorized",
+            "initial_tier": "none",
+            "escalate": false,
+            "requests_planned": 0,
+            "max_requests": max_requests,
+            "cloud_authorized": false,
+            "explanation": "Mode requires an authorized cloud provider; refusing to silently switch to a paid service.",
+            "governor_plan": base,
+        }));
+    }
+
+    let wants_supervision = matches!(
+        mode,
+        HybridMode::LocalFirst | HybridMode::CloudSupervisedLocal
+    ) && primary_verified == Some(false);
+    let can_escalate = wants_supervision && cloud_authorized && max_requests >= 2;
+    let requests_planned = if max_requests == 0 {
+        0
+    } else if can_escalate {
+        2
+    } else {
+        1
+    };
+    let status = if max_requests == 0 {
+        "budget_exhausted"
+    } else if can_escalate {
+        "escalate_to_cloud_supervisor"
+    } else {
+        "execute_initial_tier"
+    };
+    let explanation = if max_requests == 0 {
+        "Request budget exhausted before dispatch."
+    } else if can_escalate {
+        "Primary attempt failed independent verification; escalating to authorized cloud supervisor. Corrected output still requires independent verification."
+    } else if wants_supervision && !cloud_authorized {
+        "Escalation desired after verification failure, but cloud provider is not authorized; refusing silent paid fallback."
+    } else if wants_supervision && max_requests < 2 {
+        "Escalation desired after verification failure, but max_requests < 2 prevents reserving a supervisor call."
+    } else {
+        "Executing initial authorized tier only; second-model agreement is never treated as proof of correctness."
+    };
+
+    Ok(json!({
+        "hybrid": "orchestra-hybrid/2.0-experimental",
+        "mode": mode.as_str(),
+        "status": status,
+        "initial_tier": initial_tier,
+        "escalate": can_escalate,
+        "requests_planned": requests_planned,
+        "max_requests": max_requests,
+        "cloud_authorized": cloud_authorized,
+        "requires_independent_verification": true,
+        "explanation": explanation,
+        "governor_plan": base,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -661,5 +824,79 @@ mod tests {
         assert_eq!(rows[0].verifier, "governor-recompute-test");
         assert!(rows[0].evidence.contains("answer_sha256="));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hybrid_supervision_respects_authorization_budget_and_zero_llm() {
+        let hw = sim("legion-32");
+        let det = plan_hybrid_supervision(
+            "Compute 42 * 13",
+            &hw,
+            HybridMode::CloudSupervisedLocal,
+            "balanced",
+            2,
+            true,
+            None,
+        )
+        .unwrap();
+        assert_eq!(det["status"], "deterministic_zero_llm");
+        assert_eq!(det["requests_planned"], 0);
+        assert_eq!(det["escalate"], false);
+
+        // Local-only never escalates even when primary verification fails.
+        let local = plan_hybrid_supervision(
+            "Fix borrow checker error",
+            &hw,
+            HybridMode::LocalOnly,
+            "balanced",
+            3,
+            true,
+            Some(false),
+        )
+        .unwrap();
+        assert_eq!(local["escalate"], false);
+        assert_eq!(local["requests_planned"], 1);
+
+        // Cloud-only refuses when cloud is not authorized.
+        let denied = plan_hybrid_supervision(
+            "Design lock manager",
+            &hw,
+            HybridMode::CloudOnly,
+            "balanced",
+            2,
+            false,
+            None,
+        )
+        .unwrap();
+        assert_eq!(denied["status"], "refused_cloud_unauthorized");
+        assert_eq!(denied["requests_planned"], 0);
+
+        // Cloud-supervised escalates only when authorized AND budget >= 2.
+        let esc = plan_hybrid_supervision(
+            "Design lock manager",
+            &hw,
+            HybridMode::CloudSupervisedLocal,
+            "balanced",
+            2,
+            true,
+            Some(false),
+        )
+        .unwrap();
+        assert_eq!(esc["status"], "escalate_to_cloud_supervisor");
+        assert_eq!(esc["escalate"], true);
+        assert_eq!(esc["requests_planned"], 2);
+
+        let low_budget = plan_hybrid_supervision(
+            "Design lock manager",
+            &hw,
+            HybridMode::CloudSupervisedLocal,
+            "balanced",
+            1,
+            true,
+            Some(false),
+        )
+        .unwrap();
+        assert_eq!(low_budget["escalate"], false);
+        assert_eq!(low_budget["requests_planned"], 1);
     }
 }
