@@ -291,6 +291,37 @@ After Iteration 8 3-OS GitHub Actions CI passes, download the Windows artifact t
 
 After Iteration 9 3-OS GitHub Actions CI passes, download the Windows artifact to `D:\AI-Orchestra-2.0-Iter9-Test` (preserving all previous test folders), run `storage status` / `storage init` / `storage guard` / `memory-fabric status` smoke checks, and proceed to live OpenCode/Colab validation when those external services are started and authorized.
 
+## Iteration 10 — 2026-12-24 (Live OpenCode v2.6.6 Contract Fix & Approval-Gated Git Workspace)
+
+### Done (with evidence)
+
+- **Iteration 9 verified GREEN**: commit `36f5655`, 3-OS CI `51419284243` **SUCCESS** across Ubuntu, Windows (`12m30s`), and macOS (`12m54s`). Live Windows package verified at `D:\AI-Orchestra-2.0-Iter9-Test` (`storage init`, `storage guard` blocking `C:` & allowing `D:`/`remote`, `memory-fabric put`/`get`/`verify`/`delete`).
+- **Real authenticated loopback `opencode serve` v2.6.6 integration test executed** (ephemeral random `OPENCODE_SERVER_PASSWORD`, loopback `127.0.0.1:4099`, `TEMP`/`TMP` on `D:`):
+  - `opencode.cmd models` confirmed real configured providers (including `groq/openai/gpt-oss-20b`, `github-copilot/*`, `openai/*`, `ollama/qwen3:gpu-8960`, `colab/devstral-small-2-24b`).
+  - Unauthenticated `adapters opencode create` correctly failed (`HTTP 401`, `UNAUTH_EXIT=1`).
+  - Authenticated `session.create` (`ses_d5b8ef53effeDPhBt0N5Zy5k79`), `session.prompt`, and `session.delete` (`HTTP 204`) all returned real HTTP `200`/`204`.
+  - Shield-gated `governor-run --opencode-url http://127.0.0.1:4099` wrote hash-chained audit record `D:\AI-Orchestra-Data\Audit\iter10-live-opencode.jsonl` (`rule_id: "allow-loopback-ipv4"`).
+  - **Real v2.6.6 schema bugs discovered & fixed in `rust-core/src/adapters.rs`**:
+    1. `GET /api/session/{id}` reports busy state via `data.time.busy` (no `data.status` field).
+    2. `GET /api/session/{id}/message` returns newest-first messages with `type: "assistant"` and `content: [{type:"text", text:"..."}]` (not `role: "assistant"` / `parts`).
+    3. Provider failures appear under `retry.error.message` (now surfaced as `provider_error`, marking `completed: false` honestly).
+    4. Forwarded real `tokens` and `cost` fields from `GET /api/session/{id}`.
+- **Approval-gated Git operations added in existing `Git Workspace` tab** (`desktop/src/main.rs`, zero new tabs):
+  - Individual **`File Diff`**, **`Stage File`**, **`Unstage File`**.
+  - **`Commit Staged`** requires an explicit **`Approve local commit`** checkbox that resets after every commit (remote pushes, merges, and destructive ops remain blocked).
+  - **`Create Branch`** (`git checkout -b`).
+
+### Not done / requires owner action
+
+- **OpenCode live model reply**: `opencode serve` defaulted to `colab/devstral-small-2-24b` (unreachable `ECONNREFUSED` when no Colab backend is running). Owner should select a live reachable provider/model in OpenCode config (or start Ollama / Colab tunnel) to complete an end-to-end non-error assistant completion.
+- **Colab MCP live cell execution**: `uvx 0.14.0` is verified present; requires interactive browser authorization (`open_colab_browser_connection`).
+- **NVIDIA NOCA & OpenShell OS isolation**: Not installed/authorized on this host (Shield remains process authorization, **not** an OS sandbox; Strict Mode remains disabled).
+- **Still open**: true interactive PTY crate, native `llama.cpp` KV-cache backend hook, and matched multi-model live evaluation pilot.
+
+### Exact next task
+
+After Iteration 10 3-OS GitHub Actions CI passes, download the Windows artifact to `D:\AI-Orchestra-2.0-Iter10-Test`, re-run the live `opencode serve` v2.6.6 test to confirm `provider_error` / `session_status` / `tokens` extraction on real responses, and test `File Diff`/`Stage`/`Unstage` in the Git Workspace tab.
+
 ## Iteration template for next sessions
 
 ```

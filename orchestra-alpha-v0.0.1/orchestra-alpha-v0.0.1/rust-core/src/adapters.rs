@@ -386,6 +386,8 @@ pub fn opencode_prompt_and_wait(
     let mut polls = 0u64;
     let mut last_state = String::new();
     let mut last_assistant_text: Option<String> = None;
+    let mut last_provider_error: Option<String> = None;
+    let mut saw_busy = false;
     while std::time::Instant::now() < deadline {
         polls += 1;
         let sess = opencode_get_session(base_url, auth, session_id, request_timeout_ms)?;
@@ -396,55 +398,97 @@ pub fn opencode_prompt_and_wait(
             .or_else(|| sdata["status"]["type"].as_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        last_state = status.clone();
+        let time_busy_present = sdata
+            .get("time")
+            .and_then(|t| t.get("busy"))
+            .is_some_and(|v| !v.is_null());
+        if time_busy_present {
+            saw_busy = true;
+        }
+        last_state = if !status.is_empty() {
+            status.clone()
+        } else if time_busy_present {
+            "busy".to_string()
+        } else {
+            "idle".to_string()
+        };
         let finished = matches!(status.as_str(), "idle" | "completed" | "done" | "error")
             || sdata["busy"].as_bool() == Some(false)
-            || sdata["completed"].as_bool() == Some(true);
-        if finished {
+            || sdata["completed"].as_bool() == Some(true)
+            || (status.is_empty() && saw_busy && !time_busy_present);
+        if finished || polls % 4 == 0 {
             let msgs = opencode_messages(base_url, auth, session_id, request_timeout_ms)?;
             if let Some(arr) = msgs["data"].as_array() {
-                for m in arr.iter().rev() {
-                    let role = m["role"]
+                // Support both OpenCode v2.6 (newest-first, `type: "assistant"`, `content: [...]`)
+                // and legacy/mock shapes (`role: "assistant"`, `parts: [...]`).
+                for m in arr.iter() {
+                    let role = m["type"]
                         .as_str()
+                        .or_else(|| m["role"].as_str())
                         .or_else(|| m["info"]["role"].as_str())
                         .unwrap_or("");
                     if role == "assistant" {
-                        if let Some(t) = m["text"].as_str() {
-                            last_assistant_text = Some(t.to_string());
-                            break;
+                        if let Some(err_msg) = m
+                            .get("retry")
+                            .and_then(|r| r.get("error"))
+                            .and_then(|e| e.get("message"))
+                            .and_then(Value::as_str)
+                            .or_else(|| {
+                                m.get("error")
+                                    .and_then(|e| e.get("message"))
+                                    .and_then(Value::as_str)
+                            })
+                        {
+                            last_provider_error = Some(err_msg.to_string());
                         }
-                        if let Some(parts) = m["parts"].as_array() {
-                            let joined: String = parts
-                                .iter()
-                                .filter_map(|p| {
-                                    if p["type"].as_str() == Some("text") {
-                                        p["text"].as_str()
-                                    } else {
-                                        None
-                                    }
-                                })
-                                .collect::<Vec<_>>()
-                                .join("\n");
-                            if !joined.is_empty() {
-                                last_assistant_text = Some(joined);
+                        if let Some(t) = m["text"].as_str() {
+                            if !t.is_empty() {
+                                last_assistant_text = Some(t.to_string());
                                 break;
                             }
+                        }
+                        for key in ["content", "parts"] {
+                            if let Some(parts) = m[key].as_array() {
+                                let joined: String = parts
+                                    .iter()
+                                    .filter_map(|p| {
+                                        if p["type"].as_str() == Some("text") {
+                                            p["text"].as_str()
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join("\n");
+                                if !joined.is_empty() {
+                                    last_assistant_text = Some(joined);
+                                    break;
+                                }
+                            }
+                        }
+                        if last_assistant_text.is_some() {
+                            break;
                         }
                     }
                 }
             }
-            return Ok(json!({
-                "adapter": OPENCODE_ADAPTER_ID,
-                "operation": "session.prompt_and_wait",
-                "ok": true,
-                "completed": status != "error",
-                "timed_out": false,
-                "session_status": last_state,
-                "polls": polls,
-                "assistant_text": last_assistant_text,
-                "messages": msgs["data"],
-                "prompt_receipt": sent["data"],
-            }));
+            if finished || (last_assistant_text.is_some() && !time_busy_present) {
+                return Ok(json!({
+                    "adapter": OPENCODE_ADAPTER_ID,
+                    "operation": "session.prompt_and_wait",
+                    "ok": true,
+                    "completed": status != "error" && last_provider_error.is_none(),
+                    "timed_out": false,
+                    "session_status": last_state,
+                    "polls": polls,
+                    "assistant_text": last_assistant_text,
+                    "provider_error": last_provider_error,
+                    "tokens": sdata.get("tokens").cloned().unwrap_or(Value::Null),
+                    "cost": sdata.get("cost").cloned().unwrap_or(Value::Null),
+                    "messages": msgs["data"],
+                    "prompt_receipt": sent["data"],
+                }));
+            }
         }
         std::thread::sleep(poll_interval);
     }
@@ -458,6 +502,7 @@ pub fn opencode_prompt_and_wait(
         "session_status": last_state,
         "polls": polls,
         "assistant_text": last_assistant_text,
+        "provider_error": last_provider_error,
         "prompt_receipt": sent["data"],
     }))
 }

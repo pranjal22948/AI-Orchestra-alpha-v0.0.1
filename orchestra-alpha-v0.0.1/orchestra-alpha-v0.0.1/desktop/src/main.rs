@@ -316,6 +316,10 @@ struct App {
     mcp_output: String,
     // Git Workspace state (read-only inspection)
     git_output: String,
+    git_file_path: String,
+    git_commit_msg: String,
+    git_commit_approved: bool,
+    git_new_branch: String,
     // Shield Center state
     shield_policy_path: String,
     shield_audit_path: String,
@@ -443,6 +447,10 @@ impl App {
             mcp_code: "import platform; print('Colab CPU:', platform.platform())".into(),
             mcp_output: String::new(),
             git_output: String::new(),
+            git_file_path: String::new(),
+            git_commit_msg: String::new(),
+            git_commit_approved: false,
+            git_new_branch: String::new(),
             computer_use_output: String::new(),
             storage_output: String::new(),
             storage_guard_op: "data_write".into(),
@@ -1863,7 +1871,7 @@ impl App {
     fn render_git_tab(&mut self, ui: &mut egui::Ui, p: M3Palette) {
         m3_card(ui, p, |ui| {
             ui.label(
-                RichText::new("Git Workspace (Read-Only Inspection)")
+                RichText::new("Git Workspace (Inspection & Approval-Gated Local Ops)")
                     .strong()
                     .color(p.primary),
             );
@@ -1871,7 +1879,7 @@ impl App {
                 ui,
                 p,
                 p.primary,
-                "Inspection runs real git commands asynchronously. Destructive operations, remote pushes, and merges require explicit user authorization outside this panel.",
+                "Runs real git commands asynchronously. Remote pushes, merges, and destructive ops are intentionally blocked here. Local commits require fresh explicit approval checkbox confirmation every time.",
             );
             ui.horizontal(|ui| {
                 ui.label("Repository path:");
@@ -1901,6 +1909,73 @@ impl App {
                         self.run_git_async(
                             "git log",
                             vec!["log".into(), "-n".into(), "15".into(), "--oneline".into()],
+                        );
+                    }
+                });
+            });
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                ui.label("File path:");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.git_file_path)
+                        .hint_text("path/to/file.rs")
+                        .desired_width(240.0),
+                );
+                let has_file = !self.async_busy && !self.git_file_path.trim().is_empty();
+                ui.add_enabled_ui(has_file, |ui| {
+                    if ui.button("File Diff").clicked() {
+                        let fp = self.git_file_path.trim().to_string();
+                        self.run_git_async(
+                            "git diff -- file",
+                            vec!["diff".into(), "--".into(), fp],
+                        );
+                    }
+                    if ui.button("Stage File").clicked() {
+                        let fp = self.git_file_path.trim().to_string();
+                        self.run_git_async("git add -- file", vec!["add".into(), "--".into(), fp]);
+                    }
+                    if ui.button("Unstage File").clicked() {
+                        let fp = self.git_file_path.trim().to_string();
+                        self.run_git_async(
+                            "git restore --staged",
+                            vec!["restore".into(), "--staged".into(), "--".into(), fp],
+                        );
+                    }
+                });
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Commit msg:");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.git_commit_msg)
+                        .hint_text("feat: summary")
+                        .desired_width(260.0),
+                );
+                ui.checkbox(&mut self.git_commit_approved, "Approve local commit");
+                let can_commit = !self.async_busy
+                    && self.git_commit_approved
+                    && !self.git_commit_msg.trim().is_empty();
+                if m3_filled_button(ui, p, "Commit Staged", can_commit).clicked() {
+                    let msg = self.git_commit_msg.trim().to_string();
+                    self.git_commit_approved = false;
+                    self.git_commit_msg.clear();
+                    self.run_git_async("git commit -m", vec!["commit".into(), "-m".into(), msg]);
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("New branch:");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.git_new_branch)
+                        .hint_text("feature/name")
+                        .desired_width(180.0),
+                );
+                let can_branch = !self.async_busy && !self.git_new_branch.trim().is_empty();
+                ui.add_enabled_ui(can_branch, |ui| {
+                    if ui.button("Create Branch").clicked() {
+                        let br = self.git_new_branch.trim().to_string();
+                        self.git_new_branch.clear();
+                        self.run_git_async(
+                            "git checkout -b",
+                            vec!["checkout".into(), "-b".into(), br],
                         );
                     }
                 });
