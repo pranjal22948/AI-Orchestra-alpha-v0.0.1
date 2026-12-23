@@ -941,6 +941,7 @@ pub fn opencode_stream_session_events(
     }
 
     let deadline = std::time::Instant::now() + Duration::from_millis(wait_ms.clamp(200, 300_000));
+    use std::io::BufRead as _;
     let mut reader = std::io::BufReader::new(resp);
     let mut line = String::new();
     let mut block = String::new();
@@ -958,7 +959,7 @@ pub fn opencode_stream_session_events(
         match reader.read_line(&mut line) {
             Ok(0) => break,
             Ok(_) => {
-                if block.len().saturating_add(line.len()) > MAX_ADAPTER_BODY_BYTES {
+                if block.len().saturating_add(line.len()) > MAX_HTTP_BODY_BYTES {
                     return Err("SSE event frame exceeded maximum allowed size".into());
                 }
                 if line == "\n" || line == "\r\n" {
