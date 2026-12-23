@@ -1146,4 +1146,151 @@ mod tests {
             opencode_interrupt(&srv.base, Some(secret_auth), "ses_missing1", 5000).unwrap_err();
         assert!(err.contains("500") && !err.contains(secret_auth), "{err}");
     }
+
+    #[test]
+    fn opencode_sse_parser_filters_sessions_and_deduplicates_events() {
+        let mut st = OpencodeSseStreamState::new("ses_target", 64);
+
+        // Wrong session must be ignored.
+        let other = "data: {\"id\":\"ev-1\",\"type\":\"message.part.updated\",\"properties\":{\"sessionID\":\"ses_other\",\"delta\":\"noise\"}}\n\n";
+        assert!(st.ingest_block(other).is_none());
+
+        // Matching incremental text delta.
+        let ev1 = "id: ev-2\ndata: {\"type\":\"message.part.updated\",\"properties\":{\"sessionID\":\"ses_target\",\"delta\":\"Hello \"}}\n\n";
+        let p1 = st.ingest_block(ev1).expect("delta 1");
+        assert_eq!(p1["kind"], "text_delta");
+        assert_eq!(p1["text"], "Hello ");
+
+        // Duplicate event ID must be suppressed.
+        assert!(st.ingest_block(ev1).is_none());
+
+        // Second delta appends cleanly.
+        let ev2 = "id: ev-3\ndata: {\"type\":\"message.part.updated\",\"properties\":{\"sessionID\":\"ses_target\",\"delta\":\"world\"}}\n\n";
+        let p2 = st.ingest_block(ev2).expect("delta 2");
+        assert_eq!(p2["kind"], "text_delta");
+        assert_eq!(st.accumulated_text, "Hello world");
+
+        // Session idle marks completion.
+        let done = "id: ev-4\ndata: {\"type\":\"session.idle\",\"properties\":{\"sessionID\":\"ses_target\"}}\n\n";
+        let p3 = st.ingest_block(done).expect("idle");
+        assert_eq!(p3["kind"], "completed");
+        assert!(st.completed);
+    }
+}
+
+/// Bounded, session-filtered Server-Sent Events (SSE) parser for OpenCode
+/// incremental streaming updates.
+pub struct OpencodeSseStreamState {
+    pub session_id: String,
+    pub accumulated_text: String,
+    pub completed: bool,
+    pub failed: bool,
+    pub events_seen: u64,
+    max_seen_ids: usize,
+    seen_ids: std::collections::VecDeque<String>,
+}
+
+impl OpencodeSseStreamState {
+    pub fn new(session_id: impl Into<String>, max_seen_ids: usize) -> Self {
+        Self {
+            session_id: session_id.into(),
+            accumulated_text: String::new(),
+            completed: false,
+            failed: false,
+            events_seen: 0,
+            max_seen_ids: max_seen_ids.max(8),
+            seen_ids: std::collections::VecDeque::new(),
+        }
+    }
+
+    /// Parse one blank-line-delimited SSE frame. Returns `Some(event_json)`
+    /// only for unseen events belonging to `self.session_id`.
+    pub fn ingest_block(&mut self, block: &str) -> Option<Value> {
+        let mut sse_id: Option<String> = None;
+        let mut data_lines: Vec<&str> = Vec::new();
+        for raw_line in block.lines() {
+            let line = raw_line.trim_end_matches('\r');
+            if line.starts_with(':') || line.is_empty() {
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("id:") {
+                sse_id = Some(rest.trim().to_string());
+            } else if let Some(rest) = line.strip_prefix("data:") {
+                data_lines.push(rest.trim_start());
+            }
+        }
+        if data_lines.is_empty() {
+            return None;
+        }
+        let payload_str = data_lines.join("\n");
+        let parsed: Value = serde_json::from_str(&payload_str).ok()?;
+        let event_id = sse_id
+            .or_else(|| parsed.get("id").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_default();
+        if !event_id.is_empty() && self.seen_ids.iter().any(|s| s == &event_id) {
+            return None;
+        }
+        let props = parsed.get("properties").unwrap_or(&parsed);
+        let ev_session = props
+            .get("sessionID")
+            .or_else(|| props.get("session_id"))
+            .or_else(|| parsed.get("sessionID"))
+            .and_then(Value::as_str);
+        if let Some(sid) = ev_session {
+            if sid != self.session_id {
+                return None;
+            }
+        } else {
+            // Strictly filter out events without an explicit matching session ID.
+            return None;
+        }
+        if !event_id.is_empty() {
+            if self.seen_ids.len() >= self.max_seen_ids {
+                self.seen_ids.pop_front();
+            }
+            self.seen_ids.push_back(event_id.clone());
+        }
+        self.events_seen += 1;
+        let ev_type = parsed
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown");
+        if ev_type == "session.idle" {
+            self.completed = true;
+            return Some(json!({
+                "kind": "completed",
+                "type": ev_type,
+                "session_id": self.session_id,
+                "event_id": event_id,
+            }));
+        }
+        if ev_type.contains("error") {
+            self.failed = true;
+            return Some(json!({
+                "kind": "error",
+                "type": ev_type,
+                "session_id": self.session_id,
+                "event_id": event_id,
+                "detail": props.get("error").cloned().unwrap_or(Value::Null),
+            }));
+        }
+        if let Some(delta) = props.get("delta").and_then(Value::as_str) {
+            if !delta.is_empty() {
+                self.accumulated_text.push_str(delta);
+                return Some(json!({
+                    "kind": "text_delta",
+                    "type": ev_type,
+                    "session_id": self.session_id,
+                    "event_id": event_id,
+                    "text": delta,
+                }));
+            }
+        }
+        Some(json!({
+            "kind": "event",
+            "type": ev_type,
+            "session_id": self.session_id,
+            "event_id": event_id,
+        }))
+    }
 }

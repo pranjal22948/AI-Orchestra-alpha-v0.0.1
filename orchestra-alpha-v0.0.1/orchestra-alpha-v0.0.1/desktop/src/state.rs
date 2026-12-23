@@ -162,9 +162,17 @@ pub struct UsageTracker {
     pub cancelled: u64,
     pub blocked_or_refused: u64,
     pub deterministic_zero_llm: u64,
+    #[allow(dead_code)]
+    pub budget_max_requests: Option<u64>,
 }
 
 impl UsageTracker {
+    #[allow(dead_code)]
+    pub fn budget_exhausted(&self) -> bool {
+        self.budget_max_requests
+            .is_some_and(|cap| self.total_requests >= cap)
+    }
+
     pub fn record(&mut self, entry: &ChatEntry) {
         self.total_requests += 1;
         if entry.backend_label == "deterministic_zero_llm" && entry.status == "completed" {

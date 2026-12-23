@@ -375,16 +375,22 @@ impl Drop for McpClient {
 }
 
 /// Extract an exact notebook cell ID from an MCP tool response envelope.
-/// Supports direct keys (`cell_id`, `cellId`, `id`), `structuredContent`,
-/// `result`, and JSON-encoded `content[].text` blocks.
+/// Explicitly prioritizes Google Colab MCP's `newCellId` field, followed by
+/// `cell_id` and `cellId`. Intentionally refuses bare `id` keys so unrelated
+/// nested object/request/metadata IDs are never misselected.
 pub fn extract_cell_id(value: &Value) -> Option<String> {
+    fn valid_id(raw: &str) -> Option<String> {
+        let t = raw.trim();
+        if !t.is_empty() && t.len() <= 128 && !t.chars().any(|c| c.is_control()) {
+            Some(t.to_string())
+        } else {
+            None
+        }
+    }
     if let Some(obj) = value.as_object() {
-        for key in ["cell_id", "cellId", "id"] {
-            if let Some(s) = obj.get(key).and_then(Value::as_str) {
-                let t = s.trim();
-                if !t.is_empty() && t.len() <= 128 && !t.chars().any(|c| c.is_control()) {
-                    return Some(t.to_string());
-                }
+        for key in ["newCellId", "cell_id", "cellId"] {
+            if let Some(s) = obj.get(key).and_then(Value::as_str).and_then(valid_id) {
+                return Some(s);
             }
         }
         for nested_key in ["structuredContent", "result", "data"] {
@@ -410,10 +416,12 @@ pub fn extract_cell_id(value: &Value) -> Option<String> {
 }
 
 /// Persistent single-session notebook workflow:
-/// `connect -> tools/list -> create_cell -> extract_cell_id -> execute_cell -> shutdown`.
+/// `connect -> tools/list -> [connect_tool -> refresh tools] -> create_cell -> extract_cell_id -> execute_cell -> shutdown`.
+#[allow(clippy::too_many_arguments)]
 pub fn run_notebook_cell_workflow(
     command: &str,
     args: &[String],
+    connect_tool: Option<&str>,
     create_tool: &str,
     exec_tool: &str,
     code: &str,
@@ -424,11 +432,33 @@ pub fn run_notebook_cell_workflow(
     }
     let started = now_ms();
     let mut client = McpClient::connect(command, args, timeout_ms)?;
-    let tools = client.list_tools(timeout_ms)?;
+    let mut tools = client.list_tools(timeout_ms)?;
+    let has_tool = |name: &str, list: &[Value]| {
+        list.iter()
+            .any(|t| t.get("name").and_then(Value::as_str) == Some(name))
+    };
+    let mut browser_connect_called = false;
+    if let Some(ct) = connect_tool.map(str::trim).filter(|s| !s.is_empty()) {
+        if !has_tool(create_tool, &client.tools) && has_tool(ct, &client.tools) {
+            let _ = client.call_tool(ct, json!({}), timeout_ms)?;
+            browser_connect_called = true;
+            if !client.refresh_tools_if_changed(timeout_ms)? {
+                tools = client.list_tools(timeout_ms)?;
+            } else {
+                tools = client
+                    .tools
+                    .iter()
+                    .map(|t| json!({"name": t.get("name").cloned().unwrap_or(Value::Null)}))
+                    .collect();
+            }
+        }
+    }
     let created = client.call_tool(create_tool, json!({"code": code}), timeout_ms)?;
     let cell_id = extract_cell_id(&created).ok_or_else(|| {
         client.shutdown();
-        format!("MCP create tool '{create_tool}' response did not contain an extractable cell ID")
+        format!(
+            "MCP create tool '{create_tool}' response did not contain an extractable newCellId/cell_id/cellId"
+        )
     })?;
     let refreshed = client.refresh_tools_if_changed(timeout_ms).unwrap_or(false);
     let executed = client.call_tool(exec_tool, json!({"cell_id": cell_id}), timeout_ms)?;
@@ -440,6 +470,7 @@ pub fn run_notebook_cell_workflow(
         "protocol_version": protocol_version,
         "server_info": server_info,
         "tool_count": tools.len(),
+        "browser_connect_called": browser_connect_called,
         "tools_refreshed_on_notification": refreshed,
         "create_tool": create_tool,
         "exec_tool": exec_tool,
@@ -622,6 +653,7 @@ for line in sys.stdin:
 import sys, json
 def send(obj):
     sys.stdout.write(json.dumps(obj) + "\n"); sys.stdout.flush()
+connected = False
 for line in sys.stdin:
     line = line.strip()
     if not line:
@@ -632,18 +664,30 @@ for line in sys.stdin:
     if method == "initialize":
         send({"jsonrpc":"2.0","id":mid,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"mock-colab-mcp","version":"0.1.0"}}})
     elif method == "tools/list":
-        send({"jsonrpc":"2.0","id":mid,"result":{"tools":[{"name":"add_code_cell","description":"Create cell","inputSchema":{"type":"object"}},{"name":"run_code_cell","description":"Run cell","inputSchema":{"type":"object"}}]}})
+        if not connected:
+            send({"jsonrpc":"2.0","id":mid,"result":{"tools":[{"name":"open_colab_browser_connection","description":"Connect browser","inputSchema":{"type":"object"}}]}})
+        else:
+            send({"jsonrpc":"2.0","id":mid,"result":{"tools":[{"name":"add_code_cell","description":"Create cell","inputSchema":{"type":"object"}},{"name":"run_code_cell","description":"Run cell","inputSchema":{"type":"object"}}]}})
     elif method == "tools/call":
         name = msg["params"]["name"]; args = msg["params"].get("arguments", {})
-        if name == "add_code_cell":
+        if name == "open_colab_browser_connection":
+            connected = True
             send({"jsonrpc":"2.0","method":"notifications/tools/list_changed"})
-            send({"jsonrpc":"2.0","id":mid,"result":{"isError":False,"content":[{"type":"text","text":json.dumps({"cell_id":"cell-auto-42"})}]}})
+            send({"jsonrpc":"2.0","id":mid,"result":{"isError":False,"content":[{"type":"text","text":"connected"}]}})
+        elif name == "add_code_cell":
+            send({"jsonrpc":"2.0","id":mid,"result":{"isError":False,"content":[{"type":"text","text":json.dumps({"id":"unrelated-req-id","newCellId":"colab-new-cell-99"})}]}})
         elif name == "run_code_cell":
             send({"jsonrpc":"2.0","id":mid,"result":{"isError":False,"content":[{"type":"text","text":"executed:" + args.get("cell_id","")}]}})
 "#;
 
     #[test]
     fn extract_cell_id_and_persistent_notebook_workflow() {
+        // Real Google Colab MCP returns `newCellId`; bare `id` MUST be ignored.
+        assert_eq!(
+            extract_cell_id(&json!({"result": {"id": "wrong-id", "newCellId": "real-cell-1"}}))
+                .as_deref(),
+            Some("real-cell-1")
+        );
         assert_eq!(
             extract_cell_id(&json!({"result": {"cell_id": "abc-123"}})).as_deref(),
             Some("abc-123")
@@ -652,13 +696,7 @@ for line in sys.stdin:
             extract_cell_id(&json!({"structuredContent": {"cellId": "xyz-9"}})).as_deref(),
             Some("xyz-9")
         );
-        assert_eq!(
-            extract_cell_id(
-                &json!({"result": {"content": [{"type": "text", "text": "{\"id\":\"nested-7\"}"}]}})
-            )
-            .as_deref(),
-            Some("nested-7")
-        );
+        assert!(extract_cell_id(&json!({"result": {"id": "only-generic-id"}})).is_none());
         assert!(extract_cell_id(
             &json!({"result": {"content": [{"type": "text", "text": "plain text"}]}})
         )
@@ -678,17 +716,18 @@ for line in sys.stdin:
         let out = run_notebook_cell_workflow(
             &python.display().to_string(),
             &args,
+            Some("open_colab_browser_connection"),
             "add_code_cell",
             "run_code_cell",
             "print(2 + 2)",
             5000,
         )
         .unwrap();
-        assert_eq!(out["cell_id"], "cell-auto-42");
-        assert_eq!(out["tools_refreshed_on_notification"], true);
+        assert_eq!(out["browser_connect_called"], true);
+        assert_eq!(out["cell_id"], "colab-new-cell-99");
         assert_eq!(
             out["exec_response"]["result"]["content"][0]["text"],
-            "executed:cell-auto-42"
+            "executed:colab-new-cell-99"
         );
         let _ = fs::remove_dir_all(&dir);
     }

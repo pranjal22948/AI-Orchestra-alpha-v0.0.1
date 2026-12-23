@@ -293,6 +293,7 @@ struct App {
     // Remote Compute (Colab MCP) state
     mcp_command: String,
     mcp_args_raw: String,
+    mcp_connect_tool: String,
     mcp_create_tool: String,
     mcp_exec_tool: String,
     mcp_code: String,
@@ -372,6 +373,7 @@ impl App {
             mcp_args_raw:
                 "--from git+https://github.com/googlecolab/colab-mcp@b9ab3899e0f1fa493390b1fd6d54aa2e464ecdf1 colab-mcp"
                     .into(),
+            mcp_connect_tool: "open_colab_browser_connection".into(),
             mcp_create_tool: "add_code_cell".into(),
             mcp_exec_tool: "run_code_cell".into(),
             mcp_code: "import platform; print('Colab CPU:', platform.platform())".into(),
@@ -1069,10 +1071,12 @@ impl App {
                 ui.text_edit_singleline(&mut self.mcp_args_raw);
             });
             ui.horizontal_wrapped(|ui| {
+                ui.label("Connect tool:");
+                ui.add(egui::TextEdit::singleline(&mut self.mcp_connect_tool).desired_width(190.0));
                 ui.label("Create tool:");
-                ui.add(egui::TextEdit::singleline(&mut self.mcp_create_tool).desired_width(140.0));
+                ui.add(egui::TextEdit::singleline(&mut self.mcp_create_tool).desired_width(130.0));
                 ui.label("Exec tool:");
-                ui.add(egui::TextEdit::singleline(&mut self.mcp_exec_tool).desired_width(140.0));
+                ui.add(egui::TextEdit::singleline(&mut self.mcp_exec_tool).desired_width(130.0));
             });
             ui.label(RichText::new("Python cell code:").color(p.on_surface_variant));
             ui.text_edit_multiline(&mut self.mcp_code);
@@ -1109,6 +1113,10 @@ impl App {
                         for tok in self.mcp_args_raw.split_whitespace() {
                             args.push("--arg".into());
                             args.push(tok.into());
+                        }
+                        if !self.mcp_connect_tool.trim().is_empty() {
+                            args.push("--connect-tool".into());
+                            args.push(self.mcp_connect_tool.trim().into());
                         }
                         args.push("--create-tool".into());
                         args.push(self.mcp_create_tool.trim().into());
