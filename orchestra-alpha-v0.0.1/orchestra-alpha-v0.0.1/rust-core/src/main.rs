@@ -2828,9 +2828,46 @@ fn main() -> Result<()> {
                         .map_err(|e| err(&e))?;
                     println!("{}", serde_json::to_string_pretty(&out)?);
                 }
+                "get" => {
+                    let ctx = flag("--context")
+                        .ok_or_else(|| err("memory-fabric get requires --context"))?;
+                    let context_hash = {
+                        let mut h = Sha256::new();
+                        h.update(ctx.as_bytes());
+                        format!("{:x}", h.finalize())
+                    };
+                    let key = memory_fabric::CacheKey {
+                        model_id: flag("--model").unwrap_or_else(|| "unknown".into()),
+                        model_revision: flag("--revision").unwrap_or_else(|| "default".into()),
+                        quantization: flag("--quant").unwrap_or_else(|| "none".into()),
+                        tokenizer_id: flag("--tokenizer").unwrap_or_else(|| "default".into()),
+                        backend: flag("--backend").unwrap_or_else(|| "application".into()),
+                        cache_kind: flag("--kind").unwrap_or_else(|| "verified_response".into()),
+                        context_hash,
+                        scope: flag("--scope").unwrap_or_else(|| "default".into()),
+                    };
+                    match mf.get(&key).map_err(|e| err(&e))? {
+                        Some(bytes) => println!(
+                            "{}",
+                            serde_json::to_string_pretty(&json!({
+                                "hit": true,
+                                "key_hash": key.digest_hex(),
+                                "size_bytes": bytes.len(),
+                                "text": String::from_utf8_lossy(&bytes),
+                            }))?
+                        ),
+                        None => println!(
+                            "{}",
+                            serde_json::to_string_pretty(&json!({
+                                "hit": false,
+                                "key_hash": key.digest_hex(),
+                            }))?
+                        ),
+                    }
+                }
                 other => {
                     return Err(err(&format!(
-                        "unknown memory-fabric subcommand: {other} (expected status|evict|verify|delete|put)"
+                        "unknown memory-fabric subcommand: {other} (expected status|evict|verify|delete|put|get)"
                     )))
                 }
             }

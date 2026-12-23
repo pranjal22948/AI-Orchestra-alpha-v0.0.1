@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -226,6 +226,7 @@ impl MemoryFabric {
         }
     }
 
+    #[allow(dead_code)]
     pub fn from_storage(cfg: &StorageConfig) -> Self {
         Self::new(
             cfg.memory_fabric_dir.clone(),

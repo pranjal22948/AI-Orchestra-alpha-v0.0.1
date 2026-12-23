@@ -812,6 +812,7 @@ pub fn storage_status_json(cfg: &StorageConfig) -> Value {
     })
 }
 
+#[allow(dead_code)]
 pub fn check_writable(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     let probe = dir.join(".orchestra-write-probe");
