@@ -15,9 +15,9 @@ mod state;
 
 use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke, Vec2};
 use state::{
-    build_governor_run_args, parse_governor_result, spawn_async_command, AsyncJobKind,
-    AsyncJobResult, ChatEntry, ControlTab, M3Palette, ObservatoryEvent, TelemetryHistory,
-    ThemeMode, MAX_OBSERVATORY_EVENTS,
+    build_governor_run_args, parse_governor_result, spawn_async_command, split_markdown_blocks,
+    AsyncJobKind, AsyncJobResult, ChatEntry, ControlTab, M3Palette, MessageBlock, ObservatoryEvent,
+    TelemetryHistory, ThemeMode, UsageTracker, MAX_OBSERVATORY_EVENTS,
 };
 use std::{
     path::PathBuf,
@@ -287,8 +287,18 @@ struct App {
     chat_history: Vec<ChatEntry>,
     chat_use_opencode: bool,
     chat_wait_ms: u64,
+    usage: UsageTracker,
     observatory: Vec<ObservatoryEvent>,
     next_event_seq: u64,
+    // Remote Compute (Colab MCP) state
+    mcp_command: String,
+    mcp_args_raw: String,
+    mcp_create_tool: String,
+    mcp_exec_tool: String,
+    mcp_code: String,
+    mcp_output: String,
+    // Git Workspace state (read-only inspection)
+    git_output: String,
     // Shield Center state
     shield_policy_path: String,
     shield_audit_path: String,
@@ -330,9 +340,10 @@ impl App {
             .to_string_lossy()
             .into_owned();
         let vex_default = root.join("data/vex.sqlite").to_string_lossy().into_owned();
+        let repo_default = root.to_string_lossy().into_owned();
         Self {
             root,
-            repo: String::new(),
+            repo: repo_default,
             task: String::new(),
             profile: "balanced".into(),
             effort_profile: "balanced".into(),
@@ -354,8 +365,18 @@ impl App {
             chat_history: Vec::new(),
             chat_use_opencode: false,
             chat_wait_ms: 15_000,
+            usage: UsageTracker::default(),
             observatory: Vec::new(),
             next_event_seq: 1,
+            mcp_command: String::new(),
+            mcp_args_raw:
+                "--from git+https://github.com/googlecolab/colab-mcp@b9ab3899e0f1fa493390b1fd6d54aa2e464ecdf1 colab-mcp"
+                    .into(),
+            mcp_create_tool: "add_code_cell".into(),
+            mcp_exec_tool: "run_code_cell".into(),
+            mcp_code: "import platform; print('Colab CPU:', platform.platform())".into(),
+            mcp_output: String::new(),
+            git_output: String::new(),
             shield_policy_path: policy_default,
             shield_audit_path: audit_default,
             shield_action: "net.request".into(),
@@ -443,11 +464,51 @@ impl App {
         }
     }
 
+    fn run_git_async(&mut self, label: &str, args: Vec<String>) {
+        if self.async_busy {
+            self.push_event(
+                "Busy",
+                format!(
+                    "Ignored '{label}' while '{}' is still running.",
+                    self.async_label
+                ),
+                true,
+            );
+            return;
+        }
+        let cwd = if !self.repo.trim().is_empty() && PathBuf::from(&self.repo).is_dir() {
+            PathBuf::from(&self.repo)
+        } else {
+            self.root.clone()
+        };
+        let id = self.next_job_id;
+        self.next_job_id += 1;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.async_cancel = Some(Arc::clone(&cancel));
+        self.async_busy = true;
+        self.async_label = label.to_string();
+        self.status = format!("Running: {label}");
+        self.push_event("Git Inspection", format!("#{id} {label}"), false);
+        spawn_async_command(
+            id,
+            AsyncJobKind::Git,
+            label.to_string(),
+            PathBuf::from("git"),
+            args,
+            cwd,
+            Duration::from_secs(20),
+            cancel,
+            self.async_tx.clone(),
+        );
+    }
+
     fn assign_output(&mut self, kind: &AsyncJobKind, text: String) {
         match kind {
             AsyncJobKind::Advisory | AsyncJobKind::GovernorChat => self.advisory = text,
             AsyncJobKind::Shield => self.shield_output = text,
             AsyncJobKind::OpenCode => self.opencode_output = text,
+            AsyncJobKind::RemoteCompute => self.mcp_output = text,
+            AsyncJobKind::Git => self.git_output = text,
             AsyncJobKind::Vex => self.vex_output = text,
         }
     }
@@ -474,6 +535,7 @@ impl App {
                     for (stage, detail, is_err) in evs {
                         self.push_event(stage, detail, is_err);
                     }
+                    self.usage.record(&entry);
                     self.chat_history.push(entry);
                     self.advisory = format_advisory_output(if res.stdout.trim().is_empty() {
                         &res.stderr
@@ -768,6 +830,8 @@ impl eframe::App for App {
                     ControlTab::Observatory => self.render_observatory_tab(ui, p),
                     ControlTab::Shield => self.render_shield_tab(ui, p),
                     ControlTab::OpenCode => self.render_opencode_tab(ui, p),
+                    ControlTab::RemoteCompute => self.render_remote_compute_tab(ui, p),
+                    ControlTab::Git => self.render_git_tab(ui, p),
                     ControlTab::Vex => self.render_vex_tab(ui, p),
                     ControlTab::Compute => self.render_compute_tab(ui, p),
                     ControlTab::Kernel => self.render_kernel_tab(ui, p),
@@ -854,6 +918,12 @@ impl App {
         ui.add_space(6.0);
         m3_card(ui, p, |ui| {
             ui.label(
+                RichText::new(self.usage.summary())
+                    .size(11.5)
+                    .color(p.on_surface_variant),
+            );
+            ui.separator();
+            ui.label(
                 RichText::new(format!(
                     "Conversation History ({})",
                     self.chat_history.len()
@@ -867,6 +937,8 @@ impl App {
                         .color(p.on_surface_variant),
                 );
             } else {
+                let mut resend_prompt: Option<String> = None;
+                let mut edit_prompt: Option<String> = None;
                 for entry in self.chat_history.iter().rev() {
                     egui::Frame::new()
                         .fill(p.surface_container_high)
@@ -904,7 +976,38 @@ impl App {
                             });
                             ui.label(RichText::new(format!("Prompt: {}", entry.prompt)).strong());
                             if !entry.response.is_empty() {
-                                ui.monospace(&entry.response);
+                                for block in split_markdown_blocks(&entry.response) {
+                                    match block {
+                                        MessageBlock::Prose(t) => {
+                                            ui.label(t);
+                                        }
+                                        MessageBlock::Code { lang, code } => {
+                                            egui::Frame::new()
+                                                .fill(p.code_bg)
+                                                .stroke(Stroke::new(1.0_f32, p.outline_variant))
+                                                .corner_radius(CornerRadius::same(8))
+                                                .inner_margin(Margin::same(8))
+                                                .show(ui, |ui| {
+                                                    ui.horizontal(|ui| {
+                                                        let lbl = if lang.is_empty() {
+                                                            "code"
+                                                        } else {
+                                                            lang.as_str()
+                                                        };
+                                                        ui.label(
+                                                            RichText::new(lbl)
+                                                                .size(11.0)
+                                                                .color(p.primary),
+                                                        );
+                                                        if ui.small_button("Copy code").clicked() {
+                                                            ui.ctx().copy_text(code.clone());
+                                                        }
+                                                    });
+                                                    ui.monospace(&code);
+                                                });
+                                        }
+                                    }
+                                }
                             }
                             if let Some(ref err) = entry.error {
                                 ui.label(
@@ -912,14 +1015,176 @@ impl App {
                                         .color(p.warning),
                                 );
                             }
-                            ui.label(
-                                RichText::new(format!("Verification: {}", entry.verification))
-                                    .size(11.5)
-                                    .color(p.on_surface_variant),
-                            );
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    RichText::new(format!("Verification: {}", entry.verification))
+                                        .size(11.5)
+                                        .color(p.on_surface_variant),
+                                );
+                                if !entry.response.is_empty()
+                                    && ui.small_button("Copy response").clicked()
+                                {
+                                    ui.ctx().copy_text(entry.response.clone());
+                                }
+                                if !self.async_busy && ui.small_button("Regenerate").clicked() {
+                                    resend_prompt = Some(entry.prompt.clone());
+                                }
+                                if ui.small_button("Edit & resend").clicked() {
+                                    edit_prompt = Some(entry.prompt.clone());
+                                }
+                            });
                         });
                     ui.add_space(4.0);
                 }
+                if let Some(prompt) = edit_prompt {
+                    self.task = prompt;
+                }
+                if let Some(prompt) = resend_prompt {
+                    self.task = prompt;
+                    self.submit_chat();
+                }
+            }
+        });
+    }
+
+    fn render_remote_compute_tab(&mut self, ui: &mut egui::Ui, p: M3Palette) {
+        m3_card(ui, p, |ui| {
+            ui.label(
+                RichText::new("Remote Compute — Persistent Google Colab MCP")
+                    .strong()
+                    .color(p.primary),
+            );
+            m3_banner(
+                ui,
+                p,
+                p.secondary,
+                "Uses one persistent MCP stdio session (connect -> tools/list -> create cell -> automatic exact cell_id extraction -> execute cell -> shutdown). Explicit absolute command path required; no public tunnels.",
+            );
+            ui.horizontal(|ui| {
+                ui.label("Server command (abs path):");
+                ui.text_edit_singleline(&mut self.mcp_command);
+            });
+            ui.horizontal(|ui| {
+                ui.label("Args (space-separated):");
+                ui.text_edit_singleline(&mut self.mcp_args_raw);
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Create tool:");
+                ui.add(egui::TextEdit::singleline(&mut self.mcp_create_tool).desired_width(140.0));
+                ui.label("Exec tool:");
+                ui.add(egui::TextEdit::singleline(&mut self.mcp_exec_tool).desired_width(140.0));
+            });
+            ui.label(RichText::new("Python cell code:").color(p.on_surface_variant));
+            ui.text_edit_multiline(&mut self.mcp_code);
+            ui.horizontal_wrapped(|ui| {
+                let has_cmd = !self.mcp_command.trim().is_empty();
+                ui.add_enabled_ui(has_cmd && !self.async_busy, |ui| {
+                    if ui.button("Probe MCP Server").clicked() {
+                        let mut args = vec![
+                            "mcp".into(),
+                            "probe".into(),
+                            "--command".into(),
+                            self.mcp_command.trim().into(),
+                        ];
+                        for tok in self.mcp_args_raw.split_whitespace() {
+                            args.push("--arg".into());
+                            args.push(tok.into());
+                        }
+                        self.run_core_async(AsyncJobKind::RemoteCompute, "mcp probe", args);
+                    }
+                    if m3_filled_button(
+                        ui,
+                        p,
+                        "Run Cell (Persistent Session)",
+                        has_cmd && !self.mcp_code.trim().is_empty(),
+                    )
+                    .clicked()
+                    {
+                        let mut args = vec![
+                            "mcp".into(),
+                            "notebook-run".into(),
+                            "--command".into(),
+                            self.mcp_command.trim().into(),
+                        ];
+                        for tok in self.mcp_args_raw.split_whitespace() {
+                            args.push("--arg".into());
+                            args.push(tok.into());
+                        }
+                        args.push("--create-tool".into());
+                        args.push(self.mcp_create_tool.trim().into());
+                        args.push("--exec-tool".into());
+                        args.push(self.mcp_exec_tool.trim().into());
+                        args.push("--code".into());
+                        args.push(self.mcp_code.clone());
+                        self.run_core_async(AsyncJobKind::RemoteCompute, "mcp notebook-run", args);
+                    }
+                });
+            });
+            if !self.mcp_output.is_empty() {
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .id_salt("mcp_out")
+                    .max_height(240.0)
+                    .show(ui, |ui| {
+                        ui.monospace(&self.mcp_output);
+                    });
+            }
+        });
+    }
+
+    fn render_git_tab(&mut self, ui: &mut egui::Ui, p: M3Palette) {
+        m3_card(ui, p, |ui| {
+            ui.label(
+                RichText::new("Git Workspace (Read-Only Inspection)")
+                    .strong()
+                    .color(p.primary),
+            );
+            m3_banner(
+                ui,
+                p,
+                p.primary,
+                "Inspection runs real git commands asynchronously. Destructive operations, remote pushes, and merges require explicit user authorization outside this panel.",
+            );
+            ui.horizontal(|ui| {
+                ui.label("Repository path:");
+                ui.text_edit_singleline(&mut self.repo);
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.add_enabled_ui(!self.async_busy, |ui| {
+                    if ui.button("Status").clicked() {
+                        self.run_git_async(
+                            "git status",
+                            vec!["status".into(), "--short".into(), "--branch".into()],
+                        );
+                    }
+                    if ui.button("Branches").clicked() {
+                        self.run_git_async(
+                            "git branch",
+                            vec!["branch".into(), "-a".into(), "-v".into()],
+                        );
+                    }
+                    if ui.button("Diff Stat").clicked() {
+                        self.run_git_async("git diff --stat", vec!["diff".into(), "--stat".into()]);
+                    }
+                    if ui.button("Diff").clicked() {
+                        self.run_git_async("git diff", vec!["diff".into()]);
+                    }
+                    if ui.button("Recent Commits").clicked() {
+                        self.run_git_async(
+                            "git log",
+                            vec!["log".into(), "-n".into(), "15".into(), "--oneline".into()],
+                        );
+                    }
+                });
+            });
+            if !self.git_output.is_empty() {
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .id_salt("git_out")
+                    .max_height(280.0)
+                    .show(ui, |ui| {
+                        ui.monospace(&self.git_output);
+                    });
             }
         });
     }
@@ -1855,5 +2120,50 @@ mod tests {
         let big = vec![b'x'; state::MAX_BOUNDED_OUTPUT_BYTES + 100];
         let bounded = state::bounded_bytes_to_string(&big, state::MAX_BOUNDED_OUTPUT_BYTES);
         assert!(bounded.contains("truncated at 64 KiB"));
+    }
+
+    #[test]
+    fn usage_tracker_and_markdown_code_blocks_are_accurate() {
+        let mut usage = UsageTracker::default();
+        usage.record(&ChatEntry {
+            id: 1,
+            prompt: "2+2".into(),
+            profile: "balanced".into(),
+            backend_label: "deterministic_zero_llm".into(),
+            status: "completed".into(),
+            response: "4".into(),
+            verification: "verified".into(),
+            shield_effect: None,
+            duration_ms: 5,
+            error: None,
+        });
+        usage.record(&ChatEntry {
+            id: 2,
+            prompt: "x".into(),
+            profile: "balanced".into(),
+            backend_label: "local_cpu_shared_model".into(),
+            status: "refused_runtime_unavailable".into(),
+            response: String::new(),
+            verification: "none".into(),
+            shield_effect: None,
+            duration_ms: 3,
+            error: Some("refused".into()),
+        });
+        assert_eq!(usage.total_requests, 2);
+        assert_eq!(usage.deterministic_zero_llm, 1);
+        assert_eq!(usage.blocked_or_refused, 1);
+        assert!(usage.summary().contains("Unknown"));
+
+        let blocks = split_markdown_blocks("Intro line\n```rust\nfn main() {}\n```\nOutro");
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(blocks[0], MessageBlock::Prose("Intro line".into()));
+        assert_eq!(
+            blocks[1],
+            MessageBlock::Code {
+                lang: "rust".into(),
+                code: "fn main() {}".into()
+            }
+        );
+        assert_eq!(blocks[2], MessageBlock::Prose("Outro".into()));
     }
 }

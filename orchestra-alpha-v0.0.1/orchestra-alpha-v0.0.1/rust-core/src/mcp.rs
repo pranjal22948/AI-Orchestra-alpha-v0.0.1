@@ -126,6 +126,7 @@ pub struct McpClient {
     pub server_info: Value,
     pub protocol_version: String,
     pub tools: Vec<Value>,
+    pub tool_list_changed: bool,
     closed: bool,
 }
 
@@ -157,6 +158,7 @@ impl McpClient {
             server_info: Value::Null,
             protocol_version: String::new(),
             tools: Vec::new(),
+            tool_list_changed: false,
             closed: false,
         };
         let init = client.request(
@@ -245,9 +247,14 @@ impl McpClient {
             };
             let msg: Value = serde_json::from_str(&line)
                 .map_err(|_| format!("MCP server sent invalid JSON for '{method}'"))?;
-            // Server-initiated notifications/requests are ignored (bounded).
+            // Server-initiated notifications/requests are handled (bounded).
             if msg.get("id").and_then(Value::as_u64) != Some(id) {
                 if msg.get("id").is_none() {
+                    if msg.get("method").and_then(Value::as_str)
+                        == Some("notifications/tools/list_changed")
+                    {
+                        self.tool_list_changed = true;
+                    }
                     skipped += 1;
                     if skipped > MAX_SKIPPED_NOTIFICATIONS {
                         self.shutdown();
@@ -290,7 +297,21 @@ impl McpClient {
             }));
         }
         self.tools = tools.into_iter().take(512).collect();
+        self.tool_list_changed = false;
         Ok(out)
+    }
+
+    /// Re-run `tools/list` when the server emitted `notifications/tools/list_changed`.
+    pub fn refresh_tools_if_changed(
+        &mut self,
+        timeout_ms: u64,
+    ) -> std::result::Result<bool, String> {
+        if self.tool_list_changed {
+            self.list_tools(timeout_ms)?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
     }
 
     /// Invoke an advertised tool (`tools/call`). Unknown tools are refused
@@ -351,6 +372,84 @@ impl Drop for McpClient {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+/// Extract an exact notebook cell ID from an MCP tool response envelope.
+/// Supports direct keys (`cell_id`, `cellId`, `id`), `structuredContent`,
+/// `result`, and JSON-encoded `content[].text` blocks.
+pub fn extract_cell_id(value: &Value) -> Option<String> {
+    if let Some(obj) = value.as_object() {
+        for key in ["cell_id", "cellId", "id"] {
+            if let Some(s) = obj.get(key).and_then(Value::as_str) {
+                let t = s.trim();
+                if !t.is_empty() && t.len() <= 128 && !t.chars().any(|c| c.is_control()) {
+                    return Some(t.to_string());
+                }
+            }
+        }
+        for nested_key in ["structuredContent", "result", "data"] {
+            if let Some(nested) = obj.get(nested_key) {
+                if let Some(id) = extract_cell_id(nested) {
+                    return Some(id);
+                }
+            }
+        }
+        if let Some(arr) = obj.get("content").and_then(Value::as_array) {
+            for item in arr {
+                if let Some(text) = item.get("text").and_then(Value::as_str) {
+                    if let Ok(parsed) = serde_json::from_str::<Value>(text) {
+                        if let Some(id) = extract_cell_id(&parsed) {
+                            return Some(id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Persistent single-session notebook workflow:
+/// `connect -> tools/list -> create_cell -> extract_cell_id -> execute_cell -> shutdown`.
+pub fn run_notebook_cell_workflow(
+    command: &str,
+    args: &[String],
+    create_tool: &str,
+    exec_tool: &str,
+    code: &str,
+    timeout_ms: u64,
+) -> std::result::Result<Value, String> {
+    if code.trim().is_empty() {
+        return Err("notebook cell code must not be empty".into());
+    }
+    let started = now_ms();
+    let mut client = McpClient::connect(command, args, timeout_ms)?;
+    let tools = client.list_tools(timeout_ms)?;
+    let created = client.call_tool(create_tool, json!({"code": code}), timeout_ms)?;
+    let cell_id = extract_cell_id(&created).ok_or_else(|| {
+        client.shutdown();
+        format!("MCP create tool '{create_tool}' response did not contain an extractable cell ID")
+    })?;
+    let refreshed = client.refresh_tools_if_changed(timeout_ms).unwrap_or(false);
+    let executed = client.call_tool(exec_tool, json!({"cell_id": cell_id}), timeout_ms)?;
+    let protocol_version = client.protocol_version.clone();
+    let server_info = client.server_info.clone();
+    client.shutdown();
+    Ok(json!({
+        "adapter": "mcp-stdio-persistent/2.0-experimental",
+        "protocol_version": protocol_version,
+        "server_info": server_info,
+        "tool_count": tools.len(),
+        "tools_refreshed_on_notification": refreshed,
+        "create_tool": create_tool,
+        "exec_tool": exec_tool,
+        "cell_id": cell_id,
+        "create_response": created,
+        "exec_response": executed,
+        "duration_ms": now_ms().saturating_sub(started),
+        "verified_end_to_end": false,
+        "note": "Executed over one persistent MCP session; verify output independently before trusting results.",
+    }))
 }
 
 /// One-shot helper used by the CLI: connect, list tools, and return the
@@ -515,6 +614,81 @@ for line in sys.stdin:
         assert!(
             started.elapsed() < Duration::from_secs(5),
             "timeout took too long"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    const NOTEBOOK_MOCK_SERVER: &str = r#"
+import sys, json
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n"); sys.stdout.flush()
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    method = msg.get("method")
+    mid = msg.get("id")
+    if method == "initialize":
+        send({"jsonrpc":"2.0","id":mid,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"mock-colab-mcp","version":"0.1.0"}}})
+    elif method == "tools/list":
+        send({"jsonrpc":"2.0","id":mid,"result":{"tools":[{"name":"add_code_cell","description":"Create cell","inputSchema":{"type":"object"}},{"name":"run_code_cell","description":"Run cell","inputSchema":{"type":"object"}}]}})
+    elif method == "tools/call":
+        name = msg["params"]["name"]; args = msg["params"].get("arguments", {})
+        if name == "add_code_cell":
+            send({"jsonrpc":"2.0","method":"notifications/tools/list_changed"})
+            send({"jsonrpc":"2.0","id":mid,"result":{"isError":False,"content":[{"type":"text","text":json.dumps({"cell_id":"cell-auto-42"})}]}})
+        elif name == "run_code_cell":
+            send({"jsonrpc":"2.0","id":mid,"result":{"isError":False,"content":[{"type":"text","text":"executed:" + args.get("cell_id","")}]}})
+"#;
+
+    #[test]
+    fn extract_cell_id_and_persistent_notebook_workflow() {
+        assert_eq!(
+            extract_cell_id(&json!({"result": {"cell_id": "abc-123"}})).as_deref(),
+            Some("abc-123")
+        );
+        assert_eq!(
+            extract_cell_id(&json!({"structuredContent": {"cellId": "xyz-9"}})).as_deref(),
+            Some("xyz-9")
+        );
+        assert_eq!(
+            extract_cell_id(
+                &json!({"result": {"content": [{"type": "text", "text": "{\"id\":\"nested-7\"}"}]}})
+            )
+            .as_deref(),
+            Some("nested-7")
+        );
+        assert!(extract_cell_id(
+            &json!({"result": {"content": [{"type": "text", "text": "plain text"}]}})
+        )
+        .is_none());
+
+        let Some(python) = find_on_path("python3").or_else(|| find_on_path("python")) else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!(
+            "orchestra-mcp-nb-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let script = mock_server_script(&dir, NOTEBOOK_MOCK_SERVER);
+        let args = vec![script.display().to_string()];
+        let out = run_notebook_cell_workflow(
+            &python.display().to_string(),
+            &args,
+            "add_code_cell",
+            "run_code_cell",
+            "print(2 + 2)",
+            5000,
+        )
+        .unwrap();
+        assert_eq!(out["cell_id"], "cell-auto-42");
+        assert_eq!(out["tools_refreshed_on_notification"], true);
+        assert_eq!(
+            out["exec_response"]["result"]["content"][0]["text"],
+            "executed:cell-auto-42"
         );
         let _ = fs::remove_dir_all(&dir);
     }

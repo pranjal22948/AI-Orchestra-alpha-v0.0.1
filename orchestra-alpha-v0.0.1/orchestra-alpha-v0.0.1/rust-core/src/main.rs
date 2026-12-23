@@ -2662,9 +2662,23 @@ fn main() -> Result<()> {
                     client.list_tools(timeout_ms).map_err(|e| err(&e))?;
                     client.call_tool(&tool, arguments, timeout_ms).map_err(|e| err(&e))?
                 }
+                "notebook-run" => {
+                    let code = flag("--code").ok_or_else(|| err("mcp notebook-run requires --code PYTHON"))?;
+                    let create_tool = flag("--create-tool").unwrap_or_else(|| "add_code_cell".into());
+                    let exec_tool = flag("--exec-tool").unwrap_or_else(|| "run_code_cell".into());
+                    mcp::run_notebook_cell_workflow(
+                        &command,
+                        &cmd_args,
+                        &create_tool,
+                        &exec_tool,
+                        &code,
+                        timeout_ms,
+                    )
+                    .map_err(|e| err(&e))?
+                }
                 _ => {
                     return Err(err(
-                        "usage: mcp probe --command ABS [--arg A ...] [--timeout-ms N] | mcp call --command ABS [--arg A ...] --tool NAME [--args JSON] [--timeout-ms N]",
+                        "usage: mcp probe --command ABS [--arg A ...] [--timeout-ms N] | mcp call --command ABS [--arg A ...] --tool NAME [--args JSON] [--timeout-ms N] | mcp notebook-run --command ABS [--arg A ...] --code PYTHON [--create-tool T] [--exec-tool T] [--timeout-ms N]",
                     ))
                 }
             };

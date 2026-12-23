@@ -102,6 +102,8 @@ pub enum ControlTab {
     Observatory,
     Shield,
     OpenCode,
+    RemoteCompute,
+    Git,
     Vex,
     Compute,
     Kernel,
@@ -109,11 +111,13 @@ pub enum ControlTab {
 }
 
 impl ControlTab {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::Chat,
         Self::Observatory,
         Self::Shield,
         Self::OpenCode,
+        Self::RemoteCompute,
+        Self::Git,
         Self::Vex,
         Self::Compute,
         Self::Kernel,
@@ -126,6 +130,8 @@ impl ControlTab {
             Self::Observatory => "Observatory",
             Self::Shield => "Shield Center",
             Self::OpenCode => "OpenCode",
+            Self::RemoteCompute => "Remote Compute",
+            Self::Git => "Git Workspace",
             Self::Vex => "VEX Experience",
             Self::Compute => "Compute & GPU",
             Self::Kernel => "Kernel & Optimizer",
@@ -140,7 +146,106 @@ pub enum AsyncJobKind {
     Advisory,
     Shield,
     OpenCode,
+    RemoteCompute,
+    Git,
     Vex,
+}
+
+/// Real request/outcome counters for subscription & resource conservation.
+/// Provider token counts and monetary costs remain explicitly unknown unless
+/// reported by the backend (never fabricated).
+#[derive(Clone, Debug, Default)]
+pub struct UsageTracker {
+    pub total_requests: u64,
+    pub completed: u64,
+    pub failed_or_error: u64,
+    pub cancelled: u64,
+    pub blocked_or_refused: u64,
+    pub deterministic_zero_llm: u64,
+}
+
+impl UsageTracker {
+    pub fn record(&mut self, entry: &ChatEntry) {
+        self.total_requests += 1;
+        if entry.backend_label == "deterministic_zero_llm" && entry.status == "completed" {
+            self.deterministic_zero_llm += 1;
+        }
+        match entry.status.as_str() {
+            "completed" => self.completed += 1,
+            "cancelled" => self.cancelled += 1,
+            "blocked"
+            | "refused_runtime_unavailable"
+            | "shield_denied"
+            | "shield_approval_required" => {
+                self.blocked_or_refused += 1;
+            }
+            _ => self.failed_or_error += 1,
+        }
+    }
+
+    pub fn summary(&self) -> String {
+        format!(
+            "Requests: {} | Completed: {} | Zero-LLM: {} | Blocked/Refused: {} | Cancelled: {} | Error: {} | Provider Tokens/Quota: Unknown",
+            self.total_requests,
+            self.completed,
+            self.deterministic_zero_llm,
+            self.blocked_or_refused,
+            self.cancelled,
+            self.failed_or_error
+        )
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MessageBlock {
+    Prose(String),
+    Code { lang: String, code: String },
+}
+
+/// Split text into prose and fenced Markdown code blocks for clean display and
+/// per-block copy controls.
+pub fn split_markdown_blocks(input: &str) -> Vec<MessageBlock> {
+    let mut blocks = Vec::new();
+    let mut prose = String::new();
+    let mut code = String::new();
+    let mut lang = String::new();
+    let mut in_code = false;
+
+    for line in input.lines() {
+        let trimmed = line.trim_start();
+        if let Some(rest) = trimmed.strip_prefix("```") {
+            if in_code {
+                blocks.push(MessageBlock::Code {
+                    lang: std::mem::take(&mut lang),
+                    code: code.trim_end_matches('\n').to_string(),
+                });
+                code.clear();
+                in_code = false;
+            } else {
+                if !prose.trim().is_empty() {
+                    blocks.push(MessageBlock::Prose(prose.trim_end().to_string()));
+                }
+                prose.clear();
+                lang = rest.trim().to_string();
+                in_code = true;
+            }
+        } else if in_code {
+            code.push_str(line);
+            code.push('\n');
+        } else {
+            prose.push_str(line);
+            prose.push('\n');
+        }
+    }
+    if in_code {
+        blocks.push(MessageBlock::Code {
+            lang,
+            code: code.trim_end_matches('\n').to_string(),
+        });
+    } else if !prose.trim().is_empty() {
+        blocks.push(MessageBlock::Prose(prose.trim_end().to_string()));
+    }
+    blocks
 }
 
 #[derive(Clone, Debug)]

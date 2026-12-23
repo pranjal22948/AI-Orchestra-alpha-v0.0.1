@@ -130,6 +130,34 @@ Run live `governor-run --opencode-url http://127.0.0.1:<port>` against an author
 
 When an authorized local inference server (or native Windows Rust toolchain) is available: (1) start `opencode serve` on loopback or an Ollama endpoint and run one bounded live task via `governor-run --opencode-url`, and (2) build the native Windows 2.0 release package following `WINDOWS-PACKAGING-2.0.md` on `D:`.
 
+## Iteration 5 — 2026-12-23 (Persistent MCP Notebook Workflow, Remote Compute, Git Workspace, Usage Tracker & Code Blocks)
+
+### Done (with evidence)
+
+- **Stable promotion completed**: PR #3 merged `integration/stable-improvements` (`b43125e`, CI `51373837084` green) into `main` → **`382a64f`** (post-merge CI `51377928296` **SUCCESS** across Ubuntu, Windows, macOS).
+- **Orchestra 2.0 cross-platform CI green**: fixed Windows audit lock `os error 33` (`shield.rs`), cross-platform `mcp.rs` test binary, and CI smoke key in **`2b24775`** (CI `51381702895` **SUCCESS** across all 3 OSes). Native Windows 2.0 artifact downloaded & verified at `D:\AI-Orchestra-2.0-Test`.
+- **Persistent MCP notebook workflow & automatic cell-ID extraction (`rust-core/src/mcp.rs`, `main.rs`)**:
+  - Handles `notifications/tools/list_changed` and auto-refreshes via `refresh_tools_if_changed()`.
+  - Added `extract_cell_id()` (supports `cell_id`/`cellId`/`id`, `structuredContent`, `result`, `data`, and JSON-encoded `content[].text`).
+  - Added `run_notebook_cell_workflow()` keeping one persistent `McpClient` session across `connect -> tools/list -> create_cell -> extract_cell_id -> execute_cell -> shutdown`.
+  - Exposed `mcp notebook-run --command ABS [--arg A ...] --code PY [--create-tool T] [--exec-tool T] [--timeout-ms N]`.
+  - Added unit test `extract_cell_id_and_persistent_notebook_workflow`.
+- **Desktop Workspace Upgrade (`desktop/src/state.rs`, `desktop/src/main.rs`)** — zero extra crate deps:
+  - Expanded navigation rail from 8 to **10 functional tabs**: added **`Remote Compute`** (wired to `mcp probe` & `mcp notebook-run` with explicit absolute command path) and **`Git Workspace`** (async read-only `git status|branch|diff --stat|diff|log`).
+  - Added **`UsageTracker`** displaying real request/completed/zero-LLM/blocked/cancelled/error counts and explicitly marking unknown provider token/cost quotas as `Unknown` (never fabricated).
+  - Added **fenced Markdown code block rendering (`split_markdown_blocks`)** with per-block **`Copy code`**, **`Copy response`**, **`Regenerate`**, and **`Edit & resend`** controls in AI Chat.
+  - Added unit test `usage_tracker_and_markdown_code_blocks_are_accurate`.
+- **Format check passed** before push: `CORE_FMT_OK`, `DESKTOP_FMT_OK`.
+
+### Not done / still open
+
+- True SSE/chunked response streaming from OpenCode, multi-agent session manager tab, interactive PTY terminal, persistent multi-session chat storage, cloud–local supervision execution, and NVIDIA NOCA / OpenShell live sandbox testing remain open.
+- Live Colab MCP cell execution against a real Google-authorized browser session has not been automated in CI (mock stdio server tested only).
+
+### Exact next task
+
+After the Iteration 5 3-OS GitHub Actions run passes, download the new Windows artifact to `D:\AI-Orchestra-2.0-Iter5-Test` (preserving `D:\AI-Orchestra-2.0-Test`), verify `mcp notebook-run` and the new **Remote Compute** / **Git Workspace** tabs interactively, then implement streaming OpenCode SSE + multi-session chat persistence.
+
 ## Iteration template for next sessions
 
 ```
