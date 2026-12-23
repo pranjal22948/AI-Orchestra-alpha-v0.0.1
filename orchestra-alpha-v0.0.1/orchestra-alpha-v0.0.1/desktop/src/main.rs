@@ -744,7 +744,7 @@ impl App {
         };
 
         if let AsyncJobKind::AgentRun(aid) = res.kind {
-            if let Some(a) = self.agents.iter_mut().find(|a| a.id == aid) {
+            let ev_detail = if let Some(a) = self.agents.iter_mut().find(|a| a.id == aid) {
                 a.status = if res.cancelled {
                     "cancelled".into()
                 } else if res.timed_out {
@@ -755,14 +755,15 @@ impl App {
                     "failed".into()
                 };
                 a.output = display;
-                self.push_event(
-                    "Agent Finished",
-                    format!(
-                        "#{} ({}) status={} ({} ms)",
-                        a.id, a.name, a.status, res.duration_ms
-                    ),
-                    !res.ok,
-                );
+                Some(format!(
+                    "#{} ({}) status={} ({} ms)",
+                    a.id, a.name, a.status, res.duration_ms
+                ))
+            } else {
+                None
+            };
+            if let Some(detail) = ev_detail {
+                self.push_event("Agent Finished", detail, !res.ok);
             }
             return;
         }
