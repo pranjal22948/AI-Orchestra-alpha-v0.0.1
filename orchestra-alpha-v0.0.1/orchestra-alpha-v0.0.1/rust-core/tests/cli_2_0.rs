@@ -1,5 +1,3 @@
-/mnt/d/AI-Orchestra-Dev/workspace/AI-Orchestra/orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/rust-core/tests/cli_2_0.rs:
-
 // SPDX-License-Identifier: Apache-2.0
 //! End-to-end CLI integration tests for AI Orchestra 2.0 contracts.
 //!

@@ -1,5 +1,3 @@
-/mnt/d/AI-Orchestra-Dev/workspace/AI-Orchestra/orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/rust-core/src/governor.rs:
-
 // SPDX-License-Identifier: Apache-2.0
 //! AI Orchestra 2.0 — Hardware-Aware Governor planning.
 //!

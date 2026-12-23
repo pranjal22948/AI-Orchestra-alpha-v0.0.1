@@ -1,5 +1,3 @@
-/mnt/d/AI-Orchestra-Dev/workspace/AI-Orchestra/orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/desktop/src/state.rs:
-
 // SPDX-License-Identifier: Apache-2.0
 //! Pure state, Material 3 palettes, telemetry parsing, observatory events, and
 //! asynchronous background command runner for the AI Orchestra 2.0 desktop app.
