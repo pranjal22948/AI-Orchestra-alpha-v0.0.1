@@ -437,13 +437,15 @@ for line in sys.stdin:
 
     #[test]
     fn command_validation_requires_absolute_existing_path_without_control_chars() {
+        let exe = std::env::current_exe().expect("current test binary path");
+        let exe_s = exe.to_str().expect("utf-8 executable path");
         assert!(validate_command("python3", &[]).is_err());
         assert!(validate_command("", &[]).is_err());
         assert!(validate_command("/definitely/not/here", &[]).is_err());
-        assert!(validate_command("/bin/sh", &["bad\narg".to_string()]).is_err());
-        assert!(validate_command("/bin/sh", &vec!["a".to_string(); MAX_ARGS + 1]).is_err());
-        assert!(validate_command("/bin/sh", &["x".repeat(MAX_ARG_CHARS + 1)]).is_err());
-        assert!(validate_command("/bin/sh", &[]).is_ok());
+        assert!(validate_command(exe_s, &["bad\narg".to_string()]).is_err());
+        assert!(validate_command(exe_s, &vec!["a".to_string(); MAX_ARGS + 1]).is_err());
+        assert!(validate_command(exe_s, &["x".repeat(MAX_ARG_CHARS + 1)]).is_err());
+        assert!(validate_command(exe_s, &[]).is_ok());
     }
 
     #[test]

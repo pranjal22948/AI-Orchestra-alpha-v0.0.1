@@ -130,7 +130,7 @@ jobs:
           "$BIN" vex recommend "$DB" "Add rate limiting and bearer auth to the loopback HTTP server" | python -c "import json,sys; d=json.load(sys.stdin); assert d['reuse_recommended'] and d['verified_only'], d"
           "$BIN" vex verify "$DB" | python -c "import json,sys; d=json.load(sys.stdin); assert d['valid'] and d['entries']==1, d"
           "$BIN" governor-plan "Compute 42 * 13" --scenario cpu-16 | python -c "import json,sys; d=json.load(sys.stdin); assert d['execution']['mode']=='deterministic_zero_llm' and d['cascade']['deterministic_answer']=='546', d"
-          "$BIN" adapters status --no-probe | python -c "import json,sys; d=json.load(sys.stdin); assert d['probe_enabled'] is False and d['verified_end_to_end'] is False, d"
+          "$BIN" adapters status --no-probe | python -c "import json,sys; d=json.load(sys.stdin); assert d['probe_enabled'] is False and d['summary']['verified_end_to_end'] is False, d"
           rm -rf "$TMP"
 
       - name: Check desktop application

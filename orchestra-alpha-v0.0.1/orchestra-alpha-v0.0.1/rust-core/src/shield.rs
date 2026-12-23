@@ -1129,8 +1129,12 @@ fn append_entry(
     file.lock_exclusive()
         .map_err(|e| format!("cannot lock audit log: {e}"))?;
     let result = (|| -> std::result::Result<AuditEntry, String> {
-        let existing =
-            fs::read_to_string(path).map_err(|e| format!("cannot read audit log: {e}"))?;
+        let mut existing = String::new();
+        use std::io::{Read as _, Seek as _, SeekFrom};
+        file.seek(SeekFrom::Start(0))
+            .map_err(|e| format!("cannot seek audit log: {e}"))?;
+        file.read_to_string(&mut existing)
+            .map_err(|e| format!("cannot read audit log: {e}"))?;
         let mut prev_hash = "0".repeat(64);
         let mut prev_seq = 0u64;
         for line in existing.lines().filter(|l| !l.trim().is_empty()) {
