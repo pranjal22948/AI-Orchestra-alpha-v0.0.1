@@ -1615,6 +1615,7 @@ impl App {
                     "Skipped {skipped} malformed line(s) while opening {}",
                     self.chat_store_path.display()
                 ),
+                true,
             );
         }
     }
