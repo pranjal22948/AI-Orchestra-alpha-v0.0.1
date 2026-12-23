@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const MAX_ENTRY_BYTES: u64 = 64 * 1024 * 1024; // 64 MiB per payload safety cap
@@ -599,7 +599,7 @@ mod tests {
         mf.put(&k, b"hello", None, None).unwrap();
         assert_eq!(mf.verify_all().unwrap()["all_valid"], true);
         let _ = fs::remove_file(
-            Path::new(&root)
+            std::path::Path::new(&root)
                 .join("payloads")
                 .join(format!("{}.bin", k.digest_hex())),
         );
