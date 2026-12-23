@@ -100,9 +100,9 @@ Run live `governor-run --opencode-url http://127.0.0.1:<port>` against an author
 
 - **Storage audit (Windows + WSL)**:
   - `C:` free: **`0.43 GB`** (critical); `D:` free: **`19.67 GB`**.
-  - WSL `Ubuntu` VHDX: `D:\WSL\Ubuntu\ext4.vhdx` (`9.58 GB`); WSL `Debian` VHDX: `C:\Users\RD\AppData\Local\wsl\{158b5025-180a-4169-93c2-d5acfda14f0c}` (untouched).
+  - WSL `Ubuntu` VHDX: `D:\WSL\Ubuntu\ext4.vhdx` (`9.58 GB`); WSL `Debian` VHDX: `%LOCALAPPDATA%\wsl\{158b5025-180a-4169-93c2-d5acfda14f0c}` (untouched).
   - WSL Cargo cache `~/.cargo`: `279M`; `~/orch20-target`: `936M`; `~/orchestra2-target`: `487M`; `~/orchestra2-desktop-target`: `1.6G` (all reused offline, zero downloads).
-  - Native Windows `uvx.exe` confirmed present at `C:\Users\RD\AppData\Roaming\Python\Python312\Scripts\uvx.exe`.
+  - Native Windows `uvx.exe` confirmed present at `%USERPROFILE%\AppData\Roaming\Python\Python312\Scripts\uvx.exe`.
 - **Upgraded native Rust egui desktop (`desktop/src/state.rs`, `desktop/src/main.rs`)** — zero extra dependencies:
   - Material Design 3 **Dark & Light theme toggle** with distinct tonal palettes.
   - 8-tab navigation rail: **`AI Chat`**, **`Observatory`**, **`Shield Center`**, **`OpenCode`**, **`VEX Experience`**, **`Compute & GPU`**, **`Kernel & Optimizer`**, **`Diagnostics`**.

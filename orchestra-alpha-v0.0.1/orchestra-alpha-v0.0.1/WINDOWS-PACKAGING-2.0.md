@@ -38,6 +38,6 @@ Stage into `D:\AI-Orchestra-2.0-Package\ai-orchestra-2.0.0-alpha.1-windows-x86_6
 
 - **Missing MSVC linker:** Install Visual Studio Build Tools (C++ workload) on a drive with sufficient space.
 - **OpenCode connectivity on Windows:** Native Windows OpenCode is installed as `opencode.cmd` (`opencode v2.6.6`). Prefer same-platform loopback (`http://127.0.0.1:4099`) rather than crossing WSL NAT.
-- **`uvx` on Windows:** Present at `C:\Users\RD\AppData\Roaming\Python\Python312\Scripts\uvx.exe`.
+- **`uvx` on Windows:** Present at `%USERPROFILE%\AppData\Roaming\Python\Python312\Scripts\uvx.exe`.
 - **SmartScreen / unsigned binary:** Alpha packages are unsigned; verify `SHA256SUMS.txt` before execution.
 - **Low `C:` free space:** Never leave `CARGO_TARGET_DIR` or `%TEMP%` build artifacts on `C:`.

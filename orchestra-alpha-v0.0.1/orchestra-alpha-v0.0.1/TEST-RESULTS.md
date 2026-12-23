@@ -201,7 +201,7 @@ Environment: WSL Ubuntu, `rustc 1.100.1`, `cargo 1.100.1`, `CARGO_TARGET_DIR=$HO
 | Desktop unit tests | `cargo test --offline --locked -- --test-threads=2` | **`11 passed; 0 failed; 0 ignored`** (`0.07s`) |
 | Desktop release build | `cargo build --release --offline --locked` | exit 0 (`1m 15s`) |
 | Windows OpenCode probe | `opencode.cmd --version` + port check | `opencode v2.6.6`; ports `4096, 4099, 11434, 8080, 8765` closed |
-| Windows `uvx.exe` check | `Test-Path C:\Users\RD\AppData\Roaming\Python\Python312\Scripts\uvx.exe` | `True` |
+| Windows `uvx.exe` check | `Test-Path %USERPROFILE%\AppData\Roaming\Python\Python312\Scripts\uvx.exe` | `True` |
 
 New desktop unit tests added in Iteration 4 (all passing):
 

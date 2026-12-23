@@ -32,6 +32,6 @@ Recorded: 2026-12-23 (Iteration 4). No large dependencies were installed locally
 ## 3. Google Colab MCP Note
 
 - Native Windows `uvx.exe` **is installed** at:
-  `C:\Users\RD\AppData\Roaming\Python\Python312\Scripts\uvx.exe`
+  `%USERPROFILE%\AppData\Roaming\Python\Python312\Scripts\uvx.exe`
 - Absence of `uvx` inside WSL does **not** mean it is globally missing on the host.
 - Persistent MCP session management and automatic cell-ID extraction remain deferred until authorized browser authentication is performed in a live session (no public tunnels).
