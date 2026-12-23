@@ -101,6 +101,7 @@ pub enum ControlTab {
     Chat,
     Agents,
     Terminal,
+    ComputerUse,
     Observatory,
     Shield,
     OpenCode,
@@ -113,10 +114,11 @@ pub enum ControlTab {
 }
 
 impl ControlTab {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Chat,
         Self::Agents,
         Self::Terminal,
+        Self::ComputerUse,
         Self::Observatory,
         Self::Shield,
         Self::OpenCode,
@@ -133,6 +135,7 @@ impl ControlTab {
             Self::Chat => "AI Chat",
             Self::Agents => "Agents",
             Self::Terminal => "Terminal",
+            Self::ComputerUse => "Computer Use",
             Self::Observatory => "Observatory",
             Self::Shield => "Shield Center",
             Self::OpenCode => "OpenCode",
@@ -151,12 +154,109 @@ pub enum AsyncJobKind {
     GovernorChat,
     AgentRun(u64),
     Terminal,
+    ComputerUse,
     Advisory,
     Shield,
     OpenCode,
     RemoteCompute,
     Git,
     Vex,
+}
+
+#[derive(Clone, Debug)]
+pub enum StreamEvent {
+    Line(String),
+    Done {
+        cancelled: bool,
+        timed_out: bool,
+        exit_code: Option<i32>,
+        duration_ms: u64,
+    },
+}
+
+/// Spawn a subprocess whose stdout lines are forwarded immediately through
+/// `tx` as they arrive (for real-time SSE NDJSON streaming in the GUI).
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_streaming_command(
+    program: PathBuf,
+    args: Vec<String>,
+    cwd: PathBuf,
+    timeout: Duration,
+    cancel: Arc<AtomicBool>,
+    tx: mpsc::Sender<StreamEvent>,
+) {
+    std::thread::spawn(move || {
+        use std::io::BufRead as _;
+        let start = Instant::now();
+        let mut child = match Command::new(&program)
+            .args(&args)
+            .current_dir(&cwd)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = tx.send(StreamEvent::Line(format!(
+                    "{{\"kind\":\"error\",\"detail\":\"Failed to spawn {}: {e}\"}}",
+                    program.display()
+                )));
+                let _ = tx.send(StreamEvent::Done {
+                    cancelled: false,
+                    timed_out: false,
+                    exit_code: None,
+                    duration_ms: start.elapsed().as_millis() as u64,
+                });
+                return;
+            }
+        };
+
+        let stdout = child.stdout.take();
+        let tx_lines = tx.clone();
+        let reader_handle = std::thread::spawn(move || {
+            if let Some(pipe) = stdout {
+                let mut reader = std::io::BufReader::new(pipe);
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                    let trimmed = line.trim_end_matches(&['\r', '\n'][..]).to_string();
+                    if !trimmed.is_empty() && tx_lines.send(StreamEvent::Line(trimmed)).is_err() {
+                        break;
+                    }
+                    line.clear();
+                }
+            }
+        });
+
+        let mut cancelled = false;
+        let mut timed_out = false;
+        let status = loop {
+            if cancel.load(Ordering::Relaxed) {
+                cancelled = true;
+                let _ = child.kill();
+                break child.wait().ok();
+            }
+            if start.elapsed() >= timeout {
+                timed_out = true;
+                let _ = child.kill();
+                break child.wait().ok();
+            }
+            match child.try_wait() {
+                Ok(Some(s)) => break Some(s),
+                Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+                Err(_) => {
+                    let _ = child.kill();
+                    break child.wait().ok();
+                }
+            }
+        };
+        let _ = reader_handle.join();
+        let _ = tx.send(StreamEvent::Done {
+            cancelled,
+            timed_out,
+            exit_code: status.and_then(|s| s.code()),
+            duration_ms: start.elapsed().as_millis() as u64,
+        });
+    });
 }
 
 pub const MAX_CONCURRENT_AGENTS: usize = 2;
@@ -226,6 +326,11 @@ pub fn save_chat_history_jsonl(path: &Path, entries: &[ChatEntry]) -> Result<(),
     }
     std::fs::write(&tmp, buf.as_bytes())
         .map_err(|e| format!("cannot write temp chat store {}: {e}", tmp.display()))?;
+    #[cfg(windows)]
+    if path.exists() {
+        std::fs::remove_file(path)
+            .map_err(|e| format!("cannot replace existing chat store {}: {e}", path.display()))?;
+    }
     std::fs::rename(&tmp, path)
         .map_err(|e| format!("cannot commit chat store {}: {e}", path.display()))?;
     Ok(())
@@ -273,6 +378,7 @@ pub fn load_chat_history_jsonl(path: &Path) -> (Vec<ChatEntry>, usize) {
 #[derive(Clone, Debug, Default)]
 pub struct UsageTracker {
     pub total_requests: u64,
+    pub in_flight: u64,
     pub completed: u64,
     pub failed_or_error: u64,
     pub cancelled: u64,
@@ -284,7 +390,21 @@ pub struct UsageTracker {
 impl UsageTracker {
     pub fn budget_exhausted(&self) -> bool {
         self.budget_max_requests
-            .is_some_and(|cap| self.total_requests >= cap)
+            .is_some_and(|cap| self.total_requests.saturating_add(self.in_flight) >= cap)
+    }
+
+    /// Atomically reserve one request slot before dispatching to Chat or Agents.
+    pub fn try_reserve(&mut self) -> bool {
+        if self.budget_exhausted() {
+            false
+        } else {
+            self.in_flight += 1;
+            true
+        }
+    }
+
+    pub fn release(&mut self) {
+        self.in_flight = self.in_flight.saturating_sub(1);
     }
 
     pub fn record(&mut self, entry: &ChatEntry) {

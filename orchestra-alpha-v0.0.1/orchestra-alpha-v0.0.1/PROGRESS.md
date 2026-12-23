@@ -183,6 +183,30 @@ After the Iteration 5 3-OS GitHub Actions run passes, download the new Windows a
 
 After Slice 3 CI passes, download the Windows artifact to `D:\AI-Orchestra-2.0-Iter5-Slice3-Test`, verify persistent chat across restarts + Agents + Terminal interactively, then wire live `adapters opencode stream` incremental rendering into the AI Chat tab.
 
+## Iteration 6 — 2026-12-23 (Live NDJSON SSE Streaming in GUI, Atomic Budget Reservations, Windows-Safe Replace & Computer Use Tab)
+
+### Done (with evidence)
+
+- **Slice 3 verified GREEN**: commit `7368327`, 3-OS CI `51397211770` **SUCCESS** (Ubuntu `8m56s`, macOS `11m31s`, Windows `12m59s`), artifact verified at `D:\AI-Orchestra-2.0-Iter5-Slice3-Test`.
+- **Live NDJSON SSE streaming wired into GUI (`desktop/src/state.rs`, `desktop/src/main.rs`)**:
+  - Added `StreamEvent` + `spawn_streaming_command()` forwarding stdout lines immediately via `BufRead::read_line`.
+  - Added **`Stream Session (SSE)` / `Stop SSE`** controls in OpenCode tab displaying incremental `text_delta` tokens in real time before stream completion.
+- **Shared atomic request-budget reservations**:
+  - Added `UsageTracker::in_flight`, `try_reserve()`, and `release()` — enforced across **both** `submit_chat()` and `start_agent()` so concurrent agents cannot overshoot `budget_max_requests`.
+- **Windows-safe chat file replacement**:
+  - Updated `save_chat_history_jsonl()` with `#[cfg(windows)]` existing-file replacement before `rename`, verified by overwriting an existing file in unit tests.
+- **13-tab Material 3 workspace**:
+  - Added **`Computer Use`** tab displaying honest NVIDIA NOCA / OpenShell status (strict OS isolation explicitly `UNAVAILABLE`, zero simulated screenshots or mouse/keyboard events).
+- **Format check passed** before push: `DESKTOP_FMT_OK`.
+
+### Not done / still open
+
+- Live OpenCode SSE against a real running `opencode serve` instance, live Colab MCP cell execution against a real browser-authorized Google session, multi-conversation rename/switch sidebar, true interactive PTY crate evaluation, NOCA/OpenShell live sandbox installation, and hybrid cloud–local supervision remain open.
+
+### Exact next task
+
+After Iteration 6 CI passes, download the Windows artifact to `D:\AI-Orchestra-2.0-Iter6-Test`, verify the new **Computer Use** tab + **Stream Session (SSE)** + atomic budget enforcement, and then implement the multi-conversation sidebar + hybrid cloud–local verification workflow.
+
 ## Iteration template for next sessions
 
 ```

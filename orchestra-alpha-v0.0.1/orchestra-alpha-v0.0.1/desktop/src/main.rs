@@ -15,10 +15,11 @@ mod state;
 
 use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke, Vec2};
 use state::{
-    build_governor_run_args, load_chat_history_jsonl, parse_governor_result,
-    save_chat_history_jsonl, spawn_async_command, split_markdown_blocks, AgentRecord, AsyncJobKind,
-    AsyncJobResult, ChatEntry, ControlTab, M3Palette, MessageBlock, ObservatoryEvent,
-    TelemetryHistory, ThemeMode, UsageTracker, MAX_CONCURRENT_AGENTS, MAX_OBSERVATORY_EVENTS,
+    build_governor_run_args, extract_json_string, load_chat_history_jsonl, parse_governor_result,
+    save_chat_history_jsonl, spawn_async_command, spawn_streaming_command, split_markdown_blocks,
+    AgentRecord, AsyncJobKind, AsyncJobResult, ChatEntry, ControlTab, M3Palette, MessageBlock,
+    ObservatoryEvent, StreamEvent, TelemetryHistory, ThemeMode, UsageTracker,
+    MAX_CONCURRENT_AGENTS, MAX_OBSERVATORY_EVENTS,
 };
 use std::{
     path::PathBuf,
@@ -318,6 +319,14 @@ struct App {
     shield_resource: String,
     shield_output: String,
     strict_sandbox_mode: bool,
+    // Computer Use & Isolation state (honest boundary — no fake screenshots)
+    computer_use_output: String,
+    // Live SSE streaming channel (NDJSON lines from `adapters opencode stream`)
+    stream_tx: mpsc::Sender<StreamEvent>,
+    stream_rx: mpsc::Receiver<StreamEvent>,
+    stream_cancel: Option<Arc<AtomicBool>>,
+    stream_active: bool,
+    stream_buffer: String,
     // OpenCode Panel state
     opencode_url: String,
     opencode_provider: String,
@@ -343,6 +352,7 @@ struct App {
 impl App {
     fn new(root: PathBuf, rx: mpsc::Receiver<String>) -> Self {
         let (async_tx, async_rx) = mpsc::channel();
+        let (stream_tx, stream_rx) = mpsc::channel();
         let policy_default = root
             .join("config/shield-policy.example.json")
             .to_string_lossy()
@@ -419,6 +429,12 @@ impl App {
             mcp_code: "import platform; print('Colab CPU:', platform.platform())".into(),
             mcp_output: String::new(),
             git_output: String::new(),
+            computer_use_output: String::new(),
+            stream_tx,
+            stream_rx,
+            stream_cancel: None,
+            stream_active: false,
+            stream_buffer: String::new(),
             shield_policy_path: policy_default,
             shield_audit_path: audit_default,
             shield_action: "net.request".into(),
@@ -604,6 +620,16 @@ impl App {
             self.status = format!("Max {MAX_CONCURRENT_AGENTS} concurrent agents active");
             return;
         }
+        if !self.usage.try_reserve() {
+            let cap = self.usage.budget_max_requests.unwrap_or(0);
+            self.push_event(
+                "Budget Exhausted",
+                format!("Agent #{agent_id} blocked: shared session budget cap ({cap}) reached."),
+                true,
+            );
+            self.status = format!("Budget exhausted ({cap} requests)");
+            return;
+        }
         let core = core_path(&self.root);
         if !core.is_file() {
             let msg = missing_core_message(&core);
@@ -659,6 +685,52 @@ impl App {
         );
     }
 
+    fn start_sse_stream(&mut self) {
+        if self.stream_active || self.opencode_session_id.trim().is_empty() {
+            return;
+        }
+        let core = core_path(&self.root);
+        if !core.is_file() {
+            self.opencode_output = missing_core_message(&core);
+            return;
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.stream_cancel = Some(Arc::clone(&cancel));
+        self.stream_active = true;
+        self.stream_buffer.clear();
+        self.status = "Streaming SSE...".into();
+        let args = vec![
+            "adapters".into(),
+            "opencode".into(),
+            "stream".into(),
+            "--url".into(),
+            self.opencode_url.clone(),
+            "--session".into(),
+            self.opencode_session_id.trim().into(),
+            "--wait-ms".into(),
+            self.chat_wait_ms.to_string(),
+        ];
+        self.push_event(
+            "SSE Stream Started",
+            format!("session={}", self.opencode_session_id.trim()),
+            false,
+        );
+        spawn_streaming_command(
+            core,
+            args,
+            self.root.clone(),
+            Duration::from_secs(60),
+            cancel,
+            self.stream_tx.clone(),
+        );
+    }
+
+    fn stop_sse_stream(&mut self) {
+        if let Some(flag) = &self.stream_cancel {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+
     fn assign_output(&mut self, kind: &AsyncJobKind, text: String) {
         match kind {
             AsyncJobKind::Advisory | AsyncJobKind::GovernorChat => self.advisory = text,
@@ -668,6 +740,7 @@ impl App {
                 }
             }
             AsyncJobKind::Terminal => self.terminal_output = text,
+            AsyncJobKind::ComputerUse => self.computer_use_output = text,
             AsyncJobKind::Shield => self.shield_output = text,
             AsyncJobKind::OpenCode => self.opencode_output = text,
             AsyncJobKind::RemoteCompute => self.mcp_output = text,
@@ -698,6 +771,7 @@ impl App {
                     for (stage, detail, is_err) in evs {
                         self.push_event(stage, detail, is_err);
                     }
+                    self.usage.release();
                     self.usage.record(&entry);
                     self.chat_history.push(entry);
                     if let Err(e) =
@@ -744,6 +818,7 @@ impl App {
         };
 
         if let AsyncJobKind::AgentRun(aid) = res.kind {
+            self.usage.release();
             let ev_detail = if let Some(a) = self.agents.iter_mut().find(|a| a.id == aid) {
                 a.status = if res.cancelled {
                     "cancelled".into()
@@ -793,11 +868,11 @@ impl App {
         if prompt.is_empty() || self.async_busy {
             return;
         }
-        if self.usage.budget_exhausted() {
+        if !self.usage.try_reserve() {
             let cap = self.usage.budget_max_requests.unwrap_or(0);
             self.push_event(
                 "Budget Exhausted",
-                format!("Request blocked: session budget cap ({cap}) reached."),
+                format!("Request blocked: shared session budget cap ({cap}) reached."),
                 true,
             );
             self.status = format!("Budget exhausted ({cap} requests)");
@@ -889,6 +964,43 @@ impl eframe::App for App {
         }
         while let Ok(res) = self.async_rx.try_recv() {
             self.handle_async_result(res);
+        }
+        while let Ok(sev) = self.stream_rx.try_recv() {
+            match sev {
+                StreamEvent::Line(line) => {
+                    if let Some(delta) = extract_json_string(&line, "text") {
+                        self.stream_buffer.push_str(&delta);
+                    } else if let Some(detail) = extract_json_string(&line, "detail") {
+                        self.push_event("SSE Error", detail, true);
+                    }
+                    if self.stream_buffer.len() > 65_536 {
+                        self.stream_buffer.truncate(65_536);
+                    }
+                }
+                StreamEvent::Done {
+                    cancelled,
+                    timed_out,
+                    exit_code,
+                    duration_ms,
+                } => {
+                    self.stream_active = false;
+                    self.stream_cancel = None;
+                    self.push_event(
+                        "SSE Stream Closed",
+                        format!(
+                            "cancelled={cancelled} timed_out={timed_out} exit={exit_code:?} ({duration_ms} ms)"
+                        ),
+                        cancelled || timed_out,
+                    );
+                    self.status = if cancelled {
+                        "SSE stream stopped".into()
+                    } else if timed_out {
+                        "SSE stream timed out".into()
+                    } else {
+                        "SSE stream completed".into()
+                    };
+                }
+            }
         }
         if let Some(c) = self.child.as_mut() {
             match c.try_wait() {
@@ -1031,6 +1143,7 @@ impl eframe::App for App {
                     ControlTab::Chat => self.render_chat_tab(ui, p),
                     ControlTab::Agents => self.render_agents_tab(ui, p),
                     ControlTab::Terminal => self.render_terminal_tab(ui, p),
+                    ControlTab::ComputerUse => self.render_computer_use_tab(ui, p),
                     ControlTab::Observatory => self.render_observatory_tab(ui, p),
                     ControlTab::Shield => self.render_shield_tab(ui, p),
                     ControlTab::OpenCode => self.render_opencode_tab(ui, p),
@@ -1395,6 +1508,53 @@ impl App {
                     .max_height(300.0)
                     .show(ui, |ui| {
                         ui.monospace(&self.terminal_output);
+                    });
+            }
+        });
+    }
+
+    fn render_computer_use_tab(&mut self, ui: &mut egui::Ui, p: M3Palette) {
+        m3_card(ui, p, |ui| {
+            ui.label(
+                RichText::new("Computer Use & OS Isolation (NVIDIA NOCA / OpenShell)")
+                    .strong()
+                    .color(p.primary),
+            );
+            m3_banner(
+                ui,
+                p,
+                p.warning,
+                "Neither NVIDIA NOCA nor OpenShell is installed/verified in this runtime. Strict sandbox mode remains disabled. No screenshots or mouse/keyboard actions are simulated.",
+            );
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Probe NOCA / OpenShell Status").clicked() {
+                    let root_s = self.root.to_string_lossy().into_owned();
+                    self.run_core_async(
+                        AsyncJobKind::ComputerUse,
+                        "adapters status (isolation probe)",
+                        vec![
+                            "adapters".into(),
+                            "status".into(),
+                            "--root".into(),
+                            root_s,
+                            "--no-probe".into(),
+                        ],
+                    );
+                }
+            });
+            ui.separator();
+            ui.monospace(
+                "Strict OS Isolation: UNAVAILABLE (requires verified OpenShell / Bubblewrap / disposable VM)\n\
+                 Computer Use (NOCA): DISCOVERY ONLY (requires Apache-2.0 NVIDIA/NOCA in isolated environment)\n\
+                 Personal desktop / browser access: DENIED BY DEFAULT",
+            );
+            if !self.computer_use_output.is_empty() {
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .id_salt("cu_out")
+                    .max_height(220.0)
+                    .show(ui, |ui| {
+                        ui.monospace(&self.computer_use_output);
                     });
             }
         });
@@ -1791,8 +1951,32 @@ impl App {
                             ],
                         );
                     }
+                    if !self.stream_active && ui.button("Stream Session (SSE)").clicked() {
+                        self.start_sse_stream();
+                    }
+                    if self.stream_active && m3_danger_button(ui, p, "Stop SSE").clicked() {
+                        self.stop_sse_stream();
+                    }
                 });
             });
+            if !self.stream_buffer.is_empty() || self.stream_active {
+                ui.separator();
+                ui.label(
+                    RichText::new(if self.stream_active {
+                        "Live SSE Stream (receiving...)"
+                    } else {
+                        "Last SSE Stream Output"
+                    })
+                    .strong()
+                    .color(p.tertiary),
+                );
+                egui::ScrollArea::vertical()
+                    .id_salt("sse_live")
+                    .max_height(140.0)
+                    .show(ui, |ui| {
+                        ui.monospace(&self.stream_buffer);
+                    });
+            }
             ui.horizontal(|ui| {
                 ui.label("Direct Prompt:");
                 ui.text_edit_singleline(&mut self.opencode_prompt);
@@ -2563,6 +2747,23 @@ mod tests {
         assert!(!u.budget_exhausted());
         u.record(&entries[0]);
         assert!(u.budget_exhausted());
+
+        // Atomic reservation prevents concurrent overshoot.
+        let mut r = UsageTracker {
+            budget_max_requests: Some(2),
+            ..Default::default()
+        };
+        assert!(r.try_reserve());
+        assert!(r.try_reserve());
+        assert!(!r.try_reserve());
+        r.release();
+        assert!(r.try_reserve());
+
+        // Overwriting an existing file must succeed cleanly (Windows-safe replace).
+        save_chat_history_jsonl(&path, &entries).unwrap();
+        let (reloaded, skipped3) = load_chat_history_jsonl(&path);
+        assert_eq!(skipped3, 0);
+        assert_eq!(reloaded.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
