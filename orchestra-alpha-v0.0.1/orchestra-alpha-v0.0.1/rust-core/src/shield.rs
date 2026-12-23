@@ -1,3 +1,5 @@
+/mnt/d/AI-Orchestra-Dev/workspace/AI-Orchestra/orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/rust-core/src/shield.rs:
+
 // SPDX-License-Identifier: Apache-2.0
 //! AI Orchestra 2.0 — Shield policy evaluation and tamper-evident audit log.
 //!
@@ -1411,7 +1413,10 @@ mod tests {
     #[test]
     fn lint_detects_shadowed_allow_unreachable_and_catchall_hazards() {
         let default_lint = lint_policy(&policy());
-        assert_eq!(default_lint["error_count"], 0, "default policy must have zero lint errors: {default_lint}");
+        assert_eq!(
+            default_lint["error_count"], 0,
+            "default policy must have zero lint errors: {default_lint}"
+        );
 
         let bad_shadow = Policy::from_json(&json!({
             "version": 1,
@@ -1446,8 +1451,8 @@ mod tests {
 
     #[test]
     fn example_policy_file_matches_builtin_default() {
-        let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../config/shield-policy.example.json");
+        let p =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../config/shield-policy.example.json");
         let loaded = Policy::load(&p).expect("config/shield-policy.example.json must be valid");
         assert_eq!(loaded.hash(), Policy::default_policy().hash());
     }

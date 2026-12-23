@@ -1,3 +1,5 @@
+/mnt/d/AI-Orchestra-Dev/workspace/AI-Orchestra/orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/desktop/src/state.rs:
+
 // SPDX-License-Identifier: Apache-2.0
 //! Pure state, Material 3 palettes, telemetry parsing, observatory events, and
 //! asynchronous background command runner for the AI Orchestra 2.0 desktop app.
@@ -533,7 +535,11 @@ pub fn parse_governor_result(
         );
     }
     if timed_out {
-        events.push(("Timeout".into(), "Local subprocess timed out and was terminated.".into(), true));
+        events.push((
+            "Timeout".into(),
+            "Local subprocess timed out and was terminated.".into(),
+            true,
+        ));
         return (
             ChatEntry {
                 id,
@@ -596,7 +602,11 @@ pub fn parse_governor_result(
         ));
     }
     if let Some(ref sid) = session_id {
-        events.push(("OpenCode Session".into(), format!("session_id={sid}"), false));
+        events.push((
+            "OpenCode Session".into(),
+            format!("session_id={sid}"),
+            false,
+        ));
     }
     events.push((
         "Outcome".into(),

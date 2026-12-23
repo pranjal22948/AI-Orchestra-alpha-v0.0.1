@@ -1,3 +1,5 @@
+/mnt/d/AI-Orchestra-Dev/workspace/AI-Orchestra/orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/rust-core/src/governor.rs:
+
 // SPDX-License-Identifier: Apache-2.0
 //! AI Orchestra 2.0 — Hardware-Aware Governor planning.
 //!
@@ -288,16 +290,15 @@ pub fn run_governor(cfg: &GovernorRunConfig<'_>) -> std::result::Result<Value, S
             ));
             return Ok(run);
         }
-        let model_ref = match (oc.provider, oc.model) {
-            (Some(p), Some(m)) => Some((p, m)),
-            (None, None) => None,
-            _ => {
-                return Err(
+        let model_ref =
+            match (oc.provider, oc.model) {
+                (Some(p), Some(m)) => Some((p, m)),
+                (None, None) => None,
+                _ => return Err(
                     "opencode backend requires both provider and model when either is specified"
                         .into(),
-                )
-            }
-        };
+                ),
+            };
         let auth = adapters::opencode_auth_header();
         let created = adapters::opencode_create_session(
             oc.base_url,

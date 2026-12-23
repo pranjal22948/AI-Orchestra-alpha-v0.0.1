@@ -1,3 +1,5 @@
+/mnt/d/AI-Orchestra-Dev/workspace/AI-Orchestra/orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/rust-core/tests/cli_2_0.rs:
+
 // SPDX-License-Identifier: Apache-2.0
 //! End-to-end CLI integration tests for AI Orchestra 2.0 contracts.
 //!
@@ -75,12 +77,20 @@ fn find_echo_binary() -> Option<&'static str> {
 fn shield_default_policy_lints_clean_and_catches_hazards() {
     let tmp = TempDir::new("orch-cli-lint");
     let out = run_cli(&["shield", "default-policy"]);
-    assert!(out.status.success(), "stderr={}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let policy_path = tmp.path().join("default.json");
     std::fs::write(&policy_path, &out.stdout).expect("write policy");
 
     let lint = run_cli(&["shield", "lint", policy_path.to_str().unwrap()]);
-    assert!(lint.status.success(), "stderr={}", String::from_utf8_lossy(&lint.stderr));
+    assert!(
+        lint.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&lint.stderr)
+    );
     let v = parse_stdout_json(&lint);
     assert_eq!(v["valid"], true);
     assert_eq!(v["error_count"], 0);
@@ -96,7 +106,11 @@ fn shield_default_policy_lints_clean_and_catches_hazards() {
         ]
     });
     let bad_path = tmp.path().join("bad.json");
-    std::fs::write(&bad_path, serde_json::to_string_pretty(&bad_policy).unwrap()).unwrap();
+    std::fs::write(
+        &bad_path,
+        serde_json::to_string_pretty(&bad_policy).unwrap(),
+    )
+    .unwrap();
     let bad_lint = run_cli(&["shield", "lint", bad_path.to_str().unwrap()]);
     assert_eq!(bad_lint.status.code(), Some(2));
     let bv = parse_stdout_json(&bad_lint);
@@ -119,7 +133,11 @@ fn shield_audit_chain_verifies_and_detects_tampering() {
         "--audit",
         audit.to_str().unwrap(),
     ]);
-    assert!(eval1.status.success(), "stderr={}", String::from_utf8_lossy(&eval1.stderr));
+    assert!(
+        eval1.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&eval1.stderr)
+    );
     let v1 = parse_stdout_json(&eval1);
     assert!(v1["audit_entry"]["hash"].is_string());
 
@@ -180,7 +198,10 @@ fn shield_approve_and_exec_is_single_use() {
         String::from_utf8_lossy(&approve.stderr)
     );
     let av = parse_stdout_json(&approve);
-    let token = av["approval_token"].as_str().expect("approval token").to_string();
+    let token = av["approval_token"]
+        .as_str()
+        .expect("approval token")
+        .to_string();
 
     let exec_ok = run_cli(&[
         "shield",
@@ -227,7 +248,10 @@ fn shield_approve_and_exec_is_single_use() {
         echo_bin,
         "orchestra-ok",
     ]);
-    assert!(!exec_reuse.status.success(), "reused token must not succeed");
+    assert!(
+        !exec_reuse.status.success(),
+        "reused token must not succeed"
+    );
 }
 
 #[test]
@@ -250,7 +274,10 @@ fn vex_rejects_self_verifier_and_verifies_independent_record() {
         "--evidence",
         "self claimed",
     ]);
-    assert!(!bad.status.success(), "self-claimed verifier must be rejected");
+    assert!(
+        !bad.status.success(),
+        "self-claimed verifier must be rejected"
+    );
 
     let ok = run_cli(&[
         "vex",
@@ -327,7 +354,10 @@ fn governor_run_executes_deterministic_and_fails_closed_for_llm_task() {
     assert_eq!(lv["executed"], false);
 }
 
-fn spawn_mock_opencode(session_status: &'static str, assistant_reply: &'static str) -> (String, Arc<AtomicBool>, thread::JoinHandle<()>) {
+fn spawn_mock_opencode(
+    session_status: &'static str,
+    assistant_reply: &'static str,
+) -> (String, Arc<AtomicBool>, thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock loopback");
     let addr = listener.local_addr().unwrap();
     listener.set_nonblocking(true).unwrap();
