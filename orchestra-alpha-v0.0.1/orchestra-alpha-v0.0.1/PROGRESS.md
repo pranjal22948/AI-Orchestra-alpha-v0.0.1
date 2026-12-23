@@ -158,6 +158,31 @@ When an authorized local inference server (or native Windows Rust toolchain) is 
 
 After the Iteration 5 3-OS GitHub Actions run passes, download the new Windows artifact to `D:\AI-Orchestra-2.0-Iter5-Test` (preserving `D:\AI-Orchestra-2.0-Test`), verify `mcp notebook-run` and the new **Remote Compute** / **Git Workspace** tabs interactively, then implement streaming OpenCode SSE + multi-session chat persistence.
 
+## Iteration 5 Slice 2 & Slice 3 — 2026-12-23 (Colab `newCellId`, Live SSE Transport, Persistent Chat, Enforced Budgets, Agents & Terminal)
+
+### Done (with evidence)
+
+- **Slice 2 (`9a84af4`, 3-OS CI `51391509233` SUCCESS)**:
+  - `extract_cell_id()` strictly prioritizes `newCellId` → `cell_id` → `cellId` (bare `id` rejected); optional `--connect-tool` (`open_colab_browser_connection`) refreshes tools before `add_code_cell` / `run_code_cell`.
+  - Added `OpencodeSseStreamState` (session-filtered, bounded event-ID dedup) before `mod tests`.
+  - Downloaded verified Windows artifact to `D:\AI-Orchestra-2.0-Iter5-Slice2-Test`.
+- **Slice 3 (connected user-facing execution)**:
+  - **Live HTTP SSE transport (`adapters.rs`, `main.rs`)**: `opencode_stream_session_events()` connects to loopback `GET {base}/api/event` using `reqwest::blocking::Client`, reads chunked/multiline SSE frames incrementally, filters to `session_id`, deduplicates event IDs, prints flushed NDJSON per event via `adapters opencode stream`, and includes a real TCP chunked SSE loopback test (`opencode_live_sse_stream_delivers_incremental_deltas`).
+  - **Persistent chat storage (`desktop/src/state.rs`, `desktop/src/main.rs`)**: atomic JSONL persistence (`save_chat_history_jsonl` / `load_chat_history_jsonl` at `<root>/data/chat-history.jsonl`), skips malformed lines cleanly on startup with an Observatory warning, no plaintext credentials.
+  - **Enforced request budgets**: `submit_chat()` blocks dispatch when `UsageTracker::budget_exhausted()` is true; added `Cap +5` / `Clear cap` buttons in AI Chat.
+  - **12-tab Material 3 workspace**: added **`Agents`** tab (real `governor-run` independent agents with **`MAX_CONCURRENT_AGENTS = 2`**, Start/Retry/Archive, zero recursive spawning) and **`Terminal`** tab (user-controlled command runner with cwd, copy output, honest non-sandbox banner).
+  - Added unit test `persistent_chat_store_and_budget_enforcement`.
+- **Format check passed** before push: `CORE_FMT_OK`, `DESKTOP_FMT_OK`.
+
+### Not done / still open
+
+- Live Colab MCP cell execution against a real browser-authorized Google session and live OpenCode SSE against a real running `opencode serve` endpoint (mock/loopback tested in CI).
+- True PTY interactive terminal (current Terminal tab executes bounded user commands via `cmd.exe /C` or `/bin/sh -c`), multi-conversation rename/switch sidebar, and approval-gated Git write/commit operations remain open.
+
+### Exact next task
+
+After Slice 3 CI passes, download the Windows artifact to `D:\AI-Orchestra-2.0-Iter5-Slice3-Test`, verify persistent chat across restarts + Agents + Terminal interactively, then wire live `adapters opencode stream` incremental rendering into the AI Chat tab.
+
 ## Iteration template for next sessions
 
 ```

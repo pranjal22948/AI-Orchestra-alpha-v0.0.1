@@ -2737,6 +2737,29 @@ fn main() -> Result<()> {
                         adapters::opencode_prompt(&url, auth.as_deref(), &session, &text, timeout_ms)?
                     }
                 }
+                "stream" => {
+                    use std::io::Write as _;
+                    let session = flag("--session")
+                        .ok_or_else(|| err("opencode stream requires --session"))?;
+                    let wait_ms: u64 = flag("--wait-ms")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(30_000);
+                    let max_events: usize = flag("--max-events")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(200);
+                    adapters::opencode_stream_session_events(
+                        &url,
+                        auth.as_deref(),
+                        &session,
+                        wait_ms,
+                        max_events,
+                        timeout_ms,
+                        |ev| {
+                            let _ = writeln!(std::io::stdout(), "{ev}");
+                            let _ = std::io::stdout().flush();
+                        },
+                    )?
+                }
                 "interrupt" | "get" | "messages" | "delete" => {
                     let session = flag("--session").ok_or_else(|| err("opencode operation requires --session"))?;
                     match op {

@@ -15,9 +15,10 @@ mod state;
 
 use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke, Vec2};
 use state::{
-    build_governor_run_args, parse_governor_result, spawn_async_command, split_markdown_blocks,
-    AsyncJobKind, AsyncJobResult, ChatEntry, ControlTab, M3Palette, MessageBlock, ObservatoryEvent,
-    TelemetryHistory, ThemeMode, UsageTracker, MAX_OBSERVATORY_EVENTS,
+    build_governor_run_args, load_chat_history_jsonl, parse_governor_result,
+    save_chat_history_jsonl, spawn_async_command, split_markdown_blocks, AgentRecord, AsyncJobKind,
+    AsyncJobResult, ChatEntry, ControlTab, M3Palette, MessageBlock, ObservatoryEvent,
+    TelemetryHistory, ThemeMode, UsageTracker, MAX_CONCURRENT_AGENTS, MAX_OBSERVATORY_EVENTS,
 };
 use std::{
     path::PathBuf,
@@ -285,11 +286,21 @@ struct App {
     pending_chat_prompt: Option<(u64, String, String)>,
     // Chat & Observatory state
     chat_history: Vec<ChatEntry>,
+    chat_store_path: PathBuf,
     chat_use_opencode: bool,
     chat_wait_ms: u64,
     usage: UsageTracker,
     observatory: Vec<ObservatoryEvent>,
     next_event_seq: u64,
+    // Agents workspace state (max 2 concurrent)
+    agents: Vec<AgentRecord>,
+    next_agent_id: u64,
+    new_agent_name: String,
+    new_agent_task: String,
+    // User-controlled terminal state (explicitly not a sandbox)
+    terminal_cwd: String,
+    terminal_cmd: String,
+    terminal_output: String,
     // Remote Compute (Colab MCP) state
     mcp_command: String,
     mcp_args_raw: String,
@@ -342,9 +353,30 @@ impl App {
             .into_owned();
         let vex_default = root.join("data/vex.sqlite").to_string_lossy().into_owned();
         let repo_default = root.to_string_lossy().into_owned();
+        let chat_store_path = root.join("data/chat-history.jsonl");
+        let (loaded_chat, skipped_lines) = load_chat_history_jsonl(&chat_store_path);
+        let mut usage = UsageTracker::default();
+        for e in &loaded_chat {
+            usage.record(e);
+        }
+        let next_job_id = loaded_chat.iter().map(|e| e.id).max().unwrap_or(0) + 1;
+        let mut observatory = Vec::new();
+        let mut next_event_seq = 1u64;
+        if skipped_lines > 0 {
+            observatory.push(ObservatoryEvent {
+                seq: next_event_seq,
+                stage: "Persistence Warning".into(),
+                detail: format!(
+                    "Skipped {skipped_lines} malformed line(s) while restoring {}",
+                    chat_store_path.display()
+                ),
+                is_error: true,
+            });
+            next_event_seq += 1;
+        }
         Self {
             root,
-            repo: repo_default,
+            repo: repo_default.clone(),
             task: String::new(),
             profile: "balanced".into(),
             effort_profile: "balanced".into(),
@@ -361,14 +393,22 @@ impl App {
             async_cancel: None,
             async_busy: false,
             async_label: String::new(),
-            next_job_id: 1,
+            next_job_id,
             pending_chat_prompt: None,
-            chat_history: Vec::new(),
+            chat_history: loaded_chat,
+            chat_store_path,
             chat_use_opencode: false,
             chat_wait_ms: 15_000,
-            usage: UsageTracker::default(),
-            observatory: Vec::new(),
-            next_event_seq: 1,
+            usage,
+            observatory,
+            next_event_seq,
+            agents: Vec::new(),
+            next_agent_id: 1,
+            new_agent_name: String::new(),
+            new_agent_task: String::new(),
+            terminal_cwd: repo_default,
+            terminal_cmd: String::new(),
+            terminal_output: String::new(),
             mcp_command: String::new(),
             mcp_args_raw:
                 "--from git+https://github.com/googlecolab/colab-mcp@b9ab3899e0f1fa493390b1fd6d54aa2e464ecdf1 colab-mcp"
@@ -504,9 +544,130 @@ impl App {
         );
     }
 
+    fn active_agent_count(&self) -> usize {
+        self.agents
+            .iter()
+            .filter(|a| !a.archived && a.status == "running")
+            .count()
+    }
+
+    fn run_terminal_cmd(&mut self) {
+        let cmd_text = self.terminal_cmd.trim().to_string();
+        if cmd_text.is_empty() || self.async_busy {
+            return;
+        }
+        let cwd =
+            if !self.terminal_cwd.trim().is_empty() && PathBuf::from(&self.terminal_cwd).is_dir() {
+                PathBuf::from(&self.terminal_cwd)
+            } else {
+                self.root.clone()
+            };
+        let (prog, args) = if cfg!(windows) {
+            (
+                PathBuf::from("cmd.exe"),
+                vec!["/C".to_string(), cmd_text.clone()],
+            )
+        } else {
+            (
+                PathBuf::from("/bin/sh"),
+                vec!["-c".to_string(), cmd_text.clone()],
+            )
+        };
+        let id = self.next_job_id;
+        self.next_job_id += 1;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.async_cancel = Some(Arc::clone(&cancel));
+        self.async_busy = true;
+        self.async_label = "terminal".into();
+        self.status = format!("Terminal running: {}", bounded_text(&cmd_text, 32));
+        self.push_event("Terminal Command", format!("#{id} {cmd_text}"), false);
+        spawn_async_command(
+            id,
+            AsyncJobKind::Terminal,
+            cmd_text,
+            prog,
+            args,
+            cwd,
+            Duration::from_secs(60),
+            cancel,
+            self.async_tx.clone(),
+        );
+    }
+
+    fn start_agent(&mut self, agent_id: u64) {
+        if self.active_agent_count() >= MAX_CONCURRENT_AGENTS {
+            self.push_event(
+                "Concurrency Limit",
+                format!("Cannot start agent #{agent_id}: max {MAX_CONCURRENT_AGENTS} concurrent agents reached."),
+                true,
+            );
+            self.status = format!("Max {MAX_CONCURRENT_AGENTS} concurrent agents active");
+            return;
+        }
+        let core = core_path(&self.root);
+        if !core.is_file() {
+            let msg = missing_core_message(&core);
+            if let Some(a) = self.agents.iter_mut().find(|a| a.id == agent_id) {
+                a.status = "error".into();
+                a.output = msg;
+            }
+            return;
+        }
+        let Some(agent) = self.agents.iter_mut().find(|a| a.id == agent_id) else {
+            return;
+        };
+        let task = agent.task.clone();
+        let workspace = agent.workspace.clone();
+        let provider = agent.provider.clone();
+        let model = agent.model.clone();
+        let name = agent.name.clone();
+        agent.status = "running".into();
+        agent.output.clear();
+
+        let policy_path = PathBuf::from(&self.shield_policy_path);
+        let audit_path = PathBuf::from(&self.shield_audit_path);
+        let args = build_governor_run_args(
+            &task,
+            &self.profile,
+            self.chat_use_opencode,
+            &self.opencode_url,
+            &provider,
+            &model,
+            self.chat_wait_ms,
+            &policy_path,
+            &audit_path,
+        );
+        let id = self.next_job_id;
+        self.next_job_id += 1;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.push_event("Agent Started", format!("#{agent_id} ({name})"), false);
+        let cwd = if !workspace.trim().is_empty() && PathBuf::from(&workspace).is_dir() {
+            PathBuf::from(workspace)
+        } else {
+            self.root.clone()
+        };
+        spawn_async_command(
+            id,
+            AsyncJobKind::AgentRun(agent_id),
+            format!("agent:{name}"),
+            core,
+            args,
+            cwd,
+            Duration::from_secs(60),
+            cancel,
+            self.async_tx.clone(),
+        );
+    }
+
     fn assign_output(&mut self, kind: &AsyncJobKind, text: String) {
         match kind {
             AsyncJobKind::Advisory | AsyncJobKind::GovernorChat => self.advisory = text,
+            AsyncJobKind::AgentRun(aid) => {
+                if let Some(a) = self.agents.iter_mut().find(|a| a.id == *aid) {
+                    a.output = text;
+                }
+            }
+            AsyncJobKind::Terminal => self.terminal_output = text,
             AsyncJobKind::Shield => self.shield_output = text,
             AsyncJobKind::OpenCode => self.opencode_output = text,
             AsyncJobKind::RemoteCompute => self.mcp_output = text,
@@ -539,6 +700,11 @@ impl App {
                     }
                     self.usage.record(&entry);
                     self.chat_history.push(entry);
+                    if let Err(e) =
+                        save_chat_history_jsonl(&self.chat_store_path, &self.chat_history)
+                    {
+                        self.push_event("Persistence Error", e, true);
+                    }
                     self.advisory = format_advisory_output(if res.stdout.trim().is_empty() {
                         &res.stderr
                     } else {
@@ -577,6 +743,29 @@ impl App {
             )
         };
 
+        if let AsyncJobKind::AgentRun(aid) = res.kind {
+            if let Some(a) = self.agents.iter_mut().find(|a| a.id == aid) {
+                a.status = if res.cancelled {
+                    "cancelled".into()
+                } else if res.timed_out {
+                    "timed_out".into()
+                } else if res.ok {
+                    "completed".into()
+                } else {
+                    "failed".into()
+                };
+                a.output = display;
+                self.push_event(
+                    "Agent Finished",
+                    format!(
+                        "#{} ({}) status={} ({} ms)",
+                        a.id, a.name, a.status, res.duration_ms
+                    ),
+                    !res.ok,
+                );
+            }
+            return;
+        }
         self.status = if res.cancelled {
             "Cancelled locally".into()
         } else if res.timed_out {
@@ -601,6 +790,16 @@ impl App {
     fn submit_chat(&mut self) {
         let prompt = self.task.trim().to_string();
         if prompt.is_empty() || self.async_busy {
+            return;
+        }
+        if self.usage.budget_exhausted() {
+            let cap = self.usage.budget_max_requests.unwrap_or(0);
+            self.push_event(
+                "Budget Exhausted",
+                format!("Request blocked: session budget cap ({cap}) reached."),
+                true,
+            );
+            self.status = format!("Budget exhausted ({cap} requests)");
             return;
         }
         let policy_path = PathBuf::from(&self.shield_policy_path);
@@ -829,6 +1028,8 @@ impl eframe::App for App {
 
                 match self.tab {
                     ControlTab::Chat => self.render_chat_tab(ui, p),
+                    ControlTab::Agents => self.render_agents_tab(ui, p),
+                    ControlTab::Terminal => self.render_terminal_tab(ui, p),
                     ControlTab::Observatory => self.render_observatory_tab(ui, p),
                     ControlTab::Shield => self.render_shield_tab(ui, p),
                     ControlTab::OpenCode => self.render_opencode_tab(ui, p),
@@ -919,10 +1120,32 @@ impl App {
 
         ui.add_space(6.0);
         m3_card(ui, p, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(self.usage.summary())
+                        .size(11.5)
+                        .color(p.on_surface_variant),
+                );
+                if ui.small_button("Cap +5").clicked() {
+                    let cur = self
+                        .usage
+                        .budget_max_requests
+                        .unwrap_or(self.usage.total_requests);
+                    self.usage.budget_max_requests = Some(cur + 5);
+                }
+                if self.usage.budget_max_requests.is_some()
+                    && ui.small_button("Clear cap").clicked()
+                {
+                    self.usage.budget_max_requests = None;
+                }
+            });
             ui.label(
-                RichText::new(self.usage.summary())
-                    .size(11.5)
-                    .color(p.on_surface_variant),
+                RichText::new(format!(
+                    "Persistent store: {}",
+                    self.chat_store_path.display()
+                ))
+                .size(11.0)
+                .color(p.on_surface_variant),
             );
             ui.separator();
             ui.label(
@@ -1045,6 +1268,133 @@ impl App {
                     self.task = prompt;
                     self.submit_chat();
                 }
+            }
+        });
+    }
+
+    fn render_agents_tab(&mut self, ui: &mut egui::Ui, p: M3Palette) {
+        m3_card(ui, p, |ui| {
+            ui.label(
+                RichText::new(format!(
+                    "Multi-Agent Session Manager (Active: {}/{MAX_CONCURRENT_AGENTS})",
+                    self.active_agent_count()
+                ))
+                .strong()
+                .color(p.primary),
+            );
+            m3_banner(
+                ui,
+                p,
+                p.secondary,
+                "Runs real independent tasks through governor-run with bounded concurrency (max 2 simultaneous). No recursive spawning or simulated agent activity.",
+            );
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Name:");
+                ui.add(egui::TextEdit::singleline(&mut self.new_agent_name).desired_width(140.0));
+                ui.label("Task:");
+                ui.text_edit_singleline(&mut self.new_agent_task);
+                if m3_filled_button(ui, p, "Add Agent", !self.new_agent_task.trim().is_empty())
+                    .clicked()
+                {
+                    let id = self.next_agent_id;
+                    self.next_agent_id += 1;
+                    let name = if self.new_agent_name.trim().is_empty() {
+                        format!("agent-{id}")
+                    } else {
+                        self.new_agent_name.trim().to_string()
+                    };
+                    self.agents.push(AgentRecord {
+                        id,
+                        name,
+                        provider: self.opencode_provider.clone(),
+                        model: self.opencode_model.clone(),
+                        workspace: self.repo.clone(),
+                        task: self.new_agent_task.trim().to_string(),
+                        status: "idle".into(),
+                        output: String::new(),
+                        archived: false,
+                    });
+                    self.new_agent_name.clear();
+                    self.new_agent_task.clear();
+                }
+            });
+            ui.separator();
+            let mut to_start: Option<u64> = None;
+            let mut to_archive: Option<u64> = None;
+            for a in self.agents.iter().filter(|a| !a.archived) {
+                egui::Frame::new()
+                    .fill(p.surface_container_high)
+                    .stroke(Stroke::new(1.0_f32, p.outline_variant))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(format!("#{} {} [{}]", a.id, a.name, a.status))
+                                    .strong()
+                                    .color(p.primary),
+                            );
+                            if a.status != "running" && ui.small_button("Start / Retry").clicked() {
+                                to_start = Some(a.id);
+                            }
+                            if a.status != "running" && ui.small_button("Archive").clicked() {
+                                to_archive = Some(a.id);
+                            }
+                        });
+                        ui.label(format!("Task: {}", a.task));
+                        if !a.output.is_empty() {
+                            ui.monospace(bounded_text(&a.output, 600));
+                        }
+                    });
+                ui.add_space(4.0);
+            }
+            if let Some(id) = to_start {
+                self.start_agent(id);
+            }
+            if let Some(id) = to_archive {
+                if let Some(a) = self.agents.iter_mut().find(|a| a.id == id) {
+                    a.archived = true;
+                }
+            }
+        });
+    }
+
+    fn render_terminal_tab(&mut self, ui: &mut egui::Ui, p: M3Palette) {
+        m3_card(ui, p, |ui| {
+            ui.label(
+                RichText::new("User-Controlled Terminal")
+                    .strong()
+                    .color(p.primary),
+            );
+            m3_banner(
+                ui,
+                p,
+                p.warning,
+                "Runs YOUR command directly (cmd.exe /C on Windows, /bin/sh -c on Unix). This is NOT a sandbox and is strictly separate from agent-initiated execution.",
+            );
+            ui.horizontal(|ui| {
+                ui.label("Working dir:");
+                ui.text_edit_singleline(&mut self.terminal_cwd);
+            });
+            ui.horizontal(|ui| {
+                ui.label("Command:");
+                ui.text_edit_singleline(&mut self.terminal_cmd);
+                let can_run = !self.async_busy && !self.terminal_cmd.trim().is_empty();
+                if m3_filled_button(ui, p, "Run", can_run).clicked() {
+                    self.run_terminal_cmd();
+                }
+                if !self.terminal_output.is_empty() && ui.button("Copy output").clicked() {
+                    ui.ctx().copy_text(self.terminal_output.clone());
+                }
+            });
+            if !self.terminal_output.is_empty() {
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .id_salt("term_out")
+                    .max_height(300.0)
+                    .show(ui, |ui| {
+                        ui.monospace(&self.terminal_output);
+                    });
             }
         });
     }
@@ -2173,5 +2523,45 @@ mod tests {
             }
         );
         assert_eq!(blocks[2], MessageBlock::Prose("Outro".into()));
+    }
+
+    #[test]
+    fn persistent_chat_store_and_budget_enforcement() {
+        let dir = unique_tmp_dir("chat-store");
+        let path = dir.join("chat-history.jsonl");
+        let entries = vec![ChatEntry {
+            id: 7,
+            prompt: "Compute 6 * 7".into(),
+            profile: "balanced".into(),
+            backend_label: "deterministic_zero_llm".into(),
+            status: "completed".into(),
+            response: "42".into(),
+            verification: "verified (deterministic-recompute)".into(),
+            shield_effect: None,
+            duration_ms: 4,
+            error: None,
+        }];
+        save_chat_history_jsonl(&path, &entries).unwrap();
+        let (loaded, skipped) = load_chat_history_jsonl(&path);
+        assert_eq!(skipped, 0);
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].response, "42");
+
+        // Append a malformed line and verify graceful recovery.
+        let mut raw = std::fs::read_to_string(&path).unwrap();
+        raw.push_str("{not valid json\n");
+        std::fs::write(&path, raw).unwrap();
+        let (recovered, skipped2) = load_chat_history_jsonl(&path);
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(skipped2, 1);
+
+        let mut u = UsageTracker {
+            budget_max_requests: Some(1),
+            ..Default::default()
+        };
+        assert!(!u.budget_exhausted());
+        u.record(&entries[0]);
+        assert!(u.budget_exhausted());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

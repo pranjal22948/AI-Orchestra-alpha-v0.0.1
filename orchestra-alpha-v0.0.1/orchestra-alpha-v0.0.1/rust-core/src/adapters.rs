@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Apache-2.0
 //! AI Orchestra 2.0 â€” External adapter discovery (OpenCode, NVIDIA NOCA,
 //! NVIDIA OpenShell, Colab MCP, local inference endpoints).
 //!
@@ -895,6 +895,120 @@ impl OpencodeSseStreamState {
     }
 }
 
+/// Connect to OpenCode's loopback SSE event stream (`GET {base}/api/event`),
+/// filter events strictly to `session_id`, deduplicate event IDs, handle
+/// multiline/chunked SSE frames safely, and invoke `on_event` incrementally as
+/// each event arrives (before the stream closes).
+#[allow(clippy::too_many_arguments)]
+pub fn opencode_stream_session_events(
+    base_url: &str,
+    auth: Option<&str>,
+    session_id: &str,
+    wait_ms: u64,
+    max_events: usize,
+    request_timeout_ms: u64,
+    mut on_event: impl FnMut(&Value),
+) -> std::result::Result<Value, String> {
+    let base = loopback_base(base_url)?;
+    if !valid_session_id(session_id) {
+        return Err("invalid OpenCode session id".into());
+    }
+    let timeout = Duration::from_millis(request_timeout_ms.clamp(500, 120_000));
+    let client = reqwest::blocking::Client::builder()
+        .connect_timeout(timeout.min(Duration::from_secs(10)))
+        .timeout(
+            Duration::from_millis(wait_ms.clamp(500, 300_000))
+                .saturating_add(Duration::from_secs(2)),
+        )
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| format!("failed to build SSE HTTP client: {e}"))?;
+    let mut req = client
+        .get(format!("{base}/api/event"))
+        .header("Accept", "text/event-stream");
+    if let Some(a) = auth.map(str::trim).filter(|s| !s.is_empty()) {
+        req = req.header("Authorization", a);
+    }
+    let resp = req
+        .send()
+        .map_err(|e| format!("OpenCode SSE connect failed: {e}"))?;
+    let status = resp.status().as_u16();
+    if status == 401 || status == 403 {
+        return Err("OpenCode SSE authentication required (set OPENCODE_SERVER_PASSWORD or ORCHESTRA_OPENCODE_AUTH)".into());
+    }
+    if !(200..300).contains(&status) {
+        return Err(format!("OpenCode SSE endpoint returned HTTP {status}"));
+    }
+
+    let deadline = std::time::Instant::now() + Duration::from_millis(wait_ms.clamp(200, 300_000));
+    let mut reader = std::io::BufReader::new(resp);
+    let mut line = String::new();
+    let mut block = String::new();
+    let mut state = OpencodeSseStreamState::new(session_id.trim(), 256);
+    let cap = max_events.clamp(1, 2000);
+    let mut timed_out = false;
+    let mut emitted = 0usize;
+
+    loop {
+        if std::time::Instant::now() >= deadline {
+            timed_out = true;
+            break;
+        }
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {
+                if block.len().saturating_add(line.len()) > MAX_ADAPTER_BODY_BYTES {
+                    return Err("SSE event frame exceeded maximum allowed size".into());
+                }
+                if line == "\n" || line == "\r\n" {
+                    if !block.trim().is_empty() {
+                        if let Some(ev) = state.ingest_block(&block) {
+                            emitted += 1;
+                            on_event(&ev);
+                            if state.completed || state.failed || emitted >= cap {
+                                break;
+                            }
+                        }
+                        block.clear();
+                    }
+                } else {
+                    block.push_str(&line);
+                }
+            }
+            Err(e) => {
+                if state.completed || state.failed {
+                    break;
+                }
+                if e.kind() == std::io::ErrorKind::TimedOut
+                    || e.kind() == std::io::ErrorKind::WouldBlock
+                {
+                    timed_out = true;
+                    break;
+                }
+                return Err(format!("OpenCode SSE read error: {e}"));
+            }
+        }
+    }
+    if !block.trim().is_empty() && !state.completed && !state.failed && emitted < cap {
+        if let Some(ev) = state.ingest_block(&block) {
+            emitted += 1;
+            on_event(&ev);
+        }
+    }
+    Ok(json!({
+        "adapter": OPENCODE_ADAPTER_ID,
+        "operation": "session.stream",
+        "ok": !state.failed,
+        "completed": state.completed,
+        "failed": state.failed,
+        "timed_out": timed_out && !state.completed && !state.failed,
+        "session_id": state.session_id,
+        "events_emitted": emitted,
+        "assistant_text": state.accumulated_text,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1292,5 +1406,51 @@ mod tests {
         let p3 = st.ingest_block(done).expect("idle");
         assert_eq!(p3["kind"], "completed");
         assert!(st.completed);
+    }
+
+    #[test]
+    fn opencode_live_sse_stream_delivers_incremental_deltas() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut req_buf = [0u8; 1024];
+                let _ = stream.read(&mut req_buf);
+                let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
+                let _ = stream.write_all(headers.as_bytes());
+                let _ = stream.flush();
+                let frames = [
+                    "id: 1\ndata: {\"type\":\"message.part.updated\",\"properties\":{\"sessionID\":\"ses_other\",\"delta\":\"skip\"}}\n\n",
+                    "id: 2\ndata: {\"type\":\"message.part.updated\",\"properties\":{\"sessionID\":\"ses_live\",\"delta\":\"Hi \"}}\n\n",
+                    "id: 2\ndata: {\"type\":\"message.part.updated\",\"properties\":{\"sessionID\":\"ses_live\",\"delta\":\"Hi \"}}\n\n",
+                    "id: 3\ndata: {\"type\":\"message.part.updated\",\"properties\":{\"sessionID\":\"ses_live\",\"delta\":\"there!\"}}\n\n",
+                    "id: 4\ndata: {\"type\":\"session.idle\",\"properties\":{\"sessionID\":\"ses_live\"}}\n\n",
+                ];
+                for f in frames {
+                    let _ = stream.write_all(f.as_bytes());
+                    let _ = stream.flush();
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        });
+
+        let mut seen = Vec::new();
+        let summary = opencode_stream_session_events(
+            &format!("http://{addr}"),
+            None,
+            "ses_live",
+            5000,
+            20,
+            2000,
+            |ev| seen.push(ev.clone()),
+        )
+        .unwrap();
+        let _ = handle.join();
+        assert_eq!(summary["completed"], true);
+        assert_eq!(summary["assistant_text"], "Hi there!");
+        assert_eq!(seen.len(), 3);
+        assert_eq!(seen[0]["text"], "Hi ");
+        assert_eq!(seen[1]["text"], "there!");
+        assert_eq!(seen[2]["kind"], "completed");
     }
 }

@@ -99,6 +99,8 @@ impl ThemeMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlTab {
     Chat,
+    Agents,
+    Terminal,
     Observatory,
     Shield,
     OpenCode,
@@ -111,8 +113,10 @@ pub enum ControlTab {
 }
 
 impl ControlTab {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::Chat,
+        Self::Agents,
+        Self::Terminal,
         Self::Observatory,
         Self::Shield,
         Self::OpenCode,
@@ -127,6 +131,8 @@ impl ControlTab {
     pub fn label(self) -> &'static str {
         match self {
             Self::Chat => "AI Chat",
+            Self::Agents => "Agents",
+            Self::Terminal => "Terminal",
             Self::Observatory => "Observatory",
             Self::Shield => "Shield Center",
             Self::OpenCode => "OpenCode",
@@ -143,12 +149,122 @@ impl ControlTab {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AsyncJobKind {
     GovernorChat,
+    AgentRun(u64),
+    Terminal,
     Advisory,
     Shield,
     OpenCode,
     RemoteCompute,
     Git,
     Vex,
+}
+
+pub const MAX_CONCURRENT_AGENTS: usize = 2;
+
+#[derive(Clone, Debug)]
+pub struct AgentRecord {
+    pub id: u64,
+    pub name: String,
+    pub provider: String,
+    pub model: String,
+    pub workspace: String,
+    pub task: String,
+    pub status: String,
+    pub output: String,
+    pub archived: bool,
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Atomically persist chat entries to a line-delimited JSONL file (zero extra
+/// crates, no plaintext credentials).
+pub fn save_chat_history_jsonl(path: &Path, entries: &[ChatEntry]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create chat dir {}: {e}", parent.display()))?;
+        }
+    }
+    let tmp = path.with_extension("jsonl.tmp");
+    let mut buf = String::new();
+    for e in entries {
+        let shield = e
+            .shield_effect
+            .as_deref()
+            .map(|s| format!("\"{}\"", json_escape(s)))
+            .unwrap_or_else(|| "null".into());
+        let err = e
+            .error
+            .as_deref()
+            .map(|s| format!("\"{}\"", json_escape(s)))
+            .unwrap_or_else(|| "null".into());
+        buf.push_str(&format!(
+            "{{\"id\":{},\"prompt\":\"{}\",\"profile\":\"{}\",\"backend_label\":\"{}\",\"status\":\"{}\",\"response\":\"{}\",\"verification\":\"{}\",\"shield_effect\":{shield},\"duration_ms\":{},\"error\":{err}}}\n",
+            e.id,
+            json_escape(&e.prompt),
+            json_escape(&e.profile),
+            json_escape(&e.backend_label),
+            json_escape(&e.status),
+            json_escape(&e.response),
+            json_escape(&e.verification),
+            e.duration_ms,
+        ));
+    }
+    std::fs::write(&tmp, buf.as_bytes())
+        .map_err(|e| format!("cannot write temp chat store {}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, path)
+        .map_err(|e| format!("cannot commit chat store {}: {e}", path.display()))?;
+    Ok(())
+}
+
+/// Load persisted chat entries safely. Malformed lines are skipped and counted
+/// so a partial write never crashes startup.
+pub fn load_chat_history_jsonl(path: &Path) -> (Vec<ChatEntry>, usize) {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return (Vec::new(), 0);
+    };
+    let mut out = Vec::new();
+    let mut skipped = 0usize;
+    for line in raw.lines().filter(|l| !l.trim().is_empty()) {
+        let Some(id) = extract_json_u64(line, "\"id\"") else {
+            skipped += 1;
+            continue;
+        };
+        let Some(prompt) = extract_json_string(line, "prompt") else {
+            skipped += 1;
+            continue;
+        };
+        let status = extract_json_string(line, "status").unwrap_or_else(|| "unknown".into());
+        out.push(ChatEntry {
+            id,
+            prompt,
+            profile: extract_json_string(line, "profile").unwrap_or_else(|| "balanced".into()),
+            backend_label: extract_json_string(line, "backend_label")
+                .unwrap_or_else(|| "unknown".into()),
+            status,
+            response: extract_json_string(line, "response").unwrap_or_default(),
+            verification: extract_json_string(line, "verification")
+                .unwrap_or_else(|| "unverified".into()),
+            shield_effect: extract_json_string(line, "shield_effect"),
+            duration_ms: extract_json_u64(line, "\"duration_ms\"").unwrap_or(0),
+            error: extract_json_string(line, "error"),
+        });
+    }
+    (out, skipped)
 }
 
 /// Real request/outcome counters for subscription & resource conservation.
@@ -162,12 +278,10 @@ pub struct UsageTracker {
     pub cancelled: u64,
     pub blocked_or_refused: u64,
     pub deterministic_zero_llm: u64,
-    #[allow(dead_code)]
     pub budget_max_requests: Option<u64>,
 }
 
 impl UsageTracker {
-    #[allow(dead_code)]
     pub fn budget_exhausted(&self) -> bool {
         self.budget_max_requests
             .is_some_and(|cap| self.total_requests >= cap)
