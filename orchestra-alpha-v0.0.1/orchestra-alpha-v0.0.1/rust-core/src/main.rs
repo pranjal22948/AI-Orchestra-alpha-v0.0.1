@@ -2064,6 +2064,44 @@ fn main() -> Result<()> {
                 serde_json::to_string_pretty(&engine::select_engine(&hw, basalt_ok, llama_ok))?
             );
         }
+        Some("constrain-plan") if a.len() >= 2 && a[1].starts_with("--") => {
+            let flag = |name: &str| {
+                a.windows(2)
+                    .find(|w| w[0] == name)
+                    .map(|w| w[1].clone())
+            };
+            let profile_name = flag("--profile").unwrap_or_else(|| "rtx5080-constrained".into());
+            let target = resource::constrained_profile(&profile_name)
+                .ok_or_else(|| err(&format!("unknown constrained hardware profile: {profile_name}")))?;
+            let topo_name = flag("--topology").unwrap_or_else(|| "dense".into());
+            let topo = engine::ModelTopology::from_name(&topo_name)
+                .ok_or_else(|| err("topology must be dense or moe"))?;
+            let layers: u64 = flag("--layers")
+                .map(|s| s.parse())
+                .transpose()?
+                .ok_or_else(|| err("constrain-plan flags require --layers"))?;
+            let per_layer: u64 = flag("--per-layer")
+                .map(|s| s.parse())
+                .transpose()?
+                .ok_or_else(|| err("constrain-plan flags require --per-layer"))?;
+            let base_mib: u64 = flag("--base")
+                .map(|s| s.parse())
+                .transpose()?
+                .ok_or_else(|| err("constrain-plan flags require --base"))?;
+            let kv_mib: u64 = flag("--kv")
+                .map(|s| s.parse())
+                .transpose()?
+                .ok_or_else(|| err("constrain-plan flags require --kv"))?;
+            let actual_vram: Option<u64> = flag("--actual-vram").map(|s| s.parse()).transpose()?;
+            let live = platform::hardware();
+            let phys = hw_profile_from_telemetry(&live);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&engine::plan_constrained_placement(
+                    &phys, &target, topo, layers, per_layer, None, base_mib, kv_mib, actual_vram
+                ))?
+            );
+        }
         Some("constrain-plan") if a.len() >= 7 => {
             let target = resource::constrained_profile(&a[1])
                 .ok_or_else(|| err("unknown constrained hardware profile"))?;

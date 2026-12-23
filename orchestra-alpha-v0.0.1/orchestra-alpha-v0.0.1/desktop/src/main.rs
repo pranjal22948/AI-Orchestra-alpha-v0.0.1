@@ -154,33 +154,98 @@ fn python() -> &'static str {
     }
 }
 
+fn bounded_text(raw: &str, max_chars: usize) -> String {
+    let cleaned = raw.trim();
+    if cleaned.chars().count() <= max_chars {
+        cleaned.to_string()
+    } else {
+        format!("{}...", cleaned.chars().take(max_chars).collect::<String>())
+    }
+}
+
+fn missing_core_message(core: &std::path::Path) -> String {
+    format!(
+        "orchestra-core not found at {}. Build it with `cargo build --release --manifest-path rust-core/Cargo.toml` or set ORCHESTRA_CORE_BIN.",
+        core.display()
+    )
+}
+
 fn telemetry() -> String {
     let root = std::env::args_os()
         .nth(1)
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-    Command::new(core_path(&root))
+    let core = core_path(&root);
+    match Command::new(&core)
         .arg("telemetry")
-        .current_dir(root)
+        .current_dir(&root)
         .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_else(|| "Telemetry unavailable".into())
+    {
+        Ok(o) if o.status.success() => {
+            let out = String::from_utf8_lossy(&o.stdout).into_owned();
+            if out.trim().is_empty() {
+                format!(
+                    "Telemetry unavailable: {} returned empty output",
+                    core.display()
+                )
+            } else {
+                out
+            }
+        }
+        Ok(o) => {
+            let code = o
+                .status
+                .code()
+                .map_or_else(|| "signal".to_string(), |c| c.to_string());
+            let detail = bounded_text(&String::from_utf8_lossy(&o.stderr), 240);
+            if detail.is_empty() {
+                format!("Telemetry unavailable (orchestra-core exit {code})")
+            } else {
+                format!("Telemetry unavailable (orchestra-core exit {code}): {detail}")
+            }
+        }
+        Err(e) => format!("Telemetry unavailable: {e} (looked for {})", core.display()),
+    }
 }
 
-fn core_path(root: &std::path::Path) -> PathBuf {
+/// Candidate locations for the orchestra-core binary, most specific first.
+fn core_candidates(root: &std::path::Path) -> Vec<PathBuf> {
     let name = if cfg!(windows) {
         "orchestra-core.exe"
     } else {
         "orchestra-core"
     };
-    let shared = root.join("rust-target/release").join(name);
-    if shared.exists() {
-        shared
-    } else {
-        root.join("rust-core/target/release").join(name)
+    let mut candidates = Vec::new();
+    if let Ok(p) = std::env::var("ORCHESTRA_CORE_BIN") {
+        if !p.trim().is_empty() {
+            candidates.push(PathBuf::from(p));
+        }
     }
+    candidates.push(root.join("rust-target/release").join(name));
+    candidates.push(root.join("rust-core/target/release").join(name));
+    candidates.push(root.join("target/release").join(name));
+    candidates.push(root.join("bin").join(name));
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join(name));
+        }
+    }
+    candidates
+}
+
+fn core_path(root: &std::path::Path) -> PathBuf {
+    let candidates = core_candidates(root);
+    if let Some(found) = candidates.iter().find(|p| p.is_file()) {
+        return found.clone();
+    }
+    // Fallback preserves the historical crate-local release path so the UI can
+    // report the exact missing binary location.
+    root.join("rust-core/target/release")
+        .join(if cfg!(windows) {
+            "orchestra-core.exe"
+        } else {
+            "orchestra-core"
+        })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -270,15 +335,41 @@ struct App {
 
 impl App {
     fn run_advisory_cmd(&mut self, args: &[&str]) {
-        let out = Command::new(core_path(&self.root))
+        let core = core_path(&self.root);
+        if !core.is_file() {
+            self.advisory = missing_core_message(&core);
+            return;
+        }
+        match Command::new(&core)
             .args(args)
             .current_dir(&self.root)
             .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-            .unwrap_or_else(|| "Advisory command unavailable (build orchestra-core first)".into());
-        self.advisory = format_advisory_output(&out);
+        {
+            Ok(o) if o.status.success() => {
+                let out = String::from_utf8_lossy(&o.stdout).into_owned();
+                self.advisory = format_advisory_output(&out);
+            }
+            Ok(o) => {
+                let code = o
+                    .status
+                    .code()
+                    .map_or_else(|| "signal".to_string(), |c| c.to_string());
+                let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+                let stdout = String::from_utf8_lossy(&o.stdout).into_owned();
+                let detail = if stderr.trim().is_empty() {
+                    stdout
+                } else {
+                    stderr
+                };
+                self.advisory = format!(
+                    "Advisory command failed (exit {code}): {}",
+                    bounded_text(&detail, 600)
+                );
+            }
+            Err(e) => {
+                self.advisory = format!("Advisory command unavailable: {e} ({})", core.display());
+            }
+        }
     }
 
     fn launch(&mut self, args: Vec<String>) {
@@ -634,25 +725,21 @@ impl eframe::App for App {
                                 self.run_advisory_cmd(&["hardware-backends"]);
                             }
                             if ui.button("RTX 5080 Constrained Plan (14.5G)").clicked() {
-                                let prof = self
-                                    .root
-                                    .join("config/hardware-profiles/l4-24g-constrained-to-rtx5080-14_5g.json")
-                                    .to_string_lossy()
-                                    .into_owned();
+                                // Flags must match `orchestra-core constrain-plan --profile NAME ...`.
                                 self.run_advisory_cmd(&[
                                     "constrain-plan",
                                     "--profile",
-                                    &prof,
+                                    "rtx5080-constrained",
                                     "--topology",
                                     "dense",
-                                    "--model-gib",
-                                    "19.8",
                                     "--layers",
                                     "64",
-                                    "--ctx",
-                                    "2048",
-                                    "--concurrency",
-                                    "4",
+                                    "--per-layer",
+                                    "180",
+                                    "--base",
+                                    "7600",
+                                    "--kv",
+                                    "1024",
                                 ]);
                             }
                             if ui.button("KV Budget (5.6G / 8K / 2 slots)").clicked() {
@@ -905,6 +992,28 @@ mod tests {
         std::fs::write(shared_dir.join(name), b"stub").unwrap();
         assert_eq!(core_path(&root), shared_dir.join(name));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn core_path_finds_binary_target_and_error_helpers_are_bounded() {
+        let root = unique_tmp_dir("core-path-extra");
+        let name = if cfg!(windows) {
+            "orchestra-core.exe"
+        } else {
+            "orchestra-core"
+        };
+        let target = root.join("target/release");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join(name), b"stub").unwrap();
+        assert_eq!(core_path(&root), target.join(name));
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert_eq!(bounded_text("  hello  ", 10), "hello");
+        assert_eq!(bounded_text("abcdefghij", 4), "abcd...");
+        assert!(
+            missing_core_message(std::path::Path::new("x/orchestra-core"))
+                .contains("ORCHESTRA_CORE_BIN")
+        );
     }
 
     #[test]
