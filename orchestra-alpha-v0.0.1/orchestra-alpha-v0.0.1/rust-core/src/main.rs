@@ -2654,15 +2654,59 @@ fn main() -> Result<()> {
                 Some("false") => Some(false),
                 _ => None,
             };
-            let out = governor::plan_hybrid_supervision(
-                &a[1],
-                &hw,
+            let primary_url = flag("--primary-url");
+            let primary_provider = flag("--primary-provider");
+            let primary_model = flag("--primary-model");
+            let supervisor_url = flag("--supervisor-url");
+            let supervisor_provider = flag("--supervisor-provider");
+            let supervisor_model = flag("--supervisor-model");
+            let wait_ms: u64 = flag("--wait-ms")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(15_000);
+            let timeout_ms: u64 = flag("--timeout-ms")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(30_000);
+            let policy_loaded = match flag("--policy") {
+                Some(p) => Some(shield::Policy::load(Path::new(&p)).map_err(|e| err(&e))?),
+                None => None,
+            };
+            let audit_path = flag("--audit").map(PathBuf::from);
+            let actor = flag("--actor").unwrap_or_else(|| "governor-hybrid".into());
+            let primary = primary_url
+                .as_deref()
+                .map(|base_url| governor::OpencodeBackend {
+                    base_url,
+                    provider: primary_provider.as_deref(),
+                    model: primary_model.as_deref(),
+                    wait_ms,
+                    timeout_ms,
+                    policy: policy_loaded.as_ref(),
+                    audit_path: audit_path.as_deref(),
+                    actor: &actor,
+                });
+            let supervisor = supervisor_url
+                .as_deref()
+                .map(|base_url| governor::OpencodeBackend {
+                    base_url,
+                    provider: supervisor_provider.as_deref(),
+                    model: supervisor_model.as_deref(),
+                    wait_ms,
+                    timeout_ms,
+                    policy: policy_loaded.as_ref(),
+                    audit_path: audit_path.as_deref(),
+                    actor: &actor,
+                });
+            let out = governor::run_hybrid_supervision(&governor::HybridRunConfig {
+                task: &a[1],
+                hw: &hw,
                 mode,
-                &profile,
+                profile: &profile,
                 max_requests,
                 cloud_authorized,
                 primary_verified,
-            )
+                primary,
+                supervisor,
+            })
             .map_err(|e| err(&e))?;
             println!("{}", serde_json::to_string_pretty(&out)?);
         }

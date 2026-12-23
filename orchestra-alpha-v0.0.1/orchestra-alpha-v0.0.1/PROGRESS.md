@@ -230,6 +230,32 @@ After Iteration 6 CI passes, download the Windows artifact to `D:\AI-Orchestra-2
 
 After Iteration 7 CI passes, download the Windows artifact to `D:\AI-Orchestra-2.0-Iter7-Test`, verify `governor-hybrid` and live integrations against authorized services, and execute the first matched local-vs-hybrid evaluation.
 
+## Iteration 8 — 2026-12-24 (Real Hybrid Execution Coordinator & Live Adapter Probe)
+
+### Done (with evidence)
+
+- **Iteration 7 verified GREEN**: commit `cadb2a4`, 3-OS CI `51407174261` **SUCCESS** on first attempt across Ubuntu, Windows, and macOS. Artifact verified at `D:\AI-Orchestra-2.0-Iter7-Test` (`Launch-Orchestra-2.0-Iter7.ps1`); native Windows `governor-hybrid` smoke returned `status: "escalate_to_cloud_supervisor"`, `escalate: true`, `requests_planned: 2`.
+- **Live Windows adapter probe** (`D:\AI-Orchestra-2.0-Iter7-Test\orchestra-core.exe adapters status`):
+  - `opencode`: `available: true` (`opencode v2.6.6`), server NOT running on `127.0.0.1:4099` (`reachable: false`).
+  - `uvx`: `available: true` (`uvx 0.14.0 x86_64-pc-windows-msvc`).
+  - `ollama` (`11434`), `llama_server` (`8080`), `basalt`, `noca`, `openshell`: NOT running / NOT installed.
+- **Real two-tier hybrid execution coordinator (`rust-core/src/governor.rs`, `rust-core/src/main.rs`)**:
+  - Added `HybridRunConfig<'a>`, `invoke_shield_gated_opencode()`, and `run_hybrid_supervision()` enforcing `max_requests` directly in the backend before every HTTP dispatch.
+  - Checks Shield `net.request` authorization on both primary and supervisor endpoints; never silently escalates to paid/cloud providers; never treats second-model agreement as verification.
+  - Wired `governor-hybrid` to `run_hybrid_supervision()` with opt-in flags: `--primary-url`, `--primary-provider`, `--primary-model`, `--supervisor-url`, `--supervisor-provider`, `--supervisor-model`, `--wait-ms`, `--timeout-ms`, `--policy`, `--audit`, `--actor` (without `--primary-url`, preserves fail-closed planning).
+  - Added two-server loopback TCP test `hybrid_supervision_executes_primary_and_escalates_within_backend_budget`.
+- **Pre-push format check**: `rustfmt --edition 2021 --config skip_children=true` applied in-place to `rust-core/src/governor.rs` and `rust-core/src/main.rs`; SPDX header verified on line 1 of both files.
+
+### Not done / still open
+
+- Live end-to-end inference against a running authenticated `opencode serve` endpoint (no server running during probe).
+- Live browser-authorized Google Colab MCP `notebook-run` (`open_colab_browser_connection` + `newCellId`), NVIDIA NOCA computer-use, and OpenShell OS isolation (not installed/authorized).
+- Multi-conversation sidebar, true interactive PTY crate, and approval-gated Git write operations remain open.
+
+### Exact next task
+
+After Iteration 8 3-OS GitHub Actions CI passes, download the Windows artifact to `D:\AI-Orchestra-2.0-Iter8-Test` (preserving all previous test folders), smoke-test `governor-hybrid`, and run live OpenCode / Colab MCP validation once those external services are started and authorized.
+
 ## Iteration template for next sessions
 
 ```

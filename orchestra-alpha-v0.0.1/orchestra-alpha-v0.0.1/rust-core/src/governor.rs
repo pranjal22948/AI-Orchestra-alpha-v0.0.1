@@ -580,6 +580,213 @@ pub fn plan_hybrid_supervision(
     }))
 }
 
+pub struct HybridRunConfig<'a> {
+    pub task: &'a str,
+    pub hw: &'a HardwareProfile,
+    pub mode: HybridMode,
+    pub profile: &'a str,
+    pub max_requests: u64,
+    pub cloud_authorized: bool,
+    pub primary_verified: Option<bool>,
+    pub primary: Option<OpencodeBackend<'a>>,
+    pub supervisor: Option<OpencodeBackend<'a>>,
+}
+
+fn invoke_shield_gated_opencode(
+    oc: &OpencodeBackend<'_>,
+    prompt: &str,
+    title: &str,
+) -> std::result::Result<Value, String> {
+    let default_pol;
+    let policy = match oc.policy {
+        Some(p) => p,
+        None => {
+            default_pol = shield::Policy::default_policy();
+            &default_pol
+        }
+    };
+    let decision = shield::evaluate(policy, "net.request", oc.base_url)?;
+    let audit = match oc.audit_path {
+        Some(p) => Some(shield::append_audit(p, oc.actor, &decision)?.to_json()),
+        None => None,
+    };
+    if decision.effect != shield::Effect::Allow {
+        return Ok(json!({
+            "executed": false,
+            "status": match decision.effect {
+                shield::Effect::Deny => "shield_denied",
+                shield::Effect::Ask => "shield_approval_required",
+                shield::Effect::Allow => unreachable!(),
+            },
+            "shield_decision": decision.to_json(),
+            "shield_audit": audit,
+            "answer": null,
+        }));
+    }
+    let model_ref = match (oc.provider, oc.model) {
+        (Some(p), Some(m)) => Some((p, m)),
+        (None, None) => None,
+        _ => {
+            return Err("opencode backend requires both provider and model when specified".into());
+        }
+    };
+    let auth = adapters::opencode_auth_header();
+    let created = adapters::opencode_create_session(
+        oc.base_url,
+        auth.as_deref(),
+        title,
+        None,
+        model_ref,
+        oc.timeout_ms,
+    )?;
+    let session_id = created["data"]["id"]
+        .as_str()
+        .ok_or("opencode session.create response missing data.id")?
+        .to_string();
+    let turn = adapters::opencode_prompt_and_wait(
+        oc.base_url,
+        auth.as_deref(),
+        &session_id,
+        prompt,
+        oc.wait_ms,
+        oc.timeout_ms,
+    );
+    let session_deleted =
+        adapters::opencode_delete_session(oc.base_url, auth.as_deref(), &session_id, oc.timeout_ms)
+            .is_ok();
+    let turn = turn?;
+    let completed = turn["completed"].as_bool().unwrap_or(false);
+    let timed_out = turn["timed_out"].as_bool().unwrap_or(false);
+    Ok(json!({
+        "executed": true,
+        "status": if completed { "completed" } else if timed_out { "timed_out" } else { "backend_error" },
+        "session_id": session_id,
+        "session_deleted": session_deleted,
+        "shield_decision": decision.to_json(),
+        "shield_audit": audit,
+        "answer": turn.get("assistant_text").cloned().unwrap_or(Value::Null),
+    }))
+}
+
+/// Real hybrid execution coordinator consuming `plan_hybrid_supervision()`.
+/// Enforces `max_requests` directly in the backend before every HTTP dispatch,
+/// checks Shield policy on each endpoint, never silently switches to a paid
+/// provider, and never marks unverified model outputs as `verified: true`.
+pub fn run_hybrid_supervision(cfg: &HybridRunConfig<'_>) -> std::result::Result<Value, String> {
+    let plan = plan_hybrid_supervision(
+        cfg.task,
+        cfg.hw,
+        cfg.mode,
+        cfg.profile,
+        cfg.max_requests,
+        cfg.cloud_authorized,
+        cfg.primary_verified,
+    )?;
+    let plan_status = plan["status"].as_str().unwrap_or("blocked");
+    if plan_status == "deterministic_zero_llm" {
+        let det = run_governor(&GovernorRunConfig {
+            task: cfg.task,
+            hw: cfg.hw,
+            profile: cfg.profile,
+            base_output_tokens: 512,
+            supports_reasoning_budget: true,
+            loaded_model: None,
+            simulated_hardware: cfg.hw.simulated,
+            vex_db: None,
+            verifier: None,
+            opencode: None,
+        })?;
+        return Ok(json!({
+            "hybrid_run": "orchestra-hybrid-run/2.0-experimental",
+            "mode": cfg.mode.as_str(),
+            "status": det["status"],
+            "requests_used": 0,
+            "max_requests": cfg.max_requests,
+            "escalated": false,
+            "answer": det["answer"],
+            "verification": det["verification"],
+            "plan": plan,
+        }));
+    }
+    let Some(primary) = &cfg.primary else {
+        return Ok(plan);
+    };
+    if matches!(
+        plan_status,
+        "blocked" | "budget_exhausted" | "refused_cloud_unauthorized"
+    ) || cfg.max_requests == 0
+    {
+        return Ok(json!({
+            "hybrid_run": "orchestra-hybrid-run/2.0-experimental",
+            "mode": cfg.mode.as_str(),
+            "status": plan_status,
+            "requests_used": 0,
+            "max_requests": cfg.max_requests,
+            "escalated": false,
+            "answer": null,
+            "verification": {"performed": false, "verified": false, "method": "none"},
+            "plan": plan,
+        }));
+    }
+
+    let mut requests_used = 0u64;
+    let primary_res = invoke_shield_gated_opencode(primary, cfg.task, "orchestra-hybrid-primary")?;
+    if primary_res["executed"].as_bool() == Some(true) {
+        requests_used += 1;
+    }
+    let primary_answer = primary_res.get("answer").cloned().unwrap_or(Value::Null);
+    let primary_status = primary_res["status"].as_str().unwrap_or("error");
+    let wants_escalation = matches!(
+        cfg.mode,
+        HybridMode::LocalFirst | HybridMode::CloudSupervisedLocal
+    ) && (cfg.primary_verified == Some(false)
+        || primary_status != "completed");
+    let mut escalated = false;
+    let mut supervisor_res = Value::Null;
+    let mut final_answer = primary_answer.clone();
+    let mut final_status = primary_status.to_string();
+
+    if wants_escalation
+        && cfg.cloud_authorized
+        && requests_used < cfg.max_requests
+        && cfg.supervisor.is_some()
+    {
+        let sup = cfg.supervisor.as_ref().expect("checked is_some");
+        let review_prompt = format!(
+            "Review and correct this initial draft for the task below.\n\nTASK:\n{}\n\nINITIAL DRAFT:\n{}",
+            cfg.task,
+            primary_answer.as_str().unwrap_or("")
+        );
+        let sr = invoke_shield_gated_opencode(sup, &review_prompt, "orchestra-hybrid-supervisor")?;
+        if sr["executed"].as_bool() == Some(true) {
+            requests_used += 1;
+            escalated = true;
+            final_answer = sr.get("answer").cloned().unwrap_or(final_answer);
+            final_status = sr["status"].as_str().unwrap_or(&final_status).to_string();
+        }
+        supervisor_res = sr;
+    }
+
+    Ok(json!({
+        "hybrid_run": "orchestra-hybrid-run/2.0-experimental",
+        "mode": cfg.mode.as_str(),
+        "status": final_status,
+        "requests_used": requests_used,
+        "max_requests": cfg.max_requests,
+        "escalated": escalated,
+        "answer": final_answer,
+        "primary": primary_res,
+        "supervisor": supervisor_res,
+        "verification": {
+            "performed": false,
+            "verified": false,
+            "method": "none",
+            "note": "Second-model review is NOT independent verification; do not promote to verified VEX without an independent check.",
+        },
+        "plan": plan,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -898,5 +1105,96 @@ mod tests {
         .unwrap();
         assert_eq!(low_budget["escalate"], false);
         assert_eq!(low_budget["requests_planned"], 1);
+    }
+
+    fn spawn_hybrid_mock(reply: &'static str) -> (String, std::thread::JoinHandle<()>) {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            for _ in 0..4 {
+                let Ok((mut s, _)) = listener.accept() else {
+                    break;
+                };
+                let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                let mut buf = [0u8; 4096];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first = req.lines().next().unwrap_or("");
+                let (status, body) = if first.starts_with("POST /api/session ") {
+                    (
+                        "200 OK",
+                        r#"{"id":"ses_hyb","status":"running"}"#.to_string(),
+                    )
+                } else if first.starts_with("POST /api/session/ses_hyb/prompt ") {
+                    ("200 OK", r#"{"accepted":true}"#.to_string())
+                } else if first.starts_with("GET /api/session/ses_hyb/message ") {
+                    (
+                        "200 OK",
+                        format!(
+                            r#"[{{"role":"assistant","parts":[{{"type":"text","text":"{reply}"}}]}}]"#
+                        ),
+                    )
+                } else if first.starts_with("GET /api/session/ses_hyb ") {
+                    ("200 OK", r#"{"id":"ses_hyb","status":"idle"}"#.to_string())
+                } else if first.starts_with("DELETE /api/session/ses_hyb ") {
+                    ("204 No Content", String::new())
+                } else {
+                    ("404 Not Found", r#"{"error":"not found"}"#.to_string())
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = s.write_all(resp.as_bytes());
+                let _ = s.flush();
+                let _ = s.shutdown(std::net::Shutdown::Write);
+            }
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    #[test]
+    fn hybrid_supervision_executes_primary_and_escalates_within_backend_budget() {
+        let hw = sim("legion-32");
+        let (p_url, p_h) = spawn_hybrid_mock("local draft");
+        let (s_url, s_h) = spawn_hybrid_mock("supervisor correction");
+        let out = run_hybrid_supervision(&HybridRunConfig {
+            task: "Fix deadlock in scheduler",
+            hw: &hw,
+            mode: HybridMode::CloudSupervisedLocal,
+            profile: "balanced",
+            max_requests: 2,
+            cloud_authorized: true,
+            primary_verified: Some(false),
+            primary: Some(OpencodeBackend {
+                base_url: &p_url,
+                provider: None,
+                model: None,
+                wait_ms: 2000,
+                timeout_ms: 2000,
+                policy: None,
+                audit_path: None,
+                actor: "test",
+            }),
+            supervisor: Some(OpencodeBackend {
+                base_url: &s_url,
+                provider: None,
+                model: None,
+                wait_ms: 2000,
+                timeout_ms: 2000,
+                policy: None,
+                audit_path: None,
+                actor: "test",
+            }),
+        })
+        .unwrap();
+        let _ = p_h.join();
+        let _ = s_h.join();
+        assert_eq!(out["requests_used"], 2);
+        assert_eq!(out["escalated"], true);
+        assert_eq!(out["answer"], "supervisor correction");
+        assert_eq!(out["verification"]["verified"], false);
     }
 }
