@@ -189,3 +189,25 @@ New tests added in Iteration 3 (all passing):
 - `cli_2_0::governor_run_opt_in_opencode_enforces_shield_and_does_not_fake_verification`
 
 Not run in Iteration 3: live OpenCode/Ollama LLM inference (loopback mock only), desktop clippy/fmt/build/tests, Python test suite, `cargo-audit`, GitHub Actions, native Windows Rust build.
+
+
+## 9. Iteration 4 results (Functional Desktop 2.0 & Async Execution) — 2026-12-23
+
+Environment: WSL Ubuntu, `rustc 1.100.1`, `cargo 1.100.1`, `CARGO_TARGET_DIR=$HOME/orchestra2-desktop-target`, `--offline --locked` (reused cached crates; zero downloads).
+
+| Check | Command | Actual result |
+|---|---|---|
+| Desktop clippy | `cargo clippy --all-targets --offline --locked -- -D warnings` | exit 0 (`3.29s`) |
+| Desktop unit tests | `cargo test --offline --locked -- --test-threads=2` | **`11 passed; 0 failed; 0 ignored`** (`0.07s`) |
+| Desktop release build | `cargo build --release --offline --locked` | exit 0 (`1m 15s`) |
+| Windows OpenCode probe | `opencode.cmd --version` + port check | `opencode v2.6.6`; ports `4096, 4099, 11434, 8080, 8765` closed |
+| Windows `uvx.exe` check | `Test-Path C:\Users\RD\AppData\Roaming\Python\Python312\Scripts\uvx.exe` | `True` |
+
+New desktop unit tests added in Iteration 4 (all passing):
+
+- `tests::material3_dark_and_light_palettes_have_distinct_hierarchy`
+- `tests::vram_display_does_not_mislabel_non_nvidia_gpu_as_cpu_only`
+- `tests::governor_args_and_result_parser_are_honest`
+- `tests::async_runner_handles_missing_binary_and_bounded_output`
+
+Not run in Iteration 4: interactive GUI click-through/screenshots, live LLM inference (no local server running), native Windows Rust build/package, `cargo-audit`, GitHub Actions.

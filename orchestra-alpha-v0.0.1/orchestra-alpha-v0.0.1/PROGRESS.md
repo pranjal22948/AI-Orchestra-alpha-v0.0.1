@@ -94,6 +94,42 @@ The unversioned byte-copy at `D:\AI-Orchestra-Windows-Test` was left untouched.
 
 Run live `governor-run --opencode-url http://127.0.0.1:<port>` against an authorized local model server (e.g. Ollama/OpenCode in WSL) when available, and wire `governor-run`, `shield exec` approval flow, and `adapters opencode` status into `desktop/src/main.rs` off the UI thread.
 
+## Iteration 4 — 2026-12-23 (Functional Desktop 2.0, Async Runner, Compatibility & Packaging Docs)
+
+### Done (with evidence)
+
+- **Storage audit (Windows + WSL)**:
+  - `C:` free: **`0.43 GB`** (critical); `D:` free: **`19.67 GB`**.
+  - WSL `Ubuntu` VHDX: `D:\WSL\Ubuntu\ext4.vhdx` (`9.58 GB`); WSL `Debian` VHDX: `C:\Users\RD\AppData\Local\wsl\{158b5025-180a-4169-93c2-d5acfda14f0c}` (untouched).
+  - WSL Cargo cache `~/.cargo`: `279M`; `~/orch20-target`: `936M`; `~/orchestra2-target`: `487M`; `~/orchestra2-desktop-target`: `1.6G` (all reused offline, zero downloads).
+  - Native Windows `uvx.exe` confirmed present at `C:\Users\RD\AppData\Roaming\Python\Python312\Scripts\uvx.exe`.
+- **Upgraded native Rust egui desktop (`desktop/src/state.rs`, `desktop/src/main.rs`)** — zero extra dependencies:
+  - Material Design 3 **Dark & Light theme toggle** with distinct tonal palettes.
+  - 8-tab navigation rail: **`AI Chat`**, **`Observatory`**, **`Shield Center`**, **`OpenCode`**, **`VEX Experience`**, **`Compute & GPU`**, **`Kernel & Optimizer`**, **`Diagnostics`**.
+  - **Asynchronous background execution (`spawn_async_command`)** using `mpsc::channel`, `AtomicBool` cancel flag, timeout, child kill, and 64 KiB bounded output — no blocking subprocess calls on the GUI thread.
+  - **AI Chat Workspace**: wired directly to `governor-run` (deterministic zero-LLM + opt-in Shield-gated OpenCode), conversation history, Stop Local Wait button (explicitly distinguished from remote OpenCode session interrupt), and explicit notice that context/reasoning overrides are unavailable on `governor-run`.
+  - **Live Agent Observatory**: real reported events only (`Task Submitted`, `Governor Decision`, `Shield Authorization`, `OpenCode Session`, `Outcome`, `Cancelled`, `Timeout`, `Error`); zero invented progress bars or reasoning traces.
+  - **Shield Center**: inspect default policy, lint, evaluate action, verify audit chain; strict OS sandbox checkbox explicitly disabled; honest banner that Shield is process authorization, not an OS sandbox.
+  - **OpenCode Panel**: endpoint config, status probe, create/get/messages/interrupt/delete session, direct prompt (`--wait-ms`), auth env-var only.
+  - **VEX Workspace**: stats, list, verify hash chain, recommend, quarantine, delete, expire unverified; honest banner forbidding auto-promotion of LLM output.
+  - **Compute & GPU**: live RAM sparkline, KPI tiles, and honest `vram_display()` that never mislabels non-NVIDIA GPUs as `"CPU-Only"`.
+- **OpenCode probe (Windows)**: `opencode v2.6.6` present; ports `4096, 4099, 11434, 8080, 8765` all closed (`False`). No live LLM inference was attempted.
+- **Docs added**: `NOCA-OPENSHELL-COMPATIBILITY.md` (Apache-2.0 facts, platform support, security notes, Colab MCP `uvx.exe` clarification) and `WINDOWS-PACKAGING-2.0.md` (reproducible single-commit packaging procedure without overwriting `D:\AI-Orchestra-Windows-Test`).
+- **Verification run (WSL Ubuntu, `rustc 1.100.1`, `--offline --locked`)**:
+  - Desktop `cargo clippy --all-targets --offline --locked -- -D warnings`: **exit 0** (`3.29s`).
+  - Desktop `cargo test --offline --locked`: **`11 passed; 0 failed; 0 ignored`** (`0.07s`).
+  - Desktop `cargo build --release --offline --locked`: **exit 0** (`1m 15s`).
+
+### Not done / blockers
+
+- Interactive GUI rendering/click-through & screenshots were not executed (no interactive desktop display test for the WSL-built binary; native Windows `cargo`/`rustc` absent).
+- Live OpenCode LLM inference was not run (no local server running on ports `4096/4099/11434/8080`).
+- Persistent Colab MCP session/cell-ID extraction, `cargo-audit`, and remote GitHub Actions remain open.
+
+### Exact next task
+
+When an authorized local inference server (or native Windows Rust toolchain) is available: (1) start `opencode serve` on loopback or an Ollama endpoint and run one bounded live task via `governor-run --opencode-url`, and (2) build the native Windows 2.0 release package following `WINDOWS-PACKAGING-2.0.md` on `D:`.
+
 ## Iteration template for next sessions
 
 ```

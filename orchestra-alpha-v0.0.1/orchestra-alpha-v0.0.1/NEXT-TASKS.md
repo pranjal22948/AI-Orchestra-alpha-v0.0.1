@@ -6,11 +6,11 @@ Status date: 2026-12-22 (after Iteration 2). Full backlog with acceptance criter
 
 ## Immediate next task (exact)
 
-**Iteration 3 completed** `config/shield-policy.example.json`, `shield lint`, `adapters opencode prompt --wait-ms`, `rust-core/tests/cli_2_0.rs` (7/7), and the opt-in Shield-gated `governor-run --opencode-url` path (mock-verified only).
+**Iteration 4 completed** the functional Material 3 desktop workspace (`desktop/src/state.rs`, `desktop/src/main.rs` — 8 tabs, Dark/Light themes, async runner, `11/11` desktop tests, clippy + release build clean), `NOCA-OPENSHELL-COMPATIBILITY.md`, and `WINDOWS-PACKAGING-2.0.md`.
 
 **Next:**
-1. **Live local inference verification** — when an authorized local model endpoint (Ollama / llama.cpp / OpenCode in WSL) is running, execute `governor-run --opencode-url` end-to-end and record raw output honestly without marking unverified prose as `verified_success`.
-2. **Desktop 2.0 panels (`desktop/src/main.rs`)** — add panel entries for `governor-run`, `shield exec` approval flow, and `adapters opencode` status on the existing background channel pattern.
+1. **Live local inference verification** — start an authorized local server (`opencode serve` on loopback or Ollama) and run one bounded live task via `governor-run --opencode-url` / AI Chat tab; save sanitized evidence.
+2. **Native Windows 2.0 build & package** — follow `WINDOWS-PACKAGING-2.0.md` on `D:` once native Windows `rustc`/`cargo` (MSVC) is installed, keeping `D:\AI-Orchestra-Windows-Test` untouched.
 
 ## Then, in order
 

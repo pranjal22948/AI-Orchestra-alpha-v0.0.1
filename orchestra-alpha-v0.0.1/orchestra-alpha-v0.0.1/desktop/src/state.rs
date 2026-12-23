@@ -1,0 +1,635 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Pure state, Material 3 palettes, telemetry parsing, observatory events, and
+//! asynchronous background command runner for the AI Orchestra 2.0 desktop app.
+
+use eframe::egui::Color32;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
+
+pub const MAX_BOUNDED_OUTPUT_BYTES: usize = 65_536;
+pub const MAX_OBSERVATORY_EVENTS: usize = 200;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThemeMode {
+    Dark,
+    Light,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct M3Palette {
+    pub surface: Color32,
+    pub surface_container: Color32,
+    pub surface_container_high: Color32,
+    pub outline_variant: Color32,
+    pub primary: Color32,
+    pub on_primary: Color32,
+    pub primary_container: Color32,
+    pub secondary: Color32,
+    pub tertiary: Color32,
+    pub success: Color32,
+    pub warning: Color32,
+    pub error_container: Color32,
+    pub on_surface: Color32,
+    pub on_surface_variant: Color32,
+    pub code_bg: Color32,
+}
+
+pub const M3_DARK: M3Palette = M3Palette {
+    surface: Color32::from_rgb(14, 17, 23),
+    surface_container: Color32::from_rgb(22, 27, 38),
+    surface_container_high: Color32::from_rgb(31, 38, 54),
+    outline_variant: Color32::from_rgb(47, 57, 78),
+    primary: Color32::from_rgb(168, 199, 250),
+    on_primary: Color32::from_rgb(6, 46, 111),
+    primary_container: Color32::from_rgb(27, 58, 107),
+    secondary: Color32::from_rgb(194, 231, 255),
+    tertiary: Color32::from_rgb(208, 188, 255),
+    success: Color32::from_rgb(109, 213, 140),
+    warning: Color32::from_rgb(253, 214, 99),
+    error_container: Color32::from_rgb(140, 29, 24),
+    on_surface: Color32::from_rgb(227, 232, 242),
+    on_surface_variant: Color32::from_rgb(160, 172, 194),
+    code_bg: Color32::from_rgb(10, 13, 19),
+};
+
+pub const M3_LIGHT: M3Palette = M3Palette {
+    surface: Color32::from_rgb(248, 249, 253),
+    surface_container: Color32::from_rgb(239, 243, 250),
+    surface_container_high: Color32::from_rgb(227, 233, 244),
+    outline_variant: Color32::from_rgb(196, 204, 219),
+    primary: Color32::from_rgb(11, 87, 208),
+    on_primary: Color32::from_rgb(255, 255, 255),
+    primary_container: Color32::from_rgb(211, 227, 253),
+    secondary: Color32::from_rgb(0, 99, 155),
+    tertiary: Color32::from_rgb(101, 85, 143),
+    success: Color32::from_rgb(20, 108, 46),
+    warning: Color32::from_rgb(154, 103, 0),
+    error_container: Color32::from_rgb(249, 222, 220),
+    on_surface: Color32::from_rgb(27, 31, 38),
+    on_surface_variant: Color32::from_rgb(68, 76, 92),
+    code_bg: Color32::from_rgb(232, 236, 244),
+};
+
+impl ThemeMode {
+    pub fn palette(self) -> M3Palette {
+        match self {
+            Self::Dark => M3_DARK,
+            Self::Light => M3_LIGHT,
+        }
+    }
+
+    pub fn toggle(self) -> Self {
+        match self {
+            Self::Dark => Self::Light,
+            Self::Light => Self::Dark,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Dark => "Dark",
+            Self::Light => "Light",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlTab {
+    Chat,
+    Observatory,
+    Shield,
+    OpenCode,
+    Vex,
+    Compute,
+    Kernel,
+    Diagnostics,
+}
+
+impl ControlTab {
+    pub const ALL: [Self; 8] = [
+        Self::Chat,
+        Self::Observatory,
+        Self::Shield,
+        Self::OpenCode,
+        Self::Vex,
+        Self::Compute,
+        Self::Kernel,
+        Self::Diagnostics,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Chat => "AI Chat",
+            Self::Observatory => "Observatory",
+            Self::Shield => "Shield Center",
+            Self::OpenCode => "OpenCode",
+            Self::Vex => "VEX Experience",
+            Self::Compute => "Compute & GPU",
+            Self::Kernel => "Kernel & Optimizer",
+            Self::Diagnostics => "Diagnostics",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AsyncJobKind {
+    GovernorChat,
+    Advisory,
+    Shield,
+    OpenCode,
+    Vex,
+}
+
+#[derive(Clone, Debug)]
+pub struct AsyncJobResult {
+    pub id: u64,
+    pub kind: AsyncJobKind,
+    pub label: String,
+    pub ok: bool,
+    pub cancelled: bool,
+    pub timed_out: bool,
+    pub exit_code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+    pub duration_ms: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct ObservatoryEvent {
+    pub seq: u64,
+    pub stage: String,
+    pub detail: String,
+    pub is_error: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct ChatEntry {
+    pub id: u64,
+    pub prompt: String,
+    pub profile: String,
+    pub backend_label: String,
+    pub status: String,
+    pub response: String,
+    pub verification: String,
+    pub shield_effect: Option<String>,
+    pub duration_ms: u64,
+    pub error: Option<String>,
+}
+
+/// Minimal safe string field extractor for flat JSON keys (no extra crate deps).
+pub fn extract_json_string(s: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\"");
+    let idx = s.find(&needle)?;
+    let rest = &s[idx + needle.len()..];
+    let colon = rest.find(':')?;
+    let after = rest[colon + 1..].trim_start();
+    if let Some(after_quote) = after.strip_prefix('"') {
+        let mut out = String::new();
+        let mut escaped = false;
+        for ch in after_quote.chars() {
+            if escaped {
+                match ch {
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    '"' => out.push('"'),
+                    '\\' => out.push('\\'),
+                    other => out.push(other),
+                }
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                return Some(out);
+            } else {
+                out.push(ch);
+            }
+        }
+        None
+    } else {
+        None
+    }
+}
+
+pub fn extract_json_u64(s: &str, key: &str) -> Option<u64> {
+    let idx = s.find(key)?;
+    let rest = &s[idx + key.len()..];
+    let colon = rest.find(':')?;
+    let digits: String = rest[colon + 1..]
+        .chars()
+        .skip_while(|c| c.is_whitespace())
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    digits.parse().ok()
+}
+
+pub fn extract_json_bool(s: &str, key: &str) -> Option<bool> {
+    let needle = format!("\"{key}\"");
+    let idx = s.find(&needle)?;
+    let rest = &s[idx + needle.len()..];
+    let colon = rest.find(':')?;
+    let after = rest[colon + 1..].trim_start();
+    if after.starts_with("true") {
+        Some(true)
+    } else if after.starts_with("false") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Extract the first occurrence of `"key": value` inside a named object section.
+pub fn extract_section<'a>(s: &'a str, section: &str) -> Option<&'a str> {
+    let needle = format!("\"{section}\"");
+    let idx = s.find(&needle)?;
+    let rest = &s[idx + needle.len()..];
+    let brace = rest.find('{')?;
+    let slice = &rest[brace..];
+    let mut depth = 0i32;
+    let mut in_str = false;
+    let mut esc = false;
+    for (pos, ch) in slice.char_indices() {
+        if in_str {
+            if esc {
+                esc = false;
+            } else if ch == '\\' {
+                esc = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+        } else {
+            match ch {
+                '"' => in_str = true,
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(&slice[..=pos]);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TelemetryHistory {
+    pub ram_used_pct: Vec<f32>,
+    pub total_ram_mib: Option<u64>,
+    pub avail_ram_mib: Option<u64>,
+    pub vram_free_mib: Option<u64>,
+    pub temp_c: Option<u64>,
+    pub gpu_name: Option<String>,
+    pub power_w: Option<String>,
+}
+
+impl TelemetryHistory {
+    pub fn push_sample(&mut self, json_str: &str) {
+        self.total_ram_mib = extract_json_u64(json_str, "\"total\"");
+        self.avail_ram_mib = extract_json_u64(json_str, "\"available\"");
+        self.vram_free_mib = extract_json_u64(json_str, "\"vram_free\"");
+        self.temp_c = extract_json_u64(json_str, "\"temperature\"");
+        self.gpu_name = extract_json_string(json_str, "gpu_name")
+            .or_else(|| extract_json_string(json_str, "gpu"))
+            .filter(|g| !g.trim().is_empty() && g != "null");
+        self.power_w = extract_json_u64(json_str, "\"power_w\"")
+            .or_else(|| extract_json_u64(json_str, "\"power\""))
+            .map(|w| format!("{w} W"));
+        if let (Some(total), Some(avail)) = (self.total_ram_mib, self.avail_ram_mib) {
+            if total > 0 {
+                let used_pct =
+                    ((total.saturating_sub(avail)) as f32 / total as f32).clamp(0.0, 1.0);
+                if self.ram_used_pct.len() >= 30 {
+                    self.ram_used_pct.remove(0);
+                }
+                self.ram_used_pct.push(used_pct);
+            }
+        }
+    }
+
+    pub fn latest(&self) -> f32 {
+        self.ram_used_pct.last().copied().unwrap_or(0.0)
+    }
+
+    /// Never label a detected non-NVIDIA GPU as "CPU-Only".
+    pub fn vram_display(&self) -> String {
+        if let Some(m) = self.vram_free_mib {
+            format!("{:.1} GiB", m as f64 / 1024.0)
+        } else if let Some(ref gpu) = self.gpu_name {
+            format!("N/A ({gpu})")
+        } else {
+            "Unavailable / CPU-Only".into()
+        }
+    }
+}
+
+#[cfg(test)]
+pub fn bounded_bytes_to_string(bytes: &[u8], max_bytes: usize) -> String {
+    if bytes.len() <= max_bytes {
+        String::from_utf8_lossy(bytes).into_owned()
+    } else {
+        let mut s = String::from_utf8_lossy(&bytes[..max_bytes]).into_owned();
+        s.push_str("\n...[output truncated at 64 KiB]...");
+        s
+    }
+}
+
+/// Spawn a subprocess on a background thread with timeout, cancellation flag,
+/// bounded output capture, and safe child cleanup. Never blocks the UI thread.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_async_command(
+    id: u64,
+    kind: AsyncJobKind,
+    label: String,
+    program: PathBuf,
+    args: Vec<String>,
+    cwd: PathBuf,
+    timeout: Duration,
+    cancel: Arc<AtomicBool>,
+    tx: mpsc::Sender<AsyncJobResult>,
+) {
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        let mut cmd = Command::new(&program);
+        cmd.args(&args)
+            .current_dir(&cwd)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        let mut child: Child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = tx.send(AsyncJobResult {
+                    id,
+                    kind,
+                    label,
+                    ok: false,
+                    cancelled: false,
+                    timed_out: false,
+                    exit_code: None,
+                    stdout: String::new(),
+                    stderr: format!("Failed to spawn {}: {e}", program.display()),
+                    duration_ms: start.elapsed().as_millis() as u64,
+                });
+                return;
+            }
+        };
+
+        let stdout_pipe = child.stdout.take();
+        let stderr_pipe = child.stderr.take();
+        let stdout_handle = std::thread::spawn(move || read_bounded_pipe(stdout_pipe));
+        let stderr_handle = std::thread::spawn(move || read_bounded_pipe(stderr_pipe));
+
+        let mut cancelled = false;
+        let mut timed_out = false;
+        let status = loop {
+            if cancel.load(Ordering::Relaxed) {
+                cancelled = true;
+                let _ = child.kill();
+                break child.wait().ok();
+            }
+            if start.elapsed() >= timeout {
+                timed_out = true;
+                let _ = child.kill();
+                break child.wait().ok();
+            }
+            match child.try_wait() {
+                Ok(Some(s)) => break Some(s),
+                Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+                Err(_) => {
+                    let _ = child.kill();
+                    break child.wait().ok();
+                }
+            }
+        };
+
+        let stdout = stdout_handle.join().unwrap_or_default();
+        let stderr = stderr_handle.join().unwrap_or_default();
+        let exit_code = status.and_then(|s| s.code());
+        let ok = !cancelled && !timed_out && status.is_some_and(|s| s.success());
+        let _ = tx.send(AsyncJobResult {
+            id,
+            kind,
+            label,
+            ok,
+            cancelled,
+            timed_out,
+            exit_code,
+            stdout,
+            stderr,
+            duration_ms: start.elapsed().as_millis() as u64,
+        });
+    });
+}
+
+fn read_bounded_pipe<R: std::io::Read>(pipe: Option<R>) -> String {
+    let Some(mut r) = pipe else {
+        return String::new();
+    };
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let mut truncated = false;
+    loop {
+        match r.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                if buf.len() < MAX_BOUNDED_OUTPUT_BYTES {
+                    let take = (MAX_BOUNDED_OUTPUT_BYTES - buf.len()).min(n);
+                    buf.extend_from_slice(&chunk[..take]);
+                    if take < n {
+                        truncated = true;
+                    }
+                } else {
+                    truncated = true;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    let mut s = String::from_utf8_lossy(&buf).into_owned();
+    if truncated {
+        s.push_str("\n...[output truncated at 64 KiB]...");
+    }
+    s
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_governor_run_args(
+    task: &str,
+    profile: &str,
+    use_opencode: bool,
+    opencode_url: &str,
+    provider: &str,
+    model: &str,
+    wait_ms: u64,
+    policy_path: &Path,
+    audit_path: &Path,
+) -> Vec<String> {
+    let mut args = vec![
+        "governor-run".to_string(),
+        task.to_string(),
+        "--profile".to_string(),
+        profile.to_string(),
+    ];
+    if use_opencode && !opencode_url.trim().is_empty() {
+        args.push("--opencode-url".into());
+        args.push(opencode_url.trim().into());
+        if !provider.trim().is_empty() && !model.trim().is_empty() {
+            args.push("--opencode-provider".into());
+            args.push(provider.trim().into());
+            args.push("--opencode-model".into());
+            args.push(model.trim().into());
+        }
+        args.push("--wait-ms".into());
+        args.push(wait_ms.to_string());
+        if policy_path.is_file() {
+            args.push("--policy".into());
+            args.push(policy_path.to_string_lossy().into_owned());
+        }
+        args.push("--audit".into());
+        args.push(audit_path.to_string_lossy().into_owned());
+    }
+    args
+}
+
+/// Parse an actual `governor-run` JSON response without inventing missing data.
+#[allow(clippy::too_many_arguments)]
+pub fn parse_governor_result(
+    id: u64,
+    prompt: &str,
+    profile: &str,
+    raw_stdout: &str,
+    raw_stderr: &str,
+    duration_ms: u64,
+    cancelled: bool,
+    timed_out: bool,
+) -> (ChatEntry, Vec<(String, String, bool)>) {
+    let mut events = Vec::new();
+    if cancelled {
+        events.push((
+            "Cancelled".into(),
+            "Local wait/process stopped by user. Note: remote OpenCode session cancellation must be triggered separately via Interrupt Session.".into(),
+            true,
+        ));
+        return (
+            ChatEntry {
+                id,
+                prompt: prompt.into(),
+                profile: profile.into(),
+                backend_label: "cancelled".into(),
+                status: "cancelled".into(),
+                response: String::new(),
+                verification: "not performed".into(),
+                shield_effect: None,
+                duration_ms,
+                error: Some("Cancelled locally".into()),
+            },
+            events,
+        );
+    }
+    if timed_out {
+        events.push(("Timeout".into(), "Local subprocess timed out and was terminated.".into(), true));
+        return (
+            ChatEntry {
+                id,
+                prompt: prompt.into(),
+                profile: profile.into(),
+                backend_label: "timeout".into(),
+                status: "timed_out".into(),
+                response: String::new(),
+                verification: "not performed".into(),
+                shield_effect: None,
+                duration_ms,
+                error: Some("Execution timed out".into()),
+            },
+            events,
+        );
+    }
+
+    let status = extract_json_string(raw_stdout, "status").unwrap_or_else(|| "error".into());
+    let answer = extract_json_string(raw_stdout, "answer").unwrap_or_default();
+    let reason = extract_json_string(raw_stdout, "reason");
+    let exec_mode = extract_section(raw_stdout, "execution")
+        .and_then(|sec| extract_json_string(sec, "mode"))
+        .unwrap_or_else(|| "unknown".into());
+    let admission = extract_section(raw_stdout, "admission")
+        .and_then(|sec| extract_json_string(sec, "status"))
+        .unwrap_or_else(|| "unknown".into());
+    let shield_effect = extract_section(raw_stdout, "shield_decision")
+        .and_then(|sec| extract_json_string(sec, "effect"));
+    let session_id = extract_section(raw_stdout, "backend")
+        .and_then(|sec| extract_json_string(sec, "session_id"));
+    let ver_sec = extract_section(raw_stdout, "verification");
+    let ver_performed = ver_sec
+        .and_then(|s| extract_json_bool(s, "performed"))
+        .unwrap_or(false);
+    let ver_verified = ver_sec
+        .and_then(|s| extract_json_bool(s, "verified"))
+        .unwrap_or(false);
+    let ver_method = ver_sec
+        .and_then(|s| extract_json_string(s, "method"))
+        .unwrap_or_else(|| "none".into());
+    let verification = if ver_performed {
+        format!(
+            "{} ({ver_method})",
+            if ver_verified { "verified" } else { "failed" }
+        )
+    } else {
+        "unverified (no independent verifier ran)".into()
+    };
+
+    events.push((
+        "Governor Decision".into(),
+        format!("admission={admission}, mode={exec_mode}, profile={profile}"),
+        admission != "admitted",
+    ));
+    if let Some(ref eff) = shield_effect {
+        events.push((
+            "Shield Authorization".into(),
+            format!("net.request effect={eff}"),
+            eff != "allow",
+        ));
+    }
+    if let Some(ref sid) = session_id {
+        events.push(("OpenCode Session".into(), format!("session_id={sid}"), false));
+    }
+    events.push((
+        "Outcome".into(),
+        format!("status={status}, verification={verification}, duration={duration_ms}ms"),
+        status != "completed",
+    ));
+
+    let error = if status != "completed" {
+        reason.or_else(|| {
+            let trimmed = raw_stderr.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        })
+    } else {
+        None
+    };
+
+    (
+        ChatEntry {
+            id,
+            prompt: prompt.into(),
+            profile: profile.into(),
+            backend_label: exec_mode,
+            status,
+            response: answer,
+            verification,
+            shield_effect,
+            duration_ms,
+            error,
+        },
+        events,
+    )
+}

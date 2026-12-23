@@ -1,62 +1,66 @@
 // SPDX-License-Identifier: Apache-2.0
-//! AI Orchestra 2.0 — Material 3 Desktop Control Center.
+//! AI Orchestra 2.0 — Functional Material 3 Desktop Workspace.
 //!
-//! Built in pure egui 0.31 with a Material 3 (Material You) tonal dark design
-//! system: navigation rail, elevated rounded cards, live vector sparkline,
-//! KPI metric tiles, Adaptive Intelligence Kernel controls, and Self-Correction
-//! diagnostics — with zero extra dependencies and 0 RustSec advisories.
+//! Pure egui 0.31 with zero extra crate dependencies:
+//! - Material 3 Dark & Light themes with navigation rail
+//! - Asynchronous background execution (no blocking subprocess calls on UI thread)
+//! - AI Chat workspace wired to `governor-run` (deterministic + opt-in OpenCode)
+//! - Live Agent Observatory (real reported events only, zero fabricated progress)
+//! - Shield Approval Center (inspect, lint, evaluate, audit-verify; not an OS sandbox)
+//! - OpenCode integration panel (config, status, session lifecycle, prompt, interrupt)
+//! - VEX Experience workspace (list, stats, verify, recommend, quarantine, delete, expire)
+//! - Compute & GPU dashboard (sparkline, KPI tiles, honest non-NVIDIA telemetry)
+
+mod state;
 
 use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke, Vec2};
+use state::{
+    build_governor_run_args, parse_governor_result, spawn_async_command, AsyncJobKind,
+    AsyncJobResult, ChatEntry, ControlTab, M3Palette, ObservatoryEvent, TelemetryHistory,
+    ThemeMode, MAX_OBSERVATORY_EVENTS,
+};
 use std::{
     path::PathBuf,
     process::{Child, Command, Stdio},
-    sync::mpsc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
     time::Duration,
 };
 
-// Material 3 Expressive Dark Tonal Palette
-const M3_SURFACE: Color32 = Color32::from_rgb(14, 17, 23);
-const M3_SURFACE_CONTAINER: Color32 = Color32::from_rgb(22, 27, 38);
-const M3_SURFACE_CONTAINER_HIGH: Color32 = Color32::from_rgb(31, 38, 54);
-const M3_OUTLINE_VARIANT: Color32 = Color32::from_rgb(47, 57, 78);
-const M3_PRIMARY: Color32 = Color32::from_rgb(168, 199, 250);
-const M3_ON_PRIMARY: Color32 = Color32::from_rgb(6, 46, 111);
-const M3_PRIMARY_CONTAINER: Color32 = Color32::from_rgb(27, 58, 107);
-const M3_SECONDARY: Color32 = Color32::from_rgb(194, 231, 255);
-const M3_TERTIARY: Color32 = Color32::from_rgb(208, 188, 255);
-const M3_SUCCESS: Color32 = Color32::from_rgb(109, 213, 140);
-const M3_ERROR_CONTAINER: Color32 = Color32::from_rgb(140, 29, 24);
-const M3_ON_SURFACE: Color32 = Color32::from_rgb(227, 232, 242);
-const M3_ON_SURFACE_VARIANT: Color32 = Color32::from_rgb(160, 172, 194);
+fn apply_material3_theme(ctx: &egui::Context, p: M3Palette, dark: bool) {
+    let mut visuals = if dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
+    visuals.panel_fill = p.surface;
+    visuals.window_fill = p.surface_container;
+    visuals.extreme_bg_color = p.code_bg;
+    visuals.faint_bg_color = p.surface_container;
+    visuals.override_text_color = Some(p.on_surface);
 
-fn apply_material3_theme(ctx: &egui::Context) {
-    let mut visuals = egui::Visuals::dark();
-    visuals.panel_fill = M3_SURFACE;
-    visuals.window_fill = M3_SURFACE_CONTAINER;
-    visuals.extreme_bg_color = Color32::from_rgb(10, 13, 19);
-    visuals.faint_bg_color = M3_SURFACE_CONTAINER;
-    visuals.override_text_color = Some(M3_ON_SURFACE);
-
-    visuals.widgets.noninteractive.bg_fill = M3_SURFACE_CONTAINER;
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, M3_OUTLINE_VARIANT);
+    visuals.widgets.noninteractive.bg_fill = p.surface_container;
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.outline_variant);
     visuals.widgets.noninteractive.corner_radius = CornerRadius::same(12);
 
-    visuals.widgets.inactive.bg_fill = M3_SURFACE_CONTAINER_HIGH;
-    visuals.widgets.inactive.weak_bg_fill = M3_SURFACE_CONTAINER_HIGH;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, M3_OUTLINE_VARIANT);
+    visuals.widgets.inactive.bg_fill = p.surface_container_high;
+    visuals.widgets.inactive.weak_bg_fill = p.surface_container_high;
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.outline_variant);
     visuals.widgets.inactive.corner_radius = CornerRadius::same(18);
 
-    visuals.widgets.hovered.bg_fill = M3_PRIMARY_CONTAINER;
-    visuals.widgets.hovered.weak_bg_fill = M3_PRIMARY_CONTAINER;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, M3_PRIMARY);
+    visuals.widgets.hovered.bg_fill = p.primary_container;
+    visuals.widgets.hovered.weak_bg_fill = p.primary_container;
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.primary);
     visuals.widgets.hovered.corner_radius = CornerRadius::same(18);
 
-    visuals.widgets.active.bg_fill = M3_PRIMARY;
-    visuals.widgets.active.fg_stroke = Stroke::new(1.5, M3_ON_PRIMARY);
+    visuals.widgets.active.bg_fill = p.primary;
+    visuals.widgets.active.fg_stroke = Stroke::new(1.5_f32, p.on_primary);
     visuals.widgets.active.corner_radius = CornerRadius::same(18);
 
-    visuals.selection.bg_fill = M3_PRIMARY_CONTAINER;
-    visuals.selection.stroke = Stroke::new(1.0, M3_PRIMARY);
+    visuals.selection.bg_fill = p.primary_container;
+    visuals.selection.stroke = Stroke::new(1.0_f32, p.primary);
 
     let mut style = (*ctx.style()).clone();
     style.visuals = visuals;
@@ -66,53 +70,64 @@ fn apply_material3_theme(ctx: &egui::Context) {
     ctx.set_style(style);
 }
 
-fn m3_card(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
+fn m3_card(ui: &mut egui::Ui, p: M3Palette, add_contents: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new()
-        .fill(M3_SURFACE_CONTAINER)
-        .stroke(Stroke::new(1.0, M3_OUTLINE_VARIANT))
+        .fill(p.surface_container)
+        .stroke(Stroke::new(1.0_f32, p.outline_variant))
         .corner_radius(CornerRadius::same(16))
         .inner_margin(Margin::same(16))
         .show(ui, add_contents);
 }
 
-fn m3_kpi_tile(ui: &mut egui::Ui, label: &str, value: &str, accent: Color32) {
+fn m3_kpi_tile(ui: &mut egui::Ui, p: M3Palette, label: &str, value: &str, accent: Color32) {
     egui::Frame::new()
-        .fill(M3_SURFACE_CONTAINER_HIGH)
-        .stroke(Stroke::new(1.0, M3_OUTLINE_VARIANT))
+        .fill(p.surface_container_high)
+        .stroke(Stroke::new(1.0_f32, p.outline_variant))
         .corner_radius(CornerRadius::same(14))
         .inner_margin(Margin::symmetric(14, 10))
         .show(ui, |ui| {
             ui.set_min_width(132.0);
-            ui.label(RichText::new(label).size(11.5).color(M3_ON_SURFACE_VARIANT));
-            ui.label(RichText::new(value).size(18.0).strong().color(accent));
+            ui.label(RichText::new(label).size(11.5).color(p.on_surface_variant));
+            ui.label(RichText::new(value).size(17.0).strong().color(accent));
         });
 }
 
-fn m3_filled_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
-    let btn = egui::Button::new(RichText::new(text).strong().color(M3_ON_PRIMARY))
-        .fill(M3_PRIMARY)
+fn m3_filled_button(ui: &mut egui::Ui, p: M3Palette, text: &str, enabled: bool) -> egui::Response {
+    let btn = egui::Button::new(RichText::new(text).strong().color(p.on_primary))
+        .fill(p.primary)
         .corner_radius(CornerRadius::same(20))
         .min_size(Vec2::new(0.0, 34.0));
     ui.add_enabled(enabled, btn)
 }
 
-fn m3_danger_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
-    let btn = egui::Button::new(RichText::new(text).strong().color(M3_ON_SURFACE))
-        .fill(M3_ERROR_CONTAINER)
+fn m3_danger_button(ui: &mut egui::Ui, p: M3Palette, text: &str) -> egui::Response {
+    let btn = egui::Button::new(RichText::new(text).strong().color(p.on_surface))
+        .fill(p.error_container)
         .corner_radius(CornerRadius::same(20))
         .min_size(Vec2::new(0.0, 34.0));
     ui.add(btn)
 }
 
-fn draw_sparkline(ui: &mut egui::Ui, samples: &[f32], accent: Color32) {
+fn m3_banner(ui: &mut egui::Ui, p: M3Palette, accent: Color32, text: &str) {
+    egui::Frame::new()
+        .fill(p.surface_container_high)
+        .stroke(Stroke::new(1.0_f32, accent))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.label(RichText::new(text).size(12.0).color(p.on_surface));
+        });
+}
+
+fn draw_sparkline(ui: &mut egui::Ui, p: M3Palette, samples: &[f32], accent: Color32) {
     let desired = Vec2::new(ui.available_width().max(220.0), 64.0);
     let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, CornerRadius::same(10), Color32::from_rgb(12, 16, 24));
+    painter.rect_filled(rect, CornerRadius::same(10), p.code_bg);
     painter.rect_stroke(
         rect,
         CornerRadius::same(10),
-        Stroke::new(1.0, M3_OUTLINE_VARIANT),
+        Stroke::new(1.0_f32, p.outline_variant),
         egui::StrokeKind::Inside,
     );
     if samples.len() < 2 {
@@ -121,7 +136,7 @@ fn draw_sparkline(ui: &mut egui::Ui, samples: &[f32], accent: Color32) {
             egui::Align2::CENTER_CENTER,
             "Collecting telemetry samples...",
             egui::FontId::proportional(12.0),
-            M3_ON_SURFACE_VARIANT,
+            p.on_surface_variant,
         );
         return;
     }
@@ -139,10 +154,10 @@ fn draw_sparkline(ui: &mut egui::Ui, samples: &[f32], accent: Color32) {
         })
         .collect();
     for pair in pts.windows(2) {
-        painter.line_segment([pair[0], pair[1]], Stroke::new(2.2, accent));
+        painter.line_segment([pair[0], pair[1]], Stroke::new(2.2_f32, accent));
     }
     if let Some(&last) = pts.last() {
-        painter.circle_filled(last, 3.8, M3_SECONDARY);
+        painter.circle_filled(last, 3.8, p.secondary);
     }
 }
 
@@ -208,7 +223,6 @@ fn telemetry() -> String {
     }
 }
 
-/// Candidate locations for the orchestra-core binary, most specific first.
 fn core_candidates(root: &std::path::Path) -> Vec<PathBuf> {
     let name = if cfg!(windows) {
         "orchestra-core.exe"
@@ -238,79 +252,12 @@ fn core_path(root: &std::path::Path) -> PathBuf {
     if let Some(found) = candidates.iter().find(|p| p.is_file()) {
         return found.clone();
     }
-    // Fallback preserves the historical crate-local release path so the UI can
-    // report the exact missing binary location.
     root.join("rust-core/target/release")
         .join(if cfg!(windows) {
             "orchestra-core.exe"
         } else {
             "orchestra-core"
         })
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ControlTab {
-    Overview,
-    RoutingScheduler,
-    Optimizer,
-    SelfCorrection,
-    Diagnostics,
-}
-
-impl ControlTab {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Overview => "Overview & Run",
-            Self::RoutingScheduler => "Kernel & Routing",
-            Self::Optimizer => "Optimizer & Pareto",
-            Self::SelfCorrection => "Self-Correction",
-            Self::Diagnostics => "Diagnostics",
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-struct TelemetryHistory {
-    ram_used_pct: Vec<f32>,
-    total_ram_mib: Option<u64>,
-    avail_ram_mib: Option<u64>,
-    vram_free_mib: Option<u64>,
-    temp_c: Option<u64>,
-}
-
-impl TelemetryHistory {
-    fn push_sample(&mut self, json_str: &str) {
-        self.total_ram_mib = extract_json_u64(json_str, "\"total\"");
-        self.avail_ram_mib = extract_json_u64(json_str, "\"available\"");
-        self.vram_free_mib = extract_json_u64(json_str, "\"vram_free\"");
-        self.temp_c = extract_json_u64(json_str, "\"temperature\"");
-        if let (Some(total), Some(avail)) = (self.total_ram_mib, self.avail_ram_mib) {
-            if total > 0 {
-                let used_pct =
-                    ((total.saturating_sub(avail)) as f32 / total as f32).clamp(0.0, 1.0);
-                if self.ram_used_pct.len() >= 30 {
-                    self.ram_used_pct.remove(0);
-                }
-                self.ram_used_pct.push(used_pct);
-            }
-        }
-    }
-
-    fn latest(&self) -> f32 {
-        self.ram_used_pct.last().copied().unwrap_or(0.0)
-    }
-}
-
-fn extract_json_u64(s: &str, key: &str) -> Option<u64> {
-    let idx = s.find(key)?;
-    let rest = &s[idx + key.len()..];
-    let colon = rest.find(':')?;
-    let digits: String = rest[colon + 1..]
-        .chars()
-        .skip_while(|c| c.is_whitespace())
-        .take_while(|c| c.is_ascii_digit())
-        .collect();
-    digits.parse().ok()
 }
 
 struct App {
@@ -322,54 +269,294 @@ struct App {
     reasoning_budget: u32,
     use_adaptive_controller: bool,
     tab: ControlTab,
+    theme: ThemeMode,
+    theme_applied: bool,
+    // Telemetry background channel
     rx: mpsc::Receiver<String>,
     telemetry: String,
     history: TelemetryHistory,
+    // Async command execution channel
+    async_tx: mpsc::Sender<AsyncJobResult>,
+    async_rx: mpsc::Receiver<AsyncJobResult>,
+    async_cancel: Option<Arc<AtomicBool>>,
+    async_busy: bool,
+    async_label: String,
+    next_job_id: u64,
+    pending_chat_prompt: Option<(u64, String, String)>,
+    // Chat & Observatory state
+    chat_history: Vec<ChatEntry>,
+    chat_use_opencode: bool,
+    chat_wait_ms: u64,
+    observatory: Vec<ObservatoryEvent>,
+    next_event_seq: u64,
+    // Shield Center state
+    shield_policy_path: String,
+    shield_audit_path: String,
+    shield_action: String,
+    shield_resource: String,
+    shield_output: String,
+    strict_sandbox_mode: bool,
+    // OpenCode Panel state
+    opencode_url: String,
+    opencode_provider: String,
+    opencode_model: String,
+    opencode_session_id: String,
+    opencode_prompt: String,
+    opencode_output: String,
+    // VEX Workspace state
+    vex_db_path: String,
+    vex_query_task: String,
+    vex_target_id: String,
+    vex_quarantine_reason: String,
+    vex_expire_secs: String,
+    vex_output: String,
+    // Shared advisory & legacy job runner
     advisory: String,
     child: Option<Child>,
     status: String,
     log_tail: String,
     log_dirty: bool,
-    theme_applied: bool,
 }
 
 impl App {
-    fn run_advisory_cmd(&mut self, args: &[&str]) {
-        let core = core_path(&self.root);
-        if !core.is_file() {
-            self.advisory = missing_core_message(&core);
+    fn new(root: PathBuf, rx: mpsc::Receiver<String>) -> Self {
+        let (async_tx, async_rx) = mpsc::channel();
+        let policy_default = root
+            .join("config/shield-policy.example.json")
+            .to_string_lossy()
+            .into_owned();
+        let audit_default = root
+            .join("data/shield-audit.jsonl")
+            .to_string_lossy()
+            .into_owned();
+        let vex_default = root.join("data/vex.sqlite").to_string_lossy().into_owned();
+        Self {
+            root,
+            repo: String::new(),
+            task: String::new(),
+            profile: "balanced".into(),
+            effort_profile: "balanced".into(),
+            reasoning_budget: 512,
+            use_adaptive_controller: true,
+            tab: ControlTab::Chat,
+            theme: ThemeMode::Dark,
+            theme_applied: false,
+            rx,
+            telemetry: "Collecting telemetry...".into(),
+            history: TelemetryHistory::default(),
+            async_tx,
+            async_rx,
+            async_cancel: None,
+            async_busy: false,
+            async_label: String::new(),
+            next_job_id: 1,
+            pending_chat_prompt: None,
+            chat_history: Vec::new(),
+            chat_use_opencode: false,
+            chat_wait_ms: 15_000,
+            observatory: Vec::new(),
+            next_event_seq: 1,
+            shield_policy_path: policy_default,
+            shield_audit_path: audit_default,
+            shield_action: "net.request".into(),
+            shield_resource: "http://127.0.0.1:4099".into(),
+            shield_output: String::new(),
+            strict_sandbox_mode: false,
+            opencode_url: "http://127.0.0.1:4099".into(),
+            opencode_provider: String::new(),
+            opencode_model: String::new(),
+            opencode_session_id: String::new(),
+            opencode_prompt: String::new(),
+            opencode_output: String::new(),
+            vex_db_path: vex_default,
+            vex_query_task: String::new(),
+            vex_target_id: String::new(),
+            vex_quarantine_reason: String::new(),
+            vex_expire_secs: "86400".into(),
+            vex_output: String::new(),
+            advisory: String::new(),
+            child: None,
+            status: "Ready".into(),
+            log_tail: String::new(),
+            log_dirty: true,
+        }
+    }
+
+    fn push_event(&mut self, stage: impl Into<String>, detail: impl Into<String>, is_error: bool) {
+        let ev = ObservatoryEvent {
+            seq: self.next_event_seq,
+            stage: stage.into(),
+            detail: detail.into(),
+            is_error,
+        };
+        self.next_event_seq += 1;
+        if self.observatory.len() >= MAX_OBSERVATORY_EVENTS {
+            self.observatory.remove(0);
+        }
+        self.observatory.push(ev);
+    }
+
+    fn run_core_async(&mut self, kind: AsyncJobKind, label: &str, args: Vec<String>) {
+        if self.async_busy {
+            self.push_event(
+                "Busy",
+                format!("Ignored '{label}' while '{}' is still running.", self.async_label),
+                true,
+            );
             return;
         }
-        match Command::new(&core)
-            .args(args)
-            .current_dir(&self.root)
-            .output()
-        {
-            Ok(o) if o.status.success() => {
-                let out = String::from_utf8_lossy(&o.stdout).into_owned();
-                self.advisory = format_advisory_output(&out);
-            }
-            Ok(o) => {
-                let code = o
-                    .status
-                    .code()
-                    .map_or_else(|| "signal".to_string(), |c| c.to_string());
-                let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
-                let stdout = String::from_utf8_lossy(&o.stdout).into_owned();
-                let detail = if stderr.trim().is_empty() {
-                    stdout
-                } else {
-                    stderr
-                };
-                self.advisory = format!(
-                    "Advisory command failed (exit {code}): {}",
-                    bounded_text(&detail, 600)
-                );
-            }
-            Err(e) => {
-                self.advisory = format!("Advisory command unavailable: {e} ({})", core.display());
+        let core = core_path(&self.root);
+        if !core.is_file() {
+            let msg = missing_core_message(&core);
+            self.assign_output(&kind, msg.clone());
+            self.push_event("Missing Binary", msg, true);
+            return;
+        }
+        let id = self.next_job_id;
+        self.next_job_id += 1;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.async_cancel = Some(Arc::clone(&cancel));
+        self.async_busy = true;
+        self.async_label = label.to_string();
+        self.status = format!("Running: {label}");
+        self.push_event("Task Submitted", format!("#{id} {label}"), false);
+        spawn_async_command(
+            id,
+            kind,
+            label.to_string(),
+            core,
+            args,
+            self.root.clone(),
+            Duration::from_secs(60),
+            cancel,
+            self.async_tx.clone(),
+        );
+    }
+
+    fn cancel_async(&mut self) {
+        if let Some(flag) = &self.async_cancel {
+            flag.store(true, Ordering::Relaxed);
+            self.status = "Cancelling local wait/process...".into();
+        }
+    }
+
+    fn assign_output(&mut self, kind: &AsyncJobKind, text: String) {
+        match kind {
+            AsyncJobKind::Advisory | AsyncJobKind::GovernorChat => self.advisory = text,
+            AsyncJobKind::Shield => self.shield_output = text,
+            AsyncJobKind::OpenCode => self.opencode_output = text,
+            AsyncJobKind::Vex => self.vex_output = text,
+        }
+    }
+
+    fn handle_async_result(&mut self, res: AsyncJobResult) {
+        self.async_busy = false;
+        self.async_cancel = None;
+        self.async_label.clear();
+
+        if res.kind == AsyncJobKind::GovernorChat {
+            if let Some((pid, prompt, profile)) = self.pending_chat_prompt.take() {
+                if pid == res.id {
+                    let (entry, evs) = parse_governor_result(
+                        res.id,
+                        &prompt,
+                        &profile,
+                        &res.stdout,
+                        &res.stderr,
+                        res.duration_ms,
+                        res.cancelled,
+                        res.timed_out,
+                    );
+                    self.status = format!("Chat #{}: {}", entry.id, entry.status);
+                    for (stage, detail, is_err) in evs {
+                        self.push_event(stage, detail, is_err);
+                    }
+                    self.chat_history.push(entry);
+                    self.advisory = format_advisory_output(if res.stdout.trim().is_empty() {
+                        &res.stderr
+                    } else {
+                        &res.stdout
+                    });
+                    return;
+                }
             }
         }
+
+        let display = if res.cancelled {
+            format!(
+                "[Cancelled locally after {} ms] Local subprocess terminated. Remote OpenCode sessions require explicit Interrupt Session.",
+                res.duration_ms
+            )
+        } else if res.timed_out {
+            format!(
+                "[Timed out after {} ms] Local subprocess terminated.",
+                res.duration_ms
+            )
+        } else if res.ok {
+            format_advisory_output(&res.stdout)
+        } else {
+            let code = res
+                .exit_code
+                .map_or_else(|| "signal".to_string(), |c| c.to_string());
+            let detail = if res.stderr.trim().is_empty() {
+                &res.stdout
+            } else {
+                &res.stderr
+            };
+            format!(
+                "Command failed (exit {code}, {} ms):\n{}",
+                res.duration_ms,
+                bounded_text(detail, 1200)
+            )
+        };
+
+        self.status = if res.cancelled {
+            "Cancelled locally".into()
+        } else if res.timed_out {
+            "Timed out".into()
+        } else if res.ok {
+            format!("Done: {} ({} ms)", res.label, res.duration_ms)
+        } else {
+            format!("Error: {}", res.label)
+        };
+        self.push_event(
+            if res.ok { "Response Received" } else { "Error" },
+            format!("{} ({} ms, ok={})", res.label, res.duration_ms, res.ok),
+            !res.ok,
+        );
+        self.assign_output(&res.kind, display);
+    }
+
+    fn run_advisory_cmd(&mut self, label: &str, args: Vec<String>) {
+        self.run_core_async(AsyncJobKind::Advisory, label, args);
+    }
+
+    fn submit_chat(&mut self) {
+        let prompt = self.task.trim().to_string();
+        if prompt.is_empty() || self.async_busy {
+            return;
+        }
+        let policy_path = PathBuf::from(&self.shield_policy_path);
+        let audit_path = PathBuf::from(&self.shield_audit_path);
+        let args = build_governor_run_args(
+            &prompt,
+            &self.profile,
+            self.chat_use_opencode,
+            &self.opencode_url,
+            &self.opencode_provider,
+            &self.opencode_model,
+            self.chat_wait_ms,
+            &policy_path,
+            &audit_path,
+        );
+        let id = self.next_job_id;
+        self.pending_chat_prompt = Some((id, prompt, self.profile.clone()));
+        let mode_label = if self.chat_use_opencode {
+            "governor-run (opt-in OpenCode)"
+        } else {
+            "governor-run (deterministic / fail-closed)"
+        };
+        self.run_core_async(AsyncJobKind::GovernorChat, mode_label, args);
     }
 
     fn launch(&mut self, args: Vec<String>) {
@@ -394,7 +581,7 @@ impl App {
             Ok(c) => {
                 self.child = Some(c);
                 self.log_dirty = true;
-                self.status = "Running; see log below".into();
+                self.status = "Running background job; see Diagnostics log".into();
             }
             Err(e) => self.status = e.to_string(),
         }
@@ -405,13 +592,16 @@ impl App {
             let _ = c.kill();
             let _ = c.wait();
             self.log_dirty = true;
-            self.status = "Stopped by user".into();
+            self.status = "Background job stopped by user".into();
         }
     }
 }
 
 impl Drop for App {
     fn drop(&mut self) {
+        if let Some(flag) = &self.async_cancel {
+            flag.store(true, Ordering::Relaxed);
+        }
         if let Some(mut c) = self.child.take() {
             let _ = c.kill();
             let _ = c.wait();
@@ -421,13 +611,17 @@ impl Drop for App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        let p = self.theme.palette();
         if !self.theme_applied {
-            apply_material3_theme(ctx);
+            apply_material3_theme(ctx, p, self.theme == ThemeMode::Dark);
             self.theme_applied = true;
         }
         while let Ok(s) = self.rx.try_recv() {
             self.history.push_sample(&s);
             self.telemetry = s;
+        }
+        while let Ok(res) = self.async_rx.try_recv() {
+            self.handle_async_result(res);
         }
         if let Some(c) = self.child.as_mut() {
             match c.try_wait() {
@@ -445,11 +639,11 @@ impl eframe::App for App {
 
         // Material 3 Navigation Rail
         egui::SidePanel::left("m3_nav_rail")
-            .exact_width(210.0)
+            .exact_width(214.0)
             .frame(
                 egui::Frame::new()
-                    .fill(M3_SURFACE_CONTAINER)
-                    .stroke(Stroke::new(1.0, M3_OUTLINE_VARIANT))
+                    .fill(p.surface_container)
+                    .stroke(Stroke::new(1.0_f32, p.outline_variant))
                     .inner_margin(Margin::same(14)),
             )
             .show(ctx, |ui| {
@@ -457,72 +651,74 @@ impl eframe::App for App {
                     RichText::new("AI ORCHESTRA")
                         .size(16.0)
                         .strong()
-                        .color(M3_PRIMARY),
+                        .color(p.primary),
                 );
                 ui.label(
                     RichText::new(format!("v{} • Apache-2.0", env!("CARGO_PKG_VERSION")))
                         .size(11.5)
-                        .color(M3_ON_SURFACE_VARIANT),
+                        .color(p.on_surface_variant),
                 );
-                ui.add_space(12.0);
-                for t in [
-                    ControlTab::Overview,
-                    ControlTab::RoutingScheduler,
-                    ControlTab::Optimizer,
-                    ControlTab::SelfCorrection,
-                    ControlTab::Diagnostics,
-                ] {
+                ui.add_space(10.0);
+                for t in ControlTab::ALL {
                     let selected = self.tab == t;
                     let fill = if selected {
-                        M3_PRIMARY_CONTAINER
+                        p.primary_container
                     } else {
                         Color32::TRANSPARENT
                     };
                     let txt_col = if selected {
-                        M3_PRIMARY
+                        p.primary
                     } else {
-                        M3_ON_SURFACE_VARIANT
+                        p.on_surface_variant
                     };
                     let btn = egui::Button::new(RichText::new(t.label()).size(13.5).color(txt_col))
                         .fill(fill)
                         .stroke(if selected {
-                            Stroke::new(1.0, M3_PRIMARY)
+                            Stroke::new(1.0_f32, p.primary)
                         } else {
                             Stroke::NONE
                         })
                         .corner_radius(CornerRadius::same(20))
-                        .min_size(Vec2::new(ui.available_width(), 36.0));
+                        .min_size(Vec2::new(ui.available_width(), 34.0));
                     if ui.add(btn).clicked() {
                         self.tab = t;
                     }
                 }
+                ui.add_space(8.0);
+                if ui
+                    .button(format!("Theme: {} (Toggle)", self.theme.label()))
+                    .clicked()
+                {
+                    self.theme = self.theme.toggle();
+                    self.theme_applied = false;
+                }
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
                     egui::Frame::new()
-                        .fill(M3_SURFACE_CONTAINER_HIGH)
+                        .fill(p.surface_container_high)
                         .corner_radius(CornerRadius::same(12))
                         .inner_margin(Margin::same(10))
                         .show(ui, |ui| {
-                            let badge_col = if self.child.is_some() {
-                                M3_TERTIARY
+                            let badge_col = if self.async_busy || self.child.is_some() {
+                                p.tertiary
                             } else {
-                                M3_SUCCESS
+                                p.success
                             };
                             ui.label(
-                                RichText::new(format!("● {}", self.status))
-                                    .size(12.0)
+                                RichText::new(format!("● {}", bounded_text(&self.status, 42)))
+                                    .size(11.5)
                                     .strong()
                                     .color(badge_col),
                             );
                             ui.label(
                                 RichText::new("First Ideology:\nAgents are not models.")
-                                    .size(11.0)
-                                    .color(M3_ON_SURFACE_VARIANT),
+                                    .size(10.5)
+                                    .color(p.on_surface_variant),
                             );
                         });
                 });
             });
 
-        // Material 3 Main Surface
+        // Main Surface
         egui::CentralPanel::default().show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -530,20 +726,19 @@ impl eframe::App for App {
                         RichText::new(self.tab.label())
                             .size(22.0)
                             .strong()
-                            .color(M3_ON_SURFACE),
+                            .color(p.on_surface),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Web Dashboard").clicked() {
-                            let _ = Command::new(python())
-                                .args(["-m", "webbrowser", "http://127.0.0.1:8765"])
-                                .spawn();
+                        if self.async_busy && m3_danger_button(ui, p, "Stop Local Wait").clicked()
+                        {
+                            self.cancel_async();
                         }
-                        if self.child.is_some() && m3_danger_button(ui, "Stop Job").clicked() {
+                        if self.child.is_some() && m3_danger_button(ui, p, "Stop Job").clicked() {
                             self.stop_child();
                         }
                     });
                 });
-                ui.add_space(6.0);
+                ui.add_space(4.0);
 
                 // KPI Metric Strip
                 ui.horizontal_wrapped(|ui| {
@@ -553,363 +748,813 @@ impl eframe::App for App {
                         .avail_ram_mib
                         .map(|m| format!("{:.1} GiB", m as f64 / 1024.0))
                         .unwrap_or_else(|| "N/A".into());
-                    let vram = self
-                        .history
-                        .vram_free_mib
-                        .map(|m| format!("{:.1} GiB", m as f64 / 1024.0))
-                        .unwrap_or_else(|| "CPU-Only".into());
+                    let vram = self.history.vram_display();
                     let temp = self
                         .history
                         .temp_c
                         .map(|t| format!("{t} °C"))
                         .unwrap_or_else(|| "N/A".into());
-                    m3_kpi_tile(ui, "Host RAM Used", &ram_pct, M3_PRIMARY);
-                    m3_kpi_tile(ui, "Available RAM", &avail, M3_SUCCESS);
-                    m3_kpi_tile(ui, "Free VRAM", &vram, M3_TERTIARY);
-                    m3_kpi_tile(ui, "GPU Temp", &temp, M3_SECONDARY);
+                    m3_kpi_tile(ui, p, "Host RAM Used", &ram_pct, p.primary);
+                    m3_kpi_tile(ui, p, "Available RAM", &avail, p.success);
+                    m3_kpi_tile(ui, p, "Free VRAM", &vram, p.tertiary);
+                    m3_kpi_tile(ui, p, "GPU Temp", &temp, p.secondary);
                 });
                 ui.add_space(6.0);
 
-                // Tab-specific Material 3 Card
-                m3_card(ui, |ui| match self.tab {
-                    ControlTab::Overview => {
-                        ui.label(
-                            RichText::new("Live Memory Utilization Trend")
-                                .strong()
-                                .color(M3_PRIMARY),
-                        );
-                        draw_sparkline(ui, &self.history.ram_used_pct, M3_PRIMARY);
-                        ui.add_space(4.0);
-                        ui.label(
-                            RichText::new("Raw Telemetry Snapshot")
-                                .size(12.0)
-                                .color(M3_ON_SURFACE_VARIANT),
-                        );
-                        ui.monospace(&self.telemetry);
-                    }
-                    ControlTab::RoutingScheduler => {
-                        ui.label(
-                            RichText::new("Autonomous Kernel & Dynamic DAG Controls")
-                                .strong()
-                                .color(M3_PRIMARY),
-                        );
-                        ui.horizontal_wrapped(|ui| {
-                            if ui.button("Kernel Explainability Plan").clicked() {
-                                let t = if self.task.trim().is_empty() {
-                                    "Audit backend API concurrency".to_string()
-                                } else {
-                                    self.task.clone()
-                                };
-                                let ep = self.effort_profile.clone();
-                                self.run_advisory_cmd(&[
-                                    "kernel-plan",
-                                    &t,
-                                    "--profile",
-                                    &ep,
-                                    "--reasoning-supported",
-                                ]);
-                            }
-                            if ui.button("Adaptive Intelligence Plan").clicked() {
-                                let t = if self.task.trim().is_empty() {
-                                    "Audit backend API concurrency".to_string()
-                                } else {
-                                    self.task.clone()
-                                };
-                                let out_s = self.reasoning_budget.max(256).to_string();
-                                let ep = self.effort_profile.clone();
-                                self.run_advisory_cmd(&[
-                                    "intelligence-plan",
-                                    &t,
-                                    "--profile",
-                                    &ep,
-                                    "--output",
-                                    &out_s,
-                                    "--reasoning-supported",
-                                ]);
-                            }
-                            if ui.button("Preview Dynamic Route").clicked() {
-                                let t = if self.task.trim().is_empty() {
-                                    "Audit backend API concurrency".to_string()
-                                } else {
-                                    self.task.clone()
-                                };
-                                self.run_advisory_cmd(&["route", &t]);
-                            }
-                            if ui.button("Scheduler Trace").clicked() {
-                                let tp = self.root.join("data/rust/scheduler-trace.json");
-                                self.advisory = std::fs::read_to_string(tp)
-                                    .unwrap_or_else(|_| "No scheduler trace recorded yet.".into());
-                            }
-                            if ui.button("Simulate Scheduler").clicked() {
-                                self.run_advisory_cmd(&["simulate-scheduler"]);
-                            }
-                        });
-                    }
-                    ControlTab::Optimizer => {
-                        ui.label(
-                            RichText::new("Closed-Loop Optimizer, Pareto & Model Residency")
-                                .strong()
-                                .color(M3_PRIMARY),
-                        );
-                        ui.horizontal_wrapped(|ui| {
-                            if ui.button("Optimizer Advice").clicked() {
-                                let root_s = self.root.to_string_lossy().into_owned();
-                                self.run_advisory_cmd(&["optimize", &root_s]);
-                            }
-                            if ui.button("Closed-Loop Tune (Balanced)").clicked() {
-                                let root_s = self.root.to_string_lossy().into_owned();
-                                self.run_advisory_cmd(&["tune", &root_s, "--profile", "balanced"]);
-                            }
-                            if ui.button("Live Residency State").clicked() {
-                                let root_s = self.root.to_string_lossy().into_owned();
-                                self.run_advisory_cmd(&["residency", &root_s]);
-                            }
-                            if ui.button("Engine Advisor").clicked() {
-                                self.run_advisory_cmd(&["engines"]);
-                            }
-                        });
-                    }
-                    ControlTab::SelfCorrection => {
-                        ui.label(
-                            RichText::new("Self-Reflection, Failure Memory & System Health")
-                                .strong()
-                                .color(M3_TERTIARY),
-                        );
-                        ui.horizontal_wrapped(|ui| {
-                            if ui.button("Failure Memory Patterns").clicked() {
-                                let root_s = self.root.to_string_lossy().into_owned();
-                                self.run_advisory_cmd(&["failure-memory", &root_s]);
-                            }
-                            if ui.button("Kernel Explainability Plan").clicked() {
-                                let t = if self.task.trim().is_empty() {
-                                    "Audit authentication sandbox and fix deadlock".to_string()
-                                } else {
-                                    self.task.clone()
-                                };
-                                let ep = self.effort_profile.clone();
-                                self.run_advisory_cmd(&[
-                                    "kernel-plan",
-                                    &t,
-                                    "--profile",
-                                    &ep,
-                                    "--reasoning-supported",
-                                ]);
-                            }
-                            if ui.button("Cascade 9-Stage Plan").clicked() {
-                                let t = if self.task.trim().is_empty() {
-                                    "Compute 42 * 13".to_string()
-                                } else {
-                                    self.task.clone()
-                                };
-                                self.run_advisory_cmd(&["cascade-plan", &t]);
-                            }
-                            if ui.button("Calibration Check").clicked() {
-                                self.run_advisory_cmd(&["calibration-check"]);
-                            }
-                            if ui.button("Model Fingerprints").clicked() {
-                                self.run_advisory_cmd(&["fingerprints"]);
-                            }
-                        });
-                    }
-                    ControlTab::Diagnostics => {
-                        ui.label(
-                            RichText::new("Hardware Abstraction & RTX 5080 Constrained Planning")
-                                .strong()
-                                .color(M3_PRIMARY),
-                        );
-                        ui.horizontal_wrapped(|ui| {
-                            if ui.button("Hardware Diagnostics").clicked() {
-                                self.run_advisory_cmd(&["hardware"]);
-                            }
-                            if ui.button("Hardware Backends").clicked() {
-                                self.run_advisory_cmd(&["hardware-backends"]);
-                            }
-                            if ui.button("RTX 5080 Constrained Plan (14.5G)").clicked() {
-                                // Flags must match `orchestra-core constrain-plan --profile NAME ...`.
-                                self.run_advisory_cmd(&[
-                                    "constrain-plan",
-                                    "--profile",
-                                    "rtx5080-constrained",
-                                    "--topology",
-                                    "dense",
-                                    "--layers",
-                                    "64",
-                                    "--per-layer",
-                                    "180",
-                                    "--base",
-                                    "7600",
-                                    "--kv",
-                                    "1024",
-                                ]);
-                            }
-                            if ui.button("KV Budget (5.6G / 8K / 2 slots)").clicked() {
-                                self.run_advisory_cmd(&["kv-budget", "5630", "8192", "2"]);
-                            }
-                            if ui.button("Governor Plan (Live Hardware)").clicked() {
-                                let t = if self.task.trim().is_empty() {
-                                    "Audit authentication sandbox and fix deadlock".to_string()
-                                } else {
-                                    self.task.clone()
-                                };
-                                let ep = self.effort_profile.clone();
-                                self.run_advisory_cmd(&[
-                                    "governor-plan",
-                                    &t,
-                                    "--profile",
-                                    &ep,
-                                    "--reasoning-supported",
-                                ]);
-                            }
-                            if ui.button("Adapter Status (No Probe)").clicked() {
-                                let root_s = self.root.to_string_lossy().into_owned();
-                                self.run_advisory_cmd(&[
-                                    "adapters",
-                                    "status",
-                                    "--root",
-                                    &root_s,
-                                    "--no-probe",
-                                ]);
-                            }
-                            if ui.button("VEX Statistics").clicked() {
-                                let db = self
-                                    .root
-                                    .join("data/vex.sqlite")
-                                    .to_string_lossy()
-                                    .into_owned();
-                                self.run_advisory_cmd(&["vex", "stats", &db]);
-                            }
-                        });
-                    }
-                });
-
-                if !self.advisory.is_empty() {
-                    ui.add_space(4.0);
-                    m3_card(ui, |ui| {
-                        ui.label(
-                            RichText::new("Live Advisory & Kernel Output")
-                                .strong()
-                                .color(M3_SECONDARY),
-                        );
-                        egui::ScrollArea::vertical()
-                            .id_salt("advisory_scroll")
-                            .max_height(150.0)
-                            .show(ui, |ui| {
-                                ui.monospace(&self.advisory);
-                            });
-                    });
+                match self.tab {
+                    ControlTab::Chat => self.render_chat_tab(ui, p),
+                    ControlTab::Observatory => self.render_observatory_tab(ui, p),
+                    ControlTab::Shield => self.render_shield_tab(ui, p),
+                    ControlTab::OpenCode => self.render_opencode_tab(ui, p),
+                    ControlTab::Vex => self.render_vex_tab(ui, p),
+                    ControlTab::Compute => self.render_compute_tab(ui, p),
+                    ControlTab::Kernel => self.render_kernel_tab(ui, p),
+                    ControlTab::Diagnostics => self.render_diagnostics_tab(ui, p),
                 }
-
-                ui.add_space(6.0);
-                // Interactive Task Workspace Card
-                m3_card(ui, |ui| {
-                    ui.label(
-                        RichText::new("Interactive Task Workspace")
-                            .strong()
-                            .color(M3_PRIMARY),
-                    );
-                    ui.label(RichText::new("Repository path").color(M3_ON_SURFACE_VARIANT));
-                    ui.text_edit_singleline(&mut self.repo);
-                    ui.label(RichText::new("Task prompt").color(M3_ON_SURFACE_VARIANT));
-                    ui.text_edit_multiline(&mut self.task);
-                    ui.horizontal_wrapped(|ui| {
-                        egui::ComboBox::from_label("Operating Profile")
-                            .selected_text(&self.profile)
-                            .show_ui(ui, |ui| {
-                                for p in [
-                                    "eco",
-                                    "balanced",
-                                    "performance",
-                                    "deep",
-                                    "cyber-lab",
-                                    "gaming",
-                                ] {
-                                    ui.selectable_value(&mut self.profile, p.into(), p);
-                                }
-                            });
-                        egui::ComboBox::from_label("Effort / Energy")
-                            .selected_text(&self.effort_profile)
-                            .show_ui(ui, |ui| {
-                                for ep in [
-                                    "balanced",
-                                    "fast",
-                                    "quality",
-                                    "min-energy",
-                                    "min-memory",
-                                    "battery",
-                                ] {
-                                    ui.selectable_value(&mut self.effort_profile, ep.into(), ep);
-                                }
-                            });
-                    });
-                    ui.horizontal_wrapped(|ui| {
-                        ui.checkbox(
-                            &mut self.use_adaptive_controller,
-                            "Adaptive Intelligence Controller",
-                        );
-                        ui.add(
-                            egui::Slider::new(&mut self.reasoning_budget, 0..=2048)
-                                .text("Reasoning Budget (tok)"),
-                        );
-                    });
-                    ui.horizontal_wrapped(|ui| {
-                        let can_run =
-                            self.child.is_none() && !self.repo.is_empty() && !self.task.is_empty();
-                        if m3_filled_button(ui, "Run Orchestra Review", can_run).clicked() {
-                            let mut run_args = vec![
-                                "run".into(),
-                                self.root.to_string_lossy().into_owned(),
-                                self.repo.clone(),
-                                self.task.clone(),
-                                self.profile.clone(),
-                            ];
-                            if self.use_adaptive_controller {
-                                run_args.push("--adaptive-controller".into());
-                            }
-                            self.launch_program(core_path(&self.root), run_args);
-                        }
-                        ui.add_enabled_ui(self.child.is_none(), |ui| {
-                            if ui.button("Suggest Local Models").clicked() {
-                                self.launch(vec!["model_recommend.py".into()]);
-                            }
-                            if ui.button("Evaluate Machine").clicked() {
-                                self.launch(vec![
-                                    "preflight.py".into(),
-                                    "--report".into(),
-                                    "machine-report.json".into(),
-                                ]);
-                            }
-                            if ui.button("Short Hardware Bench").clicked() {
-                                self.launch(vec!["machine_bench.py".into(), "--run".into()]);
-                            }
-                        });
-                    });
-                });
-
-                ui.add_space(6.0);
-                // Job Log Card
-                m3_card(ui, |ui| {
-                    ui.label(
-                        RichText::new("Latest Job Log (bounded 16 KiB)")
-                            .strong()
-                            .color(M3_ON_SURFACE_VARIANT),
-                    );
-                    if self.child.is_some() || self.log_dirty {
-                        let log = read_tail(self.root.join("desktop-run.log"));
-                        self.log_tail = String::from_utf8_lossy(&log).into_owned();
-                        self.log_dirty = false;
-                    }
-                    egui::ScrollArea::vertical()
-                        .id_salt("log_scroll")
-                        .max_height(110.0)
-                        .show(ui, |ui| {
-                            ui.monospace(&self.log_tail);
-                        });
-                });
             });
         });
 
-        let repaint_secs = if self.child.is_some() { 1 } else { 3 };
-        ctx.request_repaint_after(Duration::from_secs(repaint_secs));
+        let repaint_ms = if self.async_busy || self.child.is_some() {
+            100
+        } else {
+            1500
+        };
+        ctx.request_repaint_after(Duration::from_millis(repaint_ms));
+    }
+}
+
+impl App {
+    fn render_chat_tab(&mut self, ui: &mut egui::Ui, p: M3Palette) {
+        m3_card(ui, p, |ui| {
+            ui.label(
+                RichText::new("Submit Task via Governor (`governor-run`)")
+                    .strong()
+                    .color(p.primary),
+            );
+            m3_banner(
+                ui,
+                p,
+                p.primary,
+                "Deterministic tasks (e.g. 'Compute 42 * 13') execute locally and are recomputed. Model-backed tasks require opting into OpenCode and passing Shield net.request policy. Responses are never simulated.",
+            );
+            ui.add_space(4.0);
+            ui.label(RichText::new("Prompt").color(p.on_surface_variant));
+            ui.text_edit_multiline(&mut self.task);
+            ui.horizontal_wrapped(|ui| {
+                egui::ComboBox::from_label("Profile")
+                    .selected_text(&self.profile)
+                    .show_ui(ui, |ui| {
+                        for prof in ["eco", "balanced", "performance", "deep"] {
+                            ui.selectable_value(&mut self.profile, prof.into(), prof);
+                        }
+                    });
+                ui.checkbox(
+                    &mut self.chat_use_opencode,
+                    "Opt-in OpenCode backend (Shield-gated)",
+                );
+            });
+            if self.chat_use_opencode {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Endpoint:");
+                    ui.text_edit_singleline(&mut self.opencode_url);
+                    ui.label("Provider:");
+                    ui.add(egui::TextEdit::singleline(&mut self.opencode_provider).desired_width(110.0));
+                    ui.label("Model:");
+                    ui.add(egui::TextEdit::singleline(&mut self.opencode_model).desired_width(150.0));
+                });
+            }
+            ui.label(
+                RichText::new(
+                    "Context window override & reasoning budget override: unavailable on governor-run CLI (shown explicitly rather than silently ignored).",
+                )
+                .size(11.5)
+                .color(p.on_surface_variant),
+            );
+            ui.horizontal_wrapped(|ui| {
+                let can_send = !self.async_busy && !self.task.trim().is_empty();
+                if m3_filled_button(ui, p, "Send Task", can_send).clicked() {
+                    self.submit_chat();
+                }
+                if self.async_busy && m3_danger_button(ui, p, "Stop Local Wait").clicked() {
+                    self.cancel_async();
+                }
+                if !self.chat_history.is_empty() && ui.button("Clear History").clicked() {
+                    self.chat_history.clear();
+                }
+            });
+        });
+
+        ui.add_space(6.0);
+        m3_card(ui, p, |ui| {
+            ui.label(
+                RichText::new(format!("Conversation History ({})", self.chat_history.len()))
+                    .strong()
+                    .color(p.secondary),
+            );
+            if self.chat_history.is_empty() {
+                ui.label(
+                    RichText::new("No tasks submitted yet. Try: Compute 42 * 13")
+                        .color(p.on_surface_variant),
+                );
+            } else {
+                for entry in self.chat_history.iter().rev() {
+                    egui::Frame::new()
+                        .fill(p.surface_container_high)
+                        .stroke(Stroke::new(1.0_f32, p.outline_variant))
+                        .corner_radius(CornerRadius::same(12))
+                        .inner_margin(Margin::same(12))
+                        .show(ui, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    RichText::new(format!("#{}", entry.id))
+                                        .strong()
+                                        .color(p.primary),
+                                );
+                                let sc = if entry.status == "completed" {
+                                    p.success
+                                } else {
+                                    p.warning
+                                };
+                                ui.label(RichText::new(&entry.status).strong().color(sc));
+                                ui.label(
+                                    RichText::new(format!(
+                                        "mode={} | profile={} | {} ms",
+                                        entry.backend_label, entry.profile, entry.duration_ms
+                                    ))
+                                    .size(11.5)
+                                    .color(p.on_surface_variant),
+                                );
+                                if let Some(ref eff) = entry.shield_effect {
+                                    ui.label(
+                                        RichText::new(format!("shield={eff}"))
+                                            .size(11.5)
+                                            .color(p.tertiary),
+                                    );
+                                }
+                            });
+                            ui.label(RichText::new(format!("Prompt: {}", entry.prompt)).strong());
+                            if !entry.response.is_empty() {
+                                ui.monospace(&entry.response);
+                            }
+                            if let Some(ref err) = entry.error {
+                                ui.label(
+                                    RichText::new(format!("Error / Reason: {err}"))
+                                        .color(p.warning),
+                                );
+                            }
+                            ui.label(
+                                RichText::new(format!("Verification: {}", entry.verification))
+                                    .size(11.5)
+                                    .color(p.on_surface_variant),
+                            );
+                        });
+                    ui.add_space(4.0);
+                }
+            }
+        });
+    }
+
+    fn render_observatory_tab(&mut self, ui: &mut egui::Ui, p: M3Palette) {
+        m3_card(ui, p, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Live Agent Observatory (Reported Events Only)")
+                        .strong()
+                        .color(p.primary),
+                );
+                if !self.observatory.is_empty() && ui.button("Clear Events").clicked() {
+                    self.observatory.clear();
+                }
+            });
+            m3_banner(
+                ui,
+                p,
+                p.secondary,
+                "Only actual events reported by Orchestra are shown. No synthetic progress percentages, tool activity, or fake reasoning traces are invented.",
+            );
+            ui.add_space(4.0);
+            if self.observatory.is_empty() {
+                ui.label(
+                    RichText::new("No execution events yet. Submit a task in AI Chat or run a Shield/OpenCode/VEX check.")
+                        .color(p.on_surface_variant),
+                );
+            } else {
+                for ev in self.observatory.iter().rev() {
+                    let col = if ev.is_error { p.warning } else { p.success };
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(format!("[{:03}] {}", ev.seq, ev.stage))
+                                .strong()
+                                .color(col),
+                        );
+                        ui.monospace(&ev.detail);
+                    });
+                }
+            }
+        });
+    }
+
+    fn render_shield_tab(&mut self, ui: &mut egui::Ui, p: M3Palette) {
+        m3_card(ui, p, |ui| {
+            ui.label(
+                RichText::new("Shield Policy & Audit Center")
+                    .strong()
+                    .color(p.primary),
+            );
+            m3_banner(
+                ui,
+                p,
+                p.warning,
+                "Shield is a process authorization mechanism, NOT a complete operating-system sandbox. Strict sandbox mode remains disabled until OS isolation is verified.",
+            );
+            ui.add_enabled(
+                false,
+                egui::Checkbox::new(
+                    &mut self.strict_sandbox_mode,
+                    "Strict OS Sandbox Mode (Unavailable — requires verified OS isolation)",
+                ),
+            );
+            ui.horizontal(|ui| {
+                ui.label("Policy file:");
+                ui.text_edit_singleline(&mut self.shield_policy_path);
+            });
+            ui.horizontal(|ui| {
+                ui.label("Audit log:");
+                ui.text_edit_singleline(&mut self.shield_audit_path);
+            });
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Inspect Default Policy").clicked() {
+                    self.run_core_async(
+                        AsyncJobKind::Shield,
+                        "shield default-policy",
+                        vec!["shield".into(), "default-policy".into()],
+                    );
+                }
+                if ui.button("Lint Policy").clicked() {
+                    let pp = self.shield_policy_path.clone();
+                    self.run_core_async(
+                        AsyncJobKind::Shield,
+                        "shield lint",
+                        vec!["shield".into(), "lint".into(), pp],
+                    );
+                }
+                if ui.button("Verify Audit Chain").clicked() {
+                    let ap = self.shield_audit_path.clone();
+                    self.run_core_async(
+                        AsyncJobKind::Shield,
+                        "shield audit-verify",
+                        vec!["shield".into(), "audit-verify".into(), ap],
+                    );
+                }
+            });
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Action:");
+                ui.add(egui::TextEdit::singleline(&mut self.shield_action).desired_width(140.0));
+                ui.label("Resource:");
+                ui.text_edit_singleline(&mut self.shield_resource);
+                if ui.button("Evaluate Action").clicked() {
+                    let mut args = vec![
+                        "shield".into(),
+                        "evaluate".into(),
+                        self.shield_action.clone(),
+                        self.shield_resource.clone(),
+                    ];
+                    if PathBuf::from(&self.shield_policy_path).is_file() {
+                        args.push("--policy".into());
+                        args.push(self.shield_policy_path.clone());
+                    }
+                    self.run_core_async(AsyncJobKind::Shield, "shield evaluate", args);
+                }
+            });
+            if !self.shield_output.is_empty() {
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .id_salt("shield_out")
+                    .max_height(240.0)
+                    .show(ui, |ui| {
+                        ui.monospace(&self.shield_output);
+                    });
+            }
+        });
+    }
+
+    fn render_opencode_tab(&mut self, ui: &mut egui::Ui, p: M3Palette) {
+        m3_card(ui, p, |ui| {
+            ui.label(
+                RichText::new("OpenCode Integration (Loopback Only)")
+                    .strong()
+                    .color(p.primary),
+            );
+            m3_banner(
+                ui,
+                p,
+                p.secondary,
+                "Auth is read exclusively from OPENCODE_SERVER_PASSWORD or ORCHESTRA_OPENCODE_AUTH env vars and is never echoed in the UI or logs. Native Windows OpenCode is installed as opencode.cmd.",
+            );
+            ui.horizontal(|ui| {
+                ui.label("Endpoint URL:");
+                ui.text_edit_singleline(&mut self.opencode_url);
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Provider:");
+                ui.add(egui::TextEdit::singleline(&mut self.opencode_provider).desired_width(130.0));
+                ui.label("Model:");
+                ui.add(egui::TextEdit::singleline(&mut self.opencode_model).desired_width(190.0));
+                ui.label("Session ID:");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.opencode_session_id).desired_width(190.0),
+                );
+            });
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Probe Status").clicked() {
+                    let root_s = self.root.to_string_lossy().into_owned();
+                    self.run_core_async(
+                        AsyncJobKind::OpenCode,
+                        "adapters status",
+                        vec!["adapters".into(), "status".into(), "--root".into(), root_s],
+                    );
+                }
+                if ui.button("Create Session").clicked() {
+                    let mut args = vec![
+                        "adapters".into(),
+                        "opencode".into(),
+                        "create".into(),
+                        "--url".into(),
+                        self.opencode_url.clone(),
+                    ];
+                    if !self.opencode_provider.trim().is_empty()
+                        && !self.opencode_model.trim().is_empty()
+                    {
+                        args.push("--provider".into());
+                        args.push(self.opencode_provider.trim().into());
+                        args.push("--model".into());
+                        args.push(self.opencode_model.trim().into());
+                    }
+                    self.run_core_async(AsyncJobKind::OpenCode, "opencode create", args);
+                }
+                let has_sess = !self.opencode_session_id.trim().is_empty();
+                ui.add_enabled_ui(has_sess, |ui| {
+                    if ui.button("Get Session").clicked() {
+                        self.run_core_async(
+                            AsyncJobKind::OpenCode,
+                            "opencode get",
+                            vec![
+                                "adapters".into(),
+                                "opencode".into(),
+                                "get".into(),
+                                "--url".into(),
+                                self.opencode_url.clone(),
+                                "--session".into(),
+                                self.opencode_session_id.trim().into(),
+                            ],
+                        );
+                    }
+                    if ui.button("List Messages").clicked() {
+                        self.run_core_async(
+                            AsyncJobKind::OpenCode,
+                            "opencode messages",
+                            vec![
+                                "adapters".into(),
+                                "opencode".into(),
+                                "messages".into(),
+                                "--url".into(),
+                                self.opencode_url.clone(),
+                                "--session".into(),
+                                self.opencode_session_id.trim().into(),
+                            ],
+                        );
+                    }
+                    if ui.button("Interrupt Remote Session").clicked() {
+                        self.run_core_async(
+                            AsyncJobKind::OpenCode,
+                            "opencode interrupt",
+                            vec![
+                                "adapters".into(),
+                                "opencode".into(),
+                                "interrupt".into(),
+                                "--url".into(),
+                                self.opencode_url.clone(),
+                                "--session".into(),
+                                self.opencode_session_id.trim().into(),
+                            ],
+                        );
+                    }
+                    if ui.button("Delete Session").clicked() {
+                        self.run_core_async(
+                            AsyncJobKind::OpenCode,
+                            "opencode delete",
+                            vec![
+                                "adapters".into(),
+                                "opencode".into(),
+                                "delete".into(),
+                                "--url".into(),
+                                self.opencode_url.clone(),
+                                "--session".into(),
+                                self.opencode_session_id.trim().into(),
+                            ],
+                        );
+                    }
+                });
+            });
+            ui.horizontal(|ui| {
+                ui.label("Direct Prompt:");
+                ui.text_edit_singleline(&mut self.opencode_prompt);
+                let can_prompt = !self.opencode_session_id.trim().is_empty()
+                    && !self.opencode_prompt.trim().is_empty();
+                if m3_filled_button(ui, p, "Send Prompt", can_prompt).clicked() {
+                    self.run_core_async(
+                        AsyncJobKind::OpenCode,
+                        "opencode prompt",
+                        vec![
+                            "adapters".into(),
+                            "opencode".into(),
+                            "prompt".into(),
+                            "--url".into(),
+                            self.opencode_url.clone(),
+                            "--session".into(),
+                            self.opencode_session_id.trim().into(),
+                            "--text".into(),
+                            self.opencode_prompt.clone(),
+                            "--wait-ms".into(),
+                            self.chat_wait_ms.to_string(),
+                        ],
+                    );
+                }
+            });
+            if !self.opencode_output.is_empty() {
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .id_salt("oc_out")
+                    .max_height(240.0)
+                    .show(ui, |ui| {
+                        ui.monospace(&self.opencode_output);
+                    });
+            }
+        });
+    }
+
+    fn render_vex_tab(&mut self, ui: &mut egui::Ui, p: M3Palette) {
+        m3_card(ui, p, |ui| {
+            ui.label(
+                RichText::new("VEX Verified Experience Workspace")
+                    .strong()
+                    .color(p.primary),
+            );
+            m3_banner(
+                ui,
+                p,
+                p.tertiary,
+                "LLM responses are never auto-promoted to verified_success. Recording a verified outcome requires an independent verifier name and evidence.",
+            );
+            ui.horizontal(|ui| {
+                ui.label("Database path:");
+                ui.text_edit_singleline(&mut self.vex_db_path);
+            });
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Stats").clicked() {
+                    self.run_core_async(
+                        AsyncJobKind::Vex,
+                        "vex stats",
+                        vec!["vex".into(), "stats".into(), self.vex_db_path.clone()],
+                    );
+                }
+                if ui.button("List Experiences").clicked() {
+                    self.run_core_async(
+                        AsyncJobKind::Vex,
+                        "vex list",
+                        vec!["vex".into(), "list".into(), self.vex_db_path.clone()],
+                    );
+                }
+                if ui.button("Verify Hash Chain").clicked() {
+                    self.run_core_async(
+                        AsyncJobKind::Vex,
+                        "vex verify",
+                        vec!["vex".into(), "verify".into(), self.vex_db_path.clone()],
+                    );
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("Recommend for task:");
+                ui.text_edit_singleline(&mut self.vex_query_task);
+                if ui.button("Get Recommendations").clicked()
+                    && !self.vex_query_task.trim().is_empty()
+                {
+                    self.run_core_async(
+                        AsyncJobKind::Vex,
+                        "vex recommend",
+                        vec![
+                            "vex".into(),
+                            "recommend".into(),
+                            self.vex_db_path.clone(),
+                            self.vex_query_task.clone(),
+                        ],
+                    );
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Record ID:");
+                ui.add(egui::TextEdit::singleline(&mut self.vex_target_id).desired_width(60.0));
+                ui.label("Reason:");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.vex_quarantine_reason).desired_width(140.0),
+                );
+                if ui.button("Quarantine").clicked() && !self.vex_target_id.trim().is_empty() {
+                    self.run_core_async(
+                        AsyncJobKind::Vex,
+                        "vex quarantine",
+                        vec![
+                            "vex".into(),
+                            "quarantine".into(),
+                            self.vex_db_path.clone(),
+                            self.vex_target_id.trim().into(),
+                            "--reason".into(),
+                            if self.vex_quarantine_reason.trim().is_empty() {
+                                "manual quarantine".into()
+                            } else {
+                                self.vex_quarantine_reason.trim().into()
+                            },
+                        ],
+                    );
+                }
+                if ui.button("Delete").clicked() && !self.vex_target_id.trim().is_empty() {
+                    self.run_core_async(
+                        AsyncJobKind::Vex,
+                        "vex delete",
+                        vec![
+                            "vex".into(),
+                            "delete".into(),
+                            self.vex_db_path.clone(),
+                            self.vex_target_id.trim().into(),
+                        ],
+                    );
+                }
+                ui.label("Expire > secs:");
+                ui.add(egui::TextEdit::singleline(&mut self.vex_expire_secs).desired_width(80.0));
+                if ui.button("Expire Unverified").clicked() {
+                    self.run_core_async(
+                        AsyncJobKind::Vex,
+                        "vex expire",
+                        vec![
+                            "vex".into(),
+                            "expire".into(),
+                            self.vex_db_path.clone(),
+                            "--older-than-secs".into(),
+                            self.vex_expire_secs.trim().into(),
+                            "--keep-verified".into(),
+                        ],
+                    );
+                }
+            });
+            if !self.vex_output.is_empty() {
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .id_salt("vex_out")
+                    .max_height(240.0)
+                    .show(ui, |ui| {
+                        ui.monospace(&self.vex_output);
+                    });
+            }
+        });
+    }
+
+    fn render_compute_tab(&mut self, ui: &mut egui::Ui, p: M3Palette) {
+        m3_card(ui, p, |ui| {
+            ui.label(
+                RichText::new("Live Memory Utilization Trend (Measured)")
+                    .strong()
+                    .color(p.primary),
+            );
+            draw_sparkline(ui, p, &self.history.ram_used_pct, p.primary);
+            ui.horizontal_wrapped(|ui| {
+                let gpu_txt = self
+                    .history
+                    .gpu_name
+                    .as_deref()
+                    .unwrap_or("No discrete GPU reported by telemetry");
+                let pwr_txt = self.history.power_w.as_deref().unwrap_or("Unavailable");
+                ui.label(format!("GPU: {gpu_txt}"));
+                ui.label(format!("| Power: {pwr_txt}"));
+            });
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Hardware Diagnostics").clicked() {
+                    self.run_advisory_cmd("hardware", vec!["hardware".into()]);
+                }
+                if ui.button("Hardware Backends").clicked() {
+                    self.run_advisory_cmd("hardware-backends", vec!["hardware-backends".into()]);
+                }
+                if ui.button("RTX 5080 Constrained Plan (14.5G)").clicked() {
+                    self.run_advisory_cmd(
+                        "constrain-plan",
+                        vec![
+                            "constrain-plan".into(),
+                            "--profile".into(),
+                            "rtx5080-constrained".into(),
+                            "--topology".into(),
+                            "dense".into(),
+                            "--layers".into(),
+                            "64".into(),
+                            "--per-layer".into(),
+                            "180".into(),
+                            "--base".into(),
+                            "7600".into(),
+                            "--kv".into(),
+                            "1024".into(),
+                        ],
+                    );
+                }
+                if ui.button("KV Budget (5.6G / 8K / 2 slots)").clicked() {
+                    self.run_advisory_cmd(
+                        "kv-budget",
+                        vec!["kv-budget".into(), "5630".into(), "8192".into(), "2".into()],
+                    );
+                }
+                if ui.button("Engine Advisor").clicked() {
+                    self.run_advisory_cmd("engines", vec!["engines".into()]);
+                }
+            });
+            ui.separator();
+            ui.label(
+                RichText::new("Raw Telemetry Snapshot")
+                    .size(12.0)
+                    .color(p.on_surface_variant),
+            );
+            ui.monospace(&self.telemetry);
+        });
+        if !self.advisory.is_empty() {
+            ui.add_space(6.0);
+            m3_card(ui, p, |ui| {
+                ui.label(RichText::new("Command Output").strong().color(p.secondary));
+                egui::ScrollArea::vertical()
+                    .id_salt("compute_adv")
+                    .max_height(200.0)
+                    .show(ui, |ui| {
+                        ui.monospace(&self.advisory);
+                    });
+            });
+        }
+    }
+
+    fn render_kernel_tab(&mut self, ui: &mut egui::Ui, p: M3Palette) {
+        m3_card(ui, p, |ui| {
+            ui.label(
+                RichText::new("Kernel, Routing, Optimizer & Self-Correction")
+                    .strong()
+                    .color(p.primary),
+            );
+            let default_task = if self.task.trim().is_empty() {
+                "Audit backend API concurrency".to_string()
+            } else {
+                self.task.clone()
+            };
+            let ep = self.effort_profile.clone();
+            let root_s = self.root.to_string_lossy().into_owned();
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Governor Plan (Live Hardware)").clicked() {
+                    self.run_advisory_cmd(
+                        "governor-plan",
+                        vec![
+                            "governor-plan".into(),
+                            default_task.clone(),
+                            "--profile".into(),
+                            ep.clone(),
+                            "--reasoning-supported".into(),
+                        ],
+                    );
+                }
+                if ui.button("Kernel Explainability Plan").clicked() {
+                    self.run_advisory_cmd(
+                        "kernel-plan",
+                        vec![
+                            "kernel-plan".into(),
+                            default_task.clone(),
+                            "--profile".into(),
+                            ep.clone(),
+                            "--reasoning-supported".into(),
+                        ],
+                    );
+                }
+                if ui.button("Preview Dynamic Route").clicked() {
+                    self.run_advisory_cmd("route", vec!["route".into(), default_task.clone()]);
+                }
+                if ui.button("Cascade 9-Stage Plan").clicked() {
+                    self.run_advisory_cmd(
+                        "cascade-plan",
+                        vec!["cascade-plan".into(), default_task.clone()],
+                    );
+                }
+                if ui.button("Simulate Scheduler").clicked() {
+                    self.run_advisory_cmd("simulate-scheduler", vec!["simulate-scheduler".into()]);
+                }
+                if ui.button("Optimizer Advice").clicked() {
+                    self.run_advisory_cmd("optimize", vec!["optimize".into(), root_s.clone()]);
+                }
+                if ui.button("Live Residency State").clicked() {
+                    self.run_advisory_cmd("residency", vec!["residency".into(), root_s.clone()]);
+                }
+                if ui.button("Failure Memory").clicked() {
+                    self.run_advisory_cmd(
+                        "failure-memory",
+                        vec!["failure-memory".into(), root_s.clone()],
+                    );
+                }
+                if ui.button("Calibration Check").clicked() {
+                    self.run_advisory_cmd("calibration-check", vec!["calibration-check".into()]);
+                }
+                if ui.button("Model Fingerprints").clicked() {
+                    self.run_advisory_cmd("fingerprints", vec!["fingerprints".into()]);
+                }
+            });
+            if !self.advisory.is_empty() {
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .id_salt("kernel_adv")
+                    .max_height(260.0)
+                    .show(ui, |ui| {
+                        ui.monospace(&self.advisory);
+                    });
+            }
+        });
+    }
+
+    fn render_diagnostics_tab(&mut self, ui: &mut egui::Ui, p: M3Palette) {
+        m3_card(ui, p, |ui| {
+            ui.label(
+                RichText::new("Runtime Diagnostics & Legacy Job Launchers")
+                    .strong()
+                    .color(p.primary),
+            );
+            let core = core_path(&self.root);
+            ui.monospace(format!("Version: v{}", env!("CARGO_PKG_VERSION")));
+            ui.monospace(format!("Workspace root: {}", self.root.display()));
+            ui.monospace(format!(
+                "orchestra-core: {} ({})",
+                core.display(),
+                if core.is_file() { "found" } else { "MISSING" }
+            ));
+            ui.separator();
+            ui.label(RichText::new("Repository path (for Review)").color(p.on_surface_variant));
+            ui.text_edit_singleline(&mut self.repo);
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(
+                    &mut self.use_adaptive_controller,
+                    "Adaptive Intelligence Controller",
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.reasoning_budget, 0..=2048)
+                        .text("Reasoning Budget (legacy run)"),
+                );
+            });
+            ui.horizontal_wrapped(|ui| {
+                let can_run =
+                    self.child.is_none() && !self.repo.is_empty() && !self.task.is_empty();
+                if m3_filled_button(ui, p, "Run Orchestra Review", can_run).clicked() {
+                    let mut run_args = vec![
+                        "run".into(),
+                        self.root.to_string_lossy().into_owned(),
+                        self.repo.clone(),
+                        self.task.clone(),
+                        self.profile.clone(),
+                    ];
+                    if self.use_adaptive_controller {
+                        run_args.push("--adaptive-controller".into());
+                    }
+                    self.launch_program(core_path(&self.root), run_args);
+                }
+                ui.add_enabled_ui(self.child.is_none(), |ui| {
+                    if ui.button("Suggest Local Models").clicked() {
+                        self.launch(vec!["model_recommend.py".into()]);
+                    }
+                    if ui.button("Evaluate Machine").clicked() {
+                        self.launch(vec![
+                            "preflight.py".into(),
+                            "--report".into(),
+                            "machine-report.json".into(),
+                        ]);
+                    }
+                    if ui.button("Short Hardware Bench").clicked() {
+                        self.launch(vec!["machine_bench.py".into(), "--run".into()]);
+                    }
+                });
+            });
+            ui.separator();
+            ui.label(
+                RichText::new("Latest Job Log (bounded 16 KiB)")
+                    .strong()
+                    .color(p.on_surface_variant),
+            );
+            if self.child.is_some() || self.log_dirty {
+                let log = read_tail(self.root.join("desktop-run.log"));
+                self.log_tail = String::from_utf8_lossy(&log).into_owned();
+                self.log_dirty = false;
+            }
+            egui::ScrollArea::vertical()
+                .id_salt("log_scroll")
+                .max_height(180.0)
+                .show(ui, |ui| {
+                    ui.monospace(&self.log_tail);
+                });
+        });
     }
 }
 
@@ -926,35 +1571,15 @@ fn main() -> eframe::Result<()> {
     });
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([960.0, 640.0])
-            .with_min_inner_size([840.0, 560.0]),
+            .with_inner_size([1080.0, 720.0])
+            .with_min_inner_size([860.0, 580.0]),
         ..Default::default()
     };
     let title = format!("AI Orchestra v{}", env!("CARGO_PKG_VERSION"));
     eframe::run_native(
         &title,
         options,
-        Box::new(move |_| {
-            Ok(Box::new(App {
-                root,
-                repo: String::new(),
-                task: String::new(),
-                profile: "balanced".into(),
-                effort_profile: "balanced".into(),
-                reasoning_budget: 512,
-                use_adaptive_controller: true,
-                tab: ControlTab::Overview,
-                rx,
-                telemetry: "Collecting telemetry...".into(),
-                history: TelemetryHistory::default(),
-                advisory: String::new(),
-                child: None,
-                status: "Ready".into(),
-                log_tail: String::new(),
-                log_dirty: true,
-                theme_applied: false,
-            }))
-        }),
+        Box::new(move |_| Ok(Box::new(App::new(root, rx)))),
     )
 }
 
@@ -1064,43 +1689,19 @@ mod tests {
     fn job_lifecycle_handles_missing_binary_cleanly() {
         let root = unique_tmp_dir("lifecycle");
         let (_tx, rx) = mpsc::sync_channel(1);
-        let mut app = App {
-            root: root.clone(),
-            repo: String::new(),
-            task: String::new(),
-            profile: "balanced".into(),
-            effort_profile: "balanced".into(),
-            reasoning_budget: 512,
-            use_adaptive_controller: true,
-            tab: ControlTab::Overview,
-            rx,
-            telemetry: String::new(),
-            history: TelemetryHistory::default(),
-            advisory: String::new(),
-            child: None,
-            status: "Ready".into(),
-            log_tail: String::new(),
-            log_dirty: false,
-            theme_applied: false,
-        };
+        let mut app = App::new(root.clone(), rx);
         app.launch_program(PathBuf::from("nonexistent-orchestra-bin-xyz"), vec![]);
         assert!(app.child.is_none());
         assert_ne!(app.status, "Ready");
-        assert_ne!(app.status, "Running; see log below");
+        assert_ne!(app.status, "Running background job; see Diagnostics log");
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn control_tabs_have_distinct_labels() {
-        let tabs = [
-            ControlTab::Overview,
-            ControlTab::RoutingScheduler,
-            ControlTab::Optimizer,
-            ControlTab::SelfCorrection,
-            ControlTab::Diagnostics,
-        ];
-        let labels: std::collections::HashSet<&str> = tabs.iter().map(|t| t.label()).collect();
-        assert_eq!(labels.len(), 5);
+        let labels: std::collections::HashSet<&str> =
+            ControlTab::ALL.iter().map(|t| t.label()).collect();
+        assert_eq!(labels.len(), ControlTab::ALL.len());
     }
 
     #[test]
@@ -1116,9 +1717,116 @@ mod tests {
     }
 
     #[test]
-    fn material3_theme_tokens_have_distinct_surface_hierarchy() {
-        assert_ne!(M3_SURFACE, M3_SURFACE_CONTAINER);
-        assert_ne!(M3_SURFACE_CONTAINER, M3_SURFACE_CONTAINER_HIGH);
-        assert_ne!(M3_PRIMARY, M3_ON_PRIMARY);
+    fn material3_dark_and_light_palettes_have_distinct_hierarchy() {
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            let pal = mode.palette();
+            assert_ne!(pal.surface, pal.surface_container);
+            assert_ne!(pal.surface_container, pal.surface_container_high);
+            assert_ne!(pal.primary, pal.on_primary);
+        }
+        assert_ne!(ThemeMode::Dark.palette().surface, ThemeMode::Light.palette().surface);
+        assert_eq!(ThemeMode::Dark.toggle(), ThemeMode::Light);
+        assert_eq!(ThemeMode::Light.toggle(), ThemeMode::Dark);
+    }
+
+    #[test]
+    fn vram_display_does_not_mislabel_non_nvidia_gpu_as_cpu_only() {
+        let mut h = TelemetryHistory::default();
+        h.push_sample(r#"{"total": 16000, "available": 8000, "gpu_name": "Intel Iris Xe"}"#);
+        let disp = h.vram_display();
+        assert!(!disp.contains("CPU-Only"));
+        assert!(disp.contains("Intel Iris Xe"));
+    }
+
+    #[test]
+    fn governor_args_and_result_parser_are_honest() {
+        let pol = PathBuf::from("/nonexistent-policy.json");
+        let aud = PathBuf::from("/tmp/audit.jsonl");
+        let det_args = build_governor_run_args(
+            "Compute 42 * 13",
+            "balanced",
+            false,
+            "http://127.0.0.1:4099",
+            "",
+            "",
+            15000,
+            &pol,
+            &aud,
+        );
+        assert!(!det_args.iter().any(|a| a == "--opencode-url"));
+
+        let oc_args = build_governor_run_args(
+            "Explain ownership",
+            "deep",
+            true,
+            "http://127.0.0.1:4099",
+            "ollama",
+            "qwen3",
+            5000,
+            &pol,
+            &aud,
+        );
+        assert!(oc_args.iter().any(|a| a == "--opencode-url"));
+        assert!(oc_args.iter().any(|a| a == "--opencode-provider"));
+        assert!(oc_args.iter().any(|a| a == "--opencode-model"));
+
+        let det_json = r#"{
+            "status": "completed",
+            "answer": "546",
+            "plan": {
+                "admission": { "status": "admitted" },
+                "execution": { "mode": "deterministic_zero_llm" }
+            },
+            "verification": { "performed": true, "verified": true, "method": "deterministic-recompute" }
+        }"#;
+        let (entry, evs) = parse_governor_result(1, "Compute 42 * 13", "balanced", det_json, "", 12, false, false);
+        assert_eq!(entry.status, "completed");
+        assert_eq!(entry.response, "546");
+        assert!(entry.verification.starts_with("verified"));
+        assert!(!evs.is_empty());
+
+        let oc_json = r#"{
+            "status": "completed",
+            "answer": "draft",
+            "plan": {
+                "admission": { "status": "admitted" },
+                "execution": { "mode": "local_cpu_shared_model" }
+            },
+            "shield_decision": { "effect": "allow" },
+            "backend": { "session_id": "ses-1" },
+            "verification": { "performed": false, "verified": false, "method": "none" }
+        }"#;
+        let (oc_entry, _) = parse_governor_result(2, "Explain", "balanced", oc_json, "", 55, false, false);
+        assert!(oc_entry.verification.contains("unverified"));
+        assert_eq!(oc_entry.shield_effect.as_deref(), Some("allow"));
+
+        let (cancel_entry, cancel_evs) = parse_governor_result(3, "Wait", "balanced", "", "", 20, true, false);
+        assert_eq!(cancel_entry.status, "cancelled");
+        assert!(cancel_evs[0].1.contains("remote OpenCode"));
+    }
+
+    #[test]
+    fn async_runner_handles_missing_binary_and_bounded_output() {
+        let (tx, rx) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        spawn_async_command(
+            42,
+            AsyncJobKind::Advisory,
+            "missing".into(),
+            PathBuf::from("nonexistent-orchestra-desktop-bin-xyz"),
+            vec![],
+            std::env::temp_dir(),
+            Duration::from_secs(2),
+            cancel,
+            tx,
+        );
+        let res = rx.recv_timeout(Duration::from_secs(5)).expect("result");
+        assert_eq!(res.id, 42);
+        assert!(!res.ok);
+        assert!(res.stderr.contains("Failed to spawn"));
+
+        let big = vec![b'x'; state::MAX_BOUNDED_OUTPUT_BYTES + 100];
+        let bounded = state::bounded_bytes_to_string(&big, state::MAX_BOUNDED_OUTPUT_BYTES);
+        assert!(bounded.contains("truncated at 64 KiB"));
     }
 }
