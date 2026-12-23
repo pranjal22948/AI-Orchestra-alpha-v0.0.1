@@ -110,11 +110,12 @@ pub enum ControlTab {
     Vex,
     Compute,
     Kernel,
+    Storage,
     Diagnostics,
 }
 
 impl ControlTab {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Chat,
         Self::Agents,
         Self::Terminal,
@@ -127,6 +128,7 @@ impl ControlTab {
         Self::Vex,
         Self::Compute,
         Self::Kernel,
+        Self::Storage,
         Self::Diagnostics,
     ];
 
@@ -144,6 +146,7 @@ impl ControlTab {
             Self::Vex => "VEX Experience",
             Self::Compute => "Compute & GPU",
             Self::Kernel => "Kernel & Optimizer",
+            Self::Storage => "Storage & Fabric",
             Self::Diagnostics => "Diagnostics",
         }
     }
@@ -155,6 +158,7 @@ pub enum AsyncJobKind {
     AgentRun(u64),
     Terminal,
     ComputerUse,
+    Storage,
     Advisory,
     Shield,
     OpenCode,
@@ -350,6 +354,72 @@ pub fn save_chat_history_jsonl(path: &Path, entries: &[ChatEntry]) -> Result<(),
             .map_err(|e| format!("cannot commit chat store {}: {e}", path.display()))?;
     }
     Ok(())
+}
+
+/// Resolve the configured persistent Chats directory without silently falling
+/// back to `C:` when `ORCHESTRA_DATA_ROOT` or `D:\AI-Orchestra-Data` is set.
+pub fn configured_chats_dir(fallback_root: &Path) -> PathBuf {
+    if let Some(root) = std::env::var_os("ORCHESTRA_DATA_ROOT").filter(|v| !v.is_empty()) {
+        return PathBuf::from(root).join("Chats");
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let d_chats = PathBuf::from(r"D:\AI-Orchestra-Data\Chats");
+        if Path::new(r"D:\AI-Orchestra-Data").exists() {
+            return d_chats;
+        }
+    }
+    fallback_root.join("data")
+}
+
+/// Sanitize a conversation name into a safe JSONL filename stem.
+pub fn sanitize_conversation_id(name: &str) -> String {
+    let clean: String = name
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed = clean.trim_matches('-');
+    if trimmed.is_empty() {
+        "default".to_string()
+    } else {
+        trimmed.chars().take(48).collect()
+    }
+}
+
+pub fn conversation_file_path(chats_dir: &Path, name: &str) -> PathBuf {
+    let id = sanitize_conversation_id(name);
+    if id == "default" {
+        chats_dir.join("chat-history.jsonl")
+    } else {
+        chats_dir.join(format!("conv-{id}.jsonl"))
+    }
+}
+
+pub fn list_conversation_names(chats_dir: &Path) -> Vec<String> {
+    let mut names = vec!["default".to_string()];
+    let Ok(rd) = std::fs::read_dir(chats_dir) else {
+        return names;
+    };
+    for entry in rd.flatten() {
+        let fname = entry.file_name().to_string_lossy().into_owned();
+        if let Some(stem) = fname
+            .strip_prefix("conv-")
+            .and_then(|s| s.strip_suffix(".jsonl"))
+        {
+            if !stem.is_empty() && !names.contains(&stem.to_string()) {
+                names.push(stem.to_string());
+            }
+        }
+    }
+    names.sort();
+    names
 }
 
 /// Load persisted chat entries safely. If `path` is missing after an

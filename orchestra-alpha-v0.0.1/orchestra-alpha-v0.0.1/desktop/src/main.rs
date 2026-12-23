@@ -288,6 +288,10 @@ struct App {
     // Chat & Observatory state
     chat_history: Vec<ChatEntry>,
     chat_store_path: PathBuf,
+    chats_dir: PathBuf,
+    active_conversation: String,
+    conversation_name_input: String,
+    conversations: Vec<String>,
     chat_use_opencode: bool,
     chat_wait_ms: u64,
     usage: UsageTracker,
@@ -321,6 +325,9 @@ struct App {
     strict_sandbox_mode: bool,
     // Computer Use & Isolation state (honest boundary — no fake screenshots)
     computer_use_output: String,
+    storage_output: String,
+    storage_guard_op: String,
+    storage_guard_path: String,
     // Live SSE streaming channel (NDJSON lines from `adapters opencode stream`)
     stream_tx: mpsc::Sender<StreamEvent>,
     stream_rx: mpsc::Receiver<StreamEvent>,
@@ -363,7 +370,10 @@ impl App {
             .into_owned();
         let vex_default = root.join("data/vex.sqlite").to_string_lossy().into_owned();
         let repo_default = root.to_string_lossy().into_owned();
-        let chat_store_path = root.join("data/chat-history.jsonl");
+        let chats_dir = state::configured_chats_dir(&root);
+        let conversations = state::list_conversation_names(&chats_dir);
+        let active_conversation = "default".to_string();
+        let chat_store_path = state::conversation_file_path(&chats_dir, &active_conversation);
         let (loaded_chat, skipped_lines) = load_chat_history_jsonl(&chat_store_path);
         let mut usage = UsageTracker::default();
         for e in &loaded_chat {
@@ -407,6 +417,10 @@ impl App {
             pending_chat_prompt: None,
             chat_history: loaded_chat,
             chat_store_path,
+            chats_dir,
+            active_conversation,
+            conversation_name_input: String::new(),
+            conversations,
             chat_use_opencode: false,
             chat_wait_ms: 15_000,
             usage,
@@ -430,6 +444,9 @@ impl App {
             mcp_output: String::new(),
             git_output: String::new(),
             computer_use_output: String::new(),
+            storage_output: String::new(),
+            storage_guard_op: "data_write".into(),
+            storage_guard_path: String::new(),
             stream_tx,
             stream_rx,
             stream_cancel: None,
@@ -741,6 +758,7 @@ impl App {
             }
             AsyncJobKind::Terminal => self.terminal_output = text,
             AsyncJobKind::ComputerUse => self.computer_use_output = text,
+            AsyncJobKind::Storage => self.storage_output = text,
             AsyncJobKind::Shield => self.shield_output = text,
             AsyncJobKind::OpenCode => self.opencode_output = text,
             AsyncJobKind::RemoteCompute => self.mcp_output = text,
@@ -1155,6 +1173,7 @@ impl eframe::App for App {
                     ControlTab::Vex => self.render_vex_tab(ui, p),
                     ControlTab::Compute => self.render_compute_tab(ui, p),
                     ControlTab::Kernel => self.render_kernel_tab(ui, p),
+                    ControlTab::Storage => self.render_storage_tab(ui, p),
                     ControlTab::Diagnostics => self.render_diagnostics_tab(ui, p),
                 }
             });
@@ -1183,6 +1202,65 @@ impl App {
                 p.primary,
                 "Deterministic tasks (e.g. 'Compute 42 * 13') execute locally and are recomputed. Model-backed tasks require opting into OpenCode and passing Shield net.request policy. Responses are never simulated.",
             );
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Conversation:");
+                let mut switch_to: Option<String> = None;
+                egui::ComboBox::from_id_salt("active_conv_combo")
+                    .selected_text(&self.active_conversation)
+                    .show_ui(ui, |ui| {
+                        for name in &self.conversations {
+                            if ui
+                                .selectable_label(name == &self.active_conversation, name)
+                                .clicked()
+                            {
+                                switch_to = Some(name.clone());
+                            }
+                        }
+                    });
+                if let Some(target_name) = switch_to {
+                    self.switch_conversation(&target_name);
+                }
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.conversation_name_input)
+                        .hint_text("new or rename...")
+                        .desired_width(140.0),
+                );
+                if ui.button("New / Open").clicked() {
+                    let next = state::sanitize_conversation_id(&self.conversation_name_input);
+                    self.conversation_name_input.clear();
+                    self.switch_conversation(&next);
+                }
+                if ui.button("Rename").clicked() && self.active_conversation != "default" {
+                    let new_name = state::sanitize_conversation_id(&self.conversation_name_input);
+                    if new_name != "default" && new_name != self.active_conversation {
+                        let old_path = self.chat_store_path.clone();
+                        let new_path = state::conversation_file_path(&self.chats_dir, &new_name);
+                        if !new_path.exists() {
+                            if std::fs::rename(&old_path, &new_path).is_ok()
+                                || save_chat_history_jsonl(&new_path, &self.chat_history).is_ok()
+                            {
+                                self.active_conversation = new_name;
+                                self.chat_store_path = new_path;
+                                self.conversations =
+                                    state::list_conversation_names(&self.chats_dir);
+                                self.conversation_name_input.clear();
+                            }
+                        }
+                    }
+                }
+                if ui.button("Delete Conv").clicked() {
+                    let path = self.chat_store_path.clone();
+                    let _ = std::fs::remove_file(&path);
+                    let _ = std::fs::remove_file(path.with_extension("jsonl.bak"));
+                    self.chat_history.clear();
+                    self.usage = UsageTracker::default();
+                    if self.active_conversation != "default" {
+                        self.switch_conversation("default");
+                    }
+                    self.conversations = state::list_conversation_names(&self.chats_dir);
+                }
+            });
             ui.add_space(4.0);
             ui.label(RichText::new("Prompt").color(p.on_surface_variant));
             ui.text_edit_multiline(&mut self.task);
@@ -1516,6 +1594,31 @@ impl App {
         });
     }
 
+    fn switch_conversation(&mut self, name: &str) {
+        let id = state::sanitize_conversation_id(name);
+        let path = state::conversation_file_path(&self.chats_dir, &id);
+        let (entries, skipped) = load_chat_history_jsonl(&path);
+        let mut usage = UsageTracker::default();
+        for e in &entries {
+            usage.record(e);
+        }
+        self.next_job_id = entries.iter().map(|e| e.id).max().unwrap_or(0) + 1;
+        self.chat_history = entries;
+        self.usage = usage;
+        self.active_conversation = id;
+        self.chat_store_path = path;
+        self.conversations = state::list_conversation_names(&self.chats_dir);
+        if skipped > 0 {
+            self.push_event(
+                "Persistence Warning",
+                format!(
+                    "Skipped {skipped} malformed line(s) while opening {}",
+                    self.chat_store_path.display()
+                ),
+            );
+        }
+    }
+
     fn render_computer_use_tab(&mut self, ui: &mut egui::Ui, p: M3Palette) {
         m3_card(ui, p, |ui| {
             ui.label(
@@ -1558,6 +1661,110 @@ impl App {
                     .max_height(220.0)
                     .show(ui, |ui| {
                         ui.monospace(&self.computer_use_output);
+                    });
+            }
+        });
+    }
+
+    fn render_storage_tab(&mut self, ui: &mut egui::Ui, p: M3Palette) {
+        m3_card(ui, p, |ui| {
+            ui.label(
+                RichText::new("Storage Management & Orchestra Memory Fabric (L3 SSD)")
+                    .strong()
+                    .color(p.primary),
+            );
+            m3_banner(
+                ui,
+                p,
+                p.secondary,
+                "Configurable root defaults to D:\\AI-Orchestra-Data on Windows (never silently falls back to C:). Migrations must be copy-verify-switch; originals are never deleted automatically. L1 VRAM & L2 RAM remain engine-managed.",
+            );
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Storage Status").clicked() {
+                    self.run_core_async(
+                        AsyncJobKind::Storage,
+                        "storage status",
+                        vec!["storage".into(), "status".into()],
+                    );
+                }
+                if ui.button("Init Layout").clicked() {
+                    self.run_core_async(
+                        AsyncJobKind::Storage,
+                        "storage init",
+                        vec!["storage".into(), "init".into()],
+                    );
+                }
+                if ui.button("Tool Env Overrides").clicked() {
+                    self.run_core_async(
+                        AsyncJobKind::Storage,
+                        "storage env",
+                        vec!["storage".into(), "env".into()],
+                    );
+                }
+                if ui.button("Fabric Status").clicked() {
+                    self.run_core_async(
+                        AsyncJobKind::Storage,
+                        "memory-fabric status",
+                        vec!["memory-fabric".into(), "status".into()],
+                    );
+                }
+                if ui.button("Fabric Verify").clicked() {
+                    self.run_core_async(
+                        AsyncJobKind::Storage,
+                        "memory-fabric verify",
+                        vec!["memory-fabric".into(), "verify".into()],
+                    );
+                }
+                if ui.button("Fabric Evict").clicked() {
+                    self.run_core_async(
+                        AsyncJobKind::Storage,
+                        "memory-fabric evict",
+                        vec!["memory-fabric".into(), "evict".into()],
+                    );
+                }
+            });
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Guard op:");
+                egui::ComboBox::from_id_salt("storage_guard_op")
+                    .selected_text(&self.storage_guard_op)
+                    .show_ui(ui, |ui| {
+                        for op in [
+                            "data_write",
+                            "system_write",
+                            "remote",
+                            "cache_write",
+                            "model_download",
+                            "database_write",
+                            "temp_write",
+                        ] {
+                            ui.selectable_value(&mut self.storage_guard_op, op.into(), op);
+                        }
+                    });
+                ui.label("Target path (optional):");
+                ui.text_edit_singleline(&mut self.storage_guard_path);
+                if ui.button("Check Guard").clicked() {
+                    let mut args = vec![
+                        "storage".into(),
+                        "guard".into(),
+                        "--op".into(),
+                        self.storage_guard_op.clone(),
+                    ];
+                    let p_trim = self.storage_guard_path.trim();
+                    if !p_trim.is_empty() {
+                        args.push("--path".into());
+                        args.push(p_trim.to_string());
+                    }
+                    self.run_core_async(AsyncJobKind::Storage, "storage guard", args);
+                }
+            });
+            if !self.storage_output.is_empty() {
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .id_salt("storage_out")
+                    .max_height(320.0)
+                    .show(ui, |ui| {
+                        ui.monospace(&self.storage_output);
                     });
             }
         });

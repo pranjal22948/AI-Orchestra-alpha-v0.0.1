@@ -15,6 +15,7 @@ mod intelligence;
 mod kernel;
 mod kv_budget;
 mod mcp;
+mod memory_fabric;
 mod nvml;
 mod optimizer;
 mod platform;
@@ -26,6 +27,7 @@ mod self_correct;
 mod server;
 mod shield;
 mod state_machine;
+mod storage;
 mod vex;
 
 use fs2::FileExt;
@@ -2709,6 +2711,129 @@ fn main() -> Result<()> {
             })
             .map_err(|e| err(&e))?;
             println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Some("storage") if a.len() >= 2 => {
+            let flag = |name: &str| {
+                a.windows(2)
+                    .find(|w| w[0] == name)
+                    .map(|w| w[1].clone())
+            };
+            let cfg_path = flag("--config").map(PathBuf::from);
+            let cfg = storage::StorageConfig::load_or_default(cfg_path.as_deref())
+                .map_err(|e| err(&e))?;
+            match a[1].as_str() {
+                "status" => {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&storage::storage_status_json(&cfg))?
+                    );
+                }
+                "init" => {
+                    let created = cfg.init_layout().map_err(|e| err(&e))?;
+                    let saved = cfg.save_atomic(cfg_path.as_deref()).map_err(|e| err(&e))?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&json!({
+                            "initialized": true,
+                            "created_dirs": created,
+                            "config_path": saved.to_string_lossy(),
+                        }))?
+                    );
+                }
+                "env" => {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&json!({
+                            "env_overrides": cfg.process_env_overrides(),
+                        }))?
+                    );
+                }
+                "guard" => {
+                    let op_raw = flag("--op").unwrap_or_else(|| "data_write".into());
+                    let op = storage::StorageOpKind::parse(&op_raw)
+                        .ok_or_else(|| err("invalid --op (remote|data_write|system_write|model_download|cache_write|database_write|temp_write)"))?;
+                    let target = flag("--path")
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| cfg.data_root.clone());
+                    let req: u64 = flag("--required-bytes")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(0);
+                    let decision = storage::evaluate_volume_guard(&cfg, op, &target, req);
+                    println!("{}", serde_json::to_string_pretty(&decision.to_json())?);
+                    if !decision.allowed {
+                        std::process::exit(2);
+                    }
+                }
+                other => {
+                    return Err(err(&format!(
+                        "unknown storage subcommand: {other} (expected status|init|env|guard)"
+                    )))
+                }
+            }
+        }
+        Some("memory-fabric") if a.len() >= 2 => {
+            let flag = |name: &str| {
+                a.windows(2)
+                    .find(|w| w[0] == name)
+                    .map(|w| w[1].clone())
+            };
+            let cfg = storage::StorageConfig::load_or_default(None).map_err(|e| err(&e))?;
+            let root = flag("--root")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| cfg.memory_fabric_dir.clone());
+            let max_bytes: u64 = flag("--max-bytes")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(cfg.max_cache_bytes);
+            let ttl_secs: u64 = flag("--ttl-secs")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(cfg.cache_ttl_secs);
+            let mf = memory_fabric::MemoryFabric::new(root, max_bytes, ttl_secs);
+            match a[1].as_str() {
+                "status" => {
+                    println!("{}", serde_json::to_string_pretty(&mf.status().map_err(|e| err(&e))?)?);
+                }
+                "evict" => {
+                    println!("{}", serde_json::to_string_pretty(&mf.evict().map_err(|e| err(&e))?)?);
+                }
+                "verify" => {
+                    let v = mf.verify_all().map_err(|e| err(&e))?;
+                    println!("{}", serde_json::to_string_pretty(&v)?);
+                    if v["all_valid"].as_bool() != Some(true) {
+                        std::process::exit(2);
+                    }
+                }
+                "delete" if a.len() >= 3 => {
+                    let removed = mf.delete(&a[2]).map_err(|e| err(&e))?;
+                    println!("{}", serde_json::to_string_pretty(&json!({"deleted": removed, "key_hash": a[2]}))?);
+                }
+                "put" => {
+                    let text = flag("--text").ok_or_else(|| err("memory-fabric put requires --text"))?;
+                    let context_hash = {
+                        let mut h = Sha256::new();
+                        h.update(flag("--context").unwrap_or_else(|| text.clone()).as_bytes());
+                        format!("{:x}", h.finalize())
+                    };
+                    let key = memory_fabric::CacheKey {
+                        model_id: flag("--model").unwrap_or_else(|| "unknown".into()),
+                        model_revision: flag("--revision").unwrap_or_else(|| "default".into()),
+                        quantization: flag("--quant").unwrap_or_else(|| "none".into()),
+                        tokenizer_id: flag("--tokenizer").unwrap_or_else(|| "default".into()),
+                        backend: flag("--backend").unwrap_or_else(|| "application".into()),
+                        cache_kind: flag("--kind").unwrap_or_else(|| "verified_response".into()),
+                        context_hash,
+                        scope: flag("--scope").unwrap_or_else(|| "default".into()),
+                    };
+                    let out = mf
+                        .put(&key, text.as_bytes(), Some(ttl_secs), Some(&cfg))
+                        .map_err(|e| err(&e))?;
+                    println!("{}", serde_json::to_string_pretty(&out)?);
+                }
+                other => {
+                    return Err(err(&format!(
+                        "unknown memory-fabric subcommand: {other} (expected status|evict|verify|delete|put)"
+                    )))
+                }
+            }
         }
         Some("mcp") if a.len() >= 2 => {
             let flag = |name: &str| {

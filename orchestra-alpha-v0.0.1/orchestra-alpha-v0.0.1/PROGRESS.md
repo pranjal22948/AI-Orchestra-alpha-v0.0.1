@@ -256,6 +256,41 @@ After Iteration 7 CI passes, download the Windows artifact to `D:\AI-Orchestra-2
 
 After Iteration 8 3-OS GitHub Actions CI passes, download the Windows artifact to `D:\AI-Orchestra-2.0-Iter8-Test` (preserving all previous test folders), smoke-test `governor-hybrid`, and run live OpenCode / Colab MCP validation once those external services are started and authorized.
 
+## Iteration 9 — 2026-12-24 (D: Storage Layout, Volume-Aware Guard, Memory Fabric & Multi-Conversation GUI)
+
+### Done (with evidence)
+
+- **Iteration 8 verified GREEN**: commit `433d96d`, 3-OS CI `51411534714` **SUCCESS** across Ubuntu (`8m51s`), Windows (`11m44s`), and macOS (`13m04s`). Windows artifact verified at `D:\AI-Orchestra-2.0-Iter8-Test`.
+- **D: drive storage directory structure created** (zero deletions, zero duplicate copies):
+  - `D:\AI-Orchestra-Data\{Chats,VEX,Cache,Logs,Audit,Models,Sessions,Temp,Config,Memory-Fabric}`
+  - `D:\AI-Orchestra-Builds`, `D:\AI-Orchestra-Backups` (reused existing `D:\AI-Orchestra-Dev`).
+- **New `rust-core/src/storage.rs`** (zero extra crate dependencies):
+  - Configurable `StorageConfig` (`ORCHESTRA_DATA_ROOT`, `ORCHESTRA_DEV_ROOT`, `ORCHESTRA_BUILDS_ROOT`, `ORCHESTRA_BACKUPS_ROOT`, JSON atomic save/load via `.tmp` + `sync_all()` + `.bak` rollback).
+  - Never silently falls back to `C:` when a configured data root is unavailable.
+  - Intelligent **volume-aware resource guard** (`evaluate_volume_guard`) using `fs2::available_space` / `total_space` to inspect the system volume AND actual destination volume independently: blocks everything on critical system-volume floor (`0.15 GiB`), blocks `system_write` below `2.0 GiB`, and allows safe `data_write` / `cache_write` / `remote` operations when target volume has `reserve + required_bytes`.
+  - Documented process-local environment override map (`process_env_overrides`) + honest list of tools that may still touch the system volume.
+  - CLI: `orchestra-core storage status|init|env|guard --op OP --path P [--required-bytes N]`.
+  - Unit tests covering volume differentiation, missing target rejection, config round-trip, init, and bounded directory usage.
+- **New `rust-core/src/memory_fabric.rs`** (DeepSeek 3FS-inspired lightweight L3 SSD cache, zero extra crate dependencies):
+  - Honest 4-tier architecture (L1 VRAM & L2 RAM remain engine-managed; L3 SSD active bounded store under `Memory-Fabric`; L4 remote disabled).
+  - Separate `metadata/index.json` (exclusive `fs2` lock + atomic swap) and `payloads/<sha256>.bin`.
+  - Full compatibility key (`model_id`, `model_revision`, `quantization`, `tokenizer_id`, `backend`, `cache_kind`, `context_hash`, `scope`).
+  - SHA-256 integrity verification with corruption quarantine, TTL expiration, bounded LRU eviction, explicit delete, and volume-guard check before writes.
+  - CLI: `orchestra-core memory-fabric status|evict|verify|delete KEY_HASH|put ...`.
+  - Unit tests covering hit/miss, cross-quant/cross-scope isolation, tamper rejection, bounded eviction, and `verify_all`.
+- **Desktop 14-tab Material 3 upgrade (`desktop/src/state.rs`, `desktop/src/main.rs`)**:
+  - Added **`Storage & Fabric`** tab wired to `storage status|init|env|guard` and `memory-fabric status|verify|evict`.
+  - Added **multi-conversation management** in AI Chat (`New / Open`, `Rename`, `Switch`, `Delete Conv`) backed by crash-safe JSONL under `configured_chats_dir()` (`D:\AI-Orchestra-Data\Chats` on Windows when present, or `ORCHESTRA_DATA_ROOT/Chats`).
+
+### Not done / still blocked on external services
+
+- Live OpenCode inference/SSE against a running authenticated `opencode serve`, browser-authorized Colab MCP `notebook-run` (`open_colab_browser_connection` + `newCellId`), NVIDIA NOCA computer use, and OpenShell OS isolation remain blocked without those external services/approvals.
+- True interactive PTY crate evaluation and approval-gated Git write operations remain open.
+
+### Exact next task
+
+After Iteration 9 3-OS GitHub Actions CI passes, download the Windows artifact to `D:\AI-Orchestra-2.0-Iter9-Test` (preserving all previous test folders), run `storage status` / `storage init` / `storage guard` / `memory-fabric status` smoke checks, and proceed to live OpenCode/Colab validation when those external services are started and authorized.
+
 ## Iteration template for next sessions
 
 ```
