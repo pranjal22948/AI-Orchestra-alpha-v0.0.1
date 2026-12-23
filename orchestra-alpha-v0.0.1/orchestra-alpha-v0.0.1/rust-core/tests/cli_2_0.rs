@@ -1,0 +1,506 @@
+// SPDX-License-Identifier: Apache-2.0
+//! End-to-end CLI integration tests for AI Orchestra 2.0 contracts.
+//!
+//! Spawns the actual built `orchestra-core` binary against disposable temp
+//! directories and a loopback mock HTTP server so CLI/desktop contract drift
+//! is caught directly.
+
+use serde_json::Value;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+fn bin() -> &'static str {
+    env!("CARGO_BIN_EXE_orchestra-core")
+}
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(prefix: &str) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("{prefix}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        Self(dir)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn run_cli(args: &[&str]) -> Output {
+    Command::new(bin())
+        .args(args)
+        .output()
+        .expect("spawn orchestra-core")
+}
+
+fn parse_stdout_json(out: &Output) -> Value {
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    serde_json::from_str(&stdout).unwrap_or_else(|e| {
+        panic!(
+            "invalid JSON stdout ({e}):\nstdout={stdout}\nstderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        )
+    })
+}
+
+fn find_echo_binary() -> Option<&'static str> {
+    if cfg!(unix) {
+        for p in ["/usr/bin/echo", "/bin/echo"] {
+            if Path::new(p).is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+#[test]
+fn shield_default_policy_lints_clean_and_catches_hazards() {
+    let tmp = TempDir::new("orch-cli-lint");
+    let out = run_cli(&["shield", "default-policy"]);
+    assert!(out.status.success(), "stderr={}", String::from_utf8_lossy(&out.stderr));
+    let policy_path = tmp.path().join("default.json");
+    std::fs::write(&policy_path, &out.stdout).expect("write policy");
+
+    let lint = run_cli(&["shield", "lint", policy_path.to_str().unwrap()]);
+    assert!(lint.status.success(), "stderr={}", String::from_utf8_lossy(&lint.stderr));
+    let v = parse_stdout_json(&lint);
+    assert_eq!(v["valid"], true);
+    assert_eq!(v["error_count"], 0);
+    assert_eq!(v["warning_count"], 0);
+
+    // Shadowed allow after catch-all deny must fail with exit code 2.
+    let bad_policy = serde_json::json!({
+        "version": 1,
+        "default_effect": "deny",
+        "rules": [
+            { "id": "deny-all", "effect": "deny", "action": "*", "resource": "*", "reason": "block all" },
+            { "id": "allow-src", "effect": "allow", "action": "file.read", "resource": "src/**", "reason": "unreachable allow" }
+        ]
+    });
+    let bad_path = tmp.path().join("bad.json");
+    std::fs::write(&bad_path, serde_json::to_string_pretty(&bad_policy).unwrap()).unwrap();
+    let bad_lint = run_cli(&["shield", "lint", bad_path.to_str().unwrap()]);
+    assert_eq!(bad_lint.status.code(), Some(2));
+    let bv = parse_stdout_json(&bad_lint);
+    assert_eq!(bv["valid"], false);
+    assert!(bv["error_count"].as_u64().unwrap_or(0) >= 1);
+}
+
+#[test]
+fn shield_audit_chain_verifies_and_detects_tampering() {
+    let tmp = TempDir::new("orch-cli-audit");
+    let audit = tmp.path().join("audit.jsonl");
+
+    let eval1 = run_cli(&[
+        "shield",
+        "evaluate",
+        "file.read",
+        "workspace/readme.md",
+        "--actor",
+        "cli-test",
+        "--audit",
+        audit.to_str().unwrap(),
+    ]);
+    assert!(eval1.status.success(), "stderr={}", String::from_utf8_lossy(&eval1.stderr));
+    let v1 = parse_stdout_json(&eval1);
+    assert!(v1["audit_entry"]["hash"].is_string());
+
+    let verify_ok = run_cli(&["shield", "audit-verify", audit.to_str().unwrap()]);
+    assert!(verify_ok.status.success());
+    let vo = parse_stdout_json(&verify_ok);
+    assert_eq!(vo["valid"], true);
+    assert_eq!(vo["entries"], 1);
+
+    // Tamper with the audit line and confirm verification fails.
+    let raw = std::fs::read_to_string(&audit).unwrap();
+    std::fs::write(&audit, raw.replace("cli-test", "tampered")).unwrap();
+    let verify_bad = run_cli(&["shield", "audit-verify", audit.to_str().unwrap()]);
+    let vb = parse_stdout_json(&verify_bad);
+    assert_eq!(vb["valid"], false);
+}
+
+#[test]
+fn shield_approve_and_exec_is_single_use() {
+    let Some(echo_bin) = find_echo_binary() else {
+        return;
+    };
+    let tmp = TempDir::new("orch-cli-exec");
+    let approvals = tmp.path().join("approvals.sqlite");
+    let audit = tmp.path().join("audit.jsonl");
+    let policy_path = tmp.path().join("policy.json");
+
+    let policy = serde_json::json!({
+        "version": 1,
+        "default_effect": "deny",
+        "rules": [
+            { "id": "ask-echo", "effect": "ask", "action": "shell.exec", "resource": format!("{echo_bin} *"), "reason": "require approval" }
+        ]
+    });
+    std::fs::write(&policy_path, serde_json::to_string_pretty(&policy).unwrap()).unwrap();
+
+    let approve = run_cli(&[
+        "shield",
+        "approve",
+        "--policy",
+        policy_path.to_str().unwrap(),
+        "--actor",
+        "tester",
+        "--audit",
+        audit.to_str().unwrap(),
+        "--approvals",
+        approvals.to_str().unwrap(),
+        "--ttl-secs",
+        "60",
+        "--",
+        echo_bin,
+        "orchestra-ok",
+    ]);
+    assert!(
+        approve.status.success(),
+        "stdout={}\nstderr={}",
+        String::from_utf8_lossy(&approve.stdout),
+        String::from_utf8_lossy(&approve.stderr)
+    );
+    let av = parse_stdout_json(&approve);
+    let token = av["approval_token"].as_str().expect("approval token").to_string();
+
+    let exec_ok = run_cli(&[
+        "shield",
+        "exec",
+        "--policy",
+        policy_path.to_str().unwrap(),
+        "--actor",
+        "tester",
+        "--audit",
+        audit.to_str().unwrap(),
+        "--approvals",
+        approvals.to_str().unwrap(),
+        "--approval",
+        &token,
+        "--",
+        echo_bin,
+        "orchestra-ok",
+    ]);
+    assert!(
+        exec_ok.status.success(),
+        "stdout={}\nstderr={}",
+        String::from_utf8_lossy(&exec_ok.stdout),
+        String::from_utf8_lossy(&exec_ok.stderr)
+    );
+    let ev = parse_stdout_json(&exec_ok);
+    assert_eq!(ev["status"], "success");
+    assert!(ev["stdout"].as_str().unwrap_or("").contains("orchestra-ok"));
+
+    // Reusing the single-use token must fail closed.
+    let exec_reuse = run_cli(&[
+        "shield",
+        "exec",
+        "--policy",
+        policy_path.to_str().unwrap(),
+        "--actor",
+        "tester",
+        "--audit",
+        audit.to_str().unwrap(),
+        "--approvals",
+        approvals.to_str().unwrap(),
+        "--approval",
+        &token,
+        "--",
+        echo_bin,
+        "orchestra-ok",
+    ]);
+    assert!(!exec_reuse.status.success(), "reused token must not succeed");
+}
+
+#[test]
+fn vex_rejects_self_verifier_and_verifies_independent_record() {
+    let tmp = TempDir::new("orch-cli-vex");
+    let db = tmp.path().join("vex.sqlite");
+
+    let bad = run_cli(&[
+        "vex",
+        "add",
+        db.to_str().unwrap(),
+        "--task",
+        "compute 2+2",
+        "--model",
+        "test-model",
+        "--outcome",
+        "verified_success",
+        "--verifier",
+        "model",
+        "--evidence",
+        "self claimed",
+    ]);
+    assert!(!bad.status.success(), "self-claimed verifier must be rejected");
+
+    let ok = run_cli(&[
+        "vex",
+        "add",
+        db.to_str().unwrap(),
+        "--task",
+        "compute 2+2",
+        "--model",
+        "test-model",
+        "--outcome",
+        "verified_success",
+        "--verifier",
+        "unit-test-runner",
+        "--evidence",
+        "expected 4 == actual 4",
+        "--tokens",
+        "0",
+    ]);
+    assert!(
+        ok.status.success(),
+        "stdout={}\nstderr={}",
+        String::from_utf8_lossy(&ok.stdout),
+        String::from_utf8_lossy(&ok.stderr)
+    );
+
+    let verify = run_cli(&["vex", "verify", db.to_str().unwrap()]);
+    assert!(verify.status.success());
+    let vv = parse_stdout_json(&verify);
+    assert_eq!(vv["valid"], true);
+    assert_eq!(vv["entries"], 1);
+}
+
+#[test]
+fn governor_run_executes_deterministic_and_fails_closed_for_llm_task() {
+    let tmp = TempDir::new("orch-cli-gov");
+    let db = tmp.path().join("vex.sqlite");
+
+    let det = run_cli(&[
+        "governor-run",
+        "Compute 42 * 13",
+        "--scenario",
+        "legion-32",
+        "--profile",
+        "balanced",
+        "--vex",
+        db.to_str().unwrap(),
+        "--verifier",
+        "cli-integration-test",
+    ]);
+    assert!(
+        det.status.success(),
+        "stdout={}\nstderr={}",
+        String::from_utf8_lossy(&det.stdout),
+        String::from_utf8_lossy(&det.stderr)
+    );
+    let dv = parse_stdout_json(&det);
+    assert_eq!(dv["status"], "completed");
+    assert_eq!(dv["executed"], true);
+    assert_eq!(dv["answer"], "546");
+    assert_eq!(dv["verification"]["verified"], true);
+    assert_eq!(dv["vex_record"]["recorded"], true);
+
+    let llm = run_cli(&[
+        "governor-run",
+        "Design a distributed lock manager in Rust",
+        "--scenario",
+        "legion-32",
+        "--profile",
+        "balanced",
+    ]);
+    assert_eq!(llm.status.code(), Some(2));
+    let lv = parse_stdout_json(&llm);
+    assert_eq!(lv["status"], "refused_runtime_unavailable");
+    assert_eq!(lv["executed"], false);
+}
+
+fn spawn_mock_opencode(session_status: &'static str, assistant_reply: &'static str) -> (String, Arc<AtomicBool>, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock loopback");
+    let addr = listener.local_addr().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_c = Arc::clone(&stop);
+
+    let handle = thread::spawn(move || {
+        while !stop_c.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let first = req.lines().next().unwrap_or("");
+                    let body = if first.starts_with("POST /api/session ") {
+                        r#"{"id":"sess-1","status":"running"}"#.to_string()
+                    } else if first.starts_with("DELETE /api/session/sess-1 ") {
+                        "".to_string()
+                    } else if first.starts_with("POST /api/session/sess-1/prompt ") {
+                        r#"{"accepted":true,"id":"msg-1"}"#.to_string()
+                    } else if first.starts_with("GET /api/session/sess-1/message ") {
+                        format!(
+                            r#"[{{"role":"assistant","parts":[{{"type":"text","text":"{assistant_reply}"}}]}}]"#
+                        )
+                    } else if first.starts_with("GET /api/session/sess-1 ") {
+                        format!(r#"{{"id":"sess-1","status":"{session_status}"}}"#)
+                    } else {
+                        r#"{"error":"not found"}"#.to_string()
+                    };
+                    let status_line = if first.starts_with("DELETE /api/session/sess-1 ") {
+                        "HTTP/1.1 204 No Content"
+                    } else if body.contains("not found") {
+                        "HTTP/1.1 404 Not Found"
+                    } else {
+                        "HTTP/1.1 200 OK"
+                    };
+                    let resp = format!(
+                        "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    (format!("http://{addr}"), stop, handle)
+}
+
+#[test]
+fn adapters_opencode_prompt_wait_completes_and_times_out_honestly() {
+    let (url_ok, stop_ok, h_ok) = spawn_mock_opencode("idle", "hello from mock");
+    let out_ok = run_cli(&[
+        "adapters",
+        "opencode",
+        "prompt",
+        "--url",
+        &url_ok,
+        "--session",
+        "sess-1",
+        "--text",
+        "ping",
+        "--wait-ms",
+        "2000",
+    ]);
+    stop_ok.store(true, Ordering::Relaxed);
+    let _ = h_ok.join();
+    assert!(
+        out_ok.status.success(),
+        "stdout={}\nstderr={}",
+        String::from_utf8_lossy(&out_ok.stdout),
+        String::from_utf8_lossy(&out_ok.stderr)
+    );
+    let v_ok = parse_stdout_json(&out_ok);
+    assert_eq!(v_ok["completed"], true);
+    assert_eq!(v_ok["timed_out"], false);
+    assert_eq!(v_ok["assistant_text"], "hello from mock");
+
+    let (url_busy, stop_busy, h_busy) = spawn_mock_opencode("running", "never");
+    let out_to = run_cli(&[
+        "adapters",
+        "opencode",
+        "prompt",
+        "--url",
+        &url_busy,
+        "--session",
+        "sess-1",
+        "--text",
+        "ping",
+        "--wait-ms",
+        "350",
+    ]);
+    stop_busy.store(true, Ordering::Relaxed);
+    let _ = h_busy.join();
+    assert!(out_to.status.success());
+    let v_to = parse_stdout_json(&out_to);
+    assert_eq!(v_to["completed"], false);
+    assert_eq!(v_to["timed_out"], true);
+}
+
+#[test]
+fn governor_run_opt_in_opencode_enforces_shield_and_does_not_fake_verification() {
+    let tmp = TempDir::new("orch-cli-gov-oc");
+    let audit = tmp.path().join("audit.jsonl");
+
+    // Loopback mock OpenCode server succeeds with default policy (which allows loopback),
+    // records audit entry, deletes ephemeral session, and leaves verified=false honestly.
+    let (url, stop, handle) = spawn_mock_opencode("idle", "draft answer from mock");
+    let ok = run_cli(&[
+        "governor-run",
+        "Design a distributed lock manager in Rust",
+        "--scenario",
+        "legion-32",
+        "--profile",
+        "balanced",
+        "--opencode-url",
+        &url,
+        "--wait-ms",
+        "2000",
+        "--audit",
+        audit.to_str().unwrap(),
+    ]);
+    stop.store(true, Ordering::Relaxed);
+    let _ = handle.join();
+    assert!(
+        ok.status.success(),
+        "stdout={}\nstderr={}",
+        String::from_utf8_lossy(&ok.stdout),
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    let v = parse_stdout_json(&ok);
+    assert_eq!(v["status"], "completed");
+    assert_eq!(v["executed"], true);
+    assert_eq!(v["answer"], "draft answer from mock");
+    assert_eq!(v["backend"]["adapter"], "opencode");
+    assert_eq!(v["backend"]["session_deleted"], true);
+    assert_eq!(v["verification"]["performed"], false);
+    assert_eq!(v["verification"]["verified"], false);
+    assert_eq!(v["shield_decision"]["effect"], "allow");
+    assert!(audit.is_file());
+
+    // Custom deny policy must block before any HTTP call.
+    let deny_policy = tmp.path().join("deny-net.json");
+    std::fs::write(
+        &deny_policy,
+        serde_json::to_string_pretty(&serde_json::json!({
+            "version": 1,
+            "default_effect": "deny",
+            "rules": [
+                { "id": "deny-net", "effect": "deny", "action": "net.request", "resource": "*", "reason": "no network" }
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let denied = run_cli(&[
+        "governor-run",
+        "Design a distributed lock manager in Rust",
+        "--scenario",
+        "legion-32",
+        "--profile",
+        "balanced",
+        "--opencode-url",
+        "http://127.0.0.1:1",
+        "--policy",
+        deny_policy.to_str().unwrap(),
+    ]);
+    assert_eq!(denied.status.code(), Some(2));
+    let dv = parse_stdout_json(&denied);
+    assert_eq!(dv["status"], "shield_denied");
+    assert_eq!(dv["executed"], false);
+}

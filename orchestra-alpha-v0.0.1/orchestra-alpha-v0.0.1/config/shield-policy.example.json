@@ -1,0 +1,251 @@
+{
+  "default_effect": "deny",
+  "rules": [
+    {
+      "action": "fs.*",
+      "effect": "deny",
+      "id": "deny-ssh-keys",
+      "reason": "SSH key material is protected",
+      "resource": "**/.ssh/**"
+    },
+    {
+      "action": "fs.*",
+      "effect": "deny",
+      "id": "deny-aws-credentials",
+      "reason": "cloud credential files are protected",
+      "resource": "**/.aws/**"
+    },
+    {
+      "action": "fs.*",
+      "effect": "deny",
+      "id": "deny-gnupg",
+      "reason": "GPG key material is protected",
+      "resource": "**/.gnupg/**"
+    },
+    {
+      "action": "fs.*",
+      "effect": "deny",
+      "id": "deny-env-file",
+      "reason": "dotenv secrets are protected",
+      "resource": "**/.env"
+    },
+    {
+      "action": "fs.*",
+      "effect": "deny",
+      "id": "deny-env-variants",
+      "reason": "dotenv variants are protected (including .env.example)",
+      "resource": "**/.env.*"
+    },
+    {
+      "action": "fs.*",
+      "effect": "deny",
+      "id": "deny-private-keys",
+      "reason": "PEM key/certificate material is protected",
+      "resource": "**/*.pem"
+    },
+    {
+      "action": "fs.*",
+      "effect": "deny",
+      "id": "deny-key-files",
+      "reason": "key files are protected",
+      "resource": "**/*.key"
+    },
+    {
+      "action": "fs.*",
+      "effect": "deny",
+      "id": "deny-id-rsa",
+      "reason": "private identity keys are protected",
+      "resource": "**/id_rsa*"
+    },
+    {
+      "action": "fs.write",
+      "effect": "deny",
+      "id": "deny-git-metadata-write",
+      "reason": "Git metadata must not be rewritten by agents",
+      "resource": "**/.git/**"
+    },
+    {
+      "action": "fs.read",
+      "effect": "allow",
+      "id": "allow-workspace-read",
+      "reason": "workspace read is allowed",
+      "resource": "workspace/**"
+    },
+    {
+      "action": "fs.read",
+      "effect": "allow",
+      "id": "allow-temp-read",
+      "reason": "scratch directory read is allowed",
+      "resource": "temp/**"
+    },
+    {
+      "action": "fs.read",
+      "effect": "ask",
+      "id": "ask-other-read",
+      "reason": "reads outside workspace/temp require approval",
+      "resource": "**"
+    },
+    {
+      "action": "fs.write",
+      "effect": "allow",
+      "id": "allow-workspace-write",
+      "reason": "workspace write is allowed",
+      "resource": "workspace/**"
+    },
+    {
+      "action": "fs.write",
+      "effect": "allow",
+      "id": "allow-temp-write",
+      "reason": "scratch directory write is allowed",
+      "resource": "temp/**"
+    },
+    {
+      "action": "fs.write",
+      "effect": "ask",
+      "id": "ask-other-write",
+      "reason": "writes outside workspace/temp require approval",
+      "resource": "**"
+    },
+    {
+      "action": "shell.exec",
+      "effect": "deny",
+      "id": "deny-rm-root-recursive",
+      "reason": "recursive force delete is denied",
+      "resource": "rm -rf*"
+    },
+    {
+      "action": "shell.exec",
+      "effect": "deny",
+      "id": "deny-rm-fr-recursive",
+      "reason": "recursive force delete is denied",
+      "resource": "rm -fr*"
+    },
+    {
+      "action": "shell.exec",
+      "effect": "deny",
+      "id": "deny-windows-format",
+      "reason": "disk format is denied",
+      "resource": "format *"
+    },
+    {
+      "action": "shell.exec",
+      "effect": "deny",
+      "id": "deny-shutdown",
+      "reason": "host shutdown is denied",
+      "resource": "shutdown*"
+    },
+    {
+      "action": "shell.exec",
+      "effect": "deny",
+      "id": "deny-device-write",
+      "reason": "raw device writes are denied",
+      "resource": "dd if=* of=/dev/*"
+    },
+    {
+      "action": "shell.exec",
+      "effect": "deny",
+      "id": "deny-curl-pipe-shell",
+      "reason": "piping downloads into a shell is denied",
+      "resource": "*curl*|*sh"
+    },
+    {
+      "action": "shell.exec",
+      "effect": "deny",
+      "id": "deny-curl-pipe-bash",
+      "reason": "piping downloads into a shell is denied",
+      "resource": "*curl*|*bash"
+    },
+    {
+      "action": "shell.exec",
+      "effect": "allow",
+      "id": "allow-git-status",
+      "reason": "read-only git status",
+      "resource": "git status*"
+    },
+    {
+      "action": "shell.exec",
+      "effect": "allow",
+      "id": "allow-git-diff",
+      "reason": "read-only git diff",
+      "resource": "git diff*"
+    },
+    {
+      "action": "shell.exec",
+      "effect": "allow",
+      "id": "allow-cargo-test",
+      "reason": "bounded local test run",
+      "resource": "cargo test*"
+    },
+    {
+      "action": "shell.exec",
+      "effect": "allow",
+      "id": "allow-cargo-check",
+      "reason": "bounded local compile check",
+      "resource": "cargo check*"
+    },
+    {
+      "action": "shell.exec",
+      "effect": "ask",
+      "id": "ask-other-shell",
+      "reason": "shell commands require approval by default",
+      "resource": "*"
+    },
+    {
+      "action": "net.request",
+      "effect": "deny",
+      "id": "deny-cloud-metadata-ip",
+      "reason": "cloud instance metadata endpoint is denied",
+      "resource": "*://169.254.169.254*"
+    },
+    {
+      "action": "net.request",
+      "effect": "deny",
+      "id": "deny-cloud-metadata-host",
+      "reason": "cloud instance metadata endpoint is denied",
+      "resource": "*metadata.google.internal*"
+    },
+    {
+      "action": "net.request",
+      "effect": "allow",
+      "id": "allow-loopback-ipv4",
+      "reason": "loopback HTTP is allowed",
+      "resource": "http://127.0.0.1*"
+    },
+    {
+      "action": "net.request",
+      "effect": "allow",
+      "id": "allow-loopback-localhost",
+      "reason": "loopback HTTP is allowed",
+      "resource": "http://localhost*"
+    },
+    {
+      "action": "net.request",
+      "effect": "allow",
+      "id": "allow-loopback-ipv6",
+      "reason": "loopback HTTP is allowed",
+      "resource": "http://[::1]*"
+    },
+    {
+      "action": "net.request",
+      "effect": "ask",
+      "id": "ask-other-network",
+      "reason": "non-loopback or non-HTTP network requests require approval",
+      "resource": "*"
+    },
+    {
+      "action": "desktop.control",
+      "effect": "ask",
+      "id": "ask-desktop-control",
+      "reason": "desktop control requires approval",
+      "resource": "*"
+    },
+    {
+      "action": "mcp.tool",
+      "effect": "ask",
+      "id": "ask-mcp-tools",
+      "reason": "MCP tool invocation requires approval",
+      "resource": "*"
+    }
+  ],
+  "version": 1
+}

@@ -365,6 +365,103 @@ pub fn opencode_prompt(
     opencode_result("session.prompt", resp, 200)
 }
 
+/// Send a prompt to an existing OpenCode session (`POST /api/session/{id}/prompt`)
+/// and poll session state + messages for up to `wait_ms`. Returns honestly with
+/// `completed: false, timed_out: true` if the turn has not finished within the
+/// bounded wait window (never claims completion on timeout).
+pub fn opencode_prompt_and_wait(
+    base_url: &str,
+    auth: Option<&str>,
+    session_id: &str,
+    text: &str,
+    wait_ms: u64,
+    request_timeout_ms: u64,
+) -> std::result::Result<Value, String> {
+    let sent = opencode_prompt(base_url, auth, session_id, text, request_timeout_ms)?;
+    if wait_ms == 0 {
+        return Ok(sent);
+    }
+    let deadline = std::time::Instant::now() + Duration::from_millis(wait_ms);
+    let poll_interval = Duration::from_millis(250);
+    let mut polls = 0u64;
+    let mut last_state = String::new();
+    let mut last_assistant_text: Option<String> = None;
+    while std::time::Instant::now() < deadline {
+        polls += 1;
+        let sess = opencode_get_session(base_url, auth, session_id, request_timeout_ms)?;
+        let sdata = &sess["data"];
+        let status = sdata["status"]
+            .as_str()
+            .or_else(|| sdata["state"].as_str())
+            .or_else(|| sdata["status"]["type"].as_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        last_state = status.clone();
+        let finished = matches!(status.as_str(), "idle" | "completed" | "done" | "error")
+            || sdata["busy"].as_bool() == Some(false)
+            || sdata["completed"].as_bool() == Some(true);
+        if finished {
+            let msgs = opencode_messages(base_url, auth, session_id, request_timeout_ms)?;
+            if let Some(arr) = msgs["data"].as_array() {
+                for m in arr.iter().rev() {
+                    let role = m["role"]
+                        .as_str()
+                        .or_else(|| m["info"]["role"].as_str())
+                        .unwrap_or("");
+                    if role == "assistant" {
+                        if let Some(t) = m["text"].as_str() {
+                            last_assistant_text = Some(t.to_string());
+                            break;
+                        }
+                        if let Some(parts) = m["parts"].as_array() {
+                            let joined: String = parts
+                                .iter()
+                                .filter_map(|p| {
+                                    if p["type"].as_str() == Some("text") {
+                                        p["text"].as_str()
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .collect::<Vec<_>>()
+                                .join("\n");
+                            if !joined.is_empty() {
+                                last_assistant_text = Some(joined);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            return Ok(json!({
+                "adapter": OPENCODE_ADAPTER_ID,
+                "operation": "session.prompt_and_wait",
+                "ok": true,
+                "completed": status != "error",
+                "timed_out": false,
+                "session_status": last_state,
+                "polls": polls,
+                "assistant_text": last_assistant_text,
+                "messages": msgs["data"],
+                "prompt_receipt": sent["data"],
+            }));
+        }
+        std::thread::sleep(poll_interval);
+    }
+    Ok(json!({
+        "adapter": OPENCODE_ADAPTER_ID,
+        "operation": "session.prompt_and_wait",
+        "ok": true,
+        "completed": false,
+        "timed_out": true,
+        "wait_ms": wait_ms,
+        "session_status": last_state,
+        "polls": polls,
+        "assistant_text": last_assistant_text,
+        "prompt_receipt": sent["data"],
+    }))
+}
+
 /// Cancel/abort running work in a session (`POST /api/session/{id}/interrupt`).
 pub fn opencode_interrupt(
     base_url: &str,

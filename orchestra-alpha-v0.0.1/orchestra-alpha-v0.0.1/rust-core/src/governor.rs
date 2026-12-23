@@ -193,6 +193,17 @@ pub fn plan_governor(
     }))
 }
 
+pub struct OpencodeBackend<'a> {
+    pub base_url: &'a str,
+    pub provider: Option<&'a str>,
+    pub model: Option<&'a str>,
+    pub wait_ms: u64,
+    pub timeout_ms: u64,
+    pub policy: Option<&'a shield::Policy>,
+    pub audit_path: Option<&'a Path>,
+    pub actor: &'a str,
+}
+
 pub struct GovernorRunConfig<'a> {
     pub task: &'a str,
     pub hw: &'a HardwareProfile,
@@ -206,11 +217,16 @@ pub struct GovernorRunConfig<'a> {
     /// verifier (self-claims such as "model" or "agent" are rejected by VEX).
     pub vex_db: Option<&'a Path>,
     pub verifier: Option<&'a str>,
+    /// Optional explicit OpenCode backend for model-required tasks. When
+    /// `None`, model-required tasks fail closed with
+    /// `refused_runtime_unavailable`.
+    pub opencode: Option<OpencodeBackend<'a>>,
 }
 
-/// Execute the Governor plan. This iteration wires only the deterministic
-/// zero-LLM path: model-backed execution is explicitly refused (fail closed)
-/// rather than launching inference without an approved runtime.
+/// Execute the Governor plan. Deterministic zero-LLM tasks run locally and are
+/// independently recomputed. Model-required tasks fail closed unless an
+/// explicit `opencode` backend is supplied AND authorized by Shield policy
+/// (`net.request` must evaluate to `allow`).
 pub fn run_governor(cfg: &GovernorRunConfig<'_>) -> std::result::Result<Value, String> {
     let plan = plan_governor(
         cfg.task,
@@ -239,10 +255,106 @@ pub fn run_governor(cfg: &GovernorRunConfig<'_>) -> std::result::Result<Value, S
         return Ok(run);
     }
     if mode != "deterministic_zero_llm" {
-        run["status"] = json!("refused_runtime_unavailable");
-        run["reason"] = json!(
-            "model-backed execution is not wired into governor-run; refusing to launch inference (fail closed)"
+        let Some(oc) = &cfg.opencode else {
+            run["status"] = json!("refused_runtime_unavailable");
+            run["reason"] = json!(
+                "model-backed execution is not configured; pass --opencode-url to opt in (fail closed)"
+            );
+            return Ok(run);
+        };
+        let default_pol;
+        let policy = match oc.policy {
+            Some(p) => p,
+            None => {
+                default_pol = shield::Policy::default_policy();
+                &default_pol
+            }
+        };
+        let decision = shield::evaluate(policy, "net.request", oc.base_url)?;
+        if let Some(audit_path) = oc.audit_path {
+            let entry = shield::append_audit(audit_path, oc.actor, &decision)?;
+            run["shield_audit"] = entry.to_json();
+        }
+        run["shield_decision"] = decision.to_json();
+        if decision.effect != shield::Effect::Allow {
+            run["status"] = json!(match decision.effect {
+                shield::Effect::Deny => "shield_denied",
+                shield::Effect::Ask => "shield_approval_required",
+                shield::Effect::Allow => unreachable!(),
+            });
+            run["reason"] = json!(format!(
+                "Shield policy blocked net.request to {}: {}",
+                oc.base_url, decision.reason
+            ));
+            return Ok(run);
+        }
+        let model_ref = match (oc.provider, oc.model) {
+            (Some(p), Some(m)) => Some((p, m)),
+            (None, None) => None,
+            _ => {
+                return Err(
+                    "opencode backend requires both provider and model when either is specified"
+                        .into(),
+                )
+            }
+        };
+        let auth = adapters::opencode_auth_header();
+        let created = adapters::opencode_create_session(
+            oc.base_url,
+            auth.as_deref(),
+            "orchestra-governor",
+            None,
+            model_ref,
+            oc.timeout_ms,
+        )?;
+        let session_id = created["data"]["id"]
+            .as_str()
+            .ok_or("opencode session.create response missing data.id")?
+            .to_string();
+        let turn = adapters::opencode_prompt_and_wait(
+            oc.base_url,
+            auth.as_deref(),
+            &session_id,
+            cfg.task,
+            oc.wait_ms,
+            oc.timeout_ms,
         );
+        // Best-effort cleanup of the ephemeral session.
+        let delete_ok = adapters::opencode_delete_session(
+            oc.base_url,
+            auth.as_deref(),
+            &session_id,
+            oc.timeout_ms,
+        )
+        .is_ok();
+        let turn = turn?;
+        let completed = turn["completed"].as_bool().unwrap_or(false);
+        let timed_out = turn["timed_out"].as_bool().unwrap_or(false);
+        run["executed"] = json!(true);
+        run["status"] = json!(if completed {
+            "completed"
+        } else if timed_out {
+            "timed_out"
+        } else {
+            "backend_error"
+        });
+        run["answer"] = turn.get("assistant_text").cloned().unwrap_or(Value::Null);
+        run["backend"] = json!({
+            "adapter": "opencode",
+            "session_id": session_id,
+            "session_deleted": delete_ok,
+            "timed_out": timed_out,
+            "completed": completed,
+            "session_status": turn.get("session_status").cloned().unwrap_or(Value::Null),
+            "polls": turn.get("polls").cloned().unwrap_or(Value::Null),
+        });
+        // Never fabricate verification for model-generated answers.
+        run["verification"] = json!({
+            "performed": false,
+            "verified": false,
+            "method": "none",
+            "note": "Model output is unverified; do not record as verified_success in VEX without an independent verifier.",
+        });
         return Ok(run);
     }
     let planned_answer = plan["cascade"]["deterministic_answer"]
@@ -434,6 +546,7 @@ mod tests {
             simulated_hardware: true,
             vex_db: None,
             verifier: None,
+            opencode: None,
         })
         .unwrap();
         assert_eq!(det["status"], "completed");
@@ -454,6 +567,7 @@ mod tests {
             simulated_hardware: true,
             vex_db: None,
             verifier: None,
+            opencode: None,
         })
         .unwrap();
         assert_eq!(model_task["status"], "refused_runtime_unavailable");
@@ -473,6 +587,7 @@ mod tests {
             simulated_hardware: true,
             vex_db: None,
             verifier: None,
+            opencode: None,
         })
         .unwrap();
         assert_eq!(blocked["status"], "blocked");
@@ -504,6 +619,7 @@ mod tests {
             simulated_hardware: true,
             vex_db: Some(&db),
             verifier: None,
+            opencode: None,
         })
         .unwrap();
         assert_eq!(unverified["status"], "completed");
@@ -520,6 +636,7 @@ mod tests {
             simulated_hardware: true,
             vex_db: Some(&db),
             verifier: Some("model"),
+            opencode: None,
         });
         assert!(self_claim.is_err());
 
@@ -534,6 +651,7 @@ mod tests {
             simulated_hardware: true,
             vex_db: Some(&db),
             verifier: Some("governor-recompute-test"),
+            opencode: None,
         })
         .unwrap();
         assert_eq!(recorded["vex_record"]["recorded"], true);

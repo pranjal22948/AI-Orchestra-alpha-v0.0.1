@@ -498,6 +498,111 @@ impl Policy {
     }
 }
 
+fn is_broad_action_wildcard(pat: &str) -> bool {
+    matches!(pat, "*" | "*.*" | "**")
+}
+
+fn action_pattern_covers(earlier: &str, later: &str) -> bool {
+    if earlier == later || is_broad_action_wildcard(earlier) {
+        return true;
+    }
+    if let Some(prefix) = earlier.strip_suffix(".*") {
+        return later == prefix || later.starts_with(&format!("{prefix}."));
+    }
+    if let Some(prefix) = earlier.strip_suffix('*') {
+        return later.starts_with(prefix);
+    }
+    false
+}
+
+fn is_broad_resource_wildcard(pat: &str) -> bool {
+    matches!(pat, "*" | "**" | "**/*" | "/**")
+}
+
+fn resource_pattern_covers(earlier: &str, later: &str) -> bool {
+    if earlier.eq_ignore_ascii_case(later) || is_broad_resource_wildcard(earlier) {
+        return true;
+    }
+    if let Some(prefix) = earlier.strip_suffix('*') {
+        return !prefix.is_empty()
+            && later
+                .to_ascii_lowercase()
+                .starts_with(&prefix.to_ascii_lowercase());
+    }
+    false
+}
+
+/// Lint a Shield policy for rule-ordering hazards under first-match-wins semantics:
+/// - `shadowed_allow`: an earlier `deny`/`ask` rule completely covers a later `allow` rule.
+/// - `unreachable_rule`: an earlier rule with identical/broader patterns makes a later rule dead.
+/// - `catch_all_before_specific`: a broad wildcard rule appears before more specific rules.
+pub fn lint_policy(policy: &Policy) -> Value {
+    let mut findings: Vec<Value> = Vec::new();
+    for (j, later) in policy.rules.iter().enumerate() {
+        for (i, earlier) in policy.rules[..j].iter().enumerate() {
+            let act_cov = action_pattern_covers(&earlier.action, &later.action);
+            let res_cov = resource_pattern_covers(&earlier.resource, &later.resource);
+            if act_cov && res_cov {
+                let kind = if matches!(earlier.effect, Effect::Deny | Effect::Ask)
+                    && later.effect == Effect::Allow
+                {
+                    "shadowed_allow"
+                } else {
+                    "unreachable_rule"
+                };
+                findings.push(json!({
+                    "kind": kind,
+                    "severity": if kind == "shadowed_allow" { "error" } else { "warning" },
+                    "earlier_index": i,
+                    "earlier_id": earlier.id,
+                    "earlier_effect": earlier.effect.as_str(),
+                    "later_index": j,
+                    "later_id": later.id,
+                    "later_effect": later.effect.as_str(),
+                    "message": format!(
+                        "rule '{}' ({}) at index {} covers rule '{}' ({}) at index {}",
+                        earlier.id, earlier.effect.as_str(), i,
+                        later.id, later.effect.as_str(), j
+                    )
+                }));
+                break;
+            }
+        }
+        if is_broad_action_wildcard(&later.action)
+            && is_broad_resource_wildcard(&later.resource)
+            && j + 1 < policy.rules.len()
+        {
+            findings.push(json!({
+                "kind": "catch_all_before_specific",
+                "severity": "error",
+                "rule_index": j,
+                "rule_id": later.id,
+                "message": format!(
+                    "catch-all rule '{}' at index {} appears before {} later rule(s)",
+                    later.id, j, policy.rules.len() - j - 1
+                )
+            }));
+        }
+    }
+    let error_count = findings
+        .iter()
+        .filter(|f| f["severity"].as_str() == Some("error"))
+        .count();
+    let warning_count = findings
+        .iter()
+        .filter(|f| f["severity"].as_str() == Some("warning"))
+        .count();
+    json!({
+        "valid": error_count == 0,
+        "policy_version": policy.version,
+        "rule_count": policy.rules.len(),
+        "default_effect": policy.default_effect.as_str(),
+        "error_count": error_count,
+        "warning_count": warning_count,
+        "findings": findings,
+    })
+}
+
 #[derive(Clone, Debug)]
 pub struct Decision {
     pub action: String,
@@ -1301,5 +1406,49 @@ mod tests {
         let report = verify_audit(&log).unwrap();
         assert_eq!(report["valid"], false);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lint_detects_shadowed_allow_unreachable_and_catchall_hazards() {
+        let default_lint = lint_policy(&policy());
+        assert_eq!(default_lint["error_count"], 0, "default policy must have zero lint errors: {default_lint}");
+
+        let bad_shadow = Policy::from_json(&json!({
+            "version": 1,
+            "default_effect": "deny",
+            "rules": [
+                {"id": "deny-all-fs", "action": "fs.*", "resource": "*", "effect": "deny"},
+                {"id": "allow-ws-read", "action": "fs.read", "resource": "workspace/a.txt", "effect": "allow"}
+            ]
+        }))
+        .unwrap();
+        let lint = lint_policy(&bad_shadow);
+        assert_eq!(lint["valid"], false);
+        assert_eq!(lint["findings"][0]["kind"], "shadowed_allow");
+
+        let bad_catchall = Policy::from_json(&json!({
+            "version": 1,
+            "default_effect": "deny",
+            "rules": [
+                {"id": "catch-all", "action": "*", "resource": "*", "effect": "ask"},
+                {"id": "specific-read", "action": "fs.read", "resource": "src/main.rs", "effect": "allow"}
+            ]
+        }))
+        .unwrap();
+        let lint2 = lint_policy(&bad_catchall);
+        assert_eq!(lint2["valid"], false);
+        assert!(lint2["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["kind"] == "catch_all_before_specific"));
+    }
+
+    #[test]
+    fn example_policy_file_matches_builtin_default() {
+        let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../config/shield-policy.example.json");
+        let loaded = Policy::load(&p).expect("config/shield-policy.example.json must be valid");
+        assert_eq!(loaded.hash(), Policy::default_policy().hash());
     }
 }

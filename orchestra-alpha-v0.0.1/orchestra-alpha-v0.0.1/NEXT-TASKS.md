@@ -6,10 +6,11 @@ Status date: 2026-12-22 (after Iteration 2). Full backlog with acceptance criter
 
 ## Immediate next task (exact)
 
-**Phase B-1/B-4/B-5 — policy example + lint + CLI integration tests.**
-1. Add `config/shield-policy.example.json` that matches `Policy::default_policy()` and a test asserting load/equivalence.
-2. Add `shield lint POLICY` that reports allow rules shadowed by earlier deny/ask rules, catch-all rules before specific allows, and unreachable rules; unit tests for each hazard.
-3. Add Rust integration tests (`rust-core/tests/cli_2_0.rs`) spawning the built `orchestra-core` binary for `shield evaluate|approve|exec|audit-verify`, `vex ...`, `governor-run`, `adapters opencode` (against a Rust/Python loopback mock), and `mcp probe` so CLI/desktop contract drift is caught.
+**Iteration 3 completed** `config/shield-policy.example.json`, `shield lint`, `adapters opencode prompt --wait-ms`, `rust-core/tests/cli_2_0.rs` (7/7), and the opt-in Shield-gated `governor-run --opencode-url` path (mock-verified only).
+
+**Next:**
+1. **Live local inference verification** — when an authorized local model endpoint (Ollama / llama.cpp / OpenCode in WSL) is running, execute `governor-run --opencode-url` end-to-end and record raw output honestly without marking unverified prose as `verified_success`.
+2. **Desktop 2.0 panels (`desktop/src/main.rs`)** — add panel entries for `governor-run`, `shield exec` approval flow, and `adapters opencode` status on the existing background channel pattern.
 
 ## Then, in order
 

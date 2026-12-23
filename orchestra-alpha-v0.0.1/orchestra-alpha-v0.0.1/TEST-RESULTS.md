@@ -4,6 +4,8 @@
 
 All results below were produced on 2026-12-22. Nothing in this file is projected or assumed; items not executed are listed under "Not run".
 
+> **Iteration 3 update:** see **section 8** at the end for the latest results (`113` unit + `7` CLI integration = `120 passed`, release build clean, `shield lint` clean).
+>
 > **Iteration 2 update:** sections 1–6 record Iteration 1 (commit `c330702`). The current tree was re-verified in Iteration 2 — see **section 7** at the end for the latest results (`111 passed`, fmt/clippy clean, new CLI smokes) and for what was *not* re-run.
 
 ## 1. Environment
@@ -161,3 +163,29 @@ New tests added in Iteration 2 (all passing):
 - No real prompt/completion was sent to OpenCode (avoids model quota/paid usage); `opencode_prompt` is verified only against the loopback stub and the real server's route/schema via OpenAPI.
 - Colab MCP live handshake not run (`uvx` missing, BLOCKERS B-15); only protocol tests with a Python mock server.
 - Desktop `cargo clippy`/`fmt --check`/release build were not re-run in Iteration 2 (desktop sources unchanged since Iteration 1); `cargo-audit` was not re-run (offline). See section 6 and BLOCKERS B-13.
+
+
+## 8. Iteration 3 results (Shield lint, CLI integration tests, opt-in Governor OpenCode path) — 2026-12-23
+
+Environment: WSL Ubuntu, `rustc 1.100.1 (20ddd0171 2026-11-25)`, `cargo 1.100.1 (3acc79c0c 2026-11-05)`, `CARGO_TARGET_DIR=$HOME/orch20-target`, `--offline --locked`.
+
+| Check | Command | Actual result |
+|---|---|---|
+| Release build (`rust-core`) | `cargo build --release --offline --locked` | exit 0 (`8.75s`) |
+| Default policy lint | `orchestra-core shield lint config/shield-policy.example.json` | `valid: true`, `error_count: 0`, `warning_count: 0`, `rule_count: 35` |
+| Unit tests (`rust-core`) | `cargo test --offline --locked -- --test-threads=4` | **`113 passed; 0 failed; 0 ignored`** (`5.53s`) |
+| CLI integration tests | `cargo test --offline --locked --test cli_2_0` | **`7 passed; 0 failed; 0 ignored`** (`1.43s`) |
+
+New tests added in Iteration 3 (all passing):
+
+- `shield::tests::lint_detects_shadowed_allow_unreachable_and_catchall_hazards`
+- `shield::tests::example_policy_file_matches_builtin_default`
+- `cli_2_0::shield_default_policy_lints_clean_and_catches_hazards`
+- `cli_2_0::shield_audit_chain_verifies_and_detects_tampering`
+- `cli_2_0::shield_approve_and_exec_is_single_use`
+- `cli_2_0::vex_rejects_self_verifier_and_verifies_independent_record`
+- `cli_2_0::governor_run_executes_deterministic_and_fails_closed_for_llm_task`
+- `cli_2_0::adapters_opencode_prompt_wait_completes_and_times_out_honestly`
+- `cli_2_0::governor_run_opt_in_opencode_enforces_shield_and_does_not_fake_verification`
+
+Not run in Iteration 3: live OpenCode/Ollama LLM inference (loopback mock only), desktop clippy/fmt/build/tests, Python test suite, `cargo-audit`, GitHub Actions, native Windows Rust build.

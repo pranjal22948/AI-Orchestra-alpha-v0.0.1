@@ -2311,6 +2311,15 @@ fn main() -> Result<()> {
                     serde_json::to_string_pretty(&shield::Policy::default_policy().to_json())?
                 );
             }
+            "lint" if a.len() >= 3 => {
+                let policy = shield::Policy::load(Path::new(&a[2])).map_err(|e| err(&e))?;
+                let report = shield::lint_policy(&policy);
+                let ok = report["valid"].as_bool().unwrap_or(false);
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                if !ok {
+                    std::process::exit(2);
+                }
+            }
             "evaluate" if a.len() >= 4 => {
                 let flag = |name: &str| {
                     a.windows(2)
@@ -2574,6 +2583,33 @@ fn main() -> Result<()> {
             let loaded_model = flag("--loaded-model");
             let vex_db = flag("--vex").map(PathBuf::from);
             let verifier = flag("--verifier");
+            let opencode_url = flag("--opencode-url");
+            let opencode_provider = flag("--opencode-provider");
+            let opencode_model = flag("--opencode-model");
+            let wait_ms: u64 = flag("--wait-ms")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(15_000);
+            let timeout_ms: u64 = flag("--timeout-ms")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(30_000);
+            let policy_loaded = match flag("--policy") {
+                Some(p) => Some(shield::Policy::load(Path::new(&p)).map_err(|e| err(&e))?),
+                None => None,
+            };
+            let audit_path = flag("--audit").map(PathBuf::from);
+            let actor = flag("--actor").unwrap_or_else(|| "governor".into());
+            let opencode = opencode_url
+                .as_deref()
+                .map(|base_url| governor::OpencodeBackend {
+                    base_url,
+                    provider: opencode_provider.as_deref(),
+                    model: opencode_model.as_deref(),
+                    wait_ms,
+                    timeout_ms,
+                    policy: policy_loaded.as_ref(),
+                    audit_path: audit_path.as_deref(),
+                    actor: &actor,
+                });
             let out = governor::run_governor(&governor::GovernorRunConfig {
                 task: &a[1],
                 hw: &hw,
@@ -2584,6 +2620,7 @@ fn main() -> Result<()> {
                 simulated_hardware: scenario.is_some(),
                 vex_db: vex_db.as_deref(),
                 verifier: verifier.as_deref(),
+                opencode,
             })
             .map_err(|e| err(&e))?;
             let status = out["status"].as_str().unwrap_or("").to_string();
@@ -2668,7 +2705,21 @@ fn main() -> Result<()> {
                 "prompt" => {
                     let session = flag("--session").ok_or_else(|| err("opencode prompt requires --session"))?;
                     let text = flag("--text").ok_or_else(|| err("opencode prompt requires --text"))?;
-                    adapters::opencode_prompt(&url, auth.as_deref(), &session, &text, timeout_ms)?
+                    let wait_ms: u64 = flag("--wait-ms")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(0);
+                    if wait_ms > 0 {
+                        adapters::opencode_prompt_and_wait(
+                            &url,
+                            auth.as_deref(),
+                            &session,
+                            &text,
+                            wait_ms,
+                            timeout_ms,
+                        )?
+                    } else {
+                        adapters::opencode_prompt(&url, auth.as_deref(), &session, &text, timeout_ms)?
+                    }
                 }
                 "interrupt" | "get" | "messages" | "delete" => {
                     let session = flag("--session").ok_or_else(|| err("opencode operation requires --session"))?;

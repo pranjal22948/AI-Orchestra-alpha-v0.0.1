@@ -62,6 +62,38 @@ The unversioned byte-copy at `D:\AI-Orchestra-Windows-Test` was left untouched.
 
 **Phase B-1/B-4/B-5**: add `config/shield-policy.example.json` + `shield lint` (shadowed allow rules/ordering hazards) and Rust integration tests that spawn the built `orchestra-core` binary for the 2.0 CLI (`shield`, `vex`, `governor-run`, `adapters`, `mcp`), then wire Shield approval into MCP server spawn and desktop panels.
 
+## Iteration 3 — 2026-12-23 (Shield lint, CLI integration tests, opt-in Governor OpenCode path)
+
+### Done (with evidence)
+
+- **Shield policy example & linter (`shield.rs`, `main.rs`, `config/shield-policy.example.json`)**:
+  - Generated `config/shield-policy.example.json` verbatim from `orchestra-core shield default-policy` (SHA-256 `910E375103BBD788E353160D9210FFE3D0AEC924B215FA4E2A7707E86C316BFB`), replacing the previous invalid draft.
+  - Added `shield lint POLICY` detecting `shadowed_allow` (error), `catch_all_before_specific` (error), and `unreachable_rule` (warning), exiting `2` when invalid. Verified `shield lint config/shield-policy.example.json` → `valid: true, error_count: 0, warning_count: 0, rule_count: 35`.
+  - Added unit tests `lint_detects_shadowed_allow_unreachable_and_catchall_hazards` and `example_policy_file_matches_builtin_default`.
+- **OpenCode bounded wait polling (`adapters.rs`, `main.rs`)**:
+  - Added `opencode_prompt_and_wait` and `--wait-ms N` on `adapters opencode prompt`. Polls `GET /api/session/{id}` + `GET /api/session/{id}/message` up to `wait_ms` (250 ms interval) and returns `completed: false, timed_out: true` honestly on timeout.
+- **Opt-in OpenCode backend execution on `governor-run` (`governor.rs`, `main.rs`)**:
+  - Added `OpencodeBackend` and `--opencode-url`, `--opencode-provider`, `--opencode-model`, `--wait-ms`, `--timeout-ms`, `--policy`, `--audit`, `--actor` flags on `governor-run`.
+  - Default behavior without `--opencode-url` remains strictly fail-closed (`refused_runtime_unavailable`, exit `2`).
+  - When `--opencode-url` is provided, Shield evaluates `net.request` against the policy (default allows loopback only, denies metadata endpoints, asks for non-loopback) and audits if `--audit` is set. Only `Effect::Allow` proceeds; `Deny`/`Ask` fail closed (`shield_denied` / `shield_approval_required`).
+  - Creates an ephemeral OpenCode session, runs `opencode_prompt_and_wait`, best-effort deletes the session, and honestly sets `verification: { performed: false, verified: false, method: "none" }` so unverified LLM outputs cannot be misrepresented as verified.
+- **Rust CLI integration tests (`rust-core/tests/cli_2_0.rs`)**:
+  - Added 7 end-to-end tests spawning the built `orchestra-core` binary covering `shield default-policy`/`lint`, `shield evaluate`/`audit-verify` + tampering, single-use `shield approve`/`exec`, `vex add`/`verify` (self-verifier rejection), `governor-run` deterministic + fail-closed LLM refusal, `adapters opencode prompt --wait-ms` completion and honest timeout, and `governor-run --opencode-url` Shield enforcement + unverified honesty against a loopback mock server.
+- **Verification run (WSL Ubuntu, `rustc 1.100.1`, `--offline --locked`)**:
+  - `cargo build --release --offline --locked`: pass (`8.75s`).
+  - `cargo test --offline --locked` unit tests: **`113 passed; 0 failed; 0 ignored`** (`5.53s`).
+  - `cargo test --offline --locked --test cli_2_0`: **`7 passed; 0 failed; 0 ignored`** (`1.43s`).
+  - Total Rust core tests: **`120 passed; 0 failed; 0 ignored`**.
+
+### Not done / blockers
+
+- Live OpenCode LLM inference was NOT executed (mock loopback server only; no active local model endpoint or paid API call).
+- Desktop 2.0 panels and off-UI async wiring, native Windows rebuild, `cargo-audit`, and remote GitHub Actions remain open (`BLOCKERS.md`).
+
+### Exact next task
+
+Run live `governor-run --opencode-url http://127.0.0.1:<port>` against an authorized local model server (e.g. Ollama/OpenCode in WSL) when available, and wire `governor-run`, `shield exec` approval flow, and `adapters opencode` status into `desktop/src/main.rs` off the UI thread.
+
 ## Iteration template for next sessions
 
 ```
