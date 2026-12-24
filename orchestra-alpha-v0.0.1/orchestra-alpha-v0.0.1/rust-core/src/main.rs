@@ -3364,7 +3364,13 @@ fn main() -> Result<()> {
             );
         }
         Some("workflow-run-demo") => {
-            let wf = graph_studio::deterministic_demo_workflow();
+            let mut wf = graph_studio::deterministic_demo_workflow();
+            if let Some(payload) = a.windows(2).find(|w| w[0] == "--payload").map(|w| w[1].clone())
+            {
+                if let Some(trig) = wf.nodes.first_mut() {
+                    trig.config.insert("payload".into(), payload);
+                }
+            }
             let report = graph_studio::execute_deterministic_workflow(&wf);
             println!("{}", serde_json::to_string_pretty(&report.to_json())?);
         }

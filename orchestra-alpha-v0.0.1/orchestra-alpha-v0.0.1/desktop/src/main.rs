@@ -367,8 +367,16 @@ struct App {
     cmd_palette_open: bool,
     cmd_palette_query: String,
     wf_nodes: Vec<(String, String, String, egui::Vec2)>,
+    wf_undo: Vec<Vec<(String, String, String, egui::Vec2)>>,
+    wf_redo: Vec<Vec<(String, String, String, egui::Vec2)>>,
     wf_selected: Option<usize>,
     wf_pan: egui::Vec2,
+    wf_zoom: f32,
+    wf_payload: String,
+    // AIE model-fit calculator state
+    aie_target: String,
+    aie_params_b: String,
+    aie_quant: String,
 }
 
 impl App {
@@ -527,8 +535,15 @@ impl App {
                     egui::vec2(645.0, 70.0),
                 ),
             ],
+            wf_undo: Vec::new(),
+            wf_redo: Vec::new(),
             wf_selected: Some(0),
             wf_pan: egui::Vec2::ZERO,
+            wf_zoom: 1.0,
+            wf_payload: "AI Orchestra 2.1".into(),
+            aie_target: "rtx-5080-laptop-64g".into(),
+            aie_params_b: "27".into(),
+            aie_quant: "iq3_s".into(),
         }
     }
 
@@ -2066,31 +2081,94 @@ impl App {
         });
         ui.add_space(8.0);
         m3_card(ui, p, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(
                     RichText::new("Interactive Workflow Canvas (n8n-inspired · Zero AI Tokens)")
                         .strong()
                         .color(p.primary),
                 );
                 if ui.button("Run Demo Workflow (0 tokens)").clicked() {
+                    let payload = self.wf_payload.clone();
                     self.run_core_async(
                         AsyncJobKind::Automation,
                         "workflow-run-demo",
-                        vec!["workflow-run-demo".into()],
+                        vec!["workflow-run-demo".into(), "--payload".into(), payload],
                     );
                 }
-                if ui.button("Reset Layout").clicked() {
+                if ui.button("+ Upper Node").clicked() {
+                    self.wf_undo.push(self.wf_nodes.clone());
+                    self.wf_redo.clear();
+                    let next = self.wf_nodes.len() + 1;
+                    let x = 30.0 + (self.wf_nodes.len() as f32) * 205.0;
+                    self.wf_nodes.push((
+                        format!("n{next}-upper"),
+                        "Uppercase Transform".into(),
+                        "logic · text→text".into(),
+                        egui::vec2(x, 70.0),
+                    ));
+                    self.wf_selected = Some(self.wf_nodes.len() - 1);
+                }
+                if ui.button("Delete Selected").clicked() && self.wf_nodes.len() > 1 {
+                    if let Some(sel) = self.wf_selected {
+                        if sel < self.wf_nodes.len() {
+                            self.wf_undo.push(self.wf_nodes.clone());
+                            self.wf_redo.clear();
+                            self.wf_nodes.remove(sel);
+                            self.wf_selected = Some(sel.min(self.wf_nodes.len() - 1));
+                        }
+                    }
+                }
+                if ui
+                    .add_enabled(!self.wf_undo.is_empty(), egui::Button::new("Undo"))
+                    .clicked()
+                {
+                    if let Some(prev) = self.wf_undo.pop() {
+                        self.wf_redo.push(self.wf_nodes.clone());
+                        self.wf_nodes = prev;
+                        self.wf_selected = self
+                            .wf_selected
+                            .map(|s| s.min(self.wf_nodes.len().saturating_sub(1)));
+                    }
+                }
+                if ui
+                    .add_enabled(!self.wf_redo.is_empty(), egui::Button::new("Redo"))
+                    .clicked()
+                {
+                    if let Some(next) = self.wf_redo.pop() {
+                        self.wf_undo.push(self.wf_nodes.clone());
+                        self.wf_nodes = next;
+                        self.wf_selected = self
+                            .wf_selected
+                            .map(|s| s.min(self.wf_nodes.len().saturating_sub(1)));
+                    }
+                }
+                if ui.button("-").clicked() {
+                    self.wf_zoom = (self.wf_zoom - 0.15).max(0.5);
+                }
+                ui.label(format!("{:.0}%", self.wf_zoom * 100.0));
+                if ui.button("+").clicked() {
+                    self.wf_zoom = (self.wf_zoom + 0.15).min(1.75);
+                }
+                if ui.button("Auto Layout").clicked() {
+                    self.wf_undo.push(self.wf_nodes.clone());
+                    self.wf_redo.clear();
                     self.wf_pan = egui::Vec2::ZERO;
+                    self.wf_zoom = 1.0;
                     for (idx, (_, _, _, pos)) in self.wf_nodes.iter_mut().enumerate() {
                         *pos = egui::vec2(30.0 + (idx as f32) * 205.0, 70.0);
                     }
                 }
             });
+            ui.horizontal(|ui| {
+                ui.label("Trigger Payload:");
+                ui.add(egui::TextEdit::singleline(&mut self.wf_payload).desired_width(260.0));
+            });
             let (canvas_rect, bg_resp) = ui
-                .allocate_exact_size(egui::vec2(ui.available_width(), 220.0), egui::Sense::drag());
+                .allocate_exact_size(egui::vec2(ui.available_width(), 240.0), egui::Sense::drag());
             if bg_resp.dragged() {
                 self.wf_pan += bg_resp.drag_delta();
             }
+            let z = self.wf_zoom;
             let painter = ui.painter_at(canvas_rect);
             painter.rect_filled(canvas_rect, 8.0, p.code_bg);
             painter.rect_stroke(
@@ -2100,7 +2178,7 @@ impl App {
                 egui::StrokeKind::Inside,
             );
             // Subtle dotted grid
-            let step = 24.0;
+            let step = (24.0 * z).max(10.0);
             let mut gx = canvas_rect.left() + (self.wf_pan.x.rem_euclid(step));
             while gx < canvas_rect.right() {
                 let mut gy = canvas_rect.top() + (self.wf_pan.y.rem_euclid(step));
@@ -2110,18 +2188,18 @@ impl App {
                 }
                 gx += step;
             }
-            let node_size = egui::vec2(170.0, 68.0);
+            let node_size = egui::vec2(170.0 * z, 68.0 * z);
             // Draw Bézier edges between consecutive pipeline nodes
             for i in 0..self.wf_nodes.len().saturating_sub(1) {
                 let p1 = canvas_rect.min
                     + self.wf_pan
-                    + self.wf_nodes[i].3
+                    + self.wf_nodes[i].3 * z
                     + egui::vec2(node_size.x, node_size.y * 0.5);
                 let p2 = canvas_rect.min
                     + self.wf_pan
-                    + self.wf_nodes[i + 1].3
+                    + self.wf_nodes[i + 1].3 * z
                     + egui::vec2(0.0, node_size.y * 0.5);
-                let ctrl = (p2.x - p1.x).abs().max(40.0) * 0.5;
+                let ctrl = (p2.x - p1.x).abs().max(40.0 * z) * 0.5;
                 let curve = egui::epaint::CubicBezierShape::from_points_stroke(
                     [
                         p1,
@@ -2142,8 +2220,10 @@ impl App {
             // Draw & interact with draggable nodes
             for idx in 0..self.wf_nodes.len() {
                 let (id, label, meta, offset) = self.wf_nodes[idx].clone();
-                let rect =
-                    egui::Rect::from_min_size(canvas_rect.min + self.wf_pan + offset, node_size);
+                let rect = egui::Rect::from_min_size(
+                    canvas_rect.min + self.wf_pan + offset * z,
+                    node_size,
+                );
                 let resp = ui.interact(
                     rect,
                     ui.make_persistent_id(("wf_node", idx)),
@@ -2153,7 +2233,7 @@ impl App {
                     self.wf_selected = Some(idx);
                 }
                 if resp.dragged() {
-                    self.wf_nodes[idx].3 += resp.drag_delta();
+                    self.wf_nodes[idx].3 += resp.drag_delta() / z;
                 }
                 let selected = self.wf_selected == Some(idx);
                 let stroke_color = if selected {
@@ -2163,25 +2243,25 @@ impl App {
                 } else {
                     p.outline_variant
                 };
-                painter.rect_filled(rect, 8.0, p.surface_container_high);
+                painter.rect_filled(rect, 8.0 * z, p.surface_container_high);
                 painter.rect_stroke(
                     rect,
-                    8.0,
+                    8.0 * z,
                     egui::Stroke::new(if selected { 2.0 } else { 1.0 }, stroke_color),
                     egui::StrokeKind::Inside,
                 );
                 painter.text(
-                    rect.min + egui::vec2(10.0, 12.0),
+                    rect.min + egui::vec2(10.0 * z, 12.0 * z),
                     egui::Align2::LEFT_TOP,
                     label,
-                    egui::FontId::proportional(13.0),
+                    egui::FontId::proportional((13.0 * z).max(9.0)),
                     p.on_surface,
                 );
                 painter.text(
-                    rect.min + egui::vec2(10.0, 34.0),
+                    rect.min + egui::vec2(10.0 * z, 34.0 * z),
                     egui::Align2::LEFT_TOP,
                     meta,
-                    egui::FontId::monospace(10.5),
+                    egui::FontId::monospace((10.5 * z).max(8.0)),
                     p.on_surface_variant,
                 );
                 let status_txt = if run_ok { "completed" } else { "idle" };
@@ -2191,22 +2271,57 @@ impl App {
                     p.on_surface_variant
                 };
                 painter.text(
-                    rect.min + egui::vec2(10.0, 50.0),
+                    rect.min + egui::vec2(10.0 * z, 50.0 * z),
                     egui::Align2::LEFT_TOP,
                     format!("{id} · {status_txt}"),
-                    egui::FontId::monospace(9.5),
+                    egui::FontId::monospace((9.5 * z).max(7.5)),
                     status_col,
                 );
             }
-            if let Some(sel) = self.wf_selected.and_then(|i| self.wf_nodes.get(i)) {
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Selected Node:").strong().color(p.secondary));
-                    ui.monospace(format!(
-                        "{} ({}) @ ({:.0}, {:.0}) — {}",
-                        sel.1, sel.0, sel.3.x, sel.3.y, sel.2
-                    ));
-                });
+            // Minimap overlay (bottom-right)
+            let mm_size = egui::vec2(128.0, 56.0);
+            let mm_rect = egui::Rect::from_min_size(
+                egui::pos2(
+                    canvas_rect.right() - mm_size.x - 8.0,
+                    canvas_rect.bottom() - mm_size.y - 8.0,
+                ),
+                mm_size,
+            );
+            painter.rect_filled(mm_rect, 4.0, p.surface_container);
+            painter.rect_stroke(
+                mm_rect,
+                4.0,
+                egui::Stroke::new(1.0, p.outline_variant),
+                egui::StrokeKind::Inside,
+            );
+            for (idx, (_, _, _, pos)) in self.wf_nodes.iter().enumerate() {
+                let mx = (pos.x / 1000.0).clamp(0.0, 0.85) * mm_size.x;
+                let my = (pos.y / 240.0).clamp(0.0, 0.78) * mm_size.y;
+                let nr = egui::Rect::from_min_size(
+                    mm_rect.min + egui::vec2(mx + 4.0, my + 4.0),
+                    egui::vec2(14.0, 6.0),
+                );
+                let col = if self.wf_selected == Some(idx) {
+                    p.primary
+                } else if run_ok {
+                    p.success
+                } else {
+                    p.on_surface_variant
+                };
+                painter.rect_filled(nr, 2.0, col);
+            }
+            // Editable inspector for selected node
+            if let Some(sel_idx) = self.wf_selected {
+                if let Some((id, label, meta, pos)) = self.wf_nodes.get_mut(sel_idx) {
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Selected Node:").strong().color(p.secondary));
+                        ui.monospace(id.as_str());
+                        ui.label("Label:");
+                        ui.add(egui::TextEdit::singleline(label).desired_width(180.0));
+                        ui.monospace(format!("@ ({:.0}, {:.0}) · {}", pos.x, pos.y, meta));
+                    });
+                }
             }
         });
     }
@@ -2931,6 +3046,63 @@ impl App {
             );
             ui.monospace(&self.telemetry);
         });
+        ui.add_space(6.0);
+        m3_card(ui, p, |ui| {
+            ui.label(
+                RichText::new("AIE Model-Fit Calculator (Simulated — Hypothetical Profiles)")
+                    .strong()
+                    .color(p.primary),
+            );
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Target:");
+                for (label, id) in [
+                    ("Iris Xe 16G (dev)", "intel-iris-xe-16g"),
+                    ("RTX 5080 Laptop 64G*", "rtx-5080-laptop-64g"),
+                    ("RTX Spark 64G*", "rtx-spark-64g"),
+                ] {
+                    if ui.selectable_label(self.aie_target == id, label).clicked() {
+                        self.aie_target = id.into();
+                    }
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Params (B):");
+                ui.add(egui::TextEdit::singleline(&mut self.aie_params_b).desired_width(60.0));
+                ui.label("Quant:");
+                ui.add(egui::TextEdit::singleline(&mut self.aie_quant).desired_width(80.0));
+                if ui.button("Plan Model Fit").clicked() {
+                    self.run_core_async(
+                        AsyncJobKind::Advisory,
+                        "aie-plan",
+                        vec![
+                            "aie-plan".into(),
+                            "--target".into(),
+                            self.aie_target.trim().into(),
+                            "--params-b".into(),
+                            self.aie_params_b.trim().into(),
+                            "--quant".into(),
+                            self.aie_quant.trim().into(),
+                            "--context".into(),
+                            "16384".into(),
+                        ],
+                    );
+                }
+                if ui.button("AIE Backends").clicked() {
+                    self.run_core_async(
+                        AsyncJobKind::Advisory,
+                        "aie-backends",
+                        vec!["aie-backends".into()],
+                    );
+                }
+            });
+            ui.label(
+                RichText::new(
+                    "*Hypothetical targets are simulated planning profiles, not detected hardware.",
+                )
+                .size(11.0)
+                .color(p.on_surface_variant),
+            );
+        });
         if !self.advisory.is_empty() {
             ui.add_space(6.0);
             m3_card(ui, p, |ui| {
@@ -3502,5 +3674,30 @@ mod tests {
         assert_eq!(from_bak.len(), 1);
         assert_eq!(from_bak[0].response, "42");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn workflow_canvas_state_supports_add_delete_undo_redo() {
+        let (_tx, rx) = mpsc::channel();
+        let mut app = App::new(PathBuf::from("."), rx);
+        assert_eq!(app.wf_nodes.len(), 4);
+        app.wf_undo.push(app.wf_nodes.clone());
+        app.wf_nodes.push((
+            "n5-upper".into(),
+            "Uppercase Transform".into(),
+            "logic · text→text".into(),
+            egui::vec2(850.0, 70.0),
+        ));
+        assert_eq!(app.wf_nodes.len(), 5);
+        // Undo restores 4 nodes
+        let prev = app.wf_undo.pop().unwrap();
+        app.wf_redo.push(app.wf_nodes.clone());
+        app.wf_nodes = prev;
+        assert_eq!(app.wf_nodes.len(), 4);
+        // Redo restores 5 nodes
+        let next = app.wf_redo.pop().unwrap();
+        app.wf_nodes = next;
+        assert_eq!(app.wf_nodes.len(), 5);
+        assert_eq!(app.aie_target, "rtx-5080-laptop-64g");
     }
 }
