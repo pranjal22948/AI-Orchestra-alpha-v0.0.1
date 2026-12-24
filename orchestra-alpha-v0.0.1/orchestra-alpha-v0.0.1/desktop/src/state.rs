@@ -114,10 +114,11 @@ pub enum ControlTab {
     Storage,
     Automation,
     Diagnostics,
+    Settings,
 }
 
 impl ControlTab {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Home,
         Self::Chat,
         Self::Agents,
@@ -134,6 +135,7 @@ impl ControlTab {
         Self::Storage,
         Self::Automation,
         Self::Diagnostics,
+        Self::Settings,
     ];
 
     pub fn label(self) -> &'static str {
@@ -154,6 +156,7 @@ impl ControlTab {
             Self::Storage => "Storage & Fabric",
             Self::Automation => "Automation",
             Self::Diagnostics => "Diagnostics",
+            Self::Settings => "Settings",
         }
     }
 }

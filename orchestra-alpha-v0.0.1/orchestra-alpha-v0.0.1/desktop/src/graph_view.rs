@@ -330,4 +330,34 @@ mod tests {
         assert!(!g.matches_filter(&g.nodes[0]));
         assert!(g.matches_filter(&g.nodes[1]));
     }
+
+    #[test]
+    fn graph_renders_headlessly_and_handles_empty_state() {
+        let ctx = egui::Context::default();
+        let mut empty = InteractiveGraphState::default();
+        let out_empty = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                empty.render(ui, crate::state::M3_DARK, "No records yet");
+            });
+        });
+        assert!(!out_empty.shapes.is_empty());
+
+        let mut g = InteractiveGraphState::default();
+        g.nodes.push(GraphNodeItem {
+            id: "n1".into(),
+            label: "Alpha".into(),
+            category: "vex".into(),
+            provenance: "actual".into(),
+            detail: "verified".into(),
+            pos: egui::vec2(60.0, 40.0),
+            vel: Vec2::ZERO,
+        });
+        g.settled = true;
+        let out = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                g.render(ui, crate::state::M3_DARK, "Empty");
+            });
+        });
+        assert!(!out.shapes.is_empty());
+    }
 }

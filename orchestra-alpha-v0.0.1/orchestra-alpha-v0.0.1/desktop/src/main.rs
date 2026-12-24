@@ -1595,6 +1595,17 @@ impl eframe::App for App {
                     ControlTab::Storage => self.render_storage_tab(ui, p),
                     ControlTab::Automation => self.render_automation_tab(ui, p),
                     ControlTab::Diagnostics => self.render_diagnostics_tab(ui, p),
+                    ControlTab::Settings => {
+                        let act =
+                            ui::settings::render_settings(ui, p, self.theme, self.nav_collapsed);
+                        if act.toggle_theme {
+                            self.theme = self.theme.toggle();
+                            self.theme_applied = false;
+                        }
+                        if act.toggle_nav {
+                            self.nav_collapsed = !self.nav_collapsed;
+                        }
+                    }
                 }
             });
         });
@@ -3715,6 +3726,17 @@ impl App {
                 .size(11.0)
                 .color(p.on_surface_variant),
             );
+            ui.add_space(6.0);
+            let (vram_g, ram_g, ssd_g) = match self.aie_target.as_str() {
+                "intel-iris-xe-16g" => (0.0_f32, 15.3_f32, 0.0_f32),
+                "rtx-5080-laptop-32g" => (15.92, 32.0, 0.0),
+                "rtx-5080-laptop-64g" => (15.92, 64.0, 0.0),
+                "rtx-5080-laptop-96g" => (15.92, 96.0, 0.0),
+                "rtx-spark-64g" => (0.0, 64.0, 0.0),
+                "rtx-spark-128g" => (0.0, 128.0, 0.0),
+                _ => (0.0, 15.3, 0.0),
+            };
+            ui::components::render_memory_tier_bar(ui, p, vram_g, ram_g, ssd_g, "Simulated");
         });
         if !self.advisory.is_empty() {
             ui.add_space(6.0);
