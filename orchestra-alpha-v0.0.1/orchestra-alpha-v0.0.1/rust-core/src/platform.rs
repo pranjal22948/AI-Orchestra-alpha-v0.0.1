@@ -558,7 +558,7 @@ SwapTotal:      32861176 kB
 SwapFree:       32858728 kB
 ";
         let (total, used, free) = parse_swap_meminfo_mib(sample).unwrap();
-        assert_eq!(total, 32091);
+        assert_eq!(total, 32090);
         assert_eq!(used, 2);
         assert_eq!(free, 32088);
         assert!(parse_swap_meminfo_mib("MemTotal: 1024 kB\n").is_none());
