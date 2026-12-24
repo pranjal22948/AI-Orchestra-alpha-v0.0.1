@@ -17,9 +17,11 @@ mod governor;
 mod intelligence;
 mod kernel;
 mod kv_budget;
+mod llamacpp;
 mod mcp;
 mod memory_fabric;
 mod nvml;
+mod ollama;
 mod openclaw;
 mod optimizer;
 mod platform;
@@ -3332,6 +3334,27 @@ fn main() -> Result<()> {
         Some("aie-gguf") if a.len() >= 2 => {
             let summary = gguf::read_gguf_file(Path::new(&a[1])).map_err(|e| err(&e))?;
             println!("{}", serde_json::to_string_pretty(&summary.to_json())?);
+        }
+        Some("ollama-models") => {
+            let flag = |name: &str| {
+                a.windows(2)
+                    .find(|w| w[0] == name)
+                    .map(|w| w[1].clone())
+            };
+            let url = flag("--url").unwrap_or_else(|| ollama::OLLAMA_DEFAULT_BASE_URL.into());
+            let out = ollama::list_models(&url, None, None, "cli", 3000).map_err(|e| err(&e))?;
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Some("ollama-show") if a.len() >= 2 => {
+            let flag = |name: &str| {
+                a.windows(2)
+                    .find(|w| w[0] == name)
+                    .map(|w| w[1].clone())
+            };
+            let url = flag("--url").unwrap_or_else(|| ollama::OLLAMA_DEFAULT_BASE_URL.into());
+            let out = ollama::show_model(&url, &a[1], None, None, "cli", 3000)
+                .map_err(|e| err(&e))?;
+            println!("{}", serde_json::to_string_pretty(&out)?);
         }
         Some("telemetry") => println!("{}", serde_json::to_string_pretty(&mem()?)?),
         Some("serve") => {

@@ -426,6 +426,24 @@ Verify GitHub Actions 3-OS Rust CI run for Iteration 17, then proceed to Iterati
 - **Verification:** `cargo fmt --check` PASS, `cargo clippy --all-targets --locked -- -D warnings` PASS, **`150 passed; 0 failed`** unit tests, **`8 passed; 0 failed`** CLI integration tests.
 - **Docs:** `ADAPTIVE-INFERENCE-ARCHITECTURE.md`, `EXPERT-CACHING-RESEARCH.md`, `HARDWARE-COMPARISON.md`, `INFERENCE-BENCHMARK-PROTOCOL.md`, `DENSE-MODEL-OPTIMIZATION.md`, `QWEN4-FLAGSHIP-RESEARCH.md`, `OVERNIGHT-ENGINEERING-REPORT.md`, `DEFECT-REGISTER.csv`.
 
+## Implementation & Live Validation Sprint — 2026-12-25 (`ollama.rs`, `llamacpp.rs`, `bwrap` live probe)
+
+### Done (with evidence — verified locally on CachyOS Rust 1.89.0 in `/tmp`)
+
+- **`rust-core/src/ollama.rs`:** Operational loopback-only Ollama adapter (`validate_loopback_base`, `.no_proxy()`, `.redirect(Policy::none())`, Shield `net.request` gating + optional hash-chained audit), `list_models`, `show_model`, `chat_once`, and `chat_stream` (NDJSON streaming + cooperative `AtomicBool` cancellation + token accounting, `verified: false`). Mock-tested via loopback `TcpListener` + Shield-deny test.
+- **`rust-core/src/llamacpp.rs`:** Documented `llama-server` argument builder connecting `aie::LayerPlacementPlan` + `aie::KvQuant` to `-m`, `-c`, `-ngl`, `-ctk`, `-ctv`, `--host 127.0.0.1`, `--port`, `-fa`, and secret-safe `--api-key-file` (never `--api-key`). Refuses incomplete layer plans.
+- **CLI wiring (`main.rs`):** Added `ollama-models` and `ollama-show <model>`.
+- **Live host validations (zero model load, zero root, zero Btrfs writes):**
+  - `orchestra-core ollama-models` & `orchestra-core ollama-show qwen3.5:latest`: **PASS** against live `ollama 0.34.2` (`127.0.0.1:11434`).
+  - Rootless Bubblewrap (`bwrap`) disposable `/tmp` canary test: **`FS_ISOLATION_OK`** and **`NET_ISOLATED`**.
+- **Verification:** `cargo fmt --check` PASS, `cargo clippy --all-targets --locked -- -D warnings` PASS, **`155 passed; 0 failed`** unit tests, **`8 passed; 0 failed`** CLI integration tests.
+
+### Remaining limits
+
+- `qwen3.5:latest` (`6.14 GiB` weights) was **not** loaded (would breach the `4 GiB` RAM floor).
+- Strict Mode remains disabled until `bwrap`/rootless Podman is integrated and tested across all execution paths.
+- Interactive PTY crate, KeePassXC/OS-keychain Vault, live `llama-server` execution, OpenClaw live gateway, and desktop UI wiring remain open.
+
 ## Iteration template for next sessions
 
 ```
