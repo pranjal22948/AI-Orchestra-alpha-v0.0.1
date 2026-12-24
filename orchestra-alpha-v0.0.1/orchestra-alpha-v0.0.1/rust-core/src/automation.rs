@@ -927,7 +927,9 @@ mod tests {
         assert_eq!(out["ticks"], 1);
         assert_eq!(out["total_dispatched"], 1);
         assert_eq!(out["ai_tokens_for_scheduling"], 0);
-        let detail = out["runs"][0]["results"][0]["detail"].as_str().unwrap_or("");
+        let detail = out["runs"][0]["results"][0]["detail"]
+            .as_str()
+            .unwrap_or("");
         assert!(detail.contains("247"));
         let _ = fs::remove_dir_all(&dir);
     }
