@@ -3227,6 +3227,112 @@ fn main() -> Result<()> {
             let out = adapters::status(root.as_deref(), probe, &opencode_url);
             println!("{}", serde_json::to_string_pretty(&out)?);
         }
+        Some("aie-backends") => {
+            println!("{}", serde_json::to_string_pretty(&aie::backend_registry())?);
+        }
+        Some("aie-plan") => {
+            let flag = |name: &str| {
+                a.windows(2)
+                    .find(|w| w[0] == name)
+                    .map(|w| w[1].clone())
+            };
+            let target_id = flag("--target").unwrap_or_else(|| "intel-iris-xe-16g".into());
+            let target = match target_id.as_str() {
+                "intel-iris-xe-16g" => aie::HardwareTarget::intel_iris_xe_16g(),
+                "rtx-5080-laptop-32g" => aie::HardwareTarget::rtx_5080_laptop(32),
+                "rtx-5080-laptop-64g" => aie::HardwareTarget::rtx_5080_laptop(64),
+                "rtx-5080-laptop-96g" => aie::HardwareTarget::rtx_5080_laptop(96),
+                "rtx-spark-64g" => aie::HardwareTarget::rtx_spark_unified(64),
+                "rtx-spark-128g" => aie::HardwareTarget::rtx_spark_unified(128),
+                other => {
+                    return Err(err(&format!(
+                        "unknown --target '{other}' (expected intel-iris-xe-16g, rtx-5080-laptop-{{32,64,96}}g, rtx-spark-{{64,128}}g)"
+                    )))
+                }
+            };
+            let params_b: f64 = flag("--params-b")
+                .unwrap_or_else(|| "14".into())
+                .parse()
+                .map_err(|_| err("invalid --params-b number"))?;
+            let quant = match flag("--quant")
+                .unwrap_or_else(|| "q4_k_m".into())
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "bf16" => aie::QuantFormat::Bf16,
+                "fp8" => aie::QuantFormat::Fp8,
+                "q8_0" => aie::QuantFormat::Q8_0,
+                "q4_k_m" => aie::QuantFormat::Q4KM,
+                "iq3_s" => aie::QuantFormat::Iq3S,
+                "nvfp4" => aie::QuantFormat::Nvfp4,
+                other => return Err(err(&format!("unknown --quant '{other}'"))),
+            };
+            let context_tokens: u64 = flag("--context")
+                .unwrap_or_else(|| "8192".into())
+                .parse()
+                .map_err(|_| err("invalid --context integer"))?;
+            let layers: u64 = flag("--layers")
+                .unwrap_or_else(|| "48".into())
+                .parse()
+                .map_err(|_| err("invalid --layers integer"))?;
+            let objective = match flag("--objective")
+                .unwrap_or_else(|| "balanced".into())
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "max-decode-speed" => aie::OptimizationObjective::MaxDecodeSpeed,
+                "min-memory" => aie::OptimizationObjective::MinMemory,
+                "max-context" => aie::OptimizationObjective::MaxContext,
+                "max-quality" => aie::OptimizationObjective::MaxQuality,
+                "balanced" => aie::OptimizationObjective::Balanced,
+                other => return Err(err(&format!("unknown --objective '{other}'"))),
+            };
+            let on_battery = a.iter().any(|s| s == "--battery");
+            let model = aie::dense_profile_for_quant(
+                &format!("dense-{params_b}b-{}", quant.as_str()),
+                params_b,
+                quant,
+                layers,
+                8,
+                128,
+                1.0,
+            );
+            let rec = aie::recommend_config(&target, &model, context_tokens, 1, objective, on_battery);
+            let layer_plan = aie::plan_dense_layers(
+                &target,
+                &model,
+                context_tokens,
+                rec.selected_kv_quant.unwrap_or(aie::KvQuant::Q8_0),
+                1,
+            );
+            let out = json!({
+                "target": target.id,
+                "model": model.name,
+                "quant": quant.as_str(),
+                "objective": rec.objective.as_str(),
+                "feasible": rec.feasible,
+                "selected_kv_quant": rec.selected_kv_quant.map(|q| q.as_str()),
+                "speculative_enabled": rec.speculative_enabled,
+                "memory_plan": rec.memory_plan.as_ref().map(|p| p.to_json()),
+                "layer_plan": {
+                    "total_layers": layer_plan.total_layers,
+                    "vram_layers": layer_plan.vram_layers,
+                    "ram_layers": layer_plan.ram_layers,
+                    "ssd_layers": layer_plan.ssd_layers,
+                    "async_prefetch_possible": layer_plan.async_prefetch_possible,
+                    "all_layers_accounted": layer_plan.all_layers_accounted,
+                },
+                "rejected_candidates": rec.rejected_candidates,
+                "notes": rec.notes,
+                "measured": false,
+                "simulated": true,
+            });
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Some("aie-gguf") if a.len() >= 2 => {
+            let summary = gguf::read_gguf_file(Path::new(&a[1])).map_err(|e| err(&e))?;
+            println!("{}", serde_json::to_string_pretty(&summary.to_json())?);
+        }
         Some("telemetry") => println!("{}", serde_json::to_string_pretty(&mem()?)?),
         Some("serve") => {
             let mut cfg = server::ServerConfig::default();

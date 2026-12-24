@@ -414,6 +414,18 @@ Verify GitHub Actions 3-OS Rust CI run for Iteration 17, then proceed to Iterati
 
 - Live OpenClaw gateway test remains deferred until owner approves a disposable container test (`OWNER-ACTIONS.md`).
 
+## Orchestra 2.1–2.2 Foundation — 2026-12-25 (AIE, GGUF Reader, Relay, Sentinel & CLI)
+
+### Done (with evidence — verified locally on CachyOS Rust 1.89.0 in `/tmp`)
+
+- **`rust-core/src/aie.rs` (`33b4d50`, `f85a77e`, `06c53ba`):** Memory tiers (`DedicatedVram` vs `UnifiedMemory`/`SystemRam`/`SsdCache`), discrete/unified memory planner, 5-policy MoE expert-cache simulator (routing-preserving), verified upstream backend registry, `QuantFormat` (`Bf16`/`Fp8`/`Q8_0`/`Q4KM`/`Iq3S`/`Nvfp4`), contiguous dense layer planner, analytical speculative decoding estimator, and bounded `recommend_config()` optimizer (retaining rejected candidates).
+- **`rust-core/src/gguf.rs` (`6697d9c`):** Bounded GGUF v2/v3 metadata reader rejecting bad magic, unsupported versions, oversized counts/strings/arrays, and skipping large arrays without allocation.
+- **`rust-core/src/relay.rs` (`06c53ba`):** Credential-rejecting `HandoffPacket` (`includes_credentials: false`, `includes_hidden_reasoning: false`) and controlled `select_fallback()` (blocks paid upgrades, exhausted budgets, and unhealthy/unauthorized providers).
+- **`rust-core/src/sentinel.rs` (`49d8fa1`):** `PermissionMode` (`Observer`/`Assistant`/`Developer`/`Administrator`/`Recovery`), scoped `PrivilegeLease` (blocks self-approval, expiry, revocation, mismatch), and `ActionPreview` (never promises rollback on irreversible ops).
+- **CLI wiring (`rust-core/src/main.rs`, `tests/cli_2_0.rs`):** Added `aie-backends`, `aie-plan`, and `aie-gguf` subcommands + end-to-end CLI integration test.
+- **Verification:** `cargo fmt --check` PASS, `cargo clippy --all-targets --locked -- -D warnings` PASS, **`150 passed; 0 failed`** unit tests, **`8 passed; 0 failed`** CLI integration tests.
+- **Docs:** `ADAPTIVE-INFERENCE-ARCHITECTURE.md`, `EXPERT-CACHING-RESEARCH.md`, `HARDWARE-COMPARISON.md`, `INFERENCE-BENCHMARK-PROTOCOL.md`, `DENSE-MODEL-OPTIMIZATION.md`, `QWEN4-FLAGSHIP-RESEARCH.md`, `OVERNIGHT-ENGINEERING-REPORT.md`, `DEFECT-REGISTER.csv`.
+
 ## Iteration template for next sessions
 
 ```

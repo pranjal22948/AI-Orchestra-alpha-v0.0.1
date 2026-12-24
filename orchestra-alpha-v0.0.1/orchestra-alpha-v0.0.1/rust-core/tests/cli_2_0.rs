@@ -538,3 +538,61 @@ fn governor_run_opt_in_opencode_enforces_shield_and_does_not_fake_verification()
     assert_eq!(dv["status"], "shield_denied");
     assert_eq!(dv["executed"], false);
 }
+
+#[test]
+fn aie_cli_backends_and_plan_contract() {
+    let reg_out = run_cli(&["aie-backends"]);
+    assert!(
+        reg_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&reg_out.stderr)
+    );
+    let reg = parse_stdout_json(&reg_out);
+    assert!(reg["backends"].as_array().unwrap().len() >= 5);
+
+    let ok_plan_out = run_cli(&[
+        "aie-plan",
+        "--target",
+        "rtx-5080-laptop-64g",
+        "--params-b",
+        "14",
+        "--quant",
+        "q4_k_m",
+        "--context",
+        "16384",
+        "--layers",
+        "48",
+        "--objective",
+        "max-decode-speed",
+    ]);
+    assert!(
+        ok_plan_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&ok_plan_out.stderr)
+    );
+    let ok_plan = parse_stdout_json(&ok_plan_out);
+    assert_eq!(ok_plan["feasible"], true);
+    assert_eq!(ok_plan["measured"], false);
+    assert_eq!(ok_plan["simulated"], true);
+    assert_eq!(ok_plan["layer_plan"]["all_layers_accounted"], true);
+    assert_eq!(ok_plan["layer_plan"]["vram_layers"], 48);
+
+    let bad_plan_out = run_cli(&[
+        "aie-plan",
+        "--target",
+        "intel-iris-xe-16g",
+        "--params-b",
+        "70",
+        "--quant",
+        "q4_k_m",
+        "--context",
+        "16384",
+    ]);
+    assert!(bad_plan_out.status.success());
+    let bad_plan = parse_stdout_json(&bad_plan_out);
+    assert_eq!(bad_plan["feasible"], false);
+    assert!(!bad_plan["rejected_candidates"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}
