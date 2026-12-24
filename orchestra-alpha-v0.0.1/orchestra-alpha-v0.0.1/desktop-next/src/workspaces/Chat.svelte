@@ -2,7 +2,11 @@
   import {
     ArrowDown,
     Check,
+    ChevronDown,
+    ChevronRight,
     Copy,
+    Pencil,
+    Pin,
     Plus,
     RotateCcw,
     Search,
@@ -21,6 +25,26 @@
   let feedEl = $state<HTMLDivElement | null>(null);
   let isComposing = $state(false);
   let showScrollBottom = $state(false);
+  let editingId = $state<string | null>(null);
+  let editingTitle = $state('');
+  let expandedDetails = $state<Record<string, boolean>>({});
+
+  function startRename(id: string, currentTitle: string) {
+    editingId = id;
+    editingTitle = currentTitle;
+  }
+
+  function commitRename() {
+    if (editingId && editingTitle.trim()) {
+      appStore.renameConversation(editingId, editingTitle);
+    }
+    editingId = null;
+    editingTitle = '';
+  }
+
+  function toggleDetails(id: string) {
+    expandedDetails = { ...expandedDetails, [id]: !expandedDetails[id] };
+  }
 
   function onFeedScroll() {
     if (!feedEl) return;
@@ -38,6 +62,8 @@
       c.title.toLowerCase().includes(search.trim().toLowerCase())
     )
   );
+  const pinnedConversations = $derived(filteredConversations.filter((c) => c.pinned));
+  const recentConversations = $derived(filteredConversations.filter((c) => !c.pinned));
 
   const active = $derived(appStore.activeConversation);
 
@@ -123,6 +149,7 @@
     <div class="p-3 space-y-2 border-b border-[var(--border)]">
       <button
         type="button"
+        data-testid="chat-new"
         onclick={() => appStore.createConversation()}
         class="w-full h-9 px-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--hover)] flex items-center justify-center gap-2 text-[13px] font-medium cursor-pointer"
       >
@@ -133,37 +160,141 @@
         <Search class="w-3.5 h-3.5 text-[var(--text-muted)]" />
         <input
           bind:value={search}
+          data-testid="chat-search"
           placeholder="Search conversations..."
           class="flex-1 bg-transparent text-[12.5px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none"
         />
       </div>
     </div>
 
-    <div class="flex-1 overflow-y-auto p-2 space-y-1">
-      {#each filteredConversations as conv (conv.id)}
-        <div
-          class="group flex items-center gap-1 rounded-lg px-2.5 h-9 transition-colors {conv.id === active.id
-            ? 'bg-[var(--accent-soft)] text-[var(--text)]'
-            : 'text-[var(--text-secondary)] hover:bg-[var(--hover)]'}"
-        >
-          <button
-            type="button"
-            onclick={() => (appStore.activeConversationId = conv.id)}
-            class="flex-1 min-w-0 text-left truncate text-[13px] cursor-pointer"
-          >
-            {conv.title}
-          </button>
-          <button
-            type="button"
-            onclick={() => appStore.deleteConversation(conv.id)}
-            class="opacity-0 group-hover:opacity-100 w-6 h-6 rounded flex items-center justify-center hover:text-[var(--error)] cursor-pointer"
-            aria-label="Delete conversation"
-            title="Delete"
-          >
-            <Trash2 class="w-3.5 h-3.5" />
-          </button>
+    <div class="flex-1 overflow-y-auto p-2 space-y-3">
+      {#if pinnedConversations.length > 0}
+        <div class="space-y-1">
+          <div class="px-2.5 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            Pinned
+          </div>
+          {#each pinnedConversations as conv (conv.id)}
+            <div
+              class="group flex items-center gap-1 rounded-lg px-2 h-9 transition-colors {conv.id === active.id
+                ? 'bg-[var(--accent-soft)] text-[var(--text)]'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--hover)]'}"
+            >
+              {#if editingId === conv.id}
+                <input
+                  bind:value={editingTitle}
+                  onblur={commitRename}
+                  onkeydown={(e) => {
+                    if (e.key === 'Enter') commitRename();
+                    if (e.key === 'Escape') editingId = null;
+                  }}
+                  class="flex-1 min-w-0 bg-[var(--surface)] border border-[var(--accent)] rounded px-1.5 py-0.5 text-[12.5px] text-[var(--text)] focus:outline-none"
+                />
+              {:else}
+                <button
+                  type="button"
+                  onclick={() => (appStore.activeConversationId = conv.id)}
+                  ondblclick={() => startRename(conv.id, conv.title)}
+                  class="flex-1 min-w-0 text-left truncate text-[13px] cursor-pointer"
+                >
+                  {conv.title}
+                </button>
+              {/if}
+              <button
+                type="button"
+                onclick={() => appStore.togglePinConversation(conv.id)}
+                class="opacity-70 group-hover:opacity-100 w-6 h-6 rounded flex items-center justify-center text-[var(--accent)] cursor-pointer"
+                aria-label="Unpin conversation"
+                title="Unpin"
+              >
+                <Pin class="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onclick={() => startRename(conv.id, conv.title)}
+                class="opacity-0 group-hover:opacity-100 w-6 h-6 rounded flex items-center justify-center hover:text-[var(--text)] cursor-pointer"
+                aria-label="Rename conversation"
+                title="Rename"
+              >
+                <Pencil class="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onclick={() => appStore.deleteConversation(conv.id)}
+                class="opacity-0 group-hover:opacity-100 w-6 h-6 rounded flex items-center justify-center hover:text-[var(--error)] cursor-pointer"
+                aria-label="Delete conversation"
+                title="Delete"
+              >
+                <Trash2 class="w-3 h-3" />
+              </button>
+            </div>
+          {/each}
         </div>
-      {/each}
+      {/if}
+
+      {#if recentConversations.length > 0}
+        <div class="space-y-1">
+          {#if pinnedConversations.length > 0}
+            <div class="px-2.5 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              Recent
+            </div>
+          {/if}
+          {#each recentConversations as conv (conv.id)}
+            <div
+              class="group flex items-center gap-1 rounded-lg px-2 h-9 transition-colors {conv.id === active.id
+                ? 'bg-[var(--accent-soft)] text-[var(--text)]'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--hover)]'}"
+            >
+              {#if editingId === conv.id}
+                <input
+                  bind:value={editingTitle}
+                  onblur={commitRename}
+                  onkeydown={(e) => {
+                    if (e.key === 'Enter') commitRename();
+                    if (e.key === 'Escape') editingId = null;
+                  }}
+                  class="flex-1 min-w-0 bg-[var(--surface)] border border-[var(--accent)] rounded px-1.5 py-0.5 text-[12.5px] text-[var(--text)] focus:outline-none"
+                />
+              {:else}
+                <button
+                  type="button"
+                  onclick={() => (appStore.activeConversationId = conv.id)}
+                  ondblclick={() => startRename(conv.id, conv.title)}
+                  class="flex-1 min-w-0 text-left truncate text-[13px] cursor-pointer"
+                >
+                  {conv.title}
+                </button>
+              {/if}
+              <button
+                type="button"
+                onclick={() => appStore.togglePinConversation(conv.id)}
+                class="opacity-0 group-hover:opacity-100 w-6 h-6 rounded flex items-center justify-center hover:text-[var(--accent)] cursor-pointer"
+                aria-label="Pin conversation"
+                title="Pin"
+              >
+                <Pin class="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onclick={() => startRename(conv.id, conv.title)}
+                class="opacity-0 group-hover:opacity-100 w-6 h-6 rounded flex items-center justify-center hover:text-[var(--text)] cursor-pointer"
+                aria-label="Rename conversation"
+                title="Rename"
+              >
+                <Pencil class="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onclick={() => appStore.deleteConversation(conv.id)}
+                class="opacity-0 group-hover:opacity-100 w-6 h-6 rounded flex items-center justify-center hover:text-[var(--error)] cursor-pointer"
+                aria-label="Delete conversation"
+                title="Delete"
+              >
+                <Trash2 class="w-3 h-3" />
+              </button>
+            </div>
+          {/each}
+        </div>
+      {/if}
     </div>
   </aside>
 
@@ -245,7 +376,30 @@
                     <RotateCcw class="w-3 h-3" />
                     Retry
                   </button>
+                  <button
+                    type="button"
+                    onclick={() => toggleDetails(msg.id)}
+                    class="flex items-center gap-0.5 hover:text-[var(--text)] cursor-pointer"
+                    data-testid="chat-msg-details-toggle"
+                  >
+                    {#if expandedDetails[msg.id]}
+                      <ChevronDown class="w-3 h-3" />
+                    {:else}
+                      <ChevronRight class="w-3 h-3" />
+                    {/if}
+                    Details
+                  </button>
                 </div>
+                {#if expandedDetails[msg.id]}
+                  <div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1.5 text-[11px] mono text-[var(--text-secondary)]">
+                    <div><span class="text-[var(--text-muted)]">status:</span> {msg.status ?? 'n/a'}</div>
+                    <div><span class="text-[var(--text-muted)]">shield:</span> {msg.shieldEffect ?? 'n/a'}</div>
+                    <div><span class="text-[var(--text-muted)]">backend:</span> {msg.backend ?? 'n/a'}</div>
+                    <div><span class="text-[var(--text-muted)]">duration:</span> {msg.durationMs !== undefined ? `${msg.durationMs} ms` : 'n/a'}</div>
+                    <div><span class="text-[var(--text-muted)]">tokens:</span> {msg.tokensUsed ?? 'n/a'}</div>
+                    <div><span class="text-[var(--text-muted)]">time:</span> {msg.timestamp.slice(11, 19)}</div>
+                  </div>
+                {/if}
               </div>
             {/if}
           {/each}
@@ -284,6 +438,7 @@
           <div class="flex items-center gap-2">
             <select
               bind:value={appStore.routingMode}
+              data-testid="chat-routing"
               class="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)] text-[12px] text-[var(--text-secondary)] cursor-pointer"
               aria-label="Routing mode"
             >
@@ -295,6 +450,7 @@
             </select>
             <select
               bind:value={appStore.selectedModel}
+              data-testid="chat-model"
               class="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)] text-[12px] text-[var(--text-secondary)] mono cursor-pointer"
               aria-label="Model"
             >
@@ -305,6 +461,7 @@
           {#if appStore.busy}
             <button
               type="button"
+              data-testid="chat-stop"
               onclick={stop}
               class="h-8 px-3 rounded-lg bg-[var(--error)] text-[#0b0c0f] font-medium text-[12.5px] flex items-center gap-1.5 cursor-pointer"
             >
@@ -314,6 +471,7 @@
           {:else}
             <button
               type="button"
+              data-testid="chat-send"
               onclick={() => send()}
               disabled={!draft.trim()}
               class="h-8 px-3.5 rounded-lg bg-[var(--accent)] text-[#0b0c0f] font-medium text-[12.5px] flex items-center gap-1.5 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"

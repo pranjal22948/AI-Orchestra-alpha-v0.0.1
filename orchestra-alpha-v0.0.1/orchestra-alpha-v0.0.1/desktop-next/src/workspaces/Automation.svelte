@@ -8,9 +8,10 @@
     type Edge
   } from '@xyflow/svelte';
   import '@xyflow/svelte/dist/style.css';
-  import { Download, Play, Plus, Search, Trash2 } from 'lucide-svelte';
+  import { Download, Play, Plus, Redo2, Search, Trash2, Undo2, Upload } from 'lucide-svelte';
   import OrchestraNode from '../lib/components/automation/OrchestraNode.svelte';
   import { executeWorkflow } from '../lib/services/backend';
+  import { parseImportedWorkflow, validateConnection } from '../lib/utils/workflow';
   import type { OrchestraWorkflowV21, WorkflowNodeData } from '../lib/types/orchestra';
 
   const nodeTypes = { orchestra: OrchestraNode };
@@ -75,8 +76,54 @@
   let payload = $state('AI Orchestra 2.1');
   let libQuery = $state('');
   let selectedId = $state<string | null>('n1-trigger');
+  let selectedEdgeId = $state<string | null>(null);
   let runSummary = $state<string | null>(null);
+  let notice = $state<string | null>(null);
   let running = $state(false);
+  let fileInputEl = $state<HTMLInputElement | null>(null);
+
+  type GraphSnapshot = { nodes: Node<WorkflowNodeData>[]; edges: Edge[] };
+  let undoStack = $state.raw<GraphSnapshot[]>([]);
+  let redoStack = $state.raw<GraphSnapshot[]>([]);
+
+  function pushHistory() {
+    const snap: GraphSnapshot = {
+      nodes: structuredClone(nodes),
+      edges: structuredClone(edges)
+    };
+    undoStack = [...undoStack.slice(-29), snap];
+    redoStack = [];
+  }
+
+  function undo() {
+    if (undoStack.length === 0) return;
+    const prev = undoStack[undoStack.length - 1];
+    redoStack = [...redoStack, { nodes: structuredClone(nodes), edges: structuredClone(edges) }];
+    undoStack = undoStack.slice(0, -1);
+    nodes = prev.nodes;
+    edges = prev.edges;
+    notice = 'Undid last edit';
+  }
+
+  function redo() {
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    undoStack = [...undoStack, { nodes: structuredClone(nodes), edges: structuredClone(edges) }];
+    redoStack = redoStack.slice(0, -1);
+    nodes = next.nodes;
+    edges = next.edges;
+    notice = 'Redid edit';
+  }
+
+  function isValidConnection(connection: { source: string; target: string }): boolean {
+    const res = validateConnection(nodes, edges, connection.source, connection.target);
+    if (!res.ok) {
+      notice = res.reason;
+      return false;
+    }
+    notice = null;
+    return true;
+  }
 
   const catalog: Array<{
     label: string;
@@ -101,6 +148,7 @@
 
   function addNode(item: (typeof catalog)[number]) {
     if (!item.enabled) return;
+    pushHistory();
     const id = `n-${Date.now().toString(36)}`;
     nodes = [
       ...nodes,
@@ -118,13 +166,73 @@
       }
     ];
     selectedId = id;
+    selectedEdgeId = null;
+    notice = null;
   }
 
   function deleteSelected() {
+    if (selectedEdgeId) {
+      pushHistory();
+      edges = edges.filter((e) => e.id !== selectedEdgeId);
+      selectedEdgeId = null;
+      notice = 'Deleted connection';
+      return;
+    }
     if (!selectedId) return;
+    pushHistory();
     nodes = nodes.filter((n) => n.id !== selectedId);
     edges = edges.filter((e) => e.source !== selectedId && e.target !== selectedId);
     selectedId = null;
+    notice = 'Deleted node';
+  }
+
+  function updateSelectedLabel(label: string) {
+    if (!selectedId) return;
+    nodes = nodes.map((n) =>
+      n.id === selectedId ? { ...n, data: { ...n.data, label } } : n
+    );
+  }
+
+  async function onImportFile(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parseImportedWorkflow(text);
+      if (!parsed.ok) {
+        notice = parsed.error;
+        return;
+      }
+      pushHistory();
+      nodes = parsed.workflow.nodes.map((n) => ({
+        id: n.id,
+        type: 'orchestra',
+        position: { x: n.x, y: n.y },
+        data: {
+          label: n.label,
+          category: (n.category as WorkflowNodeData['category']) || 'logic',
+          nodeType: n.node_type,
+          description: `${n.category} · ${n.input_port ?? 'none'} -> ${n.output_port ?? 'none'}`,
+          status: 'idle'
+        }
+      }));
+      edges = parsed.workflow.edges.map((ed) => ({
+        id: ed.id,
+        source: ed.from_node,
+        target: ed.to_node,
+        animated: false
+      }));
+      const trig = parsed.workflow.nodes.find((n) => n.node_type === 'manual_trigger');
+      if (trig && typeof trig.config?.payload === 'string') {
+        payload = trig.config.payload;
+      }
+      selectedId = nodes[0]?.id ?? null;
+      selectedEdgeId = null;
+      notice = `Imported "${parsed.workflow.name}" (permissions disabled)`;
+    } finally {
+      input.value = '';
+    }
   }
 
   function buildSchema(): OrchestraWorkflowV21 {
@@ -237,12 +345,53 @@
           class="h-7 w-[190px] px-2.5 rounded-md border border-[var(--border)] bg-[var(--bg)] mono text-[12px] focus:outline-none"
         />
       </div>
-      <div class="flex items-center gap-2">
-        {#if runSummary}
-          <span class="mono text-[11.5px] text-[var(--success)]">{runSummary}</span>
+      <div class="flex items-center gap-1.5">
+        {#if notice}
+          <span class="mono text-[11.5px] text-[var(--warning)] mr-1">{notice}</span>
+        {:else if runSummary}
+          <span class="mono text-[11.5px] text-[var(--success)] mr-1">{runSummary}</span>
         {/if}
         <button
           type="button"
+          data-testid="workflow-undo"
+          onclick={undo}
+          disabled={undoStack.length === 0}
+          class="h-8 w-8 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] disabled:opacity-40 flex items-center justify-center cursor-pointer"
+          aria-label="Undo"
+          title="Undo"
+        >
+          <Undo2 class="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          data-testid="workflow-redo"
+          onclick={redo}
+          disabled={redoStack.length === 0}
+          class="h-8 w-8 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] disabled:opacity-40 flex items-center justify-center cursor-pointer"
+          aria-label="Redo"
+          title="Redo"
+        >
+          <Redo2 class="w-3.5 h-3.5" />
+        </button>
+        <input
+          bind:this={fileInputEl}
+          type="file"
+          accept="application/json,.json"
+          class="hidden"
+          onchange={onImportFile}
+        />
+        <button
+          type="button"
+          data-testid="workflow-import"
+          onclick={() => fileInputEl?.click()}
+          class="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] text-[12px] flex items-center gap-1 cursor-pointer"
+        >
+          <Upload class="w-3.5 h-3.5" />
+          Import
+        </button>
+        <button
+          type="button"
+          data-testid="workflow-export"
           onclick={exportJson}
           class="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] text-[12px] flex items-center gap-1 cursor-pointer"
         >
@@ -251,15 +400,17 @@
         </button>
         <button
           type="button"
+          data-testid="workflow-delete"
           onclick={deleteSelected}
-          disabled={!selectedId}
+          disabled={!selectedId && !selectedEdgeId}
           class="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] disabled:opacity-40 text-[12px] flex items-center gap-1 cursor-pointer"
         >
           <Trash2 class="w-3.5 h-3.5" />
-          Delete
+          {selectedEdgeId ? 'Delete Edge' : 'Delete'}
         </button>
         <button
           type="button"
+          data-testid="workflow-run"
           onclick={runGraph}
           disabled={running}
           class="h-8 px-3.5 rounded-lg bg-[var(--accent)] text-[#0b0c0f] font-medium text-[12.5px] flex items-center gap-1.5 cursor-pointer"
@@ -275,9 +426,17 @@
         bind:nodes
         bind:edges
         {nodeTypes}
+        {isValidConnection}
         fitView
         colorMode="dark"
-        onnodeclick={(ev) => (selectedId = ev.node.id)}
+        onnodeclick={(ev) => {
+          selectedId = ev.node.id;
+          selectedEdgeId = null;
+        }}
+        onedgeclick={(ev) => {
+          selectedEdgeId = ev.edge.id;
+          selectedId = null;
+        }}
       >
         <Background gap={22} size={1.2} />
         <Controls />
@@ -298,7 +457,11 @@
       </div>
       <div class="space-y-1">
         <div class="text-[11px] text-[var(--text-muted)]">Label</div>
-        <div class="text-[13.5px] font-medium">{selectedNode.data.label}</div>
+        <input
+          value={selectedNode.data.label}
+          oninput={(e) => updateSelectedLabel((e.currentTarget as HTMLInputElement).value)}
+          class="w-full h-8 px-2 rounded-md border border-[var(--border)] bg-[var(--surface)] text-[13px] font-medium focus:outline-none focus:border-[var(--accent)]"
+        />
       </div>
       <div class="space-y-1">
         <div class="text-[11px] text-[var(--text-muted)]">Category / Type</div>

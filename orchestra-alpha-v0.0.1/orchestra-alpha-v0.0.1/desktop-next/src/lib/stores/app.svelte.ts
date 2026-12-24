@@ -159,6 +159,14 @@ export function createAppStore() {
         persistConversations();
       }
     },
+    togglePinConversation(id: string) {
+      const c = conversations.find((x) => x.id === id);
+      if (c) {
+        c.pinned = !c.pinned;
+        c.updatedAt = new Date().toISOString();
+        persistConversations();
+      }
+    },
     deleteConversation(id: string) {
       if (conversations.length <= 1) {
         conversations[0].messages = [];
