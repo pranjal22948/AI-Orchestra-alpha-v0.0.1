@@ -98,6 +98,7 @@ impl ThemeMode {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlTab {
+    Home,
     Chat,
     Agents,
     Terminal,
@@ -116,7 +117,8 @@ pub enum ControlTab {
 }
 
 impl ControlTab {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
+        Self::Home,
         Self::Chat,
         Self::Agents,
         Self::Terminal,
@@ -136,6 +138,7 @@ impl ControlTab {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Home => "Home",
             Self::Chat => "AI Chat",
             Self::Agents => "Agents",
             Self::Terminal => "Terminal",

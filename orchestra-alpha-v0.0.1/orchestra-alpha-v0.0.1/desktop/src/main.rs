@@ -13,6 +13,7 @@
 
 mod graph_view;
 mod state;
+mod ui;
 
 use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke, Vec2};
 use state::{
@@ -1407,11 +1408,7 @@ impl eframe::App for App {
                         self.nav_collapsed = !self.nav_collapsed;
                     }
                 });
-                let shortcut_hint = if cfg!(target_os = "macos") {
-                    "⌘K  Search / Actions"
-                } else {
-                    "Ctrl+K  Search / Actions"
-                };
+                let shortcut_hint = ui::theme::cmd_shortcut_label();
                 if !self.nav_collapsed {
                     ui.label(
                         RichText::new(format!("v{} · Apache-2.0", env!("CARGO_PKG_VERSION")))
@@ -1554,6 +1551,35 @@ impl eframe::App for App {
                 ui.add_space(6.0);
 
                 match self.tab {
+                    ControlTab::Home => {
+                        let ram_pct = format!("{:.1}%", self.history.latest() * 100.0);
+                        let avail = self
+                            .history
+                            .avail_ram_mib
+                            .map(|m| format!("{:.1} GiB", m as f64 / 1024.0))
+                            .unwrap_or_else(|| "Unavailable".into());
+                        let gpu = self
+                            .history
+                            .gpu_name
+                            .as_deref()
+                            .unwrap_or("No discrete GPU reported");
+                        let snap = ui::home::HomeSnapshot {
+                            conversations: &self.conversations,
+                            active_conversation: &self.active_conversation,
+                            wf_node_count: self.wf_nodes.len(),
+                            wf_edge_count: self.wf_edges.len(),
+                            active_jobs: usize::from(self.async_busy)
+                                + usize::from(self.child.is_some()),
+                            avail_ram_text: &avail,
+                            ram_pct_text: &ram_pct,
+                            gpu_text: gpu,
+                            status: &self.status,
+                            observatory: &self.observatory,
+                        };
+                        if let Some(target) = ui::home::render_home(ui, p, &snap) {
+                            self.tab = target;
+                        }
+                    }
                     ControlTab::Chat => self.render_chat_tab(ui, p),
                     ControlTab::Agents => self.render_agents_tab(ui, p),
                     ControlTab::Terminal => self.render_terminal_tab(ui, p),
@@ -3005,12 +3031,14 @@ impl App {
             );
             ui.add_space(4.0);
             if !self.charts_paused {
-                ui.label(
-                    RichText::new("Live RAM Utilization History (Measured Ring Buffer)")
-                        .size(12.0)
-                        .color(p.on_surface_variant),
+                ui::charts::render_timeseries_chart(
+                    ui,
+                    p,
+                    "Live RAM Utilization History (Measured Ring Buffer)",
+                    &self.history.ram_used_pct,
+                    p.primary,
+                    96.0,
                 );
-                draw_sparkline(ui, p, &self.history.ram_used_pct, p.primary);
             } else {
                 ui.label(
                     RichText::new("Live charts paused — historical buffer preserved.")
