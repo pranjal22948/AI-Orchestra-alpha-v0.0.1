@@ -1102,16 +1102,19 @@ mod tests {
                 }
                 authed_c.fetch_add(1, Ordering::SeqCst);
                 let (code, body) = if req.starts_with("POST /api/session ") {
-                    ("200 OK", r#"{"id":"ses_qa01test123456"}"#)
+                    ("200 OK", r#"{"data":{"id":"ses_qa01test123456"}}"#)
                 } else if req.starts_with("POST /api/session/ses_qa01test123456/prompt ") {
-                    ("200 OK", r#"{"id":"msg_1","type":"user"}"#)
+                    ("200 OK", r#"{"data":{"id":"msg_1","type":"user"}}"#)
                 } else if req.starts_with("GET /api/session/ses_qa01test123456/message ") {
                     (
                         "200 OK",
-                        r#"[{"type":"assistant","content":[{"type":"text","text":"auth-verified"}]}]"#,
+                        r#"{"data":[{"type":"assistant","content":[{"type":"text","text":"auth-verified"}]}]}"#,
                     )
                 } else if req.starts_with("GET /api/session/ses_qa01test123456 ") {
-                    ("200 OK", r#"{"id":"ses_qa01test123456","status":"idle"}"#)
+                    (
+                        "200 OK",
+                        r#"{"data":{"id":"ses_qa01test123456","status":"idle"}}"#,
+                    )
                 } else if req.starts_with("DELETE /api/session/ses_qa01test123456 ") {
                     deleted_c.fetch_add(1, Ordering::SeqCst);
                     ("204 No Content", "")
@@ -1170,7 +1173,7 @@ mod tests {
 
         let serialized = out.to_string();
         assert!(!serialized.contains(secret));
-        assert_eq!(out["results"][0]["status"], "completed");
+        assert_eq!(out["results"][0]["status"], "completed", "full out: {out}");
         assert_eq!(out["results"][0]["answer"], "auth-verified");
         assert!(authed.load(Ordering::SeqCst) >= 4);
         assert_eq!(deleted.load(Ordering::SeqCst), 1);
