@@ -23,6 +23,27 @@
 
   const active = $derived(profiles.find((p) => p.id === selectedId) ?? profiles[0]);
 
+  const modelFits = $derived(
+    [
+      { name: 'qwen2.5:0.5b (Q4_K_M)', req: 0.5, status: 'Measured (456 MB)' },
+      { name: 'Dense 14B (Q4_K_M)', req: 9.8, status: 'Estimated' },
+      { name: 'Dense 32B (Q4_K_M)', req: 21.5, status: 'Estimated' },
+      { name: 'Qwen3-30B-A3B MoE (Q4)', req: 18.8, status: 'Estimated' }
+    ].map((m) => {
+      const fitsVram = active.vram >= m.req;
+      const fitsTotal = active.vram + active.ram >= m.req;
+      return {
+        ...m,
+        fitLabel: fitsVram ? 'Fits VRAM' : fitsTotal ? 'Fits RAM / Hybrid' : 'Exceeds capacity',
+        fitClass: fitsVram
+          ? 'text-[var(--success)]'
+          : fitsTotal
+            ? 'text-[var(--warning)]'
+            : 'text-[var(--error)]'
+      };
+    })
+  );
+
   function renderChart() {
     if (!chart) return;
     chart.setOption({
@@ -146,6 +167,26 @@
         </div>
       </div>
       <div bind:this={chartEl} class="w-full h-[290px]"></div>
+    </div>
+
+    <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] space-y-3">
+      <div class="flex items-center justify-between">
+        <h2 class="text-[14.5px] font-semibold">Model Fit Matrix ({active.label})</h2>
+        <span class="text-[11px] px-2 py-0.5 rounded bg-[var(--elevated)] border border-[var(--border)] text-[var(--text-muted)]">
+          {active.simulated ? 'Estimated · Not measured on GPU' : 'Live host verified (qwen2.5:0.5b)'}
+        </span>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2.5 text-[12px]">
+        {#each modelFits as m}
+          <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--bg)] space-y-1">
+            <div class="font-medium mono text-[11.5px] truncate">{m.name}</div>
+            <div class="text-[var(--text-muted)] mono text-[11px]">~{m.req} GiB req · {m.status}</div>
+            <div class="text-[11px] font-medium {m.fitClass}">
+              {m.fitLabel}
+            </div>
+          </div>
+        {/each}
+      </div>
     </div>
   </div>
 </div>

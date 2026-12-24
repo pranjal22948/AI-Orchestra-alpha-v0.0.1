@@ -2,6 +2,7 @@
 
 :root,
 html.dark {
+  color-scheme: dark;
   --bg: #0b0c0f;
   --sidebar: #101116;
   --surface: #15171d;
@@ -22,6 +23,7 @@ html.dark {
 }
 
 html.light {
+  color-scheme: light;
   --bg: #f8f9fc;
   --sidebar: #f0f2f6;
   --surface: #ffffff;
@@ -65,6 +67,17 @@ input,
 textarea,
 select {
   font-family: inherit;
+  color: inherit;
+}
+
+select {
+  background-color: var(--elevated);
+  color: var(--text);
+}
+
+select option {
+  background-color: var(--surface);
+  color: var(--text);
 }
 
 :focus-visible {

@@ -440,7 +440,7 @@
       >
         <Background gap={22} size={1.2} />
         <Controls />
-        <MiniMap />
+        <MiniMap bgColor="#101116" nodeColor="#a78bfa" maskColor="rgba(11, 12, 15, 0.72)" />
       </SvelteFlow>
     </div>
   </div>

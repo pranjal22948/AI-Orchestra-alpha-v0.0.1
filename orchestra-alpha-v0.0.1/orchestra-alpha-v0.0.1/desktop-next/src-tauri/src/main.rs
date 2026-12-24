@@ -50,6 +50,14 @@ fn resolve_core_bin() -> PathBuf {
             return pb;
         }
     }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let sibling = dir.join("orchestra-core");
+            if sibling.is_file() {
+                return sibling;
+            }
+        }
+    }
     PathBuf::from("orchestra-core")
 }
 
@@ -61,13 +69,25 @@ fn get_hardware() -> Result<HardwareSummary, String> {
         .map_err(|e| format!("failed to invoke orchestra-core hardware: {e}"))?;
     let v: serde_json::Value =
         serde_json::from_slice(&out.stdout).map_err(|e| format!("invalid hardware JSON: {e}"))?;
+    let gpu_name = v["drm_gpu"]["vendor"]
+        .as_str()
+        .map(|vendor| {
+            let dev = v["drm_gpu"]["device_id"].as_str().unwrap_or("gpu");
+            let drv = v["drm_gpu"]["driver"].as_str().unwrap_or("unknown");
+            let kind = if v["drm_gpu"]["integrated"].as_bool().unwrap_or(false) {
+                "integrated"
+            } else {
+                "discrete"
+            };
+            format!("{vendor} {dev} ({drv}, {kind})")
+        });
     Ok(HardwareSummary {
-        total_ram_mib: v["total_ram_mib"].as_u64().unwrap_or(0),
-        available_ram_mib: v["available_ram_mib"].as_u64().unwrap_or(0),
-        swap_used_mib: v["swap_used_mib"].as_u64().unwrap_or(0),
-        gpu_name: v["gpu_name"].as_str().map(String::from),
-        vram_free_mib: v["gpu_free_vram_mib"].as_u64(),
-        temp_c: v["gpu_temp_c"].as_u64(),
+        total_ram_mib: v["total"].as_u64().or_else(|| v["total_ram_mib"].as_u64()).unwrap_or(0),
+        available_ram_mib: v["available"].as_u64().or_else(|| v["available_ram_mib"].as_u64()).unwrap_or(0),
+        swap_used_mib: v["swap_used_mib"].as_u64().or_else(|| v["swap_used"].as_u64()).unwrap_or(0),
+        gpu_name,
+        vram_free_mib: v["vram_free"].as_u64().or_else(|| v["gpu_free_vram_mib"].as_u64()),
+        temp_c: v["temperature"].as_u64().or_else(|| v["gpu_temp_c"].as_u64()),
         measured: true,
     })
 }
@@ -99,9 +119,15 @@ fn submit_chat(
         .map_err(|e| format!("failed to invoke orchestra-core: {e}"))?;
     let v: serde_json::Value =
         serde_json::from_slice(&out.stdout).map_err(|e| format!("invalid core JSON: {e}"))?;
+    let answer = v["answer"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .or_else(|| v["reason"].as_str())
+        .unwrap_or("")
+        .to_string();
     Ok(ChatResponse {
         status: v["status"].as_str().unwrap_or("error").to_string(),
-        answer: v["answer"].as_str().unwrap_or("").to_string(),
+        answer,
         backend: v["plan"]["execution"]["mode"]
             .as_str()
             .unwrap_or("unknown")
