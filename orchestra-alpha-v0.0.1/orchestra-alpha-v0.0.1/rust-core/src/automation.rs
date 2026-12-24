@@ -555,12 +555,7 @@ impl AutomationEngine {
                 .filter(|w| w.is_due(now))
                 .map(|w| {
                     let window = now / w.interval_secs.max(1);
-                    (
-                        w.id.clone(),
-                        w.backend.clone(),
-                        window,
-                        w.payload.clone(),
-                    )
+                    (w.id.clone(), w.backend.clone(), window, w.payload.clone())
                 })
                 .collect())
         })?;
