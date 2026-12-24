@@ -1,9 +1,12 @@
 # AI Orchestra 2.0 Alpha — AppImage / AppDir QA Report
 
-**Source commit:** `30d7b8a` (`orchestra-2.0-dev`)
+**Source commit:** `0480d22` (`orchestra-2.0-dev`)
 **Target:** Generic `x86_64-unknown-linux-gnu` (no CPU-specific flags)
-**AppDir location:** `/tmp/orchestra-appimage/AI-Orchestra.AppDir` (temporary tmpfs)
-**Final `.AppImage` status:** Ready to pack — awaiting owner approval to download `appimagetool-x86_64.AppImage` (~1 MB) because `appimagetool` and `mksquashfs` are not pre-installed.
+**AppImage path:** `/tmp/orchestra-appimage/AI-Orchestra-2.0-alpha-x86_64.AppImage` (`7.3 MiB`, `6.40 MiB` zstd SquashFS + `0.90 MiB` ELF runtime)
+**AppImage SHA-256:** `3796dfc998b3eddfd27d212cd0daafc049c4ea26dcc7c60eb40a57d756bf02f2`
+**`appimagetool` SHA-256:** `e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03`
+**`runtime-x86_64` SHA-256:** `617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46`
+**Verified fallback:** `--appimage-extract` launched bundled `orchestra-core` + `ai-orchestra-desktop` — **3/3 functional E2E + 20/20 multi-resolution Xvfb checks PASS** (`112 ms` / `111 ms` startup, `154 MiB` / `158 MiB` RSS).
 
 ## Size Comparison
 | Binary | Debug | Release | Release (Stripped) | SHA-256 (Stripped) |
