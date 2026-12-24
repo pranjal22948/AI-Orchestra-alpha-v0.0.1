@@ -359,5 +359,60 @@ mod tests {
             });
         });
         assert!(!out.shapes.is_empty());
+
+        // First frame with explicit viewport so egui lays out toolbar + canvas.
+        let vp = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1366.0, 768.0));
+        let click_pos = egui::pos2(120.0, 96.0);
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(vp),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    g.render(ui, crate::state::M3_DARK, "Empty");
+                });
+            },
+        );
+        // Hover + press + release inside node n1's rendered bounding box.
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(vp),
+                events: vec![
+                    egui::Event::PointerMoved(click_pos),
+                    egui::Event::PointerButton {
+                        pos: click_pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    g.render(ui, crate::state::M3_DARK, "Empty");
+                });
+            },
+        );
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(vp),
+                events: vec![egui::Event::PointerButton {
+                    pos: click_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    g.render(ui, crate::state::M3_DARK, "Empty");
+                });
+            },
+        );
+        assert_eq!(g.selected, Some(0));
+        let _ = click_pos;
     }
 }

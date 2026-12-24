@@ -189,4 +189,48 @@ mod tests {
         });
         assert!(!out.shapes.is_empty());
     }
+
+    #[test]
+    fn chart_hover_pointer_emits_extra_crosshair_shapes() {
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(1366.0, 768.0));
+        let base = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    render_timeseries_chart(
+                        ui,
+                        crate::state::M3_DARK,
+                        "RAM %",
+                        &[0.2, 0.4, 0.6, 0.8],
+                        crate::state::M3_DARK.primary,
+                        96.0,
+                    );
+                });
+            },
+        );
+        let hovered = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                events: vec![egui::Event::PointerMoved(Pos2::new(200.0, 60.0))],
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    render_timeseries_chart(
+                        ui,
+                        crate::state::M3_DARK,
+                        "RAM %",
+                        &[0.2, 0.4, 0.6, 0.8],
+                        crate::state::M3_DARK.primary,
+                        96.0,
+                    );
+                });
+            },
+        );
+        assert!(hovered.shapes.len() > base.shapes.len());
+    }
 }
