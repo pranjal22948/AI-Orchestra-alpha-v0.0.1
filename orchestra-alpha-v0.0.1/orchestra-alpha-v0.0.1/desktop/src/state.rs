@@ -1010,7 +1010,16 @@ pub fn parse_governor_result(
         );
     }
 
-    let status = extract_json_string(raw_stdout, "status").unwrap_or_else(|| "error".into());
+    // In pretty-printed governor-run JSON, `"plan"."admission"."status"` appears
+    // before the top-level `"status"`. Prefer the top-level field (2-space indent)
+    // so completed deterministic runs are never misreported as `admitted` / Error.
+    let top_level_status = raw_stdout
+        .lines()
+        .find(|line| line.starts_with("  \"status\":"))
+        .and_then(|line| extract_json_string(line, "status"));
+    let status = top_level_status
+        .or_else(|| extract_json_string(raw_stdout, "status"))
+        .unwrap_or_else(|| "error".into());
     let answer = extract_json_string(raw_stdout, "answer").unwrap_or_default();
     let reason = extract_json_string(raw_stdout, "reason");
     let exec_mode = extract_section(raw_stdout, "execution")

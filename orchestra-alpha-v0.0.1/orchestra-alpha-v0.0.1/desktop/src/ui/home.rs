@@ -30,6 +30,7 @@ pub fn render_home(ui: &mut egui::Ui, p: M3Palette, snap: &HomeSnapshot<'_>) -> 
         .corner_radius(egui::CornerRadius::same(10))
         .inner_margin(egui::Margin::same(14))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
                 section_header(
                     ui,
@@ -78,6 +79,7 @@ pub fn render_home(ui: &mut egui::Ui, p: M3Palette, snap: &HomeSnapshot<'_>) -> 
         .corner_radius(egui::CornerRadius::same(10))
         .inner_margin(egui::Margin::same(14))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             section_header(ui, p, "Workspace State (Measured)", "");
             ui.horizontal_wrapped(|ui| {
                 ui.monospace(format!("RAM Used: {}", snap.ram_pct_text));
@@ -112,6 +114,7 @@ pub fn render_home(ui: &mut egui::Ui, p: M3Palette, snap: &HomeSnapshot<'_>) -> 
         .corner_radius(egui::CornerRadius::same(10))
         .inner_margin(egui::Margin::same(14))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             section_header(ui, p, "Recent Execution Activity", "");
             if snap.observatory.is_empty() {
                 ui.label(

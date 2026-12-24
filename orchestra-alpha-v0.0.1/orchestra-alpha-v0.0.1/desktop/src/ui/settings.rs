@@ -28,6 +28,7 @@ pub fn render_settings(
         .corner_radius(egui::CornerRadius::same(10))
         .inner_margin(egui::Margin::same(14))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             section_header(
                 ui,
                 p,
@@ -69,6 +70,7 @@ pub fn render_settings(
         .corner_radius(egui::CornerRadius::same(10))
         .inner_margin(egui::Margin::same(14))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             section_header(ui, p, "Keyboard Shortcuts & Safety", "");
             ui.monospace(format!("Command Palette: {}", cmd_shortcut_label()));
             ui.monospace("Close Overlay:   Escape");

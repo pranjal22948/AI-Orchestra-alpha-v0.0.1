@@ -47,6 +47,7 @@ fn apply_material3_theme(ctx: &egui::Context, p: M3Palette, dark: bool) {
 
     visuals.widgets.noninteractive.bg_fill = p.surface_container;
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.outline_variant);
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.on_surface);
     visuals.widgets.noninteractive.corner_radius = CornerRadius::same(12);
 
     visuals.widgets.inactive.bg_fill = p.surface_container_high;
@@ -1542,8 +1543,14 @@ impl eframe::App for App {
                         .inner_margin(Margin::same(10))
                         .show(ui, |ui| {
                             ui.set_min_width(ui.available_width());
+                            let st_low = self.status.to_ascii_lowercase();
                             let badge_col = if self.async_busy || self.child.is_some() {
                                 p.tertiary
+                            } else if st_low.contains("blocked")
+                                || st_low.contains("error")
+                                || st_low.contains("fail")
+                            {
+                                p.warning
                             } else {
                                 p.success
                             };
@@ -1888,7 +1895,11 @@ impl App {
                                     );
                                 }
                             });
-                            ui.label(RichText::new(format!("Prompt: {}", entry.prompt)).strong());
+                            ui.label(
+                                RichText::new(format!("Prompt: {}", entry.prompt))
+                                    .strong()
+                                    .color(p.on_surface),
+                            );
                             if !entry.response.is_empty() {
                                 for block in split_markdown_blocks(&entry.response) {
                                     match block {
