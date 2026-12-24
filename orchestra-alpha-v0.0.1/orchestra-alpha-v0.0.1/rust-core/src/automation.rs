@@ -536,6 +536,115 @@ impl AutomationEngine {
         })
     }
 
+    /// Poll all interval workflows due at `now` and execute each once per window.
+    /// Deterministic workflows run with 0 AI tokens. OpenCode workflows execute
+    /// only when an explicit loopback `OpencodeBackend` is supplied, after passing
+    /// idempotency, approval, emergency-stop, budget, and Shield checks.
+    pub fn run_due_once(
+        &self,
+        opencode: Option<&crate::governor::OpencodeBackend<'_>>,
+    ) -> Result<Value, String> {
+        let now = now_secs();
+        let due_meta: Vec<(String, String, u64, String)> = self.with_locked(false, |st| {
+            if st.emergency_stopped {
+                return Ok(Vec::new());
+            }
+            Ok(st
+                .workflows
+                .values()
+                .filter(|w| w.is_due(now))
+                .map(|w| {
+                    let window = now / w.interval_secs.max(1);
+                    (
+                        w.id.clone(),
+                        w.backend.clone(),
+                        window,
+                        w.payload.clone(),
+                    )
+                })
+                .collect())
+        })?;
+
+        let mut results = Vec::new();
+        for (wf_id, backend, window, payload) in due_meta {
+            let event_key = format!("due-{window}");
+            let mut r = self.trigger(&wf_id, &event_key, false, 0)?;
+            if backend == "opencode" && r["status"] == "dispatched_plan_only" {
+                if let Some(oc) = opencode {
+                    let pol = match oc.policy {
+                        Some(p) => p.clone(),
+                        None => crate::shield::Policy::default_policy(),
+                    };
+                    let dec = crate::shield::evaluate(&pol, "net.request", oc.base_url)?;
+                    if let Some(ap) = oc.audit_path {
+                        let _ = crate::shield::append_audit(ap, oc.actor, &dec);
+                    }
+                    if dec.effect != crate::shield::Effect::Allow {
+                        r["status"] = json!("blocked_shield");
+                        r["shield_decision"] = dec.to_json();
+                    } else {
+                        let model_ref = match (oc.provider, oc.model) {
+                            (Some(p), Some(m)) => Some((p, m)),
+                            _ => None,
+                        };
+                        match crate::adapters::opencode_create_session(
+                            oc.base_url,
+                            None,
+                            "orchestra-automation",
+                            None,
+                            model_ref,
+                            oc.timeout_ms,
+                        ) {
+                            Ok(created) => {
+                                let sid = created["data"]["id"].as_str().unwrap_or("").to_string();
+                                let turn = crate::adapters::opencode_prompt_and_wait(
+                                    oc.base_url,
+                                    None,
+                                    &sid,
+                                    &payload,
+                                    oc.wait_ms,
+                                    oc.timeout_ms,
+                                );
+                                let _ = crate::adapters::opencode_delete_session(
+                                    oc.base_url,
+                                    None,
+                                    &sid,
+                                    oc.timeout_ms,
+                                );
+                                match turn {
+                                    Ok(t) => {
+                                        r["status"] = json!(if t["completed"] == true {
+                                            "completed"
+                                        } else {
+                                            "timed_out"
+                                        });
+                                        r["answer"] = t["assistant_text"].clone();
+                                        r["session_id"] = json!(sid);
+                                        r["verified"] = json!(false);
+                                    }
+                                    Err(e) => {
+                                        r["status"] = json!("backend_error");
+                                        r["error"] = json!(e);
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                r["status"] = json!("backend_error");
+                                r["error"] = json!(e);
+                            }
+                        }
+                    }
+                }
+            }
+            results.push(r);
+        }
+
+        Ok(json!({
+            "ran_at_unix": now,
+            "due_count": results.len(),
+            "results": results,
+        }))
+    }
     pub fn status(&self) -> Result<Value, String> {
         self.with_locked(false, |st| {
             let mut wf_list = Vec::new();
@@ -653,6 +762,43 @@ mod tests {
             detail.contains("391"),
             "expected computed 391 in detail, got: {detail}"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn automation_scheduled_due_runs_once_per_window_zero_tokens() {
+        let dir = temp_dir("sched-once");
+        let eng = AutomationEngine::new(dir.clone());
+        eng.add_workflow(WorkflowDef {
+            id: "sched-math".into(),
+            name: "Scheduled Math".into(),
+            trigger_kind: "interval".into(),
+            interval_secs: 3600,
+            backend: "deterministic".into(),
+            payload: "Compute 29 * 17".into(),
+            requires_approval: false,
+            paused: false,
+            max_retries: 1,
+            retry_base_secs: 5,
+            max_requests: 0,
+            requests_used: 0,
+            last_run_unix: 0,
+            created_unix: 0,
+        })
+        .unwrap();
+
+        let first = eng.run_due_once(None).unwrap();
+        assert_eq!(first["due_count"], 1);
+        assert_eq!(first["results"][0]["status"], "completed");
+        assert_eq!(first["results"][0]["ai_tokens_used"], 0);
+        assert!(first["results"][0]["detail"]
+            .as_str()
+            .unwrap_or("")
+            .contains("493"));
+
+        // Second immediate poll inside the same interval window must NOT re-fire.
+        let second = eng.run_due_once(None).unwrap();
+        assert_eq!(second["due_count"], 0);
         let _ = fs::remove_dir_all(&dir);
     }
 }

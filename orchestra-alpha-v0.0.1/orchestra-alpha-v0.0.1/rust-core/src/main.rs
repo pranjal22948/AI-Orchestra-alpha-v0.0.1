@@ -2933,6 +2933,35 @@ fn main() -> Result<()> {
                     let out = eng.trigger(&a[2], &event_key, approved, 0).map_err(|e| err(&e))?;
                     println!("{}", serde_json::to_string_pretty(&out)?);
                 }
+                "run-due" => {
+                    let oc_url = flag("--opencode-url");
+                    let oc_prov = flag("--opencode-provider");
+                    let oc_model = flag("--opencode-model");
+                    let wait_ms: u64 = flag("--wait-ms")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(20_000);
+                    let timeout_ms: u64 = flag("--timeout-ms")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(15_000);
+                    let pol = match flag("--policy") {
+                        Some(p) => Some(shield::Policy::load(Path::new(&p)).map_err(|e| err(&e))?),
+                        None => None,
+                    };
+                    let audit_p = flag("--audit").map(PathBuf::from);
+                    let actor = flag("--actor").unwrap_or_else(|| "automation-scheduler".into());
+                    let oc_cfg = oc_url.as_deref().map(|u| governor::OpencodeBackend {
+                        base_url: u,
+                        provider: oc_prov.as_deref(),
+                        model: oc_model.as_deref(),
+                        wait_ms,
+                        timeout_ms,
+                        policy: pol.as_ref(),
+                        audit_path: audit_p.as_deref(),
+                        actor: &actor,
+                    });
+                    let out = eng.run_due_once(oc_cfg.as_ref()).map_err(|e| err(&e))?;
+                    println!("{}", serde_json::to_string_pretty(&out)?);
+                }
                 other => return Err(err(&format!("unknown automation subcommand: {other}"))),
             }
         }
