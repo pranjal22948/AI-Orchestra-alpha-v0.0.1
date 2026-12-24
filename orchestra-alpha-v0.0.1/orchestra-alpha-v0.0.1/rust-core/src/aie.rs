@@ -837,6 +837,133 @@ pub fn dense_profile_for_quant(
     ModelProfile::dense(name, weight_gib, layers, kv_heads, head_dim, runtime_gib)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OptimizationObjective {
+    MaxDecodeSpeed,
+    MinMemory,
+    MaxContext,
+    MaxQuality,
+    Balanced,
+}
+
+impl OptimizationObjective {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::MaxDecodeSpeed => "max_decode_speed",
+            Self::MinMemory => "min_memory",
+            Self::MaxContext => "max_context",
+            Self::MaxQuality => "max_quality",
+            Self::Balanced => "balanced",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct RecommendedConfig {
+    pub objective: OptimizationObjective,
+    pub selected_kv_quant: Option<KvQuant>,
+    pub speculative_enabled: bool,
+    pub feasible: bool,
+    pub memory_plan: Option<MemoryPlan>,
+    pub rejected_candidates: Vec<(String, String)>,
+    pub notes: Vec<String>,
+    pub measured: bool,
+    pub simulated: bool,
+}
+
+/// Bounded, hardware-aware configuration optimizer. Evaluates valid KV-cache
+/// precision candidates, rejects unsafe/infeasible options, and keeps negative
+/// results in `rejected_candidates`.
+pub fn recommend_config(
+    target: &HardwareTarget,
+    model: &ModelProfile,
+    context_tokens: u64,
+    concurrent_agents: usize,
+    objective: OptimizationObjective,
+    on_battery: bool,
+) -> RecommendedConfig {
+    let candidates: &[KvQuant] = match objective {
+        OptimizationObjective::MaxQuality => &[KvQuant::F16, KvQuant::Q8_0],
+        OptimizationObjective::MinMemory | OptimizationObjective::MaxContext => {
+            &[KvQuant::Q4_0, KvQuant::Q8_0, KvQuant::F16]
+        }
+        OptimizationObjective::MaxDecodeSpeed | OptimizationObjective::Balanced => {
+            &[KvQuant::Q8_0, KvQuant::Q4_0, KvQuant::F16]
+        }
+    };
+
+    let mut rejected = Vec::new();
+    let mut notes = Vec::new();
+    if on_battery {
+        notes.push(
+            "Battery mode active: speculative decoding disabled to avoid sustained peak power"
+                .into(),
+        );
+    }
+    if !target.cuda_available {
+        notes.push("CUDA unavailable: NVFP4/TensorRT-LLM candidates excluded".into());
+    }
+
+    let mut feasible_plans: Vec<(KvQuant, MemoryPlan)> = Vec::new();
+    for &kv in candidates {
+        let plan = plan_memory(target, model, context_tokens, kv, concurrent_agents);
+        if !plan.feasible_in_mem {
+            rejected.push((
+                format!("kv={}", kv.as_str()),
+                "exceeds available RAM+VRAM; requires SSD overflow".into(),
+            ));
+        } else {
+            feasible_plans.push((kv, plan));
+        }
+    }
+
+    let chosen = match objective {
+        OptimizationObjective::MaxDecodeSpeed => feasible_plans.into_iter().max_by(|a, b| {
+            a.1.est_decode_tok_s_ceiling
+                .unwrap_or(0.0)
+                .total_cmp(&b.1.est_decode_tok_s_ceiling.unwrap_or(0.0))
+        }),
+        OptimizationObjective::MinMemory => feasible_plans
+            .into_iter()
+            .min_by_key(|(_, p)| p.placement_ram_bytes.saturating_add(p.kv_cache_bytes)),
+        OptimizationObjective::MaxQuality => feasible_plans.into_iter().next(),
+        OptimizationObjective::MaxContext | OptimizationObjective::Balanced => {
+            feasible_plans.into_iter().next()
+        }
+    };
+
+    if let Some((kv, plan)) = chosen {
+        let spec_ok =
+            !on_battery && !model.is_moe && target.cuda_available && plan.placement_ram_bytes == 0;
+        if model.is_moe {
+            notes.push("MoE model: speculative decoding left disabled by default".into());
+        }
+        RecommendedConfig {
+            objective,
+            selected_kv_quant: Some(kv),
+            speculative_enabled: spec_ok,
+            feasible: true,
+            memory_plan: Some(plan),
+            rejected_candidates: rejected,
+            notes,
+            measured: false,
+            simulated: true,
+        }
+    } else {
+        RecommendedConfig {
+            objective,
+            selected_kv_quant: None,
+            speculative_enabled: false,
+            feasible: false,
+            memory_plan: None,
+            rejected_candidates: rejected,
+            notes,
+            measured: false,
+            simulated: true,
+        }
+    }
+}
+
 /// Verified upstream backend capability registry (metadata checked 2026-12-25).
 pub fn backend_registry() -> Value {
     json!({
@@ -1046,5 +1173,49 @@ mod tests {
         });
         assert!(!moe_penalized.recommended);
         assert!(moe_penalized.net_speedup_est < good_dense.net_speedup_est);
+    }
+
+    #[test]
+    fn recommend_config_respects_battery_moe_and_rejects_overflow() {
+        let dense_14b =
+            dense_profile_for_quant("dense-14b", 14.0, QuantFormat::Q4KM, 48, 8, 128, 1.0);
+        let t5080 = HardwareTarget::rtx_5080_laptop(64);
+        let ac = recommend_config(
+            &t5080,
+            &dense_14b,
+            16_384,
+            1,
+            OptimizationObjective::MaxDecodeSpeed,
+            false,
+        );
+        assert!(ac.feasible);
+        assert!(ac.speculative_enabled);
+        assert!(!ac.measured);
+
+        let battery = recommend_config(
+            &t5080,
+            &dense_14b,
+            16_384,
+            1,
+            OptimizationObjective::MaxDecodeSpeed,
+            true,
+        );
+        assert!(battery.feasible);
+        assert!(!battery.speculative_enabled);
+
+        let dense_70b =
+            dense_profile_for_quant("dense-70b", 70.0, QuantFormat::Q4KM, 80, 8, 128, 1.5);
+        let t_dev = HardwareTarget::intel_iris_xe_16g();
+        let infeasible = recommend_config(
+            &t_dev,
+            &dense_70b,
+            16_384,
+            1,
+            OptimizationObjective::Balanced,
+            false,
+        );
+        assert!(!infeasible.feasible);
+        assert!(infeasible.selected_kv_quant.is_none());
+        assert!(!infeasible.rejected_candidates.is_empty());
     }
 }

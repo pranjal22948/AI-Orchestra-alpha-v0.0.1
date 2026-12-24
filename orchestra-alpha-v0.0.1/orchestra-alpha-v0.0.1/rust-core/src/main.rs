@@ -23,6 +23,7 @@ mod nvml;
 mod openclaw;
 mod optimizer;
 mod platform;
+mod relay;
 mod residency;
 mod resource;
 mod routing;
