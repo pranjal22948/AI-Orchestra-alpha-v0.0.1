@@ -97,8 +97,18 @@ fn m3_kpi_tile(ui: &mut egui::Ui, p: M3Palette, label: &str, value: &str, accent
 }
 
 fn m3_filled_button(ui: &mut egui::Ui, p: M3Palette, text: &str, enabled: bool) -> egui::Response {
-    let btn = egui::Button::new(RichText::new(text).strong().color(p.on_primary))
-        .fill(p.primary)
+    let (fill, fg, stroke) = if enabled {
+        (p.primary, p.on_primary, Stroke::NONE)
+    } else {
+        (
+            p.surface_container_high,
+            p.on_surface_variant,
+            Stroke::new(1.0_f32, p.outline_variant),
+        )
+    };
+    let btn = egui::Button::new(RichText::new(text).strong().color(fg))
+        .fill(fill)
+        .stroke(stroke)
         .corner_radius(CornerRadius::same(20))
         .min_size(Vec2::new(0.0, 34.0));
     ui.add_enabled(enabled, btn)
@@ -1234,51 +1244,78 @@ impl eframe::App for App {
         }
         if self.cmd_palette_open {
             let mut open = self.cmd_palette_open;
+            let search_id = egui::Id::new("cmd_palette_search");
+            let enter_pressed = ctx.input(|i| i.key_pressed(egui::Key::Enter));
             egui::Window::new("Command Palette (Ctrl+K)")
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 64.0))
-                .fixed_size(egui::vec2(460.0, 320.0))
+                .fixed_size(egui::vec2(460.0, 340.0))
                 .show(ctx, |ui| {
-                    ui.add(
+                    let resp = ui.add(
                         egui::TextEdit::singleline(&mut self.cmd_palette_query)
+                            .id(search_id)
                             .hint_text("Search workspaces or actions…")
                             .desired_width(f32::INFINITY),
                     );
+                    if !resp.has_focus() {
+                        resp.request_focus();
+                    }
                     ui.separator();
                     let q = self.cmd_palette_query.trim().to_ascii_lowercase();
                     let mut chosen: Option<&str> = None;
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        for (label, id) in [
-                            ("Go to Chat", "tab:chat"),
-                            ("Go to Agents", "tab:agents"),
-                            ("Go to Automation & Workflow Studio", "tab:auto"),
-                            ("Go to Observatory", "tab:obs"),
-                            ("Go to Shield Center", "tab:shield"),
-                            ("Go to Compute & AIE", "tab:compute"),
-                            ("Go to VEX Experience", "tab:vex"),
-                            ("Go to Git Workspace", "tab:git"),
-                            ("Go to Terminal", "tab:term"),
-                            ("Go to Storage & Fabric", "tab:storage"),
-                            (
-                                "Action: Run Deterministic Workflow Demo (0 tokens)",
-                                "act:wf-demo",
-                            ),
-                            ("Action: Inspect AIE Backends", "act:aie-backends"),
-                            ("Action: Toggle Dark / Light Theme", "act:theme"),
-                            ("Action: Emergency Stop Active Job", "act:stop"),
-                        ] {
-                            if (q.is_empty() || label.to_ascii_lowercase().contains(&q))
-                                && ui.selectable_label(false, label).clicked()
-                            {
-                                chosen = Some(id);
+                    let mut first_match: Option<&str> = None;
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            let row_w = (ui.available_width() - 4.0).max(120.0);
+                            for (label, id) in [
+                                ("Go to Home", "tab:home"),
+                                ("Go to Chat", "tab:chat"),
+                                ("Go to Agents", "tab:agents"),
+                                ("Go to Automation & Workflow Studio", "tab:auto"),
+                                ("Go to Observatory", "tab:obs"),
+                                ("Go to Shield Center", "tab:shield"),
+                                ("Go to Compute & AIE", "tab:compute"),
+                                ("Go to VEX Experience", "tab:vex"),
+                                ("Go to Git Workspace", "tab:git"),
+                                ("Go to Terminal", "tab:term"),
+                                ("Go to Storage & Fabric", "tab:storage"),
+                                ("Go to Settings", "tab:settings"),
+                                (
+                                    "Action: Run Deterministic Workflow Demo (0 tokens)",
+                                    "act:wf-demo",
+                                ),
+                                ("Action: Inspect AIE Backends", "act:aie-backends"),
+                                ("Action: Toggle Dark / Light Theme", "act:theme"),
+                                ("Action: Emergency Stop Active Job", "act:stop"),
+                            ] {
+                                if q.is_empty() || label.to_ascii_lowercase().contains(&q) {
+                                    if first_match.is_none() {
+                                        first_match = Some(id);
+                                    }
+                                    if ui
+                                        .add_sized(
+                                            [row_w, 24.0],
+                                            egui::Button::new(label)
+                                                .fill(Color32::TRANSPARENT)
+                                                .frame(false),
+                                        )
+                                        .clicked()
+                                    {
+                                        chosen = Some(id);
+                                    }
+                                }
                             }
-                        }
-                    });
+                        });
+                    if chosen.is_none() && enter_pressed {
+                        chosen = first_match;
+                    }
                     if let Some(id) = chosen {
                         self.cmd_palette_open = false;
                         match id {
+                            "tab:home" => self.tab = ControlTab::Home,
                             "tab:chat" => self.tab = ControlTab::Chat,
                             "tab:agents" => self.tab = ControlTab::Agents,
                             "tab:auto" => self.tab = ControlTab::Automation,
@@ -1289,6 +1326,7 @@ impl eframe::App for App {
                             "tab:git" => self.tab = ControlTab::Git,
                             "tab:term" => self.tab = ControlTab::Terminal,
                             "tab:storage" => self.tab = ControlTab::Storage,
+                            "tab:settings" => self.tab = ControlTab::Settings,
                             "act:wf-demo" => {
                                 self.tab = ControlTab::Automation;
                                 self.run_core_async(
@@ -1387,7 +1425,7 @@ impl eframe::App for App {
                 egui::Frame::new()
                     .fill(p.surface_container)
                     .stroke(Stroke::new(1.0_f32, p.outline_variant))
-                    .inner_margin(Margin::same(if self.nav_collapsed { 8 } else { 14 })),
+                    .inner_margin(Margin::same(if self.nav_collapsed { 6 } else { 10 })),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -1434,38 +1472,46 @@ impl eframe::App for App {
                         self.cmd_palette_query.clear();
                     }
                 }
-                ui.add_space(8.0);
-                for t in ControlTab::ALL {
-                    let selected = self.tab == t;
-                    let fill = if selected {
-                        p.primary_container
-                    } else {
-                        Color32::TRANSPARENT
-                    };
-                    let txt_col = if selected {
-                        p.primary
-                    } else {
-                        p.on_surface_variant
-                    };
-                    let display = if self.nav_collapsed {
-                        t.label().chars().take(2).collect::<String>()
-                    } else {
-                        t.label().to_string()
-                    };
-                    let btn = egui::Button::new(RichText::new(display).size(13.0).color(txt_col))
-                        .fill(fill)
-                        .stroke(if selected {
-                            Stroke::new(1.0_f32, p.primary)
-                        } else {
-                            Stroke::NONE
-                        })
-                        .corner_radius(CornerRadius::same(10))
-                        .min_size(Vec2::new(ui.available_width(), 32.0));
-                    if ui.add(btn).on_hover_text(t.label()).clicked() {
-                        self.tab = t;
-                    }
-                }
-                ui.add_space(8.0);
+                ui.add_space(4.0);
+                let footer_reserve = if self.nav_collapsed { 44.0 } else { 126.0 };
+                let nav_h = (ui.available_height() - footer_reserve).max(120.0);
+                egui::ScrollArea::vertical()
+                    .max_height(nav_h)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for t in ControlTab::ALL {
+                            let selected = self.tab == t;
+                            let fill = if selected {
+                                p.primary_container
+                            } else {
+                                Color32::TRANSPARENT
+                            };
+                            let txt_col = if selected {
+                                p.primary
+                            } else {
+                                p.on_surface_variant
+                            };
+                            let display = if self.nav_collapsed {
+                                t.label().chars().take(2).collect::<String>()
+                            } else {
+                                t.label().to_string()
+                            };
+                            let btn =
+                                egui::Button::new(RichText::new(display).size(12.5).color(txt_col))
+                                    .fill(fill)
+                                    .stroke(if selected {
+                                        Stroke::new(1.0_f32, p.primary)
+                                    } else {
+                                        Stroke::NONE
+                                    })
+                                    .corner_radius(CornerRadius::same(8))
+                                    .min_size(Vec2::new(ui.available_width(), 26.0));
+                            if ui.add(btn).on_hover_text(t.label()).clicked() {
+                                self.tab = t;
+                            }
+                        }
+                    });
+                ui.add_space(4.0);
                 let theme_lbl = if self.nav_collapsed {
                     if self.theme == ThemeMode::Dark {
                         "☀"
@@ -1481,30 +1527,36 @@ impl eframe::App for App {
                     self.theme_applied = false;
                 }
                 if !self.nav_collapsed {
-                    ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                        egui::Frame::new()
-                            .fill(p.surface_container_high)
-                            .corner_radius(CornerRadius::same(10))
-                            .inner_margin(Margin::same(10))
-                            .show(ui, |ui| {
-                                let badge_col = if self.async_busy || self.child.is_some() {
-                                    p.tertiary
-                                } else {
-                                    p.success
-                                };
+                    ui.add_space(6.0);
+                    egui::Frame::new()
+                        .fill(p.surface_container_high)
+                        .corner_radius(CornerRadius::same(10))
+                        .inner_margin(Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            let badge_col = if self.async_busy || self.child.is_some() {
+                                p.tertiary
+                            } else {
+                                p.success
+                            };
+                            ui.horizontal(|ui| {
+                                let (dot_rect, _) = ui
+                                    .allocate_exact_size(Vec2::new(8.0, 8.0), egui::Sense::hover());
+                                ui.painter()
+                                    .circle_filled(dot_rect.center(), 4.0, badge_col);
                                 ui.label(
-                                    RichText::new(format!("● {}", bounded_text(&self.status, 42)))
+                                    RichText::new(bounded_text(&self.status, 36))
                                         .size(11.5)
                                         .strong()
                                         .color(badge_col),
                                 );
-                                ui.label(
-                                    RichText::new("First Ideology:\nAgents are not models.")
-                                        .size(10.5)
-                                        .color(p.on_surface_variant),
-                                );
                             });
-                    });
+                            ui.label(
+                                RichText::new("First Ideology:\nAgents are not models.")
+                                    .size(10.5)
+                                    .color(p.on_surface_variant),
+                            );
+                        });
                 }
             });
 
@@ -2766,7 +2818,7 @@ impl App {
                     for (ei, &(u, v)) in self.wf_edges.iter().enumerate() {
                         let a = self.wf_nodes.get(u).map(|n| n.0.as_str()).unwrap_or("?");
                         let b = self.wf_nodes.get(v).map(|n| n.0.as_str()).unwrap_or("?");
-                        if ui.small_button(format!("{a} → {b} ×")).clicked() {
+                        if ui.small_button(format!("{a} -> {b} x")).clicked() {
                             remove_edge = Some(ei);
                         }
                     }

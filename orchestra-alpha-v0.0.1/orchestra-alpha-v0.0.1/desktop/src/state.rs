@@ -379,6 +379,12 @@ pub fn configured_chats_dir(fallback_root: &Path) -> PathBuf {
             return d_chats;
         }
     }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+            return PathBuf::from(xdg).join("ai-orchestra").join("Chats");
+        }
+    }
     fallback_root.join("data")
 }
 
