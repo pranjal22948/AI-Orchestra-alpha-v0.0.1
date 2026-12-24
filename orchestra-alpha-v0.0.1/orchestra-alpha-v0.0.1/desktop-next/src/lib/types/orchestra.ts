@@ -1,0 +1,97 @@
+export type WorkspaceId =
+  | 'home'
+  | 'chat'
+  | 'agents'
+  | 'automation'
+  | 'knowledge'
+  | 'compute'
+  | 'observatory'
+  | 'developer'
+  | 'security'
+  | 'settings';
+
+export type ThemeMode = 'dark' | 'light';
+
+export type RoutingMode =
+  | 'automatic'
+  | 'local_only'
+  | 'local_first'
+  | 'cloud_only'
+  | 'cloud_supervised';
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: string;
+  backend?: string;
+  status?: 'completed' | 'blocked' | 'error' | 'cancelled';
+  durationMs?: number;
+  tokensUsed?: number;
+  verification?: string;
+  shieldEffect?: string | null;
+}
+
+export interface Conversation {
+  id: string;
+  title: string;
+  pinned?: boolean;
+  messages: ChatMessage[];
+  updatedAt: string;
+}
+
+export interface HardwareSummary {
+  totalRamMib: number;
+  availableRamMib: number;
+  swapUsedMib: number;
+  gpuName: string | null;
+  vramFreeMib: number | null;
+  tempC: number | null;
+  measured: boolean;
+}
+
+export interface WorkflowNodeData {
+  label: string;
+  category: 'trigger' | 'intelligence' | 'logic' | 'memory' | 'security' | 'tool' | 'output';
+  nodeType: string;
+  description: string;
+  status: 'idle' | 'running' | 'completed' | 'failed';
+  outputPreview?: string;
+  elapsedUs?: number;
+  [key: string]: unknown;
+}
+
+export interface OrchestraWorkflowV21 {
+  schema: 'orchestra-workflow/2.1';
+  id: string;
+  name: string;
+  permissions_granted: boolean;
+  nodes: Array<{
+    id: string;
+    label: string;
+    node_type: string;
+    category: string;
+    x: number;
+    y: number;
+    input_port: string | null;
+    output_port: string | null;
+    enabled: boolean;
+    requires_approval: boolean;
+    config: Record<string, unknown>;
+  }>;
+  edges: Array<{
+    id: string;
+    from_node: string;
+    to_node: string;
+  }>;
+}
+
+export interface ApprovalRecord {
+  id: string;
+  action: string;
+  target: string;
+  scope: string;
+  duration: string;
+  risk: 'low' | 'medium' | 'high';
+  status: 'pending' | 'approved' | 'denied';
+}

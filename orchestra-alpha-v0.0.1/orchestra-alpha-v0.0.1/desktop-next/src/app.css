@@ -1,0 +1,133 @@
+@import "tailwindcss";
+
+:root,
+html.dark {
+  --bg: #0b0c0f;
+  --sidebar: #101116;
+  --surface: #15171d;
+  --elevated: #1c1f27;
+  --hover: #252832;
+  --border: #2b2e38;
+  --text: #f1f2f5;
+  --text-secondary: #a1a6b3;
+  --text-muted: #737987;
+  --accent: #a78bfa;
+  --accent-soft: rgba(167, 139, 250, 0.14);
+  --success: #34d399;
+  --warning: #fbbf24;
+  --error: #f87171;
+  --code-bg: #0d0f14;
+  --font-sans: "Inter", "Geist", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+html.light {
+  --bg: #f8f9fc;
+  --sidebar: #f0f2f6;
+  --surface: #ffffff;
+  --elevated: #ffffff;
+  --hover: #e7eaf2;
+  --border: #dfe3eb;
+  --text: #181b24;
+  --text-secondary: #626978;
+  --text-muted: #7c8496;
+  --accent: #7050d8;
+  --accent-soft: rgba(112, 80, 216, 0.11);
+  --success: #059669;
+  --warning: #d97706;
+  --error: #dc2626;
+  --code-bg: #f3f5fa;
+}
+
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  box-sizing: border-box;
+  border-color: var(--border);
+}
+
+button,
+input,
+textarea,
+select {
+  font-family: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.orch-prose p {
+  margin: 0.35rem 0;
+}
+.orch-prose pre {
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  margin: 0.5rem 0;
+}
+.orch-prose code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  background: var(--code-bg);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.orch-prose pre code {
+  background: transparent;
+  padding: 0;
+}
+.orch-prose table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.5rem 0;
+  font-size: 13px;
+}
+.orch-prose th,
+.orch-prose td {
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+  text-align: left;
+}
+.orch-prose th {
+  background: var(--elevated);
+}
+
+/* Scrollbar styling */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
