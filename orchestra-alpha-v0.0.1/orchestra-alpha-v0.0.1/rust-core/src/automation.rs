@@ -486,10 +486,18 @@ impl AutomationEngine {
                 if let Some(wf) = st.workflows.get_mut(workflow_id) {
                     wf.last_run_unix = now;
                 }
-                (
-                    "completed".to_string(),
-                    format!("deterministic workflow ready (0 AI tokens): {wf_payload}"),
-                )
+                let pred = crate::cascade::predict_and_cascade(&wf_payload);
+                if let Some(ans) = pred.deterministic_answer {
+                    (
+                        "completed".to_string(),
+                        format!("deterministic answer={ans} (0 AI tokens, stage={})", pred.initial_stage),
+                    )
+                } else {
+                    (
+                        "completed".to_string(),
+                        format!("deterministic plan stage={} (0 AI tokens): {wf_payload}", pred.initial_stage),
+                    )
+                }
             } else {
                 let mut used = wf_used;
                 if let Some(wf) = st.workflows.get_mut(workflow_id) {
@@ -613,6 +621,35 @@ mod tests {
         assert_eq!(exponential_backoff_secs(5, 0, 60), 5);
         assert_eq!(exponential_backoff_secs(5, 2, 60), 20);
         assert_eq!(exponential_backoff_secs(5, 8, 60), 60);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn automation_executes_real_deterministic_math_with_zero_tokens() {
+        let dir = temp_dir("real-det");
+        let eng = AutomationEngine::new(dir.clone());
+        eng.add_workflow(WorkflowDef {
+            id: "math-check".into(),
+            name: "Zero-LLM Math".into(),
+            trigger_kind: "manual".into(),
+            interval_secs: 0,
+            backend: "deterministic".into(),
+            payload: "Compute 17 * 23".into(),
+            requires_approval: false,
+            paused: false,
+            max_retries: 1,
+            retry_base_secs: 5,
+            max_requests: 0,
+            requests_used: 0,
+            last_run_unix: 0,
+            created_unix: 0,
+        })
+        .unwrap();
+        let res = eng.trigger("math-check", "run-1", false, 0).unwrap();
+        assert_eq!(res["status"], "completed");
+        assert_eq!(res["ai_tokens_used"], 0);
+        let detail = res["detail"].as_str().unwrap_or("");
+        assert!(detail.contains("391"), "expected computed 391 in detail, got: {detail}");
         let _ = fs::remove_dir_all(&dir);
     }
 }
