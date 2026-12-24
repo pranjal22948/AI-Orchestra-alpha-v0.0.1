@@ -12,6 +12,7 @@ mod controller;
 mod enforce;
 mod engine;
 mod fingerprints;
+mod gguf;
 mod governor;
 mod intelligence;
 mod kernel;
