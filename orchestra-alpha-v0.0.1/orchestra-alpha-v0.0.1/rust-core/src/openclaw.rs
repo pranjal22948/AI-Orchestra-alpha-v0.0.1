@@ -23,8 +23,8 @@ pub const OPENCLAW_DEFAULT_ENDPOINT: &str = "http://127.0.0.1:18789";
 
 fn is_loopback_http(url: &str) -> Result<String, String> {
     let trimmed = url.trim().trim_end_matches('/');
-    let parsed = reqwest::Url::parse(trimmed)
-        .map_err(|e| format!("invalid OpenClaw endpoint URL: {e}"))?;
+    let parsed =
+        reqwest::Url::parse(trimmed).map_err(|e| format!("invalid OpenClaw endpoint URL: {e}"))?;
     if parsed.scheme() != "http" {
         return Err("OpenClaw adapter allows loopback http:// URLs only".to_string());
     }
