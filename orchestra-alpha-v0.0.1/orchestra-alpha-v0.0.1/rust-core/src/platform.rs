@@ -39,6 +39,75 @@ pub fn disk_free_gib(path: &Path) -> Option<f64> {
         .map(|bytes| bytes as f64 / (1024.0 * 1024.0 * 1024.0))
 }
 
+pub fn gpu_vendor_name(vendor_id: &str) -> &'static str {
+    match vendor_id.trim().to_ascii_lowercase().as_str() {
+        "0x8086" => "intel",
+        "0x10de" => "nvidia",
+        "0x1002" | "0x1022" => "amd",
+        _ => "unknown",
+    }
+}
+
+pub fn parse_swap_meminfo_mib(meminfo: &str) -> Option<(u64, u64, u64)> {
+    let mut total_kb = None;
+    let mut free_kb = None;
+    for line in meminfo.lines() {
+        if let Some(rest) = line.strip_prefix("SwapTotal:") {
+            total_kb = rest
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse::<u64>().ok());
+        } else if let Some(rest) = line.strip_prefix("SwapFree:") {
+            free_kb = rest
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse::<u64>().ok());
+        }
+    }
+    let total = total_kb?;
+    let free = free_kb?;
+    let used = total.saturating_sub(free);
+    Some((total / 1024, used / 1024, free / 1024))
+}
+
+fn detect_linux_drm_gpu() -> Option<Value> {
+    let entries = fs::read_dir("/sys/class/drm").ok()?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with("card") || name.contains('-') {
+            continue;
+        }
+        let dev = entry.path().join("device");
+        let Ok(vendor_raw) = fs::read_to_string(dev.join("vendor")) else {
+            continue;
+        };
+        let vendor_id = vendor_raw.trim().to_string();
+        if vendor_id.is_empty() {
+            continue;
+        }
+        let device_id = fs::read_to_string(dev.join("device"))
+            .ok()
+            .map(|s| s.trim().to_string());
+        let driver = fs::read_link(dev.join("driver"))
+            .ok()
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
+        let vendor = gpu_vendor_name(&vendor_id);
+        let integrated = vendor == "intel";
+        return Some(json!({
+            "card": name,
+            "vendor_id": vendor_id,
+            "vendor": vendor,
+            "device_id": device_id,
+            "driver": driver,
+            "integrated": integrated,
+            "dedicated_vram_reported": false,
+            "cuda_available": false
+        }));
+    }
+    None
+}
+
 pub fn hardware() -> Value {
     let mut v = mem().unwrap_or_else(|e| json!({"error": e.to_string()}));
     v["os"] = json!(std::env::consts::OS);
@@ -48,6 +117,23 @@ pub fn hardware() -> Value {
         .to_lowercase()
         .contains("microsoft"));
     v["gpu_detected"] = json!(v["vram_free"].is_number());
+    v["cuda_available"] = json!(v["vram_free"].is_number());
+    if cfg!(target_os = "linux") {
+        if let Some(gpu) = detect_linux_drm_gpu() {
+            if !v["gpu_detected"].as_bool().unwrap_or(false) {
+                v["gpu_detected"] = json!(true);
+                v["cuda_available"] = json!(false);
+            }
+            v["drm_gpu"] = gpu;
+        }
+        if let Ok(meminfo) = fs::read_to_string("/proc/meminfo") {
+            if let Some((total_mib, used_mib, free_mib)) = parse_swap_meminfo_mib(&meminfo) {
+                v["swap_total_mib"] = json!(total_mib);
+                v["swap_used_mib"] = json!(used_mib);
+                v["swap_free_mib"] = json!(free_mib);
+            }
+        }
+    }
     v["disk_free_gib"] = json!(disk_free_gib(Path::new(".")));
     v
 }
@@ -450,4 +536,31 @@ pub fn hardware_backend_matrix() -> Value {
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gpu_vendor_name_maps_known_pci_ids() {
+        assert_eq!(gpu_vendor_name("0x8086"), "intel");
+        assert_eq!(gpu_vendor_name("0x10DE"), "nvidia");
+        assert_eq!(gpu_vendor_name("0x1002"), "amd");
+        assert_eq!(gpu_vendor_name("0x9999"), "unknown");
+    }
+
+    #[test]
+    fn parse_swap_meminfo_mib_computes_used_swap() {
+        let sample = "\
+MemTotal:       16084304 kB
+SwapTotal:      32861176 kB
+SwapFree:       32858728 kB
+";
+        let (total, used, free) = parse_swap_meminfo_mib(sample).unwrap();
+        assert_eq!(total, 32091);
+        assert_eq!(used, 2);
+        assert_eq!(free, 32088);
+        assert!(parse_swap_meminfo_mib("MemTotal: 1024 kB\n").is_none());
+    }
 }

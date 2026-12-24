@@ -376,6 +376,31 @@ After Iteration 11 3-OS GitHub Actions CI passes, download the Windows artifact 
 - OpenClaw live execution, Google Colab MCP browser-authorized 
 otebook-run, NVIDIA NOCA computer use, OpenShell OS isolation, interactive PTY crate, and native llama.cpp KV-cache integration remain open.
 
+## Iteration 17 — 2026-12-25 (Native CachyOS Foundation: Cross-Platform Storage, Linux GPU/Swap Detection & Local Runtime Audit)
+
+### Done (with evidence)
+
+- **Clean RAM-backed workspace:** `/tmp/orchestra-work` (`tmpfs`, `3.8 MiB` used / `7.7 GiB` free) shallow-cloned from `origin/orchestra-2.0-dev` at `d455b73` with zero writes to the affected Btrfs partition (`/dev/nvme0n1p2`, `corruption_errs=1817` after read-only forensic scan).
+- **Local Python verification (native CachyOS, Python 3.14.10):** root suite `10/10 OK`; nested suite `76 tests OK (skipped=1)`.
+- **Cross-platform storage (`rust-core/src/storage.rs` + `config/storage-config.linux.example.json`):**
+  - Added `StorageConfig::validate_storage_path()` rejecting empty, relative, NUL-byte, and `..` traversal paths (enforced in `load_or_default()` and env overrides).
+  - Refactored `default_platform()` into testable `resolve_platform_config()` honoring `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_STATE_HOME` on Linux/Unix, `~/Library/*` on macOS, and explicit `ORCHESTRA_*` per-directory overrides.
+  - Added 3 unit tests.
+- **Native Linux hardware detection (`rust-core/src/platform.rs`):**
+  - Added `detect_linux_drm_gpu()` (honest Intel/AMD/NVIDIA vendor detection via `/sys/class/drm`, reporting `dedicated_vram_reported: false` and `cuda_available: false` for integrated Intel Iris Xe `0x8086:0x46a8`).
+  - Added `parse_swap_meminfo_mib()` reading `/proc/meminfo` swap totals/usage.
+  - Added 2 unit tests.
+- **Honest native audit & documentation:** Added `NATIVE-LINUX-INTEGRATION.md`, `LOCAL-INFERENCE-RESULTS.md` (live Ollama `0.34.2` discovery; `qwen3.5:latest` 9.7B Q4_K_M safely deferred due to RAM floor), and `OWNER-ACTIONS.md`.
+
+### Not done / deferred
+
+- Live local Ollama inference deferred until a small 1B–3B model is approved (existing `qwen3.5:latest` requires `6.14 GiB` weights out of `8.32 GiB` available RAM).
+- OpenClaw live gateway test, OpenShell/NOCA disposable container validation, Colab MCP live browser handshake, interactive PTY crate, and native `llama.cpp` KV-cache hook remain open in `OWNER-ACTIONS.md`.
+
+### Exact next task
+
+Verify GitHub Actions 3-OS Rust CI run for Iteration 17, then proceed to Iteration 18 (genuine small-model local inference + cloud-supervised-local hybrid test once approved, and Shield/automation follow-ups).
+
 ## Iteration template for next sessions
 
 ```

@@ -178,62 +178,165 @@ impl StorageConfig {
         }
     }
 
-    /// Resolve the default configuration using environment overrides when set.
-    /// On Windows, defaults to `D:\AI-Orchestra-Data` when `D:\` exists (or when
-    /// explicitly configured), never silently falling back to `C:\`.
-    pub fn default_platform() -> Self {
-        let env_path = |key: &str| {
-            std::env::var_os(key)
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from)
+    /// Validate that a configured storage path is non-empty, absolute, free of
+    /// NUL bytes, and contains no parent-directory (`..`) traversal components.
+    pub fn validate_storage_path(path: &Path) -> Result<(), String> {
+        use std::path::Component;
+        let raw = path.as_os_str().to_string_lossy();
+        if raw.trim().is_empty() {
+            return Err("storage path must not be empty".to_string());
+        }
+        if raw.contains('\0') {
+            return Err("storage path must not contain NUL bytes".to_string());
+        }
+        if !path.is_absolute() {
+            return Err(format!(
+                "storage path must be absolute, got '{}'",
+                path.display()
+            ));
+        }
+        if path.components().any(|c| matches!(c, Component::ParentDir)) {
+            return Err(format!(
+                "storage path must not contain parent-directory traversal ('..'): '{}'",
+                path.display()
+            ));
+        }
+        Ok(())
+    }
+
+    /// Resolve cross-platform defaults with explicit environment-variable precedence:
+    /// `ORCHESTRA_<DIR>` > `XDG_*_HOME` (Linux/Unix) / `~/Library/*` (macOS) > default roots.
+    fn resolve_platform_config<F>(os: &str, mut get_env: F) -> Self
+    where
+        F: FnMut(&str) -> Option<PathBuf>,
+    {
+        let mut valid_env = |key: &str| {
+            get_env(key)
+                .filter(|p| !p.as_os_str().is_empty())
+                .filter(|p| Self::validate_storage_path(p).is_ok())
         };
 
-        #[cfg(target_os = "windows")]
-        let (def_data, def_dev, def_builds, def_backups) = {
+        let (
+            def_data,
+            def_dev,
+            def_builds,
+            def_backups,
+            def_config,
+            def_cache,
+            def_logs,
+            def_audit,
+            def_sessions,
+        ) = if os == "windows" {
             let d_root = PathBuf::from(r"D:\");
-            if d_root.exists() {
-                (
-                    d_root.join("AI-Orchestra-Data"),
-                    d_root.join("AI-Orchestra-Dev"),
-                    d_root.join("AI-Orchestra-Builds"),
-                    d_root.join("AI-Orchestra-Backups"),
-                )
-            } else {
-                // Do not silently write to C:\ if D:\ is expected and absent.
-                // Mark an explicit unmounted path so admission fails closed until configured.
-                let unmounted = PathBuf::from(r"D:\");
-                (
-                    unmounted.join("AI-Orchestra-Data"),
-                    unmounted.join("AI-Orchestra-Dev"),
-                    unmounted.join("AI-Orchestra-Builds"),
-                    unmounted.join("AI-Orchestra-Backups"),
-                )
-            }
-        };
-
-        #[cfg(not(target_os = "windows"))]
-        let (def_data, def_dev, def_builds, def_backups) = {
-            let home = std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("."));
-            let xdg_data = std::env::var_os("XDG_DATA_HOME")
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(".local").join("share"));
+            let data = d_root.join("AI-Orchestra-Data");
+            (
+                data.clone(),
+                d_root.join("AI-Orchestra-Dev"),
+                d_root.join("AI-Orchestra-Builds"),
+                d_root.join("AI-Orchestra-Backups"),
+                data.join("Config"),
+                data.join("Cache"),
+                data.join("Logs"),
+                data.join("Audit"),
+                data.join("Sessions"),
+            )
+        } else if os == "macos" {
+            let home = valid_env("HOME").unwrap_or_else(|| PathBuf::from("."));
+            let app_support = home.join("Library").join("Application Support");
+            let caches = home.join("Library").join("Caches");
+            let logs = home.join("Library").join("Logs");
+            let base = app_support.join("ai-orchestra");
+            let data = base.join("data");
+            (
+                data.clone(),
+                base.join("dev"),
+                base.join("builds"),
+                base.join("backups"),
+                base.join("config"),
+                caches.join("ai-orchestra"),
+                logs.join("ai-orchestra"),
+                data.join("Audit"),
+                data.join("Sessions"),
+            )
+        } else {
+            let home = valid_env("HOME").unwrap_or_else(|| PathBuf::from("."));
+            let xdg_data =
+                valid_env("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local").join("share"));
+            let xdg_config = valid_env("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
+            let xdg_cache = valid_env("XDG_CACHE_HOME").unwrap_or_else(|| home.join(".cache"));
+            let xdg_state =
+                valid_env("XDG_STATE_HOME").unwrap_or_else(|| home.join(".local").join("state"));
             let base = xdg_data.join("ai-orchestra");
+            let state_base = xdg_state.join("ai-orchestra");
             (
                 base.join("data"),
                 base.join("dev"),
                 base.join("builds"),
                 base.join("backups"),
+                xdg_config.join("ai-orchestra"),
+                xdg_cache.join("ai-orchestra"),
+                state_base.join("logs"),
+                state_base.join("audit"),
+                state_base.join("sessions"),
             )
         };
 
-        let data_root = env_path("ORCHESTRA_DATA_ROOT").unwrap_or(def_data);
-        let dev_root = env_path("ORCHESTRA_DEV_ROOT").unwrap_or(def_dev);
-        let builds_root = env_path("ORCHESTRA_BUILDS_ROOT").unwrap_or(def_builds);
-        let backups_root = env_path("ORCHESTRA_BACKUPS_ROOT").unwrap_or(def_backups);
-        Self::from_roots(data_root, dev_root, builds_root, backups_root)
+        let explicit_data = valid_env("ORCHESTRA_DATA_ROOT");
+        let data_root = explicit_data.clone().unwrap_or(def_data);
+        let dev_root = valid_env("ORCHESTRA_DEV_ROOT").unwrap_or(def_dev);
+        let builds_root = valid_env("ORCHESTRA_BUILDS_ROOT").unwrap_or(def_builds);
+        let backups_root = valid_env("ORCHESTRA_BACKUPS_ROOT").unwrap_or(def_backups);
+        let mut cfg = Self::from_roots(data_root.clone(), dev_root, builds_root, backups_root);
+
+        // When ORCHESTRA_DATA_ROOT is not explicitly set, keep XDG/macOS split directories.
+        if explicit_data.is_none() {
+            cfg.config_dir = def_config;
+            cfg.cache_dir = def_cache;
+            cfg.logs_dir = def_logs;
+            cfg.audit_dir = def_audit;
+            cfg.sessions_dir = def_sessions;
+        }
+
+        if let Some(p) = valid_env("ORCHESTRA_CHATS_DIR") {
+            cfg.chats_dir = p;
+        }
+        if let Some(p) = valid_env("ORCHESTRA_VEX_DIR") {
+            cfg.vex_dir = p;
+        }
+        if let Some(p) = valid_env("ORCHESTRA_CACHE_DIR") {
+            cfg.cache_dir = p;
+        }
+        if let Some(p) = valid_env("ORCHESTRA_LOGS_DIR") {
+            cfg.logs_dir = p;
+        }
+        if let Some(p) = valid_env("ORCHESTRA_AUDIT_DIR") {
+            cfg.audit_dir = p;
+        }
+        if let Some(p) = valid_env("ORCHESTRA_MODELS_DIR") {
+            cfg.models_dir = p;
+        }
+        if let Some(p) = valid_env("ORCHESTRA_SESSIONS_DIR") {
+            cfg.sessions_dir = p;
+        }
+        if let Some(p) = valid_env("ORCHESTRA_TEMP_DIR") {
+            cfg.temp_dir = p;
+        }
+        if let Some(p) = valid_env("ORCHESTRA_CONFIG_DIR") {
+            cfg.config_dir = p;
+        }
+        if let Some(p) = valid_env("ORCHESTRA_MEMORY_FABRIC_DIR") {
+            cfg.memory_fabric_dir = p;
+        }
+        cfg
+    }
+
+    /// Resolve the default configuration using environment overrides when set.
+    /// On Windows, defaults to `D:\AI-Orchestra-Data` when `D:\` exists (or when
+    /// explicitly configured), never silently falling back to `C:\`.
+    pub fn default_platform() -> Self {
+        Self::resolve_platform_config(std::env::consts::OS, |key| {
+            std::env::var_os(key).map(PathBuf::from)
+        })
     }
 
     pub fn config_file_path(&self) -> PathBuf {
@@ -272,27 +375,31 @@ impl StorageConfig {
         let val: Value = serde_json::from_str(&raw)
             .map_err(|e| format!("invalid storage config JSON {}: {e}", target.display()))?;
 
-        let set_path = |dst: &mut PathBuf, key: &str| {
+        let set_path = |dst: &mut PathBuf, key: &str| -> Result<(), String> {
             if let Some(s) = val.get(key).and_then(Value::as_str) {
                 if !s.trim().is_empty() {
-                    *dst = PathBuf::from(s);
+                    let candidate = PathBuf::from(s);
+                    Self::validate_storage_path(&candidate)
+                        .map_err(|e| format!("invalid '{key}' in storage config: {e}"))?;
+                    *dst = candidate;
                 }
             }
+            Ok(())
         };
-        set_path(&mut cfg.data_root, "data_root");
-        set_path(&mut cfg.dev_root, "dev_root");
-        set_path(&mut cfg.builds_root, "builds_root");
-        set_path(&mut cfg.backups_root, "backups_root");
-        set_path(&mut cfg.chats_dir, "chats_dir");
-        set_path(&mut cfg.vex_dir, "vex_dir");
-        set_path(&mut cfg.cache_dir, "cache_dir");
-        set_path(&mut cfg.logs_dir, "logs_dir");
-        set_path(&mut cfg.audit_dir, "audit_dir");
-        set_path(&mut cfg.models_dir, "models_dir");
-        set_path(&mut cfg.sessions_dir, "sessions_dir");
-        set_path(&mut cfg.temp_dir, "temp_dir");
-        set_path(&mut cfg.config_dir, "config_dir");
-        set_path(&mut cfg.memory_fabric_dir, "memory_fabric_dir");
+        set_path(&mut cfg.data_root, "data_root")?;
+        set_path(&mut cfg.dev_root, "dev_root")?;
+        set_path(&mut cfg.builds_root, "builds_root")?;
+        set_path(&mut cfg.backups_root, "backups_root")?;
+        set_path(&mut cfg.chats_dir, "chats_dir")?;
+        set_path(&mut cfg.vex_dir, "vex_dir")?;
+        set_path(&mut cfg.cache_dir, "cache_dir")?;
+        set_path(&mut cfg.logs_dir, "logs_dir")?;
+        set_path(&mut cfg.audit_dir, "audit_dir")?;
+        set_path(&mut cfg.models_dir, "models_dir")?;
+        set_path(&mut cfg.sessions_dir, "sessions_dir")?;
+        set_path(&mut cfg.temp_dir, "temp_dir")?;
+        set_path(&mut cfg.config_dir, "config_dir")?;
+        set_path(&mut cfg.memory_fabric_dir, "memory_fabric_dir")?;
 
         if let Some(v) = val
             .get("system_critical_reserve_gib")
@@ -944,5 +1051,80 @@ mod tests {
         assert_eq!(files, 1);
         assert!(!truncated);
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn validate_storage_path_rejects_relative_empty_and_traversal() {
+        assert!(StorageConfig::validate_storage_path(Path::new("")).is_err());
+        assert!(StorageConfig::validate_storage_path(Path::new("relative/dir")).is_err());
+        assert!(StorageConfig::validate_storage_path(Path::new("/tmp/../etc")).is_err());
+        assert!(StorageConfig::validate_storage_path(Path::new("/tmp/ok\0bad")).is_err());
+        assert!(StorageConfig::validate_storage_path(Path::new("/tmp/orchestra-data")).is_ok());
+    }
+
+    #[test]
+    fn resolve_platform_config_respects_xdg_and_orchestra_overrides() {
+        let mut env = BTreeMap::new();
+        env.insert("HOME", "/home/alice");
+        env.insert("XDG_DATA_HOME", "/mnt/xdg/data");
+        env.insert("XDG_CONFIG_HOME", "/mnt/xdg/config");
+        env.insert("XDG_CACHE_HOME", "/mnt/xdg/cache");
+        env.insert("XDG_STATE_HOME", "/mnt/xdg/state");
+        env.insert("ORCHESTRA_MODELS_DIR", "/mnt/fast/models");
+
+        let cfg =
+            StorageConfig::resolve_platform_config("linux", |k| env.get(k).map(PathBuf::from));
+        assert_eq!(
+            cfg.data_root,
+            PathBuf::from("/mnt/xdg/data/ai-orchestra/data")
+        );
+        assert_eq!(
+            cfg.config_dir,
+            PathBuf::from("/mnt/xdg/config/ai-orchestra")
+        );
+        assert_eq!(
+            cfg.cache_dir,
+            PathBuf::from("/mnt/xdg/cache/ai-orchestra")
+        );
+        assert_eq!(
+            cfg.logs_dir,
+            PathBuf::from("/mnt/xdg/state/ai-orchestra/logs")
+        );
+        assert_eq!(
+            cfg.audit_dir,
+            PathBuf::from("/mnt/xdg/state/ai-orchestra/audit")
+        );
+        assert_eq!(
+            cfg.sessions_dir,
+            PathBuf::from("/mnt/xdg/state/ai-orchestra/sessions")
+        );
+        assert_eq!(cfg.models_dir, PathBuf::from("/mnt/fast/models"));
+
+        env.insert("ORCHESTRA_DATA_ROOT", "/opt/orch-data");
+        env.insert("ORCHESTRA_AUDIT_DIR", "../invalid-traversal");
+        let overridden =
+            StorageConfig::resolve_platform_config("linux", |k| env.get(k).map(PathBuf::from));
+        assert_eq!(overridden.data_root, PathBuf::from("/opt/orch-data"));
+        assert_eq!(overridden.audit_dir, PathBuf::from("/opt/orch-data/Audit"));
+    }
+
+    #[test]
+    fn resolve_platform_config_macos_uses_library_dirs() {
+        let mut env = BTreeMap::new();
+        env.insert("HOME", "/Users/bob");
+        let cfg =
+            StorageConfig::resolve_platform_config("macos", |k| env.get(k).map(PathBuf::from));
+        assert_eq!(
+            cfg.data_root,
+            PathBuf::from("/Users/bob/Library/Application Support/ai-orchestra/data")
+        );
+        assert_eq!(
+            cfg.cache_dir,
+            PathBuf::from("/Users/bob/Library/Caches/ai-orchestra")
+        );
+        assert_eq!(
+            cfg.logs_dir,
+            PathBuf::from("/Users/bob/Library/Logs/ai-orchestra")
+        );
     }
 }
