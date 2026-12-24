@@ -1226,5 +1226,22 @@ mod top_level_json_tests {
         assert_eq!(extract_top_level_json_string(nested_only, "status"), None);
         let malformed = r#"{"status":"unterminated"#;
         assert_eq!(extract_top_level_json_string(malformed, "status"), None);
+        let escaped = r#"{"note":"say \"status\": \"fake\"","status":"completed"}"#;
+        assert_eq!(
+            extract_top_level_json_string(escaped, "status").as_deref(),
+            Some("completed")
+        );
+        let non_string = r#"{"status":200}"#;
+        assert_eq!(extract_top_level_json_string(non_string, "status"), None);
+        let trailing = r#"{"status":"completed"} trailing"#;
+        assert_eq!(
+            extract_top_level_json_string(trailing, "status").as_deref(),
+            Some("completed")
+        );
+        let duplicate = r#"{"status":"first","status":"second"}"#;
+        assert_eq!(
+            extract_top_level_json_string(duplicate, "status").as_deref(),
+            Some("first")
+        );
     }
 }

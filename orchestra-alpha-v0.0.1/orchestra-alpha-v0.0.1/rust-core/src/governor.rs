@@ -1249,5 +1249,15 @@ mod tests {
         assert_eq!(model["admission"]["status"], "blocked");
         let reasons = model["admission"]["block_reasons"].as_array().unwrap();
         assert!(reasons.iter().any(|r| r == "insufficient-disk-space"));
+
+        // Deterministic tasks must still respect thermal/telemetry/memory-pressure guards.
+        let mut hot = hw.clone();
+        hot.cpu_temp_c = Some(95);
+        hot.disk_free_gib = Some(50.0);
+        let hot_plan =
+            plan_governor("Compute 42 * 13", &hot, "balanced", 512, false, None).unwrap();
+        assert_eq!(hot_plan["admission"]["status"], "blocked");
+        let hot_reasons = hot_plan["admission"]["block_reasons"].as_array().unwrap();
+        assert!(hot_reasons.iter().any(|r| r == "thermal-limit-reached"));
     }
 }
