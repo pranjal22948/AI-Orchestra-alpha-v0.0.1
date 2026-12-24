@@ -322,6 +322,39 @@ After Iteration 9 3-OS GitHub Actions CI passes, download the Windows artifact t
 
 After Iteration 10 3-OS GitHub Actions CI passes, download the Windows artifact to `D:\AI-Orchestra-2.0-Iter10-Test`, re-run the live `opencode serve` v2.6.6 test to confirm `provider_error` / `session_status` / `tokens` extraction on real responses, and test `File Diff`/`Stage`/`Unstage` in the Git Workspace tab.
 
+## Iteration 11 — 2026-12-24 (First Live Shield-Gated Single-Model & Two-Model Hybrid Execution!)
+
+### Done (with evidence)
+
+- **Iteration 10 verified GREEN**: commit `9d1c2c5`, 3-OS CI `51423104363` **SUCCESS** (`ubuntu 9m14s`, `windows 13m15s`, `macos 13m4s`). Package verified at `D:\AI-Orchestra-2.0-Iter10-Test`.
+- **Audited every stored OpenCode provider live (`opencode.cmd auth list` + `run`)**:
+  - `opencode/deepseek-v4.1-flash-free`: **LIVE OK (`EXIT=0`)**.
+  - `opencode/mimo-v2.6-flash-free`: **LIVE OK (`EXIT=0`)**.
+  - `groq/openai/gpt-oss-20b`: `Error: Invalid API Key` (`EXIT=1`).
+  - `github-copilot/claude-haiku-4.5`: `Error: You have exceeded your monthly quota` (`EXIT=1`).
+  - `github-copilot/gpt-5.4-mini` & `github-copilot/auto`: `Model unavailable` (`EXIT=1`).
+  - `openai/gpt-5.4-mini`: misconfigured Groq key in OpenAI slot (`EXIT=1`).
+- **FIRST LIVE Shield-gated `governor-run` through `orchestra-core.exe`** (loopback `127.0.0.1:4099`, ephemeral password, `opencode/deepseek-v4.1-flash-free`):
+  - Returned real assistant output: **`"answer": "VERIFIED"`**.
+  - Session created (`ses_d58c9ffd7ffeuTPj3mQaqqx2Kk`) and deleted (`"session_deleted": true`).
+  - Shield audit seq 1 logged to `D:\AI-Orchestra-Data\Audit\iter11-live-success.jsonl` (`rule_id: "allow-loopback-ipv4"`).
+- **FIRST LIVE two-model `governor-hybrid` execution** (`deepseek-v4.1-flash-free` → `mimo-v2.6-flash-free`, `max_requests: 2`, `HYBRID_EXIT=0`, `61,529 ms`):
+  - `"escalated": true`, `"requests_used": 2`, both sessions deleted, hash-chained Shield audit seq 2 & seq 3.
+  - Primary returned real explanation; supervisor returned real tightened correction.
+  - Verification honestly stayed `"performed": false, "verified": false` (second-model agreement is never treated as independent verification).
+- **Completion-detection fix (`rust-core/src/adapters.rs`)**: OpenCode v2.6.6 keeps `data.time.busy` populated even after emitting final assistant text, causing 30s timeout polls after receiving the full answer. Added 2-poll unchanged-text stabilization (`stable_text_polls >= 2`) so live turns return `completed: true, timed_out: false, session_status: "completed"` cleanly.
+- **Disposable Git repository verification passed**: verified `diff --`, `add --`, `restore --staged --`, `checkout -b`, and `commit -m` inside `D:\AI-Orchestra-Data\Temp\iter11-git-disposable` (cleaned up afterward).
+
+### Not done / still open
+
+- **Colab MCP live browser execution**: `uvx 0.14.0` verified present; requires interactive browser approval (`open_colab_browser_connection`).
+- **NVIDIA NOCA & OpenShell OS isolation**: Not installed/authorized on this host (Shield remains process authorization, **not** an OS sandbox; Strict Mode remains disabled).
+- **True interactive PTY crate** and **native `llama.cpp` KV-cache backend hook** remain open.
+
+### Exact next task
+
+After Iteration 11 3-OS GitHub Actions CI passes, download the Windows artifact to `D:\AI-Orchestra-2.0-Iter11-Test` and re-run live `governor-run` + `governor-hybrid` to measure the new completion-detection latency drop (expected from ~34s/call to ~3–8s/call) and `status: "completed"`.
+
 ## Iteration template for next sessions
 
 ```

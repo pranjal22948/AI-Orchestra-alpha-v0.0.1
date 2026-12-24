@@ -388,6 +388,8 @@ pub fn opencode_prompt_and_wait(
     let mut last_assistant_text: Option<String> = None;
     let mut last_provider_error: Option<String> = None;
     let mut saw_busy = false;
+    let mut prev_text_snapshot: Option<String> = None;
+    let mut stable_text_polls = 0u32;
     while std::time::Instant::now() < deadline {
         polls += 1;
         let sess = opencode_get_session(base_url, auth, session_id, request_timeout_ms)?;
@@ -472,14 +474,34 @@ pub fn opencode_prompt_and_wait(
                     }
                 }
             }
-            if finished || (last_assistant_text.is_some() && !time_busy_present) {
+            if let Some(cur) = &last_assistant_text {
+                if prev_text_snapshot.as_deref() == Some(cur.as_str()) {
+                    stable_text_polls = stable_text_polls.saturating_add(1);
+                } else {
+                    prev_text_snapshot = Some(cur.clone());
+                    stable_text_polls = 0;
+                }
+            }
+            // OpenCode v2.6.6 can keep `data.time.busy` populated after emitting the
+            // final assistant text; treat unchanged non-empty text across 2 message
+            // polls (~2 s) with no provider error as completed.
+            let text_stabilized = last_assistant_text.is_some()
+                && last_provider_error.is_none()
+                && stable_text_polls >= 2;
+            if finished || (last_assistant_text.is_some() && !time_busy_present) || text_stabilized
+            {
+                let effective_state = if text_stabilized && last_state == "busy" {
+                    "completed".to_string()
+                } else {
+                    last_state.clone()
+                };
                 return Ok(json!({
                     "adapter": OPENCODE_ADAPTER_ID,
                     "operation": "session.prompt_and_wait",
                     "ok": true,
                     "completed": status != "error" && last_provider_error.is_none(),
                     "timed_out": false,
-                    "session_status": last_state,
+                    "session_status": effective_state,
                     "polls": polls,
                     "assistant_text": last_assistant_text,
                     "provider_error": last_provider_error,
