@@ -335,7 +335,72 @@ impl AutomationEngine {
 
     pub fn set_paused(&self, id: &str, paused: bool) -> Result<Value, String> {
         self.with_locked(true, |st| {
-            let (wf_paused, wf_requires_approval, wf_backend, wf_payload, wf_requests_used, wf_max_requests, wf_retry_base_secs) = {
+            let wf = st
+                .workflows
+                .get_mut(id)
+                .ok_or_else(|| format!("unknown workflow: {id}"))?;
+            wf.paused = paused;
+            Ok(json!({"id": id, "paused": paused}))
+        })
+    }
+
+    pub fn emergency_stop(&self, active: bool) -> Result<Value, String> {
+        self.with_locked(true, |st| {
+            st.emergency_stopped = active;
+            Ok(json!({"emergency_stopped": active}))
+        })
+    }
+
+    pub fn due_check(&self) -> Result<Value, String> {
+        let now = now_secs();
+        self.with_locked(false, |st| {
+            let due: Vec<String> = if st.emergency_stopped {
+                Vec::new()
+            } else {
+                st.workflows
+                    .values()
+                    .filter(|w| w.is_due(now))
+                    .map(|w| w.id.clone())
+                    .collect()
+            };
+            Ok(json!({
+                "checked_at_unix": now,
+                "emergency_stopped": st.emergency_stopped,
+                "ai_tokens_used": 0,
+                "due_workflow_ids": due,
+            }))
+        })
+    }
+
+    /// Execute a workflow trigger deterministically with idempotency, recursion
+    /// depth protection, budget enforcement, and human-approval gating.
+    pub fn trigger(
+        &self,
+        workflow_id: &str,
+        event_key: &str,
+        approved: bool,
+        depth: u32,
+    ) -> Result<Value, String> {
+        if depth > MAX_AUTOMATION_DEPTH {
+            return Err(format!(
+                "recursive automation loop blocked (depth {depth} > max {MAX_AUTOMATION_DEPTH})"
+            ));
+        }
+        let now = now_secs();
+        let mut h = Sha256::new();
+        h.update(format!("{workflow_id}:{event_key}:{now}").as_bytes());
+        let run_id = format!("run_{}", &format!("{:x}", h.finalize())[..12]);
+
+        self.with_locked(true, |st| {
+            if st.emergency_stopped {
+                return Ok(json!({
+                    "run_id": run_id,
+                    "workflow_id": workflow_id,
+                    "status": "blocked_emergency_stop",
+                    "ai_tokens_used": 0,
+                }));
+            }
+            let (wf_paused, wf_req_appr, wf_backend, wf_payload, wf_used, wf_max, wf_retry_base) = {
                 let wf = st
                     .workflows
                     .get(workflow_id)
@@ -378,7 +443,7 @@ impl AutomationEngine {
                     "ai_tokens_used": 0,
                 }));
             }
-            if wf_requires_approval && !approved {
+            if wf_req_appr && !approved {
                 let rec = RunRecord {
                     run_id: run_id.clone(),
                     workflow_id: workflow_id.to_string(),
@@ -397,16 +462,14 @@ impl AutomationEngine {
                     "ai_tokens_used": 0,
                 }));
             }
-            if wf_backend != "deterministic" && wf_requests_used >= wf_max_requests {
+            if wf_backend != "deterministic" && wf_used >= wf_max {
                 let rec = RunRecord {
                     run_id: run_id.clone(),
                     workflow_id: workflow_id.to_string(),
                     event_key: event_key.to_string(),
                     status: "blocked_budget".to_string(),
                     backend: wf_backend,
-                    detail: format!(
-                        "request budget exhausted ({wf_requests_used}/{wf_max_requests})"
-                    ),
+                    detail: format!("request budget exhausted ({wf_used}/{wf_max})"),
                     ai_tokens_used: 0,
                     ts_unix: now,
                 };
@@ -428,7 +491,7 @@ impl AutomationEngine {
                     format!("deterministic workflow ready (0 AI tokens): {wf_payload}"),
                 )
             } else {
-                let mut used = wf_requests_used;
+                let mut used = wf_used;
                 if let Some(wf) = st.workflows.get_mut(workflow_id) {
                     wf.requests_used = wf.requests_used.saturating_add(1);
                     wf.last_run_unix = now;
@@ -437,7 +500,7 @@ impl AutomationEngine {
                 (
                     "dispatched_plan_only".to_string(),
                     format!(
-                        "backend '{wf_backend}' reserved budget ({used}/{wf_max_requests}); execute via Governor+Shield"
+                        "backend '{wf_backend}' reserved budget ({used}/{wf_max}); execute via Governor+Shield"
                     ),
                 )
             };
@@ -460,7 +523,7 @@ impl AutomationEngine {
                 "status": status,
                 "detail": detail,
                 "ai_tokens_used": 0,
-                "retry_backoff_example_secs": exponential_backoff_secs(wf_retry_base_secs, 1, 300),
+                "retry_backoff_example_secs": exponential_backoff_secs(wf_retry_base, 1, 300),
             }))
         })
     }
