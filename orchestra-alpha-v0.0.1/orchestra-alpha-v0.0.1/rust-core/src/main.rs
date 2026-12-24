@@ -14,6 +14,7 @@ mod engine;
 mod fingerprints;
 mod gguf;
 mod governor;
+mod graph_studio;
 mod intelligence;
 mod kernel;
 mod kv_budget;
@@ -3355,6 +3356,17 @@ fn main() -> Result<()> {
             let out = ollama::show_model(&url, &a[1], None, None, "cli", 3000)
                 .map_err(|e| err(&e))?;
             println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Some("workflow-templates") => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&graph_studio::workflow_templates_catalog())?
+            );
+        }
+        Some("workflow-run-demo") => {
+            let wf = graph_studio::deterministic_demo_workflow();
+            let report = graph_studio::execute_deterministic_workflow(&wf);
+            println!("{}", serde_json::to_string_pretty(&report.to_json())?);
         }
         Some("telemetry") => println!("{}", serde_json::to_string_pretty(&mem()?)?),
         Some("serve") => {
