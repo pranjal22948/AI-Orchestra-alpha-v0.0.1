@@ -1082,10 +1082,7 @@ mod tests {
             cfg.config_dir,
             PathBuf::from("/mnt/xdg/config/ai-orchestra")
         );
-        assert_eq!(
-            cfg.cache_dir,
-            PathBuf::from("/mnt/xdg/cache/ai-orchestra")
-        );
+        assert_eq!(cfg.cache_dir, PathBuf::from("/mnt/xdg/cache/ai-orchestra"));
         assert_eq!(
             cfg.logs_dir,
             PathBuf::from("/mnt/xdg/state/ai-orchestra/logs")
