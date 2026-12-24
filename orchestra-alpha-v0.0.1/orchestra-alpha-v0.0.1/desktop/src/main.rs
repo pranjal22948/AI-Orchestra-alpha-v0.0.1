@@ -1817,6 +1817,34 @@ impl App {
                         vec!["automation".into(), "due".into()],
                     );
                 }
+                if ui.button("Run Due Now").clicked() {
+                    self.run_core_async(
+                        AsyncJobKind::Automation,
+                        "automation run-due",
+                        vec!["automation".into(), "run-due".into()],
+                    );
+                }
+                if ui.button("Serve 1 Tick").clicked() {
+                    self.run_core_async(
+                        AsyncJobKind::Automation,
+                        "automation serve --max-ticks 1",
+                        vec![
+                            "automation".into(),
+                            "serve".into(),
+                            "--poll-secs".into(),
+                            "1".into(),
+                            "--max-ticks".into(),
+                            "1".into(),
+                        ],
+                    );
+                }
+                if ui.button("Global Cap 5").clicked() {
+                    self.run_core_async(
+                        AsyncJobKind::Automation,
+                        "automation set-global-budget 5",
+                        vec!["automation".into(), "set-global-budget".into(), "5".into()],
+                    );
+                }
                 if ui.button("Emergency Stop").clicked() {
                     self.run_core_async(
                         AsyncJobKind::Automation,

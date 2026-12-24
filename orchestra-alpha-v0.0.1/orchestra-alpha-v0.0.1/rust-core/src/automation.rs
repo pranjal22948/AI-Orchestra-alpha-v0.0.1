@@ -184,6 +184,8 @@ impl RunRecord {
 #[derive(Default)]
 struct AutomationState {
     emergency_stopped: bool,
+    global_max_requests: Option<u32>,
+    global_requests_used: u32,
     workflows: BTreeMap<String, WorkflowDef>,
     seen_event_keys: BTreeSet<String>,
     history: Vec<RunRecord>,
@@ -219,6 +221,8 @@ impl AutomationState {
         json!({
             "schema": "orchestra-automation/2.0",
             "emergency_stopped": self.emergency_stopped,
+            "global_max_requests": self.global_max_requests,
+            "global_requests_used": self.global_requests_used,
             "workflows": wf_map,
             "seen_event_keys": self.seen_event_keys.iter().collect::<Vec<_>>(),
             "history": self.history.iter().map(RunRecord::to_json).collect::<Vec<_>>(),
@@ -231,6 +235,14 @@ impl AutomationState {
                 .get("emergency_stopped")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            global_max_requests: v
+                .get("global_max_requests")
+                .and_then(Value::as_u64)
+                .map(|n| n as u32),
+            global_requests_used: v
+                .get("global_requests_used")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as u32,
             ..Self::default()
         };
         if let Some(obj) = v.get("workflows").and_then(Value::as_object) {
@@ -344,6 +356,26 @@ impl AutomationEngine {
         })
     }
 
+    pub fn set_global_budget(&self, max_requests: Option<u32>) -> Result<Value, String> {
+        self.with_locked(true, |st| {
+            st.global_max_requests = max_requests;
+            Ok(json!({
+                "global_max_requests": st.global_max_requests,
+                "global_requests_used": st.global_requests_used,
+            }))
+        })
+    }
+
+    pub fn reset_global_budget(&self) -> Result<Value, String> {
+        self.with_locked(true, |st| {
+            st.global_requests_used = 0;
+            Ok(json!({
+                "global_max_requests": st.global_max_requests,
+                "global_requests_used": st.global_requests_used,
+            }))
+        })
+    }
+
     pub fn emergency_stop(&self, active: bool) -> Result<Value, String> {
         self.with_locked(true, |st| {
             st.emergency_stopped = active;
@@ -366,6 +398,8 @@ impl AutomationEngine {
             Ok(json!({
                 "checked_at_unix": now,
                 "emergency_stopped": st.emergency_stopped,
+                "global_max_requests": st.global_max_requests,
+                "global_requests_used": st.global_requests_used,
                 "ai_tokens_used": 0,
                 "due_workflow_ids": due,
             }))
@@ -462,6 +496,32 @@ impl AutomationEngine {
                     "ai_tokens_used": 0,
                 }));
             }
+            if wf_backend != "deterministic" {
+                if let Some(gmax) = st.global_max_requests {
+                    if st.global_requests_used >= gmax {
+                        let used = st.global_requests_used;
+                        let rec = RunRecord {
+                            run_id: run_id.clone(),
+                            workflow_id: workflow_id.to_string(),
+                            event_key: event_key.to_string(),
+                            status: "blocked_global_budget".to_string(),
+                            backend: wf_backend,
+                            detail: format!("global request budget exhausted ({used}/{gmax})"),
+                            ai_tokens_used: 0,
+                            ts_unix: now,
+                        };
+                        st.push_history(rec);
+                        return Ok(json!({
+                            "run_id": run_id,
+                            "workflow_id": workflow_id,
+                            "status": "blocked_global_budget",
+                            "global_requests_used": used,
+                            "global_max_requests": gmax,
+                            "ai_tokens_used": 0,
+                        }));
+                    }
+                }
+            }
             if wf_backend != "deterministic" && wf_used >= wf_max {
                 let rec = RunRecord {
                     run_id: run_id.clone(),
@@ -500,6 +560,7 @@ impl AutomationEngine {
                 }
             } else {
                 let mut used = wf_used;
+                st.global_requests_used = st.global_requests_used.saturating_add(1);
                 if let Some(wf) = st.workflows.get_mut(workflow_id) {
                     wf.requests_used = wf.requests_used.saturating_add(1);
                     wf.last_run_unix = now;
@@ -738,6 +799,8 @@ impl AutomationEngine {
                 "automation": "orchestra-automation/2.0",
                 "dir": self.dir.to_string_lossy(),
                 "emergency_stopped": st.emergency_stopped,
+                "global_max_requests": st.global_max_requests,
+                "global_requests_used": st.global_requests_used,
                 "workflow_count": st.workflows.len(),
                 "workflows": wf_list,
                 "history_count": st.history.len(),
@@ -932,6 +995,172 @@ mod tests {
             .as_str()
             .unwrap_or("");
         assert!(detail.contains("247"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn automation_global_budget_blocks_across_workflows_and_skips_zero_llm() {
+        let dir = temp_dir("global-budget");
+        let eng = AutomationEngine::new(dir.clone());
+        eng.set_global_budget(Some(1)).unwrap();
+
+        for id in ["ai-one", "ai-two"] {
+            eng.add_workflow(WorkflowDef {
+                id: id.into(),
+                name: id.into(),
+                trigger_kind: "manual".into(),
+                interval_secs: 0,
+                backend: "opencode".into(),
+                payload: "Say hi".into(),
+                requires_approval: false,
+                paused: false,
+                max_retries: 1,
+                retry_base_secs: 5,
+                max_requests: 5,
+                requests_used: 0,
+                last_run_unix: 0,
+                created_unix: 0,
+            })
+            .unwrap();
+        }
+        eng.add_workflow(WorkflowDef {
+            id: "det-free".into(),
+            name: "Det".into(),
+            trigger_kind: "manual".into(),
+            interval_secs: 0,
+            backend: "deterministic".into(),
+            payload: "Compute 6 * 7".into(),
+            requires_approval: false,
+            paused: false,
+            max_retries: 1,
+            retry_base_secs: 5,
+            max_requests: 0,
+            requests_used: 0,
+            last_run_unix: 0,
+            created_unix: 0,
+        })
+        .unwrap();
+
+        let r1 = eng.trigger("ai-one", "e1", false, 0).unwrap();
+        assert_eq!(r1["status"], "dispatched_plan_only");
+        // Second distinct workflow must be blocked by global budget (1/1).
+        let r2 = eng.trigger("ai-two", "e2", false, 0).unwrap();
+        assert_eq!(r2["status"], "blocked_global_budget");
+        // Deterministic task still runs and consumes 0 global requests.
+        let r3 = eng.trigger("det-free", "e3", false, 0).unwrap();
+        assert_eq!(r3["status"], "completed");
+        assert_eq!(eng.status().unwrap()["global_requests_used"], 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn automation_run_due_sends_opencode_auth_header_and_cleans_session() {
+        use std::io::Write;
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let secret = "Basic dGVzdDppdGVyMTYtc2VjcmV0";
+        let prev = std::env::var("ORCHESTRA_OPENCODE_AUTH").ok();
+        std::env::set_var("ORCHESTRA_OPENCODE_AUTH", secret);
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let authed = Arc::new(AtomicUsize::new(0));
+        let deleted = Arc::new(AtomicUsize::new(0));
+        let authed_c = Arc::clone(&authed);
+        let deleted_c = Arc::clone(&deleted);
+
+        let handle = std::thread::spawn(move || {
+            for stream in listener.incoming().take(5).flatten() {
+                let mut s = stream;
+                let _ = s.set_nonblocking(false);
+                let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                let mut buf = [0u8; 4096];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let has_auth = req
+                    .lines()
+                    .any(|l| l.eq_ignore_ascii_case(&format!("authorization: {secret}")));
+                if !has_auth {
+                    let resp = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 2\r\n\r\n{}";
+                    let _ = s.write_all(resp.as_bytes());
+                    let _ = s.flush();
+                    continue;
+                }
+                authed_c.fetch_add(1, Ordering::SeqCst);
+                let (code, body) = if req.starts_with("POST /api/session ") {
+                    ("200 OK", r#"{"id":"ses_qa01test123456"}"#)
+                } else if req.starts_with("POST /api/session/ses_qa01test123456/prompt ") {
+                    ("200 OK", r#"{"id":"msg_1","type":"user"}"#)
+                } else if req.starts_with("GET /api/session/ses_qa01test123456/message ") {
+                    (
+                        "200 OK",
+                        r#"[{"type":"assistant","content":[{"type":"text","text":"auth-verified"}]}]"#,
+                    )
+                } else if req.starts_with("GET /api/session/ses_qa01test123456 ") {
+                    ("200 OK", r#"{"id":"ses_qa01test123456","status":"idle"}"#)
+                } else if req.starts_with("DELETE /api/session/ses_qa01test123456 ") {
+                    deleted_c.fetch_add(1, Ordering::SeqCst);
+                    ("204 No Content", "")
+                } else {
+                    ("404 Not Found", "{}")
+                };
+                let resp = format!(
+                    "HTTP/1.1 {code}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = s.write_all(resp.as_bytes());
+                let _ = s.flush();
+                let _ = s.shutdown(std::net::Shutdown::Write);
+            }
+        });
+
+        let dir = temp_dir("qa01-auth");
+        let eng = AutomationEngine::new(dir.clone());
+        eng.add_workflow(WorkflowDef {
+            id: "ai-auth".into(),
+            name: "Auth Regression".into(),
+            trigger_kind: "interval".into(),
+            interval_secs: 3600,
+            backend: "opencode".into(),
+            payload: "Verify auth".into(),
+            requires_approval: false,
+            paused: false,
+            max_retries: 1,
+            retry_base_secs: 5,
+            max_requests: 1,
+            requests_used: 0,
+            last_run_unix: 0,
+            created_unix: 0,
+        })
+        .unwrap();
+
+        let url = format!("http://{addr}");
+        let oc = crate::governor::OpencodeBackend {
+            base_url: &url,
+            provider: Some("opencode"),
+            model: Some("deepseek-v4.1-flash-free"),
+            wait_ms: 3000,
+            timeout_ms: 3000,
+            policy: None,
+            audit_path: None,
+            actor: "qa01-test",
+        };
+        let out = eng.run_due_once(Some(&oc)).unwrap();
+        let _ = handle.join();
+
+        match prev {
+            Some(v) => std::env::set_var("ORCHESTRA_OPENCODE_AUTH", v),
+            None => std::env::remove_var("ORCHESTRA_OPENCODE_AUTH"),
+        }
+
+        let serialized = out.to_string();
+        assert!(!serialized.contains(secret));
+        assert_eq!(out["results"][0]["status"], "completed");
+        assert_eq!(out["results"][0]["answer"], "auth-verified");
+        assert!(authed.load(Ordering::SeqCst) >= 4);
+        assert_eq!(deleted.load(Ordering::SeqCst), 1);
         let _ = fs::remove_dir_all(&dir);
     }
 }

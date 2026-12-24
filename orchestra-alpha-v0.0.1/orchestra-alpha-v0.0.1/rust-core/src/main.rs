@@ -2887,6 +2887,20 @@ fn main() -> Result<()> {
             let eng = automation::AutomationEngine::new(dir);
             match a[1].as_str() {
                 "status" => println!("{}", serde_json::to_string_pretty(&eng.status().map_err(|e| err(&e))?)?),
+                "set-global-budget" if a.len() >= 3 => {
+                    let cap = if a[2].eq_ignore_ascii_case("none") {
+                        None
+                    } else {
+                        Some(a[2].parse::<u32>().map_err(|_| err("budget must be integer or none"))?)
+                    };
+                    println!("{}", serde_json::to_string_pretty(&eng.set_global_budget(cap).map_err(|e| err(&e))?)?);
+                }
+                "reset-global-budget" => {
+                    if !a.iter().any(|x| x == "--confirm") {
+                        return Err(err("reset-global-budget requires explicit --confirm"));
+                    }
+                    println!("{}", serde_json::to_string_pretty(&eng.reset_global_budget().map_err(|e| err(&e))?)?);
+                }
                 "due" => println!("{}", serde_json::to_string_pretty(&eng.due_check().map_err(|e| err(&e))?)?),
                 "emergency-stop" if a.len() >= 3 => {
                     let active = matches!(a[2].to_ascii_lowercase().as_str(), "on" | "true" | "1");
