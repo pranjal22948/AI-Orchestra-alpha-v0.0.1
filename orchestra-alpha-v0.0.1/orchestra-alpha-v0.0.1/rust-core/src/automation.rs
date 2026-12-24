@@ -495,7 +495,7 @@ impl AutomationEngine {
                 } else {
                     (
                         "completed".to_string(),
-                        format!("deterministic plan stage={} (0 AI tokens): {wf_payload}", pred.initial_stage),
+                        format!("deterministic plan stage={:?} (0 AI tokens): {wf_payload}", pred.initial_stage),
                     )
                 }
             } else {
@@ -649,7 +649,10 @@ mod tests {
         assert_eq!(res["status"], "completed");
         assert_eq!(res["ai_tokens_used"], 0);
         let detail = res["detail"].as_str().unwrap_or("");
-        assert!(detail.contains("391"), "expected computed 391 in detail, got: {detail}");
+        assert!(
+            detail.contains("391"),
+            "expected computed 391 in detail, got: {detail}"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }
