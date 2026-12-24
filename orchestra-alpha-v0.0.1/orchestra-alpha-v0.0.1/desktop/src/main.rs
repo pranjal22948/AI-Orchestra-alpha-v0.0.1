@@ -332,6 +332,11 @@ struct App {
     storage_output: String,
     storage_guard_op: String,
     storage_guard_path: String,
+    automation_output: String,
+    auto_wf_id: String,
+    auto_wf_backend: String,
+    auto_wf_payload: String,
+    auto_wf_approved: bool,
     // Live SSE streaming channel (NDJSON lines from `adapters opencode stream`)
     stream_tx: mpsc::Sender<StreamEvent>,
     stream_rx: mpsc::Receiver<StreamEvent>,
@@ -455,6 +460,11 @@ impl App {
             storage_output: String::new(),
             storage_guard_op: "data_write".into(),
             storage_guard_path: String::new(),
+            automation_output: String::new(),
+            auto_wf_id: "nightly-storage".into(),
+            auto_wf_backend: "deterministic".into(),
+            auto_wf_payload: "storage status".into(),
+            auto_wf_approved: false,
             stream_tx,
             stream_rx,
             stream_cancel: None,
@@ -767,6 +777,7 @@ impl App {
             AsyncJobKind::Terminal => self.terminal_output = text,
             AsyncJobKind::ComputerUse => self.computer_use_output = text,
             AsyncJobKind::Storage => self.storage_output = text,
+            AsyncJobKind::Automation => self.automation_output = text,
             AsyncJobKind::Shield => self.shield_output = text,
             AsyncJobKind::OpenCode => self.opencode_output = text,
             AsyncJobKind::RemoteCompute => self.mcp_output = text,
@@ -1182,6 +1193,7 @@ impl eframe::App for App {
                     ControlTab::Compute => self.render_compute_tab(ui, p),
                     ControlTab::Kernel => self.render_kernel_tab(ui, p),
                     ControlTab::Storage => self.render_storage_tab(ui, p),
+                    ControlTab::Automation => self.render_automation_tab(ui, p),
                     ControlTab::Diagnostics => self.render_diagnostics_tab(ui, p),
                 }
             });
@@ -1772,6 +1784,122 @@ impl App {
                     .max_height(320.0)
                     .show(ui, |ui| {
                         ui.monospace(&self.storage_output);
+                    });
+            }
+        });
+    }
+
+    fn render_automation_tab(&mut self, ui: &mut egui::Ui, p: M3Palette) {
+        m3_card(ui, p, |ui| {
+            ui.label(
+                RichText::new("Automation Engine & OpenClaw (Optional, Modular)")
+                    .strong()
+                    .color(p.primary),
+            );
+            m3_banner(
+                ui,
+                p,
+                p.secondary,
+                "Deterministic due-checks use 0 AI tokens. OpenClaw (MIT, openclaw/openclaw) is disabled by default, loopback-only, and treats external skills as untrusted until reviewed. Strict OS sandbox remains disabled.",
+            );
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Status").clicked() {
+                    self.run_core_async(
+                        AsyncJobKind::Automation,
+                        "automation status",
+                        vec!["automation".into(), "status".into()],
+                    );
+                }
+                if ui.button("Check Due (0 tokens)").clicked() {
+                    self.run_core_async(
+                        AsyncJobKind::Automation,
+                        "automation due",
+                        vec!["automation".into(), "due".into()],
+                    );
+                }
+                if ui.button("Emergency Stop").clicked() {
+                    self.run_core_async(
+                        AsyncJobKind::Automation,
+                        "automation emergency-stop on",
+                        vec!["automation".into(), "emergency-stop".into(), "on".into()],
+                    );
+                }
+                if ui.button("Clear Stop").clicked() {
+                    self.run_core_async(
+                        AsyncJobKind::Automation,
+                        "automation emergency-stop off",
+                        vec!["automation".into(), "emergency-stop".into(), "off".into()],
+                    );
+                }
+                if ui.button("OpenClaw Status").clicked() {
+                    self.run_core_async(
+                        AsyncJobKind::Automation,
+                        "openclaw status",
+                        vec!["openclaw".into(), "status".into()],
+                    );
+                }
+            });
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Workflow ID:");
+                ui.add(egui::TextEdit::singleline(&mut self.auto_wf_id).desired_width(130.0));
+                ui.label("Backend:");
+                egui::ComboBox::from_id_salt("auto_backend_combo")
+                    .selected_text(&self.auto_wf_backend)
+                    .show_ui(ui, |ui| {
+                        for b in ["deterministic", "opencode", "openclaw", "noca"] {
+                            ui.selectable_value(&mut self.auto_wf_backend, b.into(), b);
+                        }
+                    });
+                ui.label("Payload:");
+                ui.add(egui::TextEdit::singleline(&mut self.auto_wf_payload).desired_width(200.0));
+            });
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Add Workflow").clicked() {
+                    self.run_core_async(
+                        AsyncJobKind::Automation,
+                        "automation add",
+                        vec![
+                            "automation".into(),
+                            "add".into(),
+                            "--id".into(),
+                            self.auto_wf_id.trim().into(),
+                            "--backend".into(),
+                            self.auto_wf_backend.clone(),
+                            "--payload".into(),
+                            self.auto_wf_payload.trim().into(),
+                            "--requires-approval".into(),
+                        ],
+                    );
+                }
+                ui.checkbox(&mut self.auto_wf_approved, "Approve run");
+                if m3_filled_button(
+                    ui,
+                    p,
+                    "Trigger Workflow",
+                    !self.auto_wf_id.trim().is_empty(),
+                )
+                .clicked()
+                {
+                    let mut args = vec![
+                        "automation".into(),
+                        "trigger".into(),
+                        self.auto_wf_id.trim().into(),
+                    ];
+                    if self.auto_wf_approved {
+                        args.push("--approved".into());
+                    }
+                    self.auto_wf_approved = false;
+                    self.run_core_async(AsyncJobKind::Automation, "automation trigger", args);
+                }
+            });
+            if !self.automation_output.is_empty() {
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .id_salt("auto_out")
+                    .max_height(280.0)
+                    .show(ui, |ui| {
+                        ui.monospace(&self.automation_output);
                     });
             }
         });

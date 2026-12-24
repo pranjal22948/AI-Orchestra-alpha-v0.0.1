@@ -355,6 +355,27 @@ After Iteration 10 3-OS GitHub Actions CI passes, download the Windows artifact 
 
 After Iteration 11 3-OS GitHub Actions CI passes, download the Windows artifact to `D:\AI-Orchestra-2.0-Iter11-Test` and re-run live `governor-run` + `governor-hybrid` to measure the new completion-detection latency drop (expected from ~34s/call to ~3–8s/call) and `status: "completed"`.
 
+## Iteration 12 — 2026-12-24 (Remote Btrfs Recovery, Automation Engine & Optional OpenClaw Adapter)
+
+### Done (with evidence)
+
+- **Zero local writes performed** after confirming NTFS/Btrfs CRC read error on local D:\...\PROGRESS.md (WinBtrfs v1.10.0 on shared Samsung MZAL8512HDLU-00BL2 512 GB NVMe SSD; physical SMART reports Healthy/OK, filesystem integrity NOT assumed healthy).
+- **All 5 readable uncommitted Rust files recovered byte-for-byte directly via GitHub Git Data API** to branch ecovery/iter12-automation-openclaw (commit 5a1717da5e592df2d1bbcd308fee14060fceaf4, parent ed3167ed9d356ba0903a4d07d8c1066916acc682), with all 5 source/destination SHA-256 hashes verified MATCH=True:
+  - ust-core/src/automation.rs — 1E781014CC3595DD727BF48D9E9817EF857A143F9086207E1D7B4D871A0907BA
+  - ust-core/src/openclaw.rs — 91E67342F3D5B00220BE9A3E9B913DD13EEEE343031F881BC82D4E3B74BB6E31
+  - ust-core/src/main.rs — E51E74983D913C19EA2CC80ECE7ED97C2F921BF0E7F46864327312312F1627DD
+  - desktop/src/state.rs — DA21D9738AB60F77E4263ACD7209C287369906071160F0C1DC8DE90D1402D439
+  - desktop/src/main.rs — 6512B81DD77D54D2022A780E7185A19B2B051F1F328B7E0468359EBD62D940BA
+- **Reconstructed PROGRESS.md remotely** from clean committed ed3167e copy without reading or modifying the corrupted local file.
+- **Note on Iteration 11 latency wording**: the reduction from 34,136 ms / 61,529 ms to 12,188 ms / 21,594 ms was a completion-detection fix (avoiding 30s timeout polls on lingering data.time.busy), **not** an improvement in underlying model inference speed.
+- **Note on Iteration 11 hybrid execution**: opencode/deepseek-v4.1-flash-free → opencode/mimo-v2.6-flash-free exercised two cloud-hosted models; it is **not** a verified cloud-local experiment.
+
+### Not done / blocked
+
+- Local D: (Btrfs via WinBtrfs v1.10.0) and C: (<1 GB free) remain off-limits for active development writes and artifact downloads until the owner independently resolves filesystem integrity.
+- OpenClaw live execution, Google Colab MCP browser-authorized 
+otebook-run, NVIDIA NOCA computer use, OpenShell OS isolation, interactive PTY crate, and native llama.cpp KV-cache integration remain open.
+
 ## Iteration template for next sessions
 
 ```
