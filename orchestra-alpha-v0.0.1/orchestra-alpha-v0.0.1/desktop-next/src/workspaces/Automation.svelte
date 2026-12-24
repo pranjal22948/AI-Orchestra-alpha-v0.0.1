@@ -382,6 +382,29 @@
         />
         <button
           type="button"
+          data-testid="workflow-new"
+          onclick={() => {
+            pushHistory();
+            nodes = [
+              {
+                id: 'n1-trigger',
+                type: 'orchestra',
+                position: { x: 60, y: 120 },
+                data: { label: 'Manual Trigger', category: 'trigger', nodeType: 'manual_trigger', description: 'trigger · text', status: 'idle' }
+              }
+            ];
+            edges = [];
+            selectedId = 'n1-trigger';
+            selectedEdgeId = null;
+            notice = 'Started blank workflow';
+          }}
+          class="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] text-[12px] flex items-center gap-1 cursor-pointer"
+        >
+          <Plus class="w-3.5 h-3.5" />
+          New
+        </button>
+        <button
+          type="button"
           data-testid="workflow-import"
           onclick={() => fileInputEl?.click()}
           class="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] text-[12px] flex items-center gap-1 cursor-pointer"
@@ -428,6 +451,7 @@
         {nodeTypes}
         {isValidConnection}
         fitView
+        fitViewOptions={{ padding: 0.18, maxZoom: 1.05 }}
         colorMode="dark"
         onnodeclick={(ev) => {
           selectedId = ev.node.id;

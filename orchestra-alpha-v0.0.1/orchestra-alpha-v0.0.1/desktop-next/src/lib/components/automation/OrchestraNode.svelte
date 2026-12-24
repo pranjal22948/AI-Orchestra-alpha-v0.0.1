@@ -1,74 +1,78 @@
 <script lang="ts">
-  import { Handle, Position } from '@xyflow/svelte';
-  import {
-    Bot,
-    Database,
-    FileOutput,
-    GitBranch,
-    Play,
-    ShieldCheck,
-    Wrench
-  } from 'lucide-svelte';
+  import { Handle, Position, type NodeProps } from '@xyflow/svelte';
+  import { Cpu, Database, Play, Shield, Terminal, Workflow } from 'lucide-svelte';
   import type { WorkflowNodeData } from '../../types/orchestra';
 
-  let { data, selected = false }: { data: WorkflowNodeData; selected?: boolean } = $props();
+  let { data, selected }: NodeProps = $props();
+  const nodeData = $derived(data as unknown as WorkflowNodeData);
 
-  const iconMap = {
-    trigger: Play,
-    intelligence: Bot,
-    logic: GitBranch,
-    memory: Database,
-    security: ShieldCheck,
-    tool: Wrench,
-    output: FileOutput
-  } as const;
+  const accentColor = $derived(
+    nodeData.category === 'trigger'
+      ? '#34d399'
+      : nodeData.category === 'logic'
+        ? '#a78bfa'
+        : nodeData.category === 'security'
+          ? '#fbbf24'
+          : nodeData.category === 'intelligence'
+            ? '#60a5fa'
+            : nodeData.category === 'memory'
+              ? '#f472b6'
+              : '#94a3b8'
+  );
 
-  const Icon = $derived(iconMap[data.category] ?? GitBranch);
   const statusColor = $derived(
-    data.status === 'completed'
+    nodeData.status === 'completed'
       ? 'var(--success)'
-      : data.status === 'failed'
+      : nodeData.status === 'failed'
         ? 'var(--error)'
-        : data.status === 'running'
+        : nodeData.status === 'running'
           ? 'var(--warning)'
           : 'var(--text-muted)'
   );
 </script>
 
 <div
-  class="w-[216px] rounded-xl border bg-[var(--elevated)] px-3 py-2.5 shadow-sm transition-colors"
-  style="border-color: {selected ? 'var(--accent)' : data.status === 'completed' ? 'var(--success)' : 'var(--border)'};"
+  class="w-[228px] rounded-xl bg-[var(--surface)] border transition-colors shadow-sm overflow-hidden {selected
+    ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/35'
+    : 'border-[var(--border)]'}"
 >
-  {#if data.category !== 'trigger'}
-    <Handle type="target" position={Position.Left} />
-  {/if}
-
-  <div class="flex items-center justify-between gap-2 mb-1">
-    <div class="flex items-center gap-2 min-w-0">
-      <div
-        class="w-6 h-6 rounded-md flex items-center justify-center shrink-0 bg-[var(--accent-soft)] text-[var(--accent)]"
-      >
-        <Icon class="w-3.5 h-3.5" />
+  <div class="h-1.5 w-full" style="background: {accentColor};"></div>
+  <div class="px-3.5 py-3 space-y-1.5">
+    <div class="flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2 min-w-0">
+        {#if nodeData.category === 'trigger'}
+          <Play class="w-4 h-4 shrink-0" style="color: {accentColor};" />
+        {:else if nodeData.category === 'security'}
+          <Shield class="w-4 h-4 shrink-0" style="color: {accentColor};" />
+        {:else if nodeData.category === 'intelligence'}
+          <Cpu class="w-4 h-4 shrink-0" style="color: {accentColor};" />
+        {:else if nodeData.category === 'memory'}
+          <Database class="w-4 h-4 shrink-0" style="color: {accentColor};" />
+        {:else if nodeData.category === 'output'}
+          <Terminal class="w-4 h-4 shrink-0" style="color: {accentColor};" />
+        {:else}
+          <Workflow class="w-4 h-4 shrink-0" style="color: {accentColor};" />
+        {/if}
+        <span class="text-[13.5px] font-semibold text-[var(--text)] truncate">{nodeData.label}</span>
       </div>
-      <span class="text-[13px] font-medium text-[var(--text)] truncate">
-        {data.label}
-      </span>
+      <span
+        class="w-2.5 h-2.5 rounded-full shrink-0"
+        style="background: {statusColor};"
+        title={nodeData.status}
+      ></span>
     </div>
-    <span class="w-2 h-2 rounded-full shrink-0" style="background: {statusColor};"></span>
+    <div class="mono text-[11.5px] text-[var(--text-muted)] truncate">{nodeData.description}</div>
+    {#if nodeData.outputPreview}
+      <div class="mono text-[11.5px] px-2 py-1 rounded bg-[var(--code-bg)] border border-[var(--border)] text-[var(--success)] truncate">
+        {nodeData.outputPreview}
+      </div>
+    {/if}
   </div>
 
-  <div class="text-[11px] text-[var(--text-muted)] mono truncate">{data.description}</div>
-
-  {#if data.outputPreview}
-    <div class="mt-2 px-2 py-1 rounded bg-[var(--code-bg)] border border-[var(--border)] mono text-[10.5px] text-[var(--success)] truncate">
-      {data.outputPreview}
-      {#if data.elapsedUs !== undefined}
-        <span class="text-[var(--text-muted)]"> · {data.elapsedUs}µs</span>
-      {/if}
-    </div>
+  {#if nodeData.category !== 'trigger'}
+    <Handle type="target" position={Position.Left} class="!w-3 !h-3 !bg-[var(--accent)] !border-2 !border-[var(--surface)]" />
   {/if}
-
-  {#if data.category !== 'output'}
-    <Handle type="source" position={Position.Right} />
+  {#if nodeData.category !== 'output'}
+    <Handle type="source" position={Position.Right} class="!w-3 !h-3 !bg-[var(--accent)] !border-2 !border-[var(--surface)]" />
   {/if}
 </div>

@@ -17,23 +17,34 @@
     { id: 'rtx-spark-128g', label: 'RTX Spark 128G*', vram: 0, ram: 128, ssd: 0, simulated: true }
   ];
 
+  const models = [
+    { id: 'qwen2.5:0.5b', label: 'qwen2.5:0.5b (Q4)', weights: 0.4, kvPer4k: 0.08, runtime: 0.12, verified: true },
+    { id: 'dense-14b', label: 'Dense 14B (Q4)', weights: 8.6, kvPer4k: 0.85, runtime: 0.9, verified: false },
+    { id: 'dense-32b', label: 'Dense 32B (Q4)', weights: 19.2, kvPer4k: 1.6, runtime: 1.2, verified: false },
+    { id: 'qwen3-30b-a3b', label: 'Qwen3-30B-A3B MoE', weights: 17.1, kvPer4k: 1.0, runtime: 1.1, verified: false }
+  ];
+
   let selectedId = $state('rtx-5080-laptop-64g');
+  let selectedModelId = $state('dense-14b');
+  let contextLen = $state(8192);
   let chartEl = $state<HTMLDivElement | null>(null);
   let chart: echarts.ECharts | null = null;
 
   const active = $derived(profiles.find((p) => p.id === selectedId) ?? profiles[0]);
+  const activeModel = $derived(models.find((m) => m.id === selectedModelId) ?? models[0]);
+  const kvGib = $derived(Number(((activeModel.kvPer4k * contextLen) / 4096).toFixed(2)));
+  const totalReq = $derived(Number((activeModel.weights + kvGib + activeModel.runtime).toFixed(2)));
+  const headroom = $derived(Number(Math.max(0, active.vram + active.ram - totalReq).toFixed(2)));
 
   const modelFits = $derived(
-    [
-      { name: 'qwen2.5:0.5b (Q4_K_M)', req: 0.5, status: 'Measured (456 MB)' },
-      { name: 'Dense 14B (Q4_K_M)', req: 9.8, status: 'Estimated' },
-      { name: 'Dense 32B (Q4_K_M)', req: 21.5, status: 'Estimated' },
-      { name: 'Qwen3-30B-A3B MoE (Q4)', req: 18.8, status: 'Estimated' }
-    ].map((m) => {
-      const fitsVram = active.vram >= m.req;
-      const fitsTotal = active.vram + active.ram >= m.req;
+    models.map((m) => {
+      const req = Number((m.weights + (m.kvPer4k * contextLen) / 4096 + m.runtime).toFixed(1));
+      const fitsVram = active.vram >= req;
+      const fitsTotal = active.vram + active.ram >= req;
       return {
-        ...m,
+        name: m.label,
+        req,
+        status: m.verified ? 'Measured (456 MB @ 2K)' : 'Estimated',
         fitLabel: fitsVram ? 'Fits VRAM' : fitsTotal ? 'Fits RAM / Hybrid' : 'Exceeds capacity',
         fitClass: fitsVram
           ? 'text-[var(--success)]'
@@ -50,31 +61,27 @@
       backgroundColor: 'transparent',
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
       legend: { top: 0, textStyle: { color: '#a1a6b3', fontSize: 12 } },
-      grid: { left: 48, right: 20, top: 36, bottom: 28 },
+      grid: { left: 108, right: 44, top: 38, bottom: 28 },
       xAxis: {
-        type: 'category',
-        data: ['GPU VRAM', 'System RAM', 'SSD Offload'],
-        axisLabel: { color: '#a1a6b3' },
-        axisLine: { lineStyle: { color: '#2b2e38' } }
-      },
-      yAxis: {
         type: 'value',
         name: 'GiB',
         nameTextStyle: { color: '#737987' },
         axisLabel: { color: '#a1a6b3' },
         splitLine: { lineStyle: { color: '#20242e' } }
       },
+      yAxis: {
+        type: 'category',
+        data: ['Hardware Cap', 'Model Plan'],
+        axisLabel: { color: '#e7e9ee', fontSize: 12 },
+        axisLine: { lineStyle: { color: '#2b2e38' } }
+      },
       series: [
-        {
-          name: active.simulated ? 'Simulated Capacity (GiB)' : 'Host Capacity (GiB)',
-          type: 'bar',
-          barWidth: 46,
-          data: [
-            { value: active.vram, itemStyle: { color: '#a78bfa' } },
-            { value: active.ram, itemStyle: { color: '#34d399' } },
-            { value: active.ssd, itemStyle: { color: '#fbbf24' } }
-          ]
-        }
+        { name: 'VRAM', type: 'bar', stack: 'cap', barWidth: 32, itemStyle: { color: '#a78bfa' }, data: [active.vram, 0] },
+        { name: 'System RAM', type: 'bar', stack: 'cap', barWidth: 32, itemStyle: { color: '#34d399' }, data: [active.ram, 0] },
+        { name: 'Weights', type: 'bar', stack: 'plan', barWidth: 32, itemStyle: { color: '#60a5fa' }, data: [0, activeModel.weights] },
+        { name: 'KV Cache', type: 'bar', stack: 'plan', barWidth: 32, itemStyle: { color: '#fbbf24' }, data: [0, kvGib] },
+        { name: 'Runtime', type: 'bar', stack: 'plan', barWidth: 32, itemStyle: { color: '#f472b6' }, data: [0, activeModel.runtime] },
+        { name: 'Headroom', type: 'bar', stack: 'plan', barWidth: 32, itemStyle: { color: '#2a3040' }, data: [0, headroom] }
       ]
     });
   }
@@ -90,6 +97,8 @@
 
   $effect(() => {
     void selectedId;
+    void selectedModelId;
+    void contextLen;
     renderChart();
   });
 
@@ -147,12 +156,23 @@
     <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2">
-          <h2 class="text-[14.5px] font-semibold">Memory Tier Allocation (Apache ECharts)</h2>
+          <h2 class="text-[14.5px] font-semibold">Hardware Capacity vs Model Allocation</h2>
           <span class="text-[11px] px-2 py-0.5 rounded bg-[var(--elevated)] border border-[var(--border)] text-[var(--warning)]">
             {active.simulated ? 'Simulated Target' : 'Host Baseline'}
           </span>
         </div>
-        <div class="flex flex-wrap gap-1.5">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <select bind:value={selectedModelId} class="h-8 px-2 rounded-lg border border-[var(--border)] text-[12px]" aria-label="Model">
+            {#each models as m}
+              <option value={m.id}>{m.label}</option>
+            {/each}
+          </select>
+          <select bind:value={contextLen} class="h-8 px-2 rounded-lg border border-[var(--border)] text-[12px]" aria-label="Context length">
+            <option value={2048}>2K ctx</option>
+            <option value={4096}>4K ctx</option>
+            <option value={8192}>8K ctx</option>
+            <option value={32768}>32K ctx</option>
+          </select>
           {#each profiles as p}
             <button
               type="button"
@@ -166,7 +186,7 @@
           {/each}
         </div>
       </div>
-      <div bind:this={chartEl} class="w-full h-[290px]"></div>
+      <div bind:this={chartEl} class="w-full h-[250px]"></div>
     </div>
 
     <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] space-y-3">

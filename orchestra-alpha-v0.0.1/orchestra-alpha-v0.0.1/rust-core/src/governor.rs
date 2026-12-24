@@ -107,7 +107,10 @@ pub fn plan_governor(
     let deterministic = cascade_est.deterministic_answer.is_some();
 
     let mut block_reasons: Vec<&'static str> = Vec::new();
-    if budget.memory_blocked {
+    // Bounded zero-LLM deterministic calculations use negligible RAM and must not
+    // inherit the large-model reserve floor, while still refusing unknown/severe OOM (< 512 MiB).
+    let det_memory_blocked = hw.available_ram_mib.is_none_or(|m| m < 512);
+    if (!deterministic && budget.memory_blocked) || (deterministic && det_memory_blocked) {
         block_reasons.push("memory-pressure-or-insufficient-available-ram");
     }
     // Bounded zero-LLM deterministic calculations do not allocate model files or
@@ -1259,5 +1262,48 @@ mod tests {
         assert_eq!(hot_plan["admission"]["status"], "blocked");
         let hot_reasons = hot_plan["admission"]["block_reasons"].as_array().unwrap();
         assert!(hot_reasons.iter().any(|r| r == "thermal-limit-reached"));
+    }
+
+    #[test]
+    fn deterministic_uses_bounded_ram_floor_while_model_keeps_reserve() {
+        let mut hw = HardwareProfile {
+            name: "tight-ram".into(),
+            os: "linux".into(),
+            cpu: None,
+            total_ram_mib: Some(15707),
+            available_ram_mib: Some(5500), // below 6144 MiB model reserve, above 512 MiB OOM floor
+            disk_free_gib: Some(32.0),
+            gpu_name: None,
+            gpu_total_vram_mib: None,
+            gpu_free_vram_mib: None,
+            gpu_temp_c: None,
+            cpu_temp_c: None,
+            psi_full: Some(0.0),
+            telemetry_age_secs: Some(0.0),
+            headless: false,
+            host_available_mib: None,
+            simulated: true,
+        };
+        let det = plan_governor("Compute 42 * 13", &hw, "balanced", 512, false, None).unwrap();
+        assert_eq!(det["admission"]["status"], "admitted");
+        assert_eq!(det["execution"]["mode"], "deterministic_zero_llm");
+        assert_eq!(det["cascade"]["deterministic_answer"], "546");
+
+        let model = plan_governor(
+            "Summarize the trade-offs of KV-cache quantization",
+            &hw,
+            "balanced",
+            512,
+            false,
+            None,
+        )
+        .unwrap();
+        assert_eq!(model["admission"]["status"], "blocked");
+        let reasons = model["admission"]["block_reasons"].as_array().unwrap();
+        assert!(reasons.iter().any(|r| r == "memory-pressure-or-insufficient-available-ram"));
+
+        hw.available_ram_mib = Some(256);
+        let oom_det = plan_governor("Compute 42 * 13", &hw, "balanced", 512, false, None).unwrap();
+        assert_eq!(oom_det["admission"]["status"], "blocked");
     }
 }

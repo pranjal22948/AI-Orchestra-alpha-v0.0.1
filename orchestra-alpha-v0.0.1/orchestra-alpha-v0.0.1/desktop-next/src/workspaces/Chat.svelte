@@ -303,12 +303,20 @@
     <div bind:this={feedEl} onscroll={onFeedScroll} class="flex-1 overflow-y-auto px-6 py-6" data-testid="chat-timeline">
       <div class="max-w-[850px] mx-auto space-y-5">
         {#if active.messages.length === 0}
-          <div class="pt-[16vh] text-center space-y-4">
-            <h1 class="text-[28px] font-semibold tracking-tight text-[var(--text)]">
-              AI Orchestra
+          <div class="pt-[14vh] text-center space-y-4">
+            <div class="mx-auto w-12 h-12 rounded-2xl bg-[var(--accent-soft)] border border-[var(--accent)]/30 flex items-center justify-center">
+              <svg viewBox="0 0 128 128" class="w-7 h-7" aria-hidden="true">
+                <circle cx="64" cy="64" r="40" fill="none" stroke="#a78bfa" stroke-width="9" />
+                <circle cx="64" cy="34" r="9" fill="#a78bfa" />
+                <circle cx="38" cy="80" r="9" fill="currentColor" />
+                <circle cx="90" cy="80" r="9" fill="currentColor" />
+              </svg>
+            </div>
+            <h1 class="text-[26px] font-semibold tracking-tight text-[var(--text)]">
+              How can I help today?
             </h1>
-            <p class="text-[14.5px] text-[var(--text-secondary)] max-w-[520px] mx-auto">
-              Deterministic tasks execute with zero AI tokens and independent verification. Model-backed requests pass Shield authorization.
+            <p class="text-[14.5px] text-[var(--text-secondary)] max-w-[460px] mx-auto leading-relaxed">
+              Ask a question, run a verified calculation, or switch models locally with private hardware-aware routing.
             </p>
             <div class="flex flex-wrap justify-center gap-2 pt-2">
               {#each ['Compute 42 * 13', 'What is 15% of 240', 'Answer with only the capital city of France.'] as starter}

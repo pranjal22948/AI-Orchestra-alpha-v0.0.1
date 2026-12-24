@@ -1,15 +1,17 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import Graph from 'graphology';
-  import Sigma from 'sigma';
   import { Download, Maximize2, RefreshCw, Search } from 'lucide-svelte';
 
-  let container = $state<HTMLDivElement | null>(null);
-  let sigma: Sigma | null = null;
+  let canvasEl = $state<HTMLCanvasElement | null>(null);
   let graph: Graph | null = null;
   let search = $state('');
   let categoryFilter = $state('all');
   let relationFilter = $state('all');
+  let zoom = $state(1);
+  let panX = $state(0);
+  let panY = $state(0);
+  let hoveredId = $state<string | null>(null);
   let selected = $state<{
     id: string;
     label: string;
@@ -18,17 +20,24 @@
     incoming: Array<{ from: string; rel: string }>;
     outgoing: Array<{ to: string; rel: string }>;
   } | null>(null);
+
+  let dragMode: 'none' | 'node' | 'pan' = 'none';
   let draggedNode: string | null = null;
-  let isDragging = false;
+  let lastPtrX = 0;
+  let lastPtrY = 0;
+  let pointerMoved = false;
+  let width = 800;
+  let height = 560;
+  let resizeObs: ResizeObserver | null = null;
 
   const realNodes = [
     { id: 'governor', label: 'Intelligence Governor', category: 'core', x: 0, y: 0, color: '#a78bfa', detail: 'Hardware-aware task routing & deterministic admission' },
-    { id: 'shield', label: 'Shield Policy Engine', category: 'security', x: -1.8, y: 1.0, color: '#fbbf24', detail: 'Default-deny authorization & SHA-256 audit chain' },
-    { id: 'ollama', label: 'Ollama Adapter (qwen2.5:0.5b)', category: 'backend', x: 1.9, y: 0.9, color: '#34d399', detail: 'Loopback-only local inference (456 MB loaded)' },
-    { id: 'vex', label: 'VEX Experience Store', category: 'memory', x: -1.6, y: -1.2, color: '#60a5fa', detail: 'SQLite verified experience provenance' },
-    { id: 'aie', label: 'AIE Memory Planner', category: 'compute', x: 1.7, y: -1.2, color: '#f472b6', detail: 'Discrete vs unified memory placement (simulated)' },
-    { id: 'studio', label: 'Workflow Studio (v2.1)', category: 'automation', x: 0, y: -2.0, color: '#a78bfa', detail: 'Zero-LLM branching DAG executor' },
-    { id: 'app', label: 'Desktop Next (Tauri + Svelte)', category: 'ui', x: 0, y: 2.0, color: '#e7e9ee', detail: 'Typed IPC shell with DOMPurify & CSP' }
+    { id: 'shield', label: 'Shield Policy Engine', category: 'security', x: -2.1, y: 0.9, color: '#fbbf24', detail: 'Default-deny authorization & SHA-256 audit chain' },
+    { id: 'ollama', label: 'Ollama Adapter (qwen2.5:0.5b)', category: 'backend', x: 2.2, y: 0.8, color: '#34d399', detail: 'Loopback-only local inference (456 MB loaded)' },
+    { id: 'vex', label: 'VEX Experience Store', category: 'memory', x: -1.9, y: -1.1, color: '#60a5fa', detail: 'SQLite verified experience provenance' },
+    { id: 'aie', label: 'AIE Memory Planner', category: 'compute', x: 1.9, y: -1.1, color: '#f472b6', detail: 'Discrete vs unified memory placement (simulated)' },
+    { id: 'studio', label: 'Workflow Studio (v2.1)', category: 'automation', x: 0, y: -1.85, color: '#c4b5fd', detail: 'Zero-LLM branching DAG executor' },
+    { id: 'app', label: 'Desktop Next (Tauri + Svelte)', category: 'ui', x: 0, y: 1.85, color: '#e7e9ee', detail: 'Typed IPC shell with DOMPurify & CSP' }
   ];
 
   const realEdges = [
@@ -50,16 +59,162 @@
         label: n.label,
         x: n.x,
         y: n.y,
-        size: n.id === 'governor' ? 16 : 11,
+        size: n.id === 'governor' ? 20 : 14,
         color: n.color,
         category: n.category,
         detail: n.detail
       });
     }
     for (const [s, t, lbl] of realEdges) {
-      g.addEdge(s, t, { label: lbl, rel: lbl, size: 1.5, color: '#3b4052' });
+      g.addEdge(s, t, { label: lbl, rel: lbl, size: 1.75, color: '#454b5e' });
     }
     return g;
+  }
+
+  function graphToScreen(gx: number, gy: number): [number, number] {
+    const scale = Math.min(width, height) * 0.165 * zoom;
+    return [width / 2 + panX + gx * scale, height / 2 + panY - gy * scale];
+  }
+
+  function screenToGraph(sx: number, sy: number): [number, number] {
+    const scale = Math.min(width, height) * 0.165 * zoom;
+    return [(sx - width / 2 - panX) / scale, -(sy - height / 2 - panY) / scale];
+  }
+
+  function isNodeActive(id: string): boolean {
+    if (!graph) return false;
+    const data = graph.getNodeAttributes(id);
+    const q = search.trim().toLowerCase();
+    const catOk = categoryFilter === 'all' || data.category === categoryFilter;
+    const qOk = !q || String(data.label).toLowerCase().includes(q);
+    const neighborOk = !selected || id === selected.id || graph.areNeighbors(id, selected.id);
+    return catOk && qOk && neighborOk;
+  }
+
+  function draw() {
+    if (!canvasEl || !graph) return;
+    const ctx = canvasEl.getContext('2d');
+    if (!ctx) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    if (canvasEl.width !== Math.round(width * dpr) || canvasEl.height !== Math.round(height * dpr)) {
+      canvasEl.width = Math.round(width * dpr);
+      canvasEl.height = Math.round(height * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // Subtle graphite background + dotted grid
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#0b0c0f';
+    ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.12)';
+    const step = 28;
+    for (let x = (panX % step + step) % step; x < width; x += step) {
+      for (let y = (panY % step + step) % step; y < height; y += step) {
+        ctx.fillRect(x, y, 1.5, 1.5);
+      }
+    }
+
+    // Draw edges with arrowheads & relationship labels
+    graph.forEachEdge((_edge, eAttrs, src, tgt) => {
+      const rel = String(eAttrs.rel ?? eAttrs.label);
+      if (relationFilter !== 'all' && rel !== relationFilter) return;
+
+      const sAttr = graph!.getNodeAttributes(src);
+      const tAttr = graph!.getNodeAttributes(tgt);
+      const [sx, sy] = graphToScreen(Number(sAttr.x), Number(sAttr.y));
+      const [tx, ty] = graphToScreen(Number(tAttr.x), Number(tAttr.y));
+      const active =
+        (!selected || src === selected.id || tgt === selected.id) &&
+        (isNodeActive(src) || isNodeActive(tgt));
+
+      const angle = Math.atan2(ty - sy, tx - sx);
+      const tr = Number(tAttr.size) * Math.min(1.25, Math.max(0.85, zoom)) + 4;
+      const ax = tx - Math.cos(angle) * tr;
+      const ay = ty - Math.sin(angle) * tr;
+
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ax, ay);
+      ctx.strokeStyle = selected && (src === selected.id || tgt === selected.id)
+        ? '#a78bfa'
+        : active
+          ? '#4b5267'
+          : '#1e222d';
+      ctx.lineWidth = selected && (src === selected.id || tgt === selected.id) ? 2.4 : 1.6;
+      ctx.stroke();
+
+      // Arrowhead
+      const head = 7;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(ax - head * Math.cos(angle - 0.42), ay - head * Math.sin(angle - 0.42));
+      ctx.lineTo(ax - head * Math.cos(angle + 0.42), ay - head * Math.sin(angle + 0.42));
+      ctx.closePath();
+      ctx.fillStyle = ctx.strokeStyle;
+      ctx.fill();
+
+      // Edge label
+      if (active) {
+        const mx = (sx + tx) / 2;
+        const my = (sy + ty) / 2;
+        ctx.font = '10.5px "JetBrains Mono", monospace';
+        ctx.fillStyle = selected && (src === selected.id || tgt === selected.id) ? '#c4b5fd' : '#6f7789';
+        ctx.textAlign = 'center';
+        ctx.fillText(rel, mx, my - 5);
+      }
+    });
+
+    // Draw nodes
+    const textColor = getComputedStyle(document.documentElement).getPropertyValue('--text').trim() || '#f1f2f5';
+    graph.forEachNode((id, attrs) => {
+      const [sx, sy] = graphToScreen(Number(attrs.x), Number(attrs.y));
+      const r = Number(attrs.size) * Math.min(1.25, Math.max(0.85, zoom));
+      const active = isNodeActive(id);
+      const isSel = selected?.id === id;
+      const isHov = hoveredId === id;
+
+      // Soft outer halo on selected/hovered node
+      if (isSel || isHov) {
+        ctx.beginPath();
+        ctx.arc(sx, sy, r + 7, 0, Math.PI * 2);
+        ctx.fillStyle = isSel ? 'rgba(167, 139, 250, 0.28)' : 'rgba(167, 139, 250, 0.14)';
+        ctx.fill();
+      }
+
+      // Node circle
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.fillStyle = active ? String(attrs.color) : '#252936';
+      ctx.fill();
+      ctx.lineWidth = isSel ? 2.5 : 1.5;
+      ctx.strokeStyle = isSel ? '#f1f2f5' : '#0b0c0f';
+      ctx.stroke();
+
+      // Crisp pill label below node
+      if (active) {
+        ctx.font = isSel ? '600 12.5px Inter, system-ui, sans-serif' : '500 12px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        const lbl = String(attrs.label);
+        const tw = ctx.measureText(lbl).width;
+        ctx.fillStyle = 'rgba(11, 12, 15, 0.78)';
+        ctx.beginPath();
+        ctx.roundRect(sx - tw / 2 - 6, sy + r + 5, tw + 12, 20, 5);
+        ctx.fill();
+        ctx.fillStyle = textColor;
+        ctx.fillText(lbl, sx, sy + r + 19);
+      }
+    });
+  }
+
+  function findNodeAt(sx: number, sy: number): string | null {
+    if (!graph) return null;
+    let found: string | null = null;
+    graph.forEachNode((id, attrs) => {
+      const [nx, ny] = graphToScreen(Number(attrs.x), Number(attrs.y));
+      const r = Number(attrs.size) * Math.min(1.25, Math.max(0.85, zoom)) + 6;
+      if (Math.hypot(sx - nx, sy - ny) <= r) found = id;
+    });
+    return found;
   }
 
   function selectNode(nodeId: string) {
@@ -83,10 +238,76 @@
     };
   }
 
+  function onPointerDown(e: PointerEvent) {
+    if (!canvasEl) return;
+    const rect = canvasEl.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    lastPtrX = x;
+    lastPtrY = y;
+    pointerMoved = false;
+    const hit = findNodeAt(x, y);
+    if (hit) {
+      dragMode = 'node';
+      draggedNode = hit;
+    } else {
+      dragMode = 'pan';
+      draggedNode = null;
+    }
+    canvasEl.setPointerCapture(e.pointerId);
+  }
+
+  function onPointerMove(e: PointerEvent) {
+    if (!canvasEl || !graph) return;
+    const rect = canvasEl.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const dx = x - lastPtrX;
+    const dy = y - lastPtrY;
+    if (Math.hypot(dx, dy) > 2) pointerMoved = true;
+
+    if (dragMode === 'node' && draggedNode) {
+      const [gx, gy] = screenToGraph(x, y);
+      graph.setNodeAttribute(draggedNode, 'x', gx);
+      graph.setNodeAttribute(draggedNode, 'y', gy);
+      draw();
+    } else if (dragMode === 'pan') {
+      panX += dx;
+      panY += dy;
+      draw();
+    } else {
+      const hit = findNodeAt(x, y);
+      if (hit !== hoveredId) {
+        hoveredId = hit;
+        draw();
+      }
+    }
+    lastPtrX = x;
+    lastPtrY = y;
+  }
+
+  function onPointerUp(e: PointerEvent) {
+    if (!pointerMoved) {
+      if (draggedNode) selectNode(draggedNode);
+      else selected = null;
+      draw();
+    }
+    dragMode = 'none';
+    draggedNode = null;
+    canvasEl?.releasePointerCapture(e.pointerId);
+  }
+
+  function onWheel(e: WheelEvent) {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.12 : 0.89;
+    zoom = Math.min(2.6, Math.max(0.45, zoom * factor));
+    draw();
+  }
+
   function runBoundedLayout() {
     if (!graph) return;
     const ids = graph.nodes();
-    const k = 1.6;
+    const k = 1.65;
     const steps = 60;
     for (let s = 0; s < steps; s++) {
       const disp = new Map<string, { dx: number; dy: number }>();
@@ -95,56 +316,47 @@
         for (let j = i + 1; j < ids.length; j++) {
           const a = ids[i];
           const b = ids[j];
-          const ax = Number(graph.getNodeAttribute(a, 'x'));
-          const ay = Number(graph.getNodeAttribute(a, 'y'));
-          const bx = Number(graph.getNodeAttribute(b, 'x'));
-          const by = Number(graph.getNodeAttribute(b, 'y'));
-          const dx = ax - bx;
-          const dy = ay - by;
+          const dx = Number(graph.getNodeAttribute(a, 'x')) - Number(graph.getNodeAttribute(b, 'x'));
+          const dy = Number(graph.getNodeAttribute(a, 'y')) - Number(graph.getNodeAttribute(b, 'y'));
           const dist = Math.max(0.05, Math.hypot(dx, dy));
           const f = (k * k) / dist;
-          const fx = (dx / dist) * f;
-          const fy = (dy / dist) * f;
-          disp.get(a)!.dx += fx;
-          disp.get(a)!.dy += fy;
-          disp.get(b)!.dx -= fx;
-          disp.get(b)!.dy -= fy;
+          disp.get(a)!.dx += (dx / dist) * f;
+          disp.get(a)!.dy += (dy / dist) * f;
+          disp.get(b)!.dx -= (dx / dist) * f;
+          disp.get(b)!.dy -= (dy / dist) * f;
         }
       }
       graph.forEachEdge((_e, _a, src, tgt) => {
-        const sx = Number(graph!.getNodeAttribute(src, 'x'));
-        const sy = Number(graph!.getNodeAttribute(src, 'y'));
-        const tx = Number(graph!.getNodeAttribute(tgt, 'x'));
-        const ty = Number(graph!.getNodeAttribute(tgt, 'y'));
-        const dx = sx - tx;
-        const dy = sy - ty;
+        const dx = Number(graph!.getNodeAttribute(src, 'x')) - Number(graph!.getNodeAttribute(tgt, 'x'));
+        const dy = Number(graph!.getNodeAttribute(src, 'y')) - Number(graph!.getNodeAttribute(tgt, 'y'));
         const dist = Math.max(0.05, Math.hypot(dx, dy));
         const f = (dist * dist) / k;
-        const fx = (dx / dist) * f;
-        const fy = (dy / dist) * f;
-        disp.get(src)!.dx -= fx;
-        disp.get(src)!.dy -= fy;
-        disp.get(tgt)!.dx += fx;
-        disp.get(tgt)!.dy += fy;
+        disp.get(src)!.dx -= (dx / dist) * f;
+        disp.get(src)!.dy -= (dy / dist) * f;
+        disp.get(tgt)!.dx += (dx / dist) * f;
+        disp.get(tgt)!.dy += (dy / dist) * f;
       });
       const temp = 0.25 * (1 - s / steps);
       for (const id of ids) {
         const d = disp.get(id)!;
         const len = Math.max(0.01, Math.hypot(d.dx, d.dy));
-        const nx = Number(graph.getNodeAttribute(id, 'x')) + (d.dx / len) * Math.min(len, temp);
-        const ny = Number(graph.getNodeAttribute(id, 'y')) + (d.dy / len) * Math.min(len, temp);
-        graph.setNodeAttribute(id, 'x', nx);
-        graph.setNodeAttribute(id, 'y', ny);
+        graph.setNodeAttribute(id, 'x', Number(graph.getNodeAttribute(id, 'x')) + (d.dx / len) * Math.min(len, temp));
+        graph.setNodeAttribute(id, 'y', Number(graph.getNodeAttribute(id, 'y')) + (d.dy / len) * Math.min(len, temp));
       }
     }
-    sigma?.refresh();
-    sigma?.getCamera().animatedReset({ duration: 250 });
+    fitView();
+  }
+
+  function fitView() {
+    zoom = 1;
+    panX = 0;
+    panY = 0;
+    draw();
   }
 
   function exportGraph() {
     if (!graph) return;
-    const data = graph.export();
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify(graph.export(), null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = 'orchestra-atlas-graph.json';
@@ -153,71 +365,22 @@
   }
 
   onMount(() => {
-    if (!container) return;
     graph = buildGraph();
-    sigma = new Sigma(graph, container, {
-      renderLabels: true,
-      labelColor: { color: '#f1f2f5' },
-      labelSize: 12,
-      defaultEdgeColor: '#3b4052'
-    });
-
-    sigma.on('downNode', (e) => {
-      isDragging = true;
-      draggedNode = e.node;
-      graph?.setNodeAttribute(e.node, 'highlighted', true);
-    });
-    sigma.getMouseCaptor().on('mousemovebody', (e) => {
-      if (!isDragging || !draggedNode || !sigma || !graph) return;
-      const pos = sigma.viewportToGraph(e);
-      graph.setNodeAttribute(draggedNode, 'x', pos.x);
-      graph.setNodeAttribute(draggedNode, 'y', pos.y);
-      e.preventSigmaDefault();
-      e.original.preventDefault();
-      e.original.stopPropagation();
-    });
-    const endDrag = () => {
-      if (draggedNode && graph) {
-        graph.removeNodeAttribute(draggedNode, 'highlighted');
-      }
-      isDragging = false;
-      draggedNode = null;
-    };
-    sigma.getMouseCaptor().on('mouseup', endDrag);
-    sigma.getMouseCaptor().on('mousedown', () => {
-      if (sigma && !sigma.getCustomBBox()) sigma.setCustomBBox(sigma.getBBox());
-    });
-
-    sigma.on('clickNode', ({ node }) => selectNode(node));
-    sigma.on('clickStage', () => {
-      selected = null;
-    });
-
-    sigma.setSetting('nodeReducer', (node, data) => {
-      const q = search.trim().toLowerCase();
-      const catOk = categoryFilter === 'all' || data.category === categoryFilter;
-      const qOk = !q || String(data.label).toLowerCase().includes(q);
-      const neighborOk =
-        !selected ||
-        node === selected.id ||
-        Boolean(graph?.areNeighbors(node, selected.id));
-      if (!catOk || !qOk || !neighborOk) {
-        return { ...data, color: '#242731', label: '' };
-      }
-      return data;
-    });
-    sigma.setSetting('edgeReducer', (edge, data) => {
-      const relOk = relationFilter === 'all' || data.rel === relationFilter;
-      if (!relOk) return { ...data, hidden: true };
-      if (selected && graph) {
-        const [s, t] = graph.extremities(edge);
-        if (s !== selected.id && t !== selected.id) {
-          return { ...data, color: '#1b1e26' };
+    if (!canvasEl) return;
+    const parent = canvasEl.parentElement;
+    if (parent) {
+      width = parent.clientWidth || 800;
+      height = parent.clientHeight || 560;
+      resizeObs = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          width = Math.max(320, entry.contentRect.width);
+          height = Math.max(240, entry.contentRect.height);
+          draw();
         }
-        return { ...data, color: '#a78bfa', size: 2.2 };
-      }
-      return data;
-    });
+      });
+      resizeObs.observe(parent);
+    }
+    draw();
   });
 
   $effect(() => {
@@ -225,23 +388,23 @@
     void categoryFilter;
     void relationFilter;
     void selected;
-    sigma?.refresh();
+    draw();
   });
 
   onDestroy(() => {
-    sigma?.kill();
-    sigma = null;
+    resizeObs?.disconnect();
+    resizeObs = null;
     graph = null;
   });
 </script>
 
 <div class="flex flex-1 min-h-0 overflow-hidden">
   <div class="flex-1 min-w-0 flex flex-col overflow-hidden">
-    <div class="h-11 shrink-0 flex items-center justify-between px-4 border-b border-[var(--border)] bg-[var(--surface)] gap-2 flex-wrap">
+    <div class="min-h-12 shrink-0 flex items-center justify-between px-4 py-2 border-b border-[var(--border)] bg-[var(--surface)] gap-2 flex-wrap">
       <div class="flex items-center gap-2">
-        <span class="text-[13px] font-semibold">Atlas Architecture Graph</span>
+        <span class="text-[14px] font-semibold">Atlas Architecture Graph</span>
         <span class="text-[11px] px-2 py-0.5 rounded bg-[var(--elevated)] border border-[var(--border)] text-[var(--text-muted)]">
-          Sigma.js · Actual modules
+          Graphology · Canvas2D (verified)
         </span>
       </div>
       <div class="flex items-center gap-1.5">
@@ -251,13 +414,13 @@
             bind:value={search}
             data-testid="atlas-search"
             placeholder="Search nodes..."
-            class="w-[130px] bg-transparent text-[12px] focus:outline-none"
+            class="w-[140px] bg-transparent text-[12.5px] focus:outline-none"
           />
         </div>
         <select
           bind:value={categoryFilter}
           data-testid="atlas-category"
-          class="h-8 px-2 rounded-lg border border-[var(--border)] bg-[var(--bg)] text-[12px] text-[var(--text-secondary)]"
+          class="h-8 px-2 rounded-lg border border-[var(--border)] text-[12.5px]"
           aria-label="Category filter"
         >
           <option value="all">All categories</option>
@@ -272,7 +435,7 @@
         <select
           bind:value={relationFilter}
           data-testid="atlas-relation"
-          class="h-8 px-2 rounded-lg border border-[var(--border)] bg-[var(--bg)] text-[12px] text-[var(--text-secondary)]"
+          class="h-8 px-2 rounded-lg border border-[var(--border)] text-[12.5px]"
           aria-label="Relationship filter"
         >
           {#each relationTypes as rt}
@@ -283,8 +446,7 @@
           type="button"
           data-testid="atlas-relayout"
           onclick={runBoundedLayout}
-          class="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] text-[12px] flex items-center gap-1 cursor-pointer"
-          title="Run bounded force layout (60 steps)"
+          class="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] text-[12.5px] flex items-center gap-1 cursor-pointer"
         >
           <RefreshCw class="w-3.5 h-3.5" />
           Layout
@@ -293,15 +455,15 @@
           type="button"
           data-testid="atlas-export"
           onclick={exportGraph}
-          class="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] text-[12px] flex items-center gap-1 cursor-pointer"
+          class="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] text-[12.5px] flex items-center gap-1 cursor-pointer"
         >
           <Download class="w-3.5 h-3.5" />
           Export
         </button>
         <button
           type="button"
-          onclick={() => sigma?.getCamera().animatedReset({ duration: 250 })}
-          class="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] text-[12px] flex items-center gap-1 cursor-pointer"
+          onclick={fitView}
+          class="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] text-[12.5px] flex items-center gap-1 cursor-pointer"
         >
           <Maximize2 class="w-3.5 h-3.5" />
           Fit
@@ -309,33 +471,43 @@
       </div>
     </div>
 
-    <div bind:this={container} class="flex-1 min-h-0 bg-[var(--bg)]" data-testid="atlas-canvas"></div>
+    <div class="flex-1 min-h-0 relative overflow-hidden">
+      <canvas
+        bind:this={canvasEl}
+        data-testid="atlas-canvas"
+        onpointerdown={onPointerDown}
+        onpointermove={onPointerMove}
+        onpointerup={onPointerUp}
+        onwheel={onWheel}
+        class="w-full h-full block cursor-grab active:cursor-grabbing"
+      ></canvas>
+    </div>
   </div>
 
-  <aside class="w-[280px] shrink-0 border-l border-[var(--border)] bg-[var(--sidebar)] p-4 overflow-y-auto">
+  <aside class="w-[290px] shrink-0 border-l border-[var(--border)] bg-[var(--sidebar)] p-4 overflow-y-auto">
     <div class="text-[12px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-3">
       Node & Relationship Inspector
     </div>
     {#if selected}
-      <div class="space-y-3">
+      <div class="space-y-3.5">
         <div>
-          <div class="text-[11px] text-[var(--text-muted)]">Label</div>
-          <div class="text-[14px] font-medium">{selected.label}</div>
+          <div class="text-[11.5px] text-[var(--text-muted)]">Label</div>
+          <div class="text-[15px] font-medium">{selected.label}</div>
         </div>
         <div>
-          <div class="text-[11px] text-[var(--text-muted)]">Category</div>
-          <div class="mono text-[12px] text-[var(--accent)]">{selected.category}</div>
+          <div class="text-[11.5px] text-[var(--text-muted)]">Category</div>
+          <div class="mono text-[12.5px] text-[var(--accent)]">{selected.category}</div>
         </div>
         <div>
-          <div class="text-[11px] text-[var(--text-muted)]">Provenance</div>
-          <div class="text-[12.5px] text-[var(--text-secondary)] leading-relaxed">{selected.detail}</div>
+          <div class="text-[11.5px] text-[var(--text-muted)]">Provenance</div>
+          <div class="text-[13px] text-[var(--text-secondary)] leading-relaxed">{selected.detail}</div>
         </div>
         {#if selected.incoming.length > 0}
           <div>
-            <div class="text-[11px] text-[var(--text-muted)] mb-1">Incoming ({selected.incoming.length})</div>
+            <div class="text-[11.5px] text-[var(--text-muted)] mb-1">Incoming ({selected.incoming.length})</div>
             <div class="space-y-1">
               {#each selected.incoming as inc}
-                <div class="text-[11.5px] px-2 py-1 rounded bg-[var(--surface)] border border-[var(--border)]">
+                <div class="text-[12px] px-2.5 py-1.5 rounded bg-[var(--surface)] border border-[var(--border)]">
                   <span class="text-[var(--text)]">{inc.from}</span>
                   <span class="mono text-[var(--text-muted)]"> · {inc.rel}</span>
                 </div>
@@ -345,10 +517,10 @@
         {/if}
         {#if selected.outgoing.length > 0}
           <div>
-            <div class="text-[11px] text-[var(--text-muted)] mb-1">Outgoing ({selected.outgoing.length})</div>
+            <div class="text-[11.5px] text-[var(--text-muted)] mb-1">Outgoing ({selected.outgoing.length})</div>
             <div class="space-y-1">
               {#each selected.outgoing as out}
-                <div class="text-[11.5px] px-2 py-1 rounded bg-[var(--surface)] border border-[var(--border)]">
+                <div class="text-[12px] px-2.5 py-1.5 rounded bg-[var(--surface)] border border-[var(--border)]">
                   <span class="mono text-[var(--accent)]">{out.rel}</span>
                   <span class="text-[var(--text)]"> → {out.to}</span>
                 </div>
@@ -358,8 +530,8 @@
         {/if}
       </div>
     {:else}
-      <p class="text-[12.5px] text-[var(--text-secondary)] leading-relaxed">
-        Click any node to highlight neighbors and inspect its verified role and relationships. Drag nodes to rearrange the graph.
+      <p class="text-[13px] text-[var(--text-secondary)] leading-relaxed">
+        Click any node to highlight neighbors and inspect its verified role and relationships. Drag nodes to rearrange or scroll to zoom.
       </p>
     {/if}
   </aside>
