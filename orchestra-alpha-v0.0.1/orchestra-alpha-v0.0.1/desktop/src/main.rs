@@ -48,30 +48,30 @@ fn apply_material3_theme(ctx: &egui::Context, p: M3Palette, dark: bool) {
     visuals.widgets.noninteractive.bg_fill = p.surface_container;
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.outline_variant);
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.on_surface);
-    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(12);
+    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(8);
 
     visuals.widgets.inactive.bg_fill = p.surface_container_high;
     visuals.widgets.inactive.weak_bg_fill = p.surface_container_high;
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.outline_variant);
-    visuals.widgets.inactive.corner_radius = CornerRadius::same(18);
+    visuals.widgets.inactive.corner_radius = CornerRadius::same(8);
 
     visuals.widgets.hovered.bg_fill = p.primary_container;
     visuals.widgets.hovered.weak_bg_fill = p.primary_container;
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.primary);
-    visuals.widgets.hovered.corner_radius = CornerRadius::same(18);
+    visuals.widgets.hovered.corner_radius = CornerRadius::same(8);
 
     visuals.widgets.active.bg_fill = p.primary;
     visuals.widgets.active.fg_stroke = Stroke::new(1.5_f32, p.on_primary);
-    visuals.widgets.active.corner_radius = CornerRadius::same(18);
+    visuals.widgets.active.corner_radius = CornerRadius::same(8);
 
     visuals.selection.bg_fill = p.primary_container;
     visuals.selection.stroke = Stroke::new(1.0_f32, p.primary);
 
     let mut style = (*ctx.style()).clone();
     style.visuals = visuals;
-    style.spacing.item_spacing = Vec2::new(10.0, 10.0);
-    style.spacing.button_padding = Vec2::new(14.0, 8.0);
-    style.spacing.window_margin = Margin::same(16);
+    style.spacing.item_spacing = Vec2::new(8.0, 8.0);
+    style.spacing.button_padding = Vec2::new(12.0, 6.0);
+    style.spacing.window_margin = Margin::same(14);
     ctx.set_style(style);
 }
 
@@ -79,24 +79,11 @@ fn m3_card(ui: &mut egui::Ui, p: M3Palette, add_contents: impl FnOnce(&mut egui:
     egui::Frame::new()
         .fill(p.surface_container)
         .stroke(Stroke::new(1.0_f32, p.outline_variant))
-        .corner_radius(CornerRadius::same(16))
-        .inner_margin(Margin::same(16))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::same(14))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             add_contents(ui);
-        });
-}
-
-fn m3_kpi_tile(ui: &mut egui::Ui, p: M3Palette, label: &str, value: &str, accent: Color32) {
-    egui::Frame::new()
-        .fill(p.surface_container_high)
-        .stroke(Stroke::new(1.0_f32, p.outline_variant))
-        .corner_radius(CornerRadius::same(14))
-        .inner_margin(Margin::symmetric(14, 10))
-        .show(ui, |ui| {
-            ui.set_min_width(132.0);
-            ui.label(RichText::new(label).size(11.5).color(p.on_surface_variant));
-            ui.label(RichText::new(value).size(17.0).strong().color(accent));
         });
 }
 
@@ -113,8 +100,8 @@ fn m3_filled_button(ui: &mut egui::Ui, p: M3Palette, text: &str, enabled: bool) 
     let btn = egui::Button::new(RichText::new(text).strong().color(fg))
         .fill(fill)
         .stroke(stroke)
-        .corner_radius(CornerRadius::same(20))
-        .min_size(Vec2::new(0.0, 34.0));
+        .corner_radius(CornerRadius::same(8))
+        .min_size(Vec2::new(0.0, 30.0));
     ui.add_enabled(enabled, btn)
 }
 
@@ -1578,10 +1565,11 @@ impl eframe::App for App {
         // Main Surface
         egui::CentralPanel::default().show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
+                // Unified sleek top bar: title left, compact live telemetry pill + stop right.
                 ui.horizontal(|ui| {
                     ui.heading(
                         RichText::new(self.tab.label())
-                            .size(22.0)
+                            .size(19.0)
                             .strong()
                             .color(p.on_surface),
                     );
@@ -1592,29 +1580,55 @@ impl eframe::App for App {
                         if self.child.is_some() && m3_danger_button(ui, p, "Stop Job").clicked() {
                             self.stop_child();
                         }
+                        let ram_pct = format!("{:.1}%", self.history.latest() * 100.0);
+                        let avail = self
+                            .history
+                            .avail_ram_mib
+                            .map(|m| format!("{:.1} GiB", m as f64 / 1024.0))
+                            .unwrap_or_else(|| "N/A".into());
+                        let vram = self.history.vram_display();
+                        let temp = self
+                            .history
+                            .temp_c
+                            .map(|t| format!("{t} C"))
+                            .unwrap_or_else(|| "N/A".into());
+                        egui::Frame::new()
+                            .fill(p.surface_container_high)
+                            .stroke(Stroke::new(1.0_f32, p.outline_variant))
+                            .corner_radius(CornerRadius::same(8))
+                            .inner_margin(Margin::symmetric(10, 4))
+                            .show(ui, |ui| {
+                                ui.with_layout(
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(
+                                            RichText::new(format!("RAM {ram_pct}"))
+                                                .size(11.5)
+                                                .strong()
+                                                .color(p.primary),
+                                        );
+                                        ui.label(
+                                            RichText::new(format!("|  {avail} free"))
+                                                .size(11.5)
+                                                .color(p.success),
+                                        );
+                                        ui.label(
+                                            RichText::new(format!("|  {vram}"))
+                                                .size(11.5)
+                                                .color(p.on_surface_variant),
+                                        );
+                                        ui.label(
+                                            RichText::new(format!("|  GPU {temp}"))
+                                                .size(11.5)
+                                                .color(p.on_surface_variant),
+                                        );
+                                    },
+                                );
+                            });
                     });
                 });
                 ui.add_space(4.0);
-
-                // KPI Metric Strip
-                ui.horizontal_wrapped(|ui| {
-                    let ram_pct = format!("{:.1}%", self.history.latest() * 100.0);
-                    let avail = self
-                        .history
-                        .avail_ram_mib
-                        .map(|m| format!("{:.1} GiB", m as f64 / 1024.0))
-                        .unwrap_or_else(|| "N/A".into());
-                    let vram = self.history.vram_display();
-                    let temp = self
-                        .history
-                        .temp_c
-                        .map(|t| format!("{t} °C"))
-                        .unwrap_or_else(|| "N/A".into());
-                    m3_kpi_tile(ui, p, "Host RAM Used", &ram_pct, p.primary);
-                    m3_kpi_tile(ui, p, "Available RAM", &avail, p.success);
-                    m3_kpi_tile(ui, p, "Free VRAM", &vram, p.tertiary);
-                    m3_kpi_tile(ui, p, "GPU Temp", &temp, p.secondary);
-                });
+                ui.separator();
                 ui.add_space(6.0);
 
                 match self.tab {
@@ -1688,96 +1702,328 @@ impl eframe::App for App {
 
 impl App {
     fn render_chat_tab(&mut self, ui: &mut egui::Ui, p: M3Palette) {
-        m3_card(ui, p, |ui| {
-            ui.label(
-                RichText::new("Submit Task via Governor (`governor-run`)")
-                    .strong()
-                    .color(p.primary),
-            );
-            m3_banner(
-                ui,
-                p,
-                p.primary,
-                "Deterministic tasks (e.g. 'Compute 42 * 13') execute locally and are recomputed. Model-backed tasks require opting into OpenCode and passing Shield net.request policy. Responses are never simulated.",
-            );
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Conversation:");
-                let mut switch_to: Option<String> = None;
-                egui::ComboBox::from_id_salt("active_conv_combo")
-                    .selected_text(&self.active_conversation)
-                    .show_ui(ui, |ui| {
-                        for name in &self.conversations {
-                            if ui
-                                .selectable_label(name == &self.active_conversation, name)
-                                .clicked()
+        // 1. Compact conversation & usage header bar (Claude / ChatGPT style).
+        egui::Frame::new()
+            .fill(p.surface_container)
+            .stroke(Stroke::new(1.0_f32, p.outline_variant))
+            .corner_radius(CornerRadius::same(10))
+            .inner_margin(Margin::symmetric(12, 8))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    let mut switch_to: Option<String> = None;
+                    egui::ComboBox::from_id_salt("active_conv_combo")
+                        .selected_text(&self.active_conversation)
+                        .show_ui(ui, |ui| {
+                            for name in &self.conversations {
+                                if ui
+                                    .selectable_label(name == &self.active_conversation, name)
+                                    .clicked()
+                                {
+                                    switch_to = Some(name.clone());
+                                }
+                            }
+                        });
+                    if let Some(target_name) = switch_to {
+                        self.switch_conversation(&target_name);
+                    }
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.conversation_name_input)
+                            .hint_text("new or rename...")
+                            .desired_width(130.0),
+                    );
+                    if ui.small_button("New / Open").clicked() {
+                        let next = state::sanitize_conversation_id(&self.conversation_name_input);
+                        self.conversation_name_input.clear();
+                        self.switch_conversation(&next);
+                    }
+                    if ui.small_button("Rename").clicked() && self.active_conversation != "default"
+                    {
+                        let new_name =
+                            state::sanitize_conversation_id(&self.conversation_name_input);
+                        if new_name != "default" && new_name != self.active_conversation {
+                            let old_path = self.chat_store_path.clone();
+                            let new_path =
+                                state::conversation_file_path(&self.chats_dir, &new_name);
+                            if !new_path.exists()
+                                && (std::fs::rename(&old_path, &new_path).is_ok()
+                                    || save_chat_history_jsonl(&new_path, &self.chat_history)
+                                        .is_ok())
                             {
-                                switch_to = Some(name.clone());
+                                self.active_conversation = new_name;
+                                self.chat_store_path = new_path;
+                                self.conversations =
+                                    state::list_conversation_names(&self.chats_dir);
+                                self.conversation_name_input.clear();
+                            }
+                        }
+                    }
+                    if ui.small_button("Delete").clicked() {
+                        let path = self.chat_store_path.clone();
+                        let _ = std::fs::remove_file(&path);
+                        let _ = std::fs::remove_file(path.with_extension("jsonl.bak"));
+                        self.chat_history.clear();
+                        self.usage = UsageTracker::default();
+                        if self.active_conversation != "default" {
+                            self.switch_conversation("default");
+                        }
+                        self.conversations = state::list_conversation_names(&self.chats_dir);
+                    }
+                    ui.separator();
+                    ui.label(
+                        RichText::new(self.usage.summary())
+                            .size(11.0)
+                            .color(p.on_surface_variant),
+                    );
+                    if ui.small_button("Cap +5").clicked() {
+                        let cur = self
+                            .usage
+                            .budget_max_requests
+                            .unwrap_or(self.usage.total_requests);
+                        self.usage.budget_max_requests = Some(cur + 5);
+                    }
+                    if self.usage.budget_max_requests.is_some()
+                        && ui.small_button("Clear cap").clicked()
+                    {
+                        self.usage.budget_max_requests = None;
+                    }
+                });
+            });
+
+        ui.add_space(6.0);
+
+        // 2. Full-height scrollable conversation feed (reserves room for bottom composer).
+        let composer_reserve = if self.chat_use_opencode { 168.0 } else { 134.0 };
+        let feed_height = (ui.available_height() - composer_reserve).max(180.0);
+        let mut resend_prompt: Option<String> = None;
+        let mut edit_prompt: Option<String> = None;
+        let mut starter_prompt: Option<String> = None;
+
+        egui::Frame::new()
+            .fill(p.surface)
+            .corner_radius(CornerRadius::same(10))
+            .inner_margin(Margin::symmetric(6, 4))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                egui::ScrollArea::vertical()
+                    .id_salt("chat_feed_scroll")
+                    .max_height(feed_height)
+                    .auto_shrink([false, false])
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        if self.chat_history.is_empty() {
+                            ui.add_space((feed_height * 0.22).max(24.0));
+                            ui.vertical_centered(|ui| {
+                                ui.label(
+                                    RichText::new("AI Orchestra")
+                                        .size(26.0)
+                                        .strong()
+                                        .color(p.on_surface),
+                                );
+                                ui.add_space(4.0);
+                                ui.label(
+                                    RichText::new(
+                                        "Deterministic tasks run locally with zero AI tokens and independent verification. Model-backed tasks require explicit Shield authorization.",
+                                    )
+                                    .size(12.5)
+                                    .color(p.on_surface_variant),
+                                );
+                                ui.add_space(14.0);
+                                ui.horizontal_wrapped(|ui| {
+                                    for sample in [
+                                        "Compute 42 * 13",
+                                        "What is 15% of 240",
+                                        "Convert 100 km to miles",
+                                    ] {
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new(sample)
+                                                        .size(12.0)
+                                                        .color(p.primary),
+                                                )
+                                                .fill(p.surface_container)
+                                                .stroke(Stroke::new(1.0_f32, p.outline_variant))
+                                                .corner_radius(CornerRadius::same(8)),
+                                            )
+                                            .clicked()
+                                        {
+                                            starter_prompt = Some(sample.to_string());
+                                        }
+                                    }
+                                });
+                            });
+                        } else {
+                            for entry in &self.chat_history {
+                                // User message bubble
+                                egui::Frame::new()
+                                    .fill(p.surface_container_high)
+                                    .stroke(Stroke::new(1.0_f32, p.outline_variant))
+                                    .corner_radius(CornerRadius::same(10))
+                                    .inner_margin(Margin::symmetric(12, 8))
+                                    .show(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
+                                        ui.label(
+                                            RichText::new(format!("You  ·  #{}", entry.id))
+                                                .size(11.0)
+                                                .strong()
+                                                .color(p.primary),
+                                        );
+                                        ui.label(
+                                            RichText::new(&entry.prompt)
+                                                .size(13.5)
+                                                .color(p.on_surface),
+                                        );
+                                    });
+                                ui.add_space(3.0);
+
+                                // Assistant / Orchestra response card
+                                egui::Frame::new()
+                                    .fill(p.surface_container)
+                                    .stroke(Stroke::new(1.0_f32, p.outline_variant))
+                                    .corner_radius(CornerRadius::same(10))
+                                    .inner_margin(Margin::symmetric(12, 10))
+                                    .show(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
+                                        ui.horizontal_wrapped(|ui| {
+                                            let sc = if entry.status == "completed" {
+                                                p.success
+                                            } else {
+                                                p.warning
+                                            };
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "Orchestra  ·  {}",
+                                                    entry.status
+                                                ))
+                                                .size(11.5)
+                                                .strong()
+                                                .color(sc),
+                                            );
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "{}  ·  {}  ·  {} ms",
+                                                    entry.backend_label,
+                                                    entry.profile,
+                                                    entry.duration_ms
+                                                ))
+                                                .size(11.0)
+                                                .color(p.on_surface_variant),
+                                            );
+                                            if let Some(ref eff) = entry.shield_effect {
+                                                ui.label(
+                                                    RichText::new(format!("shield={eff}"))
+                                                        .size(11.0)
+                                                        .color(p.tertiary),
+                                                );
+                                            }
+                                        });
+                                        ui.add_space(3.0);
+                                        if !entry.response.is_empty() {
+                                            for block in split_markdown_blocks(&entry.response) {
+                                                match block {
+                                                    MessageBlock::Prose(t) => {
+                                                        ui.label(
+                                                            RichText::new(t)
+                                                                .size(14.0)
+                                                                .color(p.on_surface),
+                                                        );
+                                                    }
+                                                    MessageBlock::Code { lang, code } => {
+                                                        egui::Frame::new()
+                                                            .fill(p.code_bg)
+                                                            .stroke(Stroke::new(
+                                                                1.0_f32,
+                                                                p.outline_variant,
+                                                            ))
+                                                            .corner_radius(CornerRadius::same(8))
+                                                            .inner_margin(Margin::same(8))
+                                                            .show(ui, |ui| {
+                                                                ui.horizontal(|ui| {
+                                                                    let lbl = if lang.is_empty() {
+                                                                        "code"
+                                                                    } else {
+                                                                        lang.as_str()
+                                                                    };
+                                                                    ui.label(
+                                                                        RichText::new(lbl)
+                                                                            .size(11.0)
+                                                                            .color(p.primary),
+                                                                    );
+                                                                    if ui
+                                                                        .small_button("Copy code")
+                                                                        .clicked()
+                                                                    {
+                                                                        ui.ctx().copy_text(
+                                                                            code.clone(),
+                                                                        );
+                                                                    }
+                                                                });
+                                                                ui.monospace(&code);
+                                                            });
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if let Some(ref err) = entry.error {
+                                            ui.label(
+                                                RichText::new(format!("Error / Reason: {err}"))
+                                                    .color(p.warning),
+                                            );
+                                        }
+                                        ui.add_space(4.0);
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "Verification: {}",
+                                                    entry.verification
+                                                ))
+                                                .size(11.0)
+                                                .color(p.on_surface_variant),
+                                            );
+                                            if !entry.response.is_empty()
+                                                && ui.small_button("Copy response").clicked()
+                                            {
+                                                ui.ctx().copy_text(entry.response.clone());
+                                            }
+                                            if !self.async_busy
+                                                && ui.small_button("Regenerate").clicked()
+                                            {
+                                                resend_prompt = Some(entry.prompt.clone());
+                                            }
+                                            if ui.small_button("Edit & resend").clicked() {
+                                                edit_prompt = Some(entry.prompt.clone());
+                                            }
+                                        });
+                                    });
+                                ui.add_space(8.0);
                             }
                         }
                     });
-                if let Some(target_name) = switch_to {
-                    self.switch_conversation(&target_name);
-                }
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.conversation_name_input)
-                        .hint_text("new or rename...")
-                        .desired_width(140.0),
-                );
-                if ui.button("New / Open").clicked() {
-                    let next = state::sanitize_conversation_id(&self.conversation_name_input);
-                    self.conversation_name_input.clear();
-                    self.switch_conversation(&next);
-                }
-                if ui.button("Rename").clicked() && self.active_conversation != "default" {
-                    let new_name = state::sanitize_conversation_id(&self.conversation_name_input);
-                    if new_name != "default" && new_name != self.active_conversation {
-                        let old_path = self.chat_store_path.clone();
-                        let new_path = state::conversation_file_path(&self.chats_dir, &new_name);
-                        if !new_path.exists()
-                            && (std::fs::rename(&old_path, &new_path).is_ok()
-                                || save_chat_history_jsonl(&new_path, &self.chat_history).is_ok())
-                        {
-                            self.active_conversation = new_name;
-                            self.chat_store_path = new_path;
-                            self.conversations = state::list_conversation_names(&self.chats_dir);
-                            self.conversation_name_input.clear();
-                        }
-                    }
-                }
-                if ui.button("Delete Conv").clicked() {
-                    let path = self.chat_store_path.clone();
-                    let _ = std::fs::remove_file(&path);
-                    let _ = std::fs::remove_file(path.with_extension("jsonl.bak"));
-                    self.chat_history.clear();
-                    self.usage = UsageTracker::default();
-                    if self.active_conversation != "default" {
-                        self.switch_conversation("default");
-                    }
-                    self.conversations = state::list_conversation_names(&self.chats_dir);
-                }
             });
-            ui.add_space(4.0);
-            ui.label(RichText::new("Prompt").color(p.on_surface_variant));
+
+        if let Some(sample) = starter_prompt {
+            self.task = sample;
+            self.submit_chat();
+        }
+        if let Some(prompt) = edit_prompt {
+            self.task = prompt;
+        }
+        if let Some(prompt) = resend_prompt {
+            self.task = prompt;
+            self.submit_chat();
+        }
+
+        ui.add_space(6.0);
+
+        // 3. Bottom-anchored full-width composer (Claude / ChatGPT style).
+        m3_card(ui, p, |ui| {
             ui.add(
                 egui::TextEdit::multiline(&mut self.task)
                     .desired_width(f32::INFINITY)
-                    .desired_rows(3)
-                    .hint_text("Ask Orchestra or run a deterministic task, e.g. Compute 42 * 13"),
+                    .desired_rows(2)
+                    .hint_text("Message AI Orchestra... (e.g. Compute 42 * 13)"),
             );
-            ui.horizontal_wrapped(|ui| {
-                egui::ComboBox::from_label("Profile")
-                    .selected_text(&self.profile)
-                    .show_ui(ui, |ui| {
-                        for prof in ["eco", "balanced", "performance", "deep"] {
-                            ui.selectable_value(&mut self.profile, prof.into(), prof);
-                        }
-                    });
-                ui.checkbox(
-                    &mut self.chat_use_opencode,
-                    "Opt-in OpenCode backend (Shield-gated)",
-                );
-            });
             if self.chat_use_opencode {
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Endpoint:");
@@ -1793,182 +2039,35 @@ impl App {
                     );
                 });
             }
-            ui.label(
-                RichText::new(
-                    "Context window override & reasoning budget override: unavailable on governor-run CLI (shown explicitly rather than silently ignored).",
-                )
-                .size(11.5)
-                .color(p.on_surface_variant),
-            );
-            ui.horizontal_wrapped(|ui| {
-                let can_send = !self.async_busy && !self.task.trim().is_empty();
-                if m3_filled_button(ui, p, "Send Task", can_send).clicked() {
-                    self.submit_chat();
-                }
-                if self.async_busy && m3_danger_button(ui, p, "Stop Local Wait").clicked() {
-                    self.cancel_async();
-                }
-                if !self.chat_history.is_empty() && ui.button("Clear History").clicked() {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                egui::ComboBox::from_id_salt("composer_profile_combo")
+                    .selected_text(&self.profile)
+                    .width(105.0)
+                    .show_ui(ui, |ui| {
+                        for prof in ["eco", "balanced", "performance", "deep"] {
+                            ui.selectable_value(&mut self.profile, prof.into(), prof);
+                        }
+                    });
+                ui.checkbox(&mut self.chat_use_opencode, "OpenCode (Shield-gated)");
+                if !self.chat_history.is_empty() && ui.small_button("Clear").clicked() {
                     self.chat_history.clear();
                 }
-            });
-        });
-
-        ui.add_space(6.0);
-        m3_card(ui, p, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    RichText::new(self.usage.summary())
-                        .size(11.5)
-                        .color(p.on_surface_variant),
-                );
-                if ui.small_button("Cap +5").clicked() {
-                    let cur = self
-                        .usage
-                        .budget_max_requests
-                        .unwrap_or(self.usage.total_requests);
-                    self.usage.budget_max_requests = Some(cur + 5);
-                }
-                if self.usage.budget_max_requests.is_some()
-                    && ui.small_button("Clear cap").clicked()
-                {
-                    self.usage.budget_max_requests = None;
-                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let can_send = !self.async_busy && !self.task.trim().is_empty();
+                    if m3_filled_button(ui, p, "Send Task", can_send).clicked() {
+                        self.submit_chat();
+                    }
+                    if self.async_busy && m3_danger_button(ui, p, "Stop").clicked() {
+                        self.cancel_async();
+                    }
+                });
             });
             ui.label(
-                RichText::new(format!(
-                    "Persistent store: {}",
-                    self.chat_store_path.display()
-                ))
-                .size(11.0)
-                .color(p.on_surface_variant),
+                RichText::new(format!("Store: {}", self.chat_store_path.display()))
+                    .size(10.5)
+                    .color(p.on_surface_variant),
             );
-            ui.separator();
-            ui.label(
-                RichText::new(format!(
-                    "Conversation History ({})",
-                    self.chat_history.len()
-                ))
-                .strong()
-                .color(p.secondary),
-            );
-            if self.chat_history.is_empty() {
-                ui.label(
-                    RichText::new("No tasks submitted yet. Try: Compute 42 * 13")
-                        .color(p.on_surface_variant),
-                );
-            } else {
-                let mut resend_prompt: Option<String> = None;
-                let mut edit_prompt: Option<String> = None;
-                for entry in self.chat_history.iter().rev() {
-                    egui::Frame::new()
-                        .fill(p.surface_container_high)
-                        .stroke(Stroke::new(1.0_f32, p.outline_variant))
-                        .corner_radius(CornerRadius::same(12))
-                        .inner_margin(Margin::same(12))
-                        .show(ui, |ui| {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(
-                                    RichText::new(format!("#{}", entry.id))
-                                        .strong()
-                                        .color(p.primary),
-                                );
-                                let sc = if entry.status == "completed" {
-                                    p.success
-                                } else {
-                                    p.warning
-                                };
-                                ui.label(RichText::new(&entry.status).strong().color(sc));
-                                ui.label(
-                                    RichText::new(format!(
-                                        "mode={} | profile={} | {} ms",
-                                        entry.backend_label, entry.profile, entry.duration_ms
-                                    ))
-                                    .size(11.5)
-                                    .color(p.on_surface_variant),
-                                );
-                                if let Some(ref eff) = entry.shield_effect {
-                                    ui.label(
-                                        RichText::new(format!("shield={eff}"))
-                                            .size(11.5)
-                                            .color(p.tertiary),
-                                    );
-                                }
-                            });
-                            ui.label(
-                                RichText::new(format!("Prompt: {}", entry.prompt))
-                                    .strong()
-                                    .color(p.on_surface),
-                            );
-                            if !entry.response.is_empty() {
-                                for block in split_markdown_blocks(&entry.response) {
-                                    match block {
-                                        MessageBlock::Prose(t) => {
-                                            ui.label(t);
-                                        }
-                                        MessageBlock::Code { lang, code } => {
-                                            egui::Frame::new()
-                                                .fill(p.code_bg)
-                                                .stroke(Stroke::new(1.0_f32, p.outline_variant))
-                                                .corner_radius(CornerRadius::same(8))
-                                                .inner_margin(Margin::same(8))
-                                                .show(ui, |ui| {
-                                                    ui.horizontal(|ui| {
-                                                        let lbl = if lang.is_empty() {
-                                                            "code"
-                                                        } else {
-                                                            lang.as_str()
-                                                        };
-                                                        ui.label(
-                                                            RichText::new(lbl)
-                                                                .size(11.0)
-                                                                .color(p.primary),
-                                                        );
-                                                        if ui.small_button("Copy code").clicked() {
-                                                            ui.ctx().copy_text(code.clone());
-                                                        }
-                                                    });
-                                                    ui.monospace(&code);
-                                                });
-                                        }
-                                    }
-                                }
-                            }
-                            if let Some(ref err) = entry.error {
-                                ui.label(
-                                    RichText::new(format!("Error / Reason: {err}"))
-                                        .color(p.warning),
-                                );
-                            }
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(
-                                    RichText::new(format!("Verification: {}", entry.verification))
-                                        .size(11.5)
-                                        .color(p.on_surface_variant),
-                                );
-                                if !entry.response.is_empty()
-                                    && ui.small_button("Copy response").clicked()
-                                {
-                                    ui.ctx().copy_text(entry.response.clone());
-                                }
-                                if !self.async_busy && ui.small_button("Regenerate").clicked() {
-                                    resend_prompt = Some(entry.prompt.clone());
-                                }
-                                if ui.small_button("Edit & resend").clicked() {
-                                    edit_prompt = Some(entry.prompt.clone());
-                                }
-                            });
-                        });
-                    ui.add_space(4.0);
-                }
-                if let Some(prompt) = edit_prompt {
-                    self.task = prompt;
-                }
-                if let Some(prompt) = resend_prompt {
-                    self.task = prompt;
-                    self.submit_chat();
-                }
-            }
         });
     }
 
