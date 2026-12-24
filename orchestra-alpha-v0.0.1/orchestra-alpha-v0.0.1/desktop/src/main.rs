@@ -11,6 +11,7 @@
 //! - VEX Experience workspace (list, stats, verify, recommend, quarantine, delete, expire)
 //! - Compute & GPU dashboard (sparkline, KPI tiles, honest non-NVIDIA telemetry)
 
+mod graph_view;
 mod state;
 
 use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke, Vec2};
@@ -370,6 +371,8 @@ struct App {
     nav_collapsed: bool,
     cmd_palette_open: bool,
     cmd_palette_query: String,
+    atlas_graph: graph_view::InteractiveGraphState,
+    charts_paused: bool,
     wf_nodes: Vec<WfNode>,
     wf_edges: Vec<(usize, usize)>,
     wf_undo: Vec<WfSnapshot>,
@@ -516,6 +519,8 @@ impl App {
             nav_collapsed: false,
             cmd_palette_open: false,
             cmd_palette_query: String::new(),
+            atlas_graph: graph_view::InteractiveGraphState::default(),
+            charts_paused: false,
             wf_nodes: vec![
                 (
                     "n1-trigger".into(),
@@ -2981,6 +2986,16 @@ impl App {
                 if !self.observatory.is_empty() && ui.button("Clear Events").clicked() {
                     self.observatory.clear();
                 }
+                if ui
+                    .button(if self.charts_paused {
+                        "Resume Charts"
+                    } else {
+                        "Pause Charts"
+                    })
+                    .clicked()
+                {
+                    self.charts_paused = !self.charts_paused;
+                }
             });
             m3_banner(
                 ui,
@@ -2989,6 +3004,88 @@ impl App {
                 "Only actual events reported by Orchestra are shown. No synthetic progress percentages, tool activity, or fake reasoning traces are invented.",
             );
             ui.add_space(4.0);
+            if !self.charts_paused {
+                ui.label(
+                    RichText::new("Live RAM Utilization History (Measured Ring Buffer)")
+                        .size(12.0)
+                        .color(p.on_surface_variant),
+                );
+                draw_sparkline(ui, p, &self.history.ram_used_pct, p.primary);
+            } else {
+                ui.label(
+                    RichText::new("Live charts paused — historical buffer preserved.")
+                        .size(12.0)
+                        .color(p.warning),
+                );
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Interactive Atlas / Workflow Graph (Actual Orchestra Records)")
+                        .strong()
+                        .color(p.primary),
+                );
+                if ui.button("Load Workflow Graph").clicked() {
+                    self.atlas_graph.nodes = self
+                        .wf_nodes
+                        .iter()
+                        .map(|(id, label, meta, pos)| graph_view::GraphNodeItem {
+                            id: id.clone(),
+                            label: label.clone(),
+                            category: "workflow".into(),
+                            provenance: "actual".into(),
+                            detail: meta.clone(),
+                            pos: *pos,
+                            vel: egui::Vec2::ZERO,
+                        })
+                        .collect();
+                    self.atlas_graph.edges = self
+                        .wf_edges
+                        .iter()
+                        .map(|&(u, v)| graph_view::GraphEdgeItem {
+                            from: u,
+                            to: v,
+                            label: "edge".into(),
+                        })
+                        .collect();
+                    self.atlas_graph.settled = false;
+                }
+                if ui.button("Load Event Graph").clicked() {
+                    self.atlas_graph.nodes = self
+                        .observatory
+                        .iter()
+                        .rev()
+                        .take(12)
+                        .enumerate()
+                        .map(|(i, ev)| graph_view::GraphNodeItem {
+                            id: format!("ev-{}", ev.seq),
+                            label: ev.stage.clone(),
+                            category: if ev.is_error { "error" } else { "event" }.into(),
+                            provenance: "actual".into(),
+                            detail: ev.detail.clone(),
+                            pos: egui::vec2(
+                                30.0 + ((i % 4) as f32) * 165.0,
+                                30.0 + ((i / 4) as f32) * 76.0,
+                            ),
+                            vel: egui::Vec2::ZERO,
+                        })
+                        .collect();
+                    self.atlas_graph.edges = (0..self.atlas_graph.nodes.len().saturating_sub(1))
+                        .map(|i| graph_view::GraphEdgeItem {
+                            from: i,
+                            to: i + 1,
+                            label: "next".into(),
+                        })
+                        .collect();
+                    self.atlas_graph.settled = false;
+                }
+            });
+            self.atlas_graph.render(
+                ui,
+                p,
+                "Graph empty. Click 'Load Workflow Graph' or 'Load Event Graph' to inspect actual Orchestra records.",
+            );
+            ui.add_space(6.0);
             if self.observatory.is_empty() {
                 ui.label(
                     RichText::new("No execution events yet. Submit a task in AI Chat or run a Shield/OpenCode/VEX check.")
