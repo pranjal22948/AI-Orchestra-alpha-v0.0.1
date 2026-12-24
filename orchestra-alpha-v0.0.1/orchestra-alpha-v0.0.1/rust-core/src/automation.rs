@@ -578,13 +578,14 @@ impl AutomationEngine {
                         r["status"] = json!("blocked_shield");
                         r["shield_decision"] = dec.to_json();
                     } else {
+                        let auth = crate::adapters::opencode_auth_header();
                         let model_ref = match (oc.provider, oc.model) {
                             (Some(p), Some(m)) => Some((p, m)),
                             _ => None,
                         };
                         match crate::adapters::opencode_create_session(
                             oc.base_url,
-                            None,
+                            auth.as_deref(),
                             "orchestra-automation",
                             None,
                             model_ref,
@@ -594,7 +595,7 @@ impl AutomationEngine {
                                 let sid = created["data"]["id"].as_str().unwrap_or("").to_string();
                                 let turn = crate::adapters::opencode_prompt_and_wait(
                                     oc.base_url,
-                                    None,
+                                    auth.as_deref(),
                                     &sid,
                                     &payload,
                                     oc.wait_ms,
@@ -602,7 +603,7 @@ impl AutomationEngine {
                                 );
                                 let _ = crate::adapters::opencode_delete_session(
                                     oc.base_url,
-                                    None,
+                                    auth.as_deref(),
                                     &sid,
                                     oc.timeout_ms,
                                 );
