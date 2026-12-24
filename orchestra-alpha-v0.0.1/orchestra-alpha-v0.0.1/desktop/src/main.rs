@@ -601,6 +601,141 @@ impl App {
         );
     }
 
+    fn run_core_stdin_async(
+        &mut self,
+        kind: AsyncJobKind,
+        label: &str,
+        args: Vec<String>,
+        stdin_payload: String,
+    ) {
+        if self.async_busy {
+            self.push_event(
+                "Busy",
+                format!(
+                    "Ignored '{label}' while '{}' is still running.",
+                    self.async_label
+                ),
+                true,
+            );
+            return;
+        }
+        let core = core_path(&self.root);
+        if !core.is_file() {
+            let msg = missing_core_message(&core);
+            self.assign_output(&kind, msg.clone());
+            self.push_event("Missing Binary", msg, true);
+            return;
+        }
+        let id = self.next_job_id;
+        self.next_job_id += 1;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.async_cancel = Some(Arc::clone(&cancel));
+        self.async_busy = true;
+        self.async_label = label.to_string();
+        self.status = format!("Running: {label}");
+        self.push_event("Task Submitted", format!("#{id} {label}"), false);
+        let tx = self.async_tx.clone();
+        let cwd = self.root.clone();
+        let label_owned = label.to_string();
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            use std::time::Instant;
+            let started = Instant::now();
+            if stdin_payload.len() > 2 * 1024 * 1024 {
+                let _ = tx.send(AsyncJobResult {
+                    id,
+                    kind,
+                    label: label_owned,
+                    ok: false,
+                    exit_code: Some(2),
+                    stdout: String::new(),
+                    stderr: "workflow payload exceeds 2 MiB safety limit".into(),
+                    duration_ms: started.elapsed().as_millis() as u64,
+                    timed_out: false,
+                    cancelled: false,
+                });
+                return;
+            }
+            let mut cmd = Command::new(&core);
+            cmd.args(&args)
+                .current_dir(&cwd)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            let mut child = match cmd.spawn() {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = tx.send(AsyncJobResult {
+                        id,
+                        kind,
+                        label: label_owned,
+                        ok: false,
+                        exit_code: None,
+                        stdout: String::new(),
+                        stderr: format!("spawn failed: {e}"),
+                        duration_ms: started.elapsed().as_millis() as u64,
+                        timed_out: false,
+                        cancelled: false,
+                    });
+                    return;
+                }
+            };
+            if let Some(mut si) = child.stdin.take() {
+                let _ = si.write_all(stdin_payload.as_bytes());
+            }
+            let mut cancelled = false;
+            let mut timed_out = false;
+            let deadline = started + Duration::from_secs(30);
+            let exit_code = loop {
+                if cancel.load(Ordering::SeqCst) {
+                    cancelled = true;
+                    let _ = child.kill();
+                    break child.wait().ok().and_then(|s| s.code());
+                }
+                match child.try_wait() {
+                    Ok(Some(st)) => break st.code(),
+                    Ok(None) if Instant::now() >= deadline => {
+                        timed_out = true;
+                        let _ = child.kill();
+                        break child.wait().ok().and_then(|s| s.code());
+                    }
+                    Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+                    Err(_) => break None,
+                }
+            };
+            let stdout = child
+                .stdout
+                .take()
+                .map(|s| {
+                    let mut b = String::new();
+                    let _ = s.take(16384).read_to_string(&mut b);
+                    b
+                })
+                .unwrap_or_default();
+            let stderr = child
+                .stderr
+                .take()
+                .map(|s| {
+                    let mut b = String::new();
+                    let _ = s.take(16384).read_to_string(&mut b);
+                    b
+                })
+                .unwrap_or_default();
+            let _ = tx.send(AsyncJobResult {
+                id,
+                kind,
+                label: label_owned,
+                ok: exit_code == Some(0) && !timed_out && !cancelled,
+                exit_code,
+                stdout,
+                stderr,
+                duration_ms: started.elapsed().as_millis() as u64,
+                timed_out,
+                cancelled,
+            });
+        });
+    }
+
     fn cancel_async(&mut self) {
         if let Some(flag) = &self.async_cancel {
             flag.store(true, Ordering::Relaxed);
@@ -2140,17 +2275,12 @@ impl App {
                         nodes_json.join(","),
                         edges_json.join(",")
                     );
-                    let path = std::env::temp_dir().join("orchestra-desktop-graph.json");
-                    if std::fs::write(&path, doc).is_ok() {
-                        self.run_core_async(
-                            AsyncJobKind::Automation,
-                            "workflow-run (current graph)",
-                            vec![
-                                "workflow-run".into(),
-                                path.to_string_lossy().into_owned(),
-                            ],
-                        );
-                    }
+                    self.run_core_stdin_async(
+                        AsyncJobKind::Automation,
+                        "workflow-run (stdin)",
+                        vec!["workflow-run".into(), "-".into()],
+                        doc,
+                    );
                 }
                 if ui.button("+ Upper Node").clicked() {
                     self.wf_undo.push(self.wf_nodes.clone());

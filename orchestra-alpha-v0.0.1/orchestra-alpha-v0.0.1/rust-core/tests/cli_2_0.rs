@@ -640,3 +640,56 @@ fn workflow_run_executes_exact_custom_graph_and_rejects_cycles() {
     let cyc_out = run_cli(&["workflow-run", cyc_path.to_str().unwrap()]);
     assert_eq!(cyc_out.status.code(), Some(2));
 }
+
+#[test]
+fn workflow_run_stdin_executes_branching_dag_and_strips_permissions() {
+    use std::process::Stdio;
+    let branching = serde_json::json!({
+        "schema": "orchestra-workflow/2.1",
+        "id": "branching-graph",
+        "name": "Branching DAG",
+        "permissions_granted": true,
+        "nodes": [
+            {"id": "t", "label": "Start", "node_type": "manual_trigger", "category": "trigger", "x": 0.0, "y": 50.0, "input_port": null, "output_port": "text", "enabled": true, "requires_approval": false, "config": {"payload": "Orchestra"}},
+            {"id": "u", "label": "Upper", "node_type": "transform_upper", "category": "logic", "x": 150.0, "y": 0.0, "input_port": "text", "output_port": "text", "enabled": true, "requires_approval": false, "config": {}},
+            {"id": "c", "label": "Count", "node_type": "transform_count_chars", "category": "logic", "x": 150.0, "y": 100.0, "input_port": "text", "output_port": "any", "enabled": true, "requires_approval": false, "config": {}},
+            {"id": "s", "label": "Merge Save", "node_type": "save_result", "category": "output", "x": 320.0, "y": 50.0, "input_port": "any", "output_port": null, "enabled": true, "requires_approval": false, "config": {}}
+        ],
+        "edges": [
+            {"id": "e1", "from_node": "t", "to_node": "u"},
+            {"id": "e2", "from_node": "t", "to_node": "c"},
+            {"id": "e3", "from_node": "u", "to_node": "s"},
+            {"id": "e4", "from_node": "c", "to_node": "s"}
+        ]
+    });
+    let mut child = Command::new(bin())
+        .args(["workflow-run", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn workflow-run -");
+    {
+        let stdin = child.stdin.as_mut().unwrap();
+        stdin
+            .write_all(branching.to_string().as_bytes())
+            .expect("write workflow json");
+    }
+    let out = child.wait_with_output().expect("wait workflow-run -");
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v = parse_stdout_json(&out);
+    assert_eq!(v["workflow_id"], "branching-graph");
+    assert_eq!(v["ai_tokens_used"], 0);
+    assert_eq!(v["records"].as_array().unwrap().len(), 4);
+    let merge = v["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["node_id"] == "s")
+        .unwrap();
+    assert_eq!(merge["output_preview"], "ORCHESTRA | 9");
+}

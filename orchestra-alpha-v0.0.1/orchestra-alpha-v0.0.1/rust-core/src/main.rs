@@ -3381,7 +3381,9 @@ fn main() -> Result<()> {
             let raw = if a[1] == "-" {
                 use std::io::Read;
                 let mut buf = String::new();
-                std::io::stdin().read_to_string(&mut buf)?;
+                std::io::stdin()
+                    .take((2 * 1024 * 1024 + 1) as u64)
+                    .read_to_string(&mut buf)?;
                 buf
             } else {
                 fs::read_to_string(&a[1])?
