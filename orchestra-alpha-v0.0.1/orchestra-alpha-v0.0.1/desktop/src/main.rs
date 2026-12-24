@@ -80,7 +80,10 @@ fn m3_card(ui: &mut egui::Ui, p: M3Palette, add_contents: impl FnOnce(&mut egui:
         .stroke(Stroke::new(1.0_f32, p.outline_variant))
         .corner_radius(CornerRadius::same(16))
         .inner_margin(Margin::same(16))
-        .show(ui, add_contents);
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            add_contents(ui);
+        });
 }
 
 fn m3_kpi_tile(ui: &mut egui::Ui, p: M3Palette, label: &str, value: &str, accent: Color32) {
@@ -1234,13 +1237,18 @@ impl eframe::App for App {
             apply_material3_theme(ctx, p, self.theme == ThemeMode::Dark);
             self.theme_applied = true;
         }
-        // Global Ctrl+K command palette shortcut
-        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::K)) {
+        // Global Ctrl+K command palette shortcut (consumed so focused editors do not swallow it).
+        let toggle_palette = ctx.input_mut(|i| {
+            i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)
+                || i.consume_key(egui::Modifiers::CTRL, egui::Key::K)
+        });
+        if toggle_palette {
             self.cmd_palette_open = !self.cmd_palette_open;
             self.cmd_palette_query.clear();
         }
         if self.cmd_palette_open && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.cmd_palette_open = false;
+            self.cmd_palette_query.clear();
         }
         if self.cmd_palette_open {
             let mut open = self.cmd_palette_open;
@@ -1744,7 +1752,12 @@ impl App {
             });
             ui.add_space(4.0);
             ui.label(RichText::new("Prompt").color(p.on_surface_variant));
-            ui.text_edit_multiline(&mut self.task);
+            ui.add(
+                egui::TextEdit::multiline(&mut self.task)
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(3)
+                    .hint_text("Ask Orchestra or run a deterministic task, e.g. Compute 42 * 13"),
+            );
             ui.horizontal_wrapped(|ui| {
                 egui::ComboBox::from_label("Profile")
                     .selected_text(&self.profile)
