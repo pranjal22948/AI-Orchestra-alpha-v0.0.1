@@ -262,6 +262,9 @@ fn core_path(root: &std::path::Path) -> PathBuf {
         })
 }
 
+type WfNode = (String, String, String, egui::Vec2);
+type WfSnapshot = (Vec<WfNode>, Vec<(usize, usize)>, Option<usize>);
+
 struct App {
     root: PathBuf,
     repo: String,
@@ -367,18 +370,10 @@ struct App {
     nav_collapsed: bool,
     cmd_palette_open: bool,
     cmd_palette_query: String,
-    wf_nodes: Vec<(String, String, String, egui::Vec2)>,
+    wf_nodes: Vec<WfNode>,
     wf_edges: Vec<(usize, usize)>,
-    wf_undo: Vec<(
-        Vec<(String, String, String, egui::Vec2)>,
-        Vec<(usize, usize)>,
-        Option<usize>,
-    )>,
-    wf_redo: Vec<(
-        Vec<(String, String, String, egui::Vec2)>,
-        Vec<(usize, usize)>,
-        Option<usize>,
-    )>,
+    wf_undo: Vec<WfSnapshot>,
+    wf_redo: Vec<WfSnapshot>,
     wf_selected: Option<usize>,
     wf_pan: egui::Vec2,
     wf_zoom: f32,
