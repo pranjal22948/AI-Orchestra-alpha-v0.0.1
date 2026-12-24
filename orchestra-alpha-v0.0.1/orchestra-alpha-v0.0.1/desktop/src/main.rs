@@ -367,6 +367,7 @@ struct App {
     cmd_palette_open: bool,
     cmd_palette_query: String,
     wf_nodes: Vec<(String, String, String, egui::Vec2)>,
+    wf_edges: Vec<(usize, usize)>,
     wf_undo: Vec<Vec<(String, String, String, egui::Vec2)>>,
     wf_redo: Vec<Vec<(String, String, String, egui::Vec2)>>,
     wf_selected: Option<usize>,
@@ -535,6 +536,7 @@ impl App {
                     egui::vec2(645.0, 70.0),
                 ),
             ],
+            wf_edges: vec![(0, 1), (1, 2), (2, 3)],
             wf_undo: Vec::new(),
             wf_redo: Vec::new(),
             wf_selected: Some(0),
@@ -683,6 +685,21 @@ impl App {
             if let Some(mut si) = child.stdin.take() {
                 let _ = si.write_all(stdin_payload.as_bytes());
             }
+            // Drain stdout and stderr concurrently to avoid pipe-full deadlocks.
+            let stdout_handle = child.stdout.take().map(|s| {
+                std::thread::spawn(move || {
+                    let mut b = String::new();
+                    let _ = s.take(65536).read_to_string(&mut b);
+                    b
+                })
+            });
+            let stderr_handle = child.stderr.take().map(|s| {
+                std::thread::spawn(move || {
+                    let mut b = String::new();
+                    let _ = s.take(65536).read_to_string(&mut b);
+                    b
+                })
+            });
             let mut cancelled = false;
             let mut timed_out = false;
             let deadline = started + Duration::from_secs(30);
@@ -703,23 +720,11 @@ impl App {
                     Err(_) => break None,
                 }
             };
-            let stdout = child
-                .stdout
-                .take()
-                .map(|s| {
-                    let mut b = String::new();
-                    let _ = s.take(16384).read_to_string(&mut b);
-                    b
-                })
+            let stdout = stdout_handle
+                .and_then(|h| h.join().ok())
                 .unwrap_or_default();
-            let stderr = child
-                .stderr
-                .take()
-                .map(|s| {
-                    let mut b = String::new();
-                    let _ = s.take(16384).read_to_string(&mut b);
-                    b
-                })
+            let stderr = stderr_handle
+                .and_then(|h| h.join().ok())
                 .unwrap_or_default();
             let _ = tx.send(AsyncJobResult {
                 id,
@@ -2263,12 +2268,14 @@ impl App {
                         ));
                     }
                     let mut edges_json = Vec::new();
-                    for i in 0..self.wf_nodes.len().saturating_sub(1) {
-                        edges_json.push(format!(
-                            "{{\"id\":\"e{i}\",\"from_node\":\"{}\",\"to_node\":\"{}\"}}",
-                            self.wf_nodes[i].0,
-                            self.wf_nodes[i + 1].0
-                        ));
+                    for (ei, &(u, v)) in self.wf_edges.iter().enumerate() {
+                        if let (Some(src), Some(dst)) = (self.wf_nodes.get(u), self.wf_nodes.get(v))
+                        {
+                            edges_json.push(format!(
+                                "{{\"id\":\"e{ei}\",\"from_node\":\"{}\",\"to_node\":\"{}\"}}",
+                                src.0, dst.0
+                            ));
+                        }
                     }
                     let doc = format!(
                         "{{\"schema\":\"orchestra-workflow/2.1\",\"id\":\"desktop-edited-graph\",\"name\":\"Desktop Graph\",\"permissions_granted\":false,\"nodes\":[{}],\"edges\":[{}]}}",
@@ -2286,14 +2293,39 @@ impl App {
                     self.wf_undo.push(self.wf_nodes.clone());
                     self.wf_redo.clear();
                     let next = self.wf_nodes.len() + 1;
-                    let x = 30.0 + (self.wf_nodes.len() as f32) * 205.0;
+                    let new_idx = self.wf_nodes.len();
+                    let x = 30.0 + (new_idx as f32) * 205.0;
                     self.wf_nodes.push((
                         format!("n{next}-upper"),
                         "Uppercase Transform".into(),
                         "logic · text→text".into(),
                         egui::vec2(x, 70.0),
                     ));
-                    self.wf_selected = Some(self.wf_nodes.len() - 1);
+                    if let Some(sel) = self.wf_selected {
+                        if sel < new_idx {
+                            self.wf_edges.push((sel, new_idx));
+                        }
+                    }
+                    self.wf_selected = Some(new_idx);
+                }
+                if ui.button("+ Count Node").clicked() {
+                    self.wf_undo.push(self.wf_nodes.clone());
+                    self.wf_redo.clear();
+                    let next = self.wf_nodes.len() + 1;
+                    let new_idx = self.wf_nodes.len();
+                    let x = 30.0 + (new_idx as f32) * 205.0;
+                    self.wf_nodes.push((
+                        format!("n{next}-count"),
+                        "Char Count".into(),
+                        "logic · text→any".into(),
+                        egui::vec2(x, 140.0),
+                    ));
+                    if let Some(sel) = self.wf_selected {
+                        if sel < new_idx {
+                            self.wf_edges.push((sel, new_idx));
+                        }
+                    }
+                    self.wf_selected = Some(new_idx);
                 }
                 if ui.button("Delete Selected").clicked() && self.wf_nodes.len() > 1 {
                     if let Some(sel) = self.wf_selected {
@@ -2301,6 +2333,18 @@ impl App {
                             self.wf_undo.push(self.wf_nodes.clone());
                             self.wf_redo.clear();
                             self.wf_nodes.remove(sel);
+                            self.wf_edges.retain_mut(|(u, v)| {
+                                if *u == sel || *v == sel {
+                                    return false;
+                                }
+                                if *u > sel {
+                                    *u -= 1;
+                                }
+                                if *v > sel {
+                                    *v -= 1;
+                                }
+                                true
+                            });
                             self.wf_selected = Some(sel.min(self.wf_nodes.len() - 1));
                         }
                     }
@@ -2376,16 +2420,17 @@ impl App {
                 gx += step;
             }
             let node_size = egui::vec2(170.0 * z, 68.0 * z);
-            // Draw Bézier edges between consecutive pipeline nodes
-            for i in 0..self.wf_nodes.len().saturating_sub(1) {
+            // Draw Bézier edges from real editable `wf_edges`
+            for &(u, v) in &self.wf_edges {
+                let (Some(src), Some(dst)) = (self.wf_nodes.get(u), self.wf_nodes.get(v)) else {
+                    continue;
+                };
                 let p1 = canvas_rect.min
                     + self.wf_pan
-                    + self.wf_nodes[i].3 * z
+                    + src.3 * z
                     + egui::vec2(node_size.x, node_size.y * 0.5);
-                let p2 = canvas_rect.min
-                    + self.wf_pan
-                    + self.wf_nodes[i + 1].3 * z
-                    + egui::vec2(0.0, node_size.y * 0.5);
+                let p2 =
+                    canvas_rect.min + self.wf_pan + dst.3 * z + egui::vec2(0.0, node_size.y * 0.5);
                 let ctrl = (p2.x - p1.x).abs().max(40.0 * z) * 0.5;
                 let curve = egui::epaint::CubicBezierShape::from_points_stroke(
                     [
@@ -3245,8 +3290,11 @@ impl App {
                 ui.label("Target:");
                 for (label, id) in [
                     ("Iris Xe 16G (dev)", "intel-iris-xe-16g"),
-                    ("RTX 5080 Laptop 64G*", "rtx-5080-laptop-64g"),
-                    ("RTX Spark 64G*", "rtx-spark-64g"),
+                    ("5080 32G*", "rtx-5080-laptop-32g"),
+                    ("5080 64G*", "rtx-5080-laptop-64g"),
+                    ("5080 96G*", "rtx-5080-laptop-96g"),
+                    ("Spark 64G*", "rtx-spark-64g"),
+                    ("Spark 128G*", "rtx-spark-128g"),
                 ] {
                     if ui.selectable_label(self.aie_target == id, label).clicked() {
                         self.aie_target = id.into();
