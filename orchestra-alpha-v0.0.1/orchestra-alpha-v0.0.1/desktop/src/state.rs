@@ -38,21 +38,21 @@ pub struct M3Palette {
 }
 
 pub const M3_DARK: M3Palette = M3Palette {
-    surface: Color32::from_rgb(14, 17, 23),
-    surface_container: Color32::from_rgb(22, 27, 38),
-    surface_container_high: Color32::from_rgb(31, 38, 54),
-    outline_variant: Color32::from_rgb(47, 57, 78),
-    primary: Color32::from_rgb(168, 199, 250),
-    on_primary: Color32::from_rgb(6, 46, 111),
-    primary_container: Color32::from_rgb(27, 58, 107),
-    secondary: Color32::from_rgb(194, 231, 255),
-    tertiary: Color32::from_rgb(208, 188, 255),
-    success: Color32::from_rgb(109, 213, 140),
-    warning: Color32::from_rgb(253, 214, 99),
-    error_container: Color32::from_rgb(140, 29, 24),
-    on_surface: Color32::from_rgb(227, 232, 242),
-    on_surface_variant: Color32::from_rgb(160, 172, 194),
-    code_bg: Color32::from_rgb(10, 13, 19),
+    surface: Color32::from_rgb(12, 13, 16),           // #0C0D10
+    surface_container: Color32::from_rgb(20, 22, 27), // #14161B
+    surface_container_high: Color32::from_rgb(28, 31, 38), // #1C1F26
+    outline_variant: Color32::from_rgb(48, 52, 61),   // #30343D
+    primary: Color32::from_rgb(167, 139, 250),        // #A78BFA
+    on_primary: Color32::from_rgb(12, 13, 16),
+    primary_container: Color32::from_rgb(46, 36, 78),
+    secondary: Color32::from_rgb(196, 181, 253),
+    tertiary: Color32::from_rgb(148, 163, 184),
+    success: Color32::from_rgb(74, 222, 128),
+    warning: Color32::from_rgb(250, 204, 21),
+    error_container: Color32::from_rgb(127, 29, 29),
+    on_surface: Color32::from_rgb(231, 233, 238), // #E7E9EE
+    on_surface_variant: Color32::from_rgb(146, 151, 163), // #9297A3
+    code_bg: Color32::from_rgb(10, 11, 14),
 };
 
 pub const M3_LIGHT: M3Palette = M3Palette {

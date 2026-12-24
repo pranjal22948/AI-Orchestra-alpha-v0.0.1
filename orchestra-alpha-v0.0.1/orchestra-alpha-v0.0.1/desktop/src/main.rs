@@ -363,6 +363,12 @@ struct App {
     status: String,
     log_tail: String,
     log_dirty: bool,
+    // Command palette (Ctrl+K) & interactive workflow canvas
+    cmd_palette_open: bool,
+    cmd_palette_query: String,
+    wf_nodes: Vec<(String, String, String, egui::Vec2)>,
+    wf_selected: Option<usize>,
+    wf_pan: egui::Vec2,
 }
 
 impl App {
@@ -493,6 +499,36 @@ impl App {
             status: "Ready".into(),
             log_tail: String::new(),
             log_dirty: true,
+            cmd_palette_open: false,
+            cmd_palette_query: String::new(),
+            wf_nodes: vec![
+                (
+                    "n1-trigger".into(),
+                    "Manual Trigger".into(),
+                    "trigger · text".into(),
+                    egui::vec2(30.0, 70.0),
+                ),
+                (
+                    "n2-upper".into(),
+                    "Uppercase Transform".into(),
+                    "logic · text→text".into(),
+                    egui::vec2(235.0, 70.0),
+                ),
+                (
+                    "n3-count".into(),
+                    "Char Count".into(),
+                    "logic · text→any".into(),
+                    egui::vec2(440.0, 70.0),
+                ),
+                (
+                    "n4-save".into(),
+                    "Result Preview".into(),
+                    "output · any".into(),
+                    egui::vec2(645.0, 70.0),
+                ),
+            ],
+            wf_selected: Some(0),
+            wf_pan: egui::Vec2::ZERO,
         }
     }
 
@@ -997,6 +1033,103 @@ impl eframe::App for App {
         if !self.theme_applied {
             apply_material3_theme(ctx, p, self.theme == ThemeMode::Dark);
             self.theme_applied = true;
+        }
+        // Global Ctrl+K command palette shortcut
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::K)) {
+            self.cmd_palette_open = !self.cmd_palette_open;
+            self.cmd_palette_query.clear();
+        }
+        if self.cmd_palette_open && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.cmd_palette_open = false;
+        }
+        if self.cmd_palette_open {
+            let mut open = self.cmd_palette_open;
+            egui::Window::new("Command Palette (Ctrl+K)")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 64.0))
+                .fixed_size(egui::vec2(460.0, 320.0))
+                .show(ctx, |ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.cmd_palette_query)
+                            .hint_text("Search workspaces or actions…")
+                            .desired_width(f32::INFINITY),
+                    );
+                    ui.separator();
+                    let q = self.cmd_palette_query.trim().to_ascii_lowercase();
+                    let mut chosen: Option<&str> = None;
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        for (label, id) in [
+                            ("Go to Chat", "tab:chat"),
+                            ("Go to Agents", "tab:agents"),
+                            ("Go to Automation & Workflow Studio", "tab:auto"),
+                            ("Go to Observatory", "tab:obs"),
+                            ("Go to Shield Center", "tab:shield"),
+                            ("Go to Compute & AIE", "tab:compute"),
+                            ("Go to VEX Experience", "tab:vex"),
+                            ("Go to Git Workspace", "tab:git"),
+                            ("Go to Terminal", "tab:term"),
+                            ("Go to Storage & Fabric", "tab:storage"),
+                            (
+                                "Action: Run Deterministic Workflow Demo (0 tokens)",
+                                "act:wf-demo",
+                            ),
+                            ("Action: Inspect AIE Backends", "act:aie-backends"),
+                            ("Action: Toggle Dark / Light Theme", "act:theme"),
+                            ("Action: Emergency Stop Active Job", "act:stop"),
+                        ] {
+                            if (q.is_empty() || label.to_ascii_lowercase().contains(&q))
+                                && ui.selectable_label(false, label).clicked()
+                            {
+                                chosen = Some(id);
+                            }
+                        }
+                    });
+                    if let Some(id) = chosen {
+                        self.cmd_palette_open = false;
+                        match id {
+                            "tab:chat" => self.tab = ControlTab::Chat,
+                            "tab:agents" => self.tab = ControlTab::Agents,
+                            "tab:auto" => self.tab = ControlTab::Automation,
+                            "tab:obs" => self.tab = ControlTab::Observatory,
+                            "tab:shield" => self.tab = ControlTab::Shield,
+                            "tab:compute" => self.tab = ControlTab::Compute,
+                            "tab:vex" => self.tab = ControlTab::Vex,
+                            "tab:git" => self.tab = ControlTab::Git,
+                            "tab:term" => self.tab = ControlTab::Terminal,
+                            "tab:storage" => self.tab = ControlTab::Storage,
+                            "act:wf-demo" => {
+                                self.tab = ControlTab::Automation;
+                                self.run_core_async(
+                                    AsyncJobKind::Automation,
+                                    "workflow-run-demo",
+                                    vec!["workflow-run-demo".into()],
+                                );
+                            }
+                            "act:aie-backends" => {
+                                self.tab = ControlTab::Compute;
+                                self.run_core_async(
+                                    AsyncJobKind::Advisory,
+                                    "aie-backends",
+                                    vec!["aie-backends".into()],
+                                );
+                            }
+                            "act:theme" => {
+                                self.theme = self.theme.toggle();
+                                self.theme_applied = false;
+                            }
+                            "act:stop" => {
+                                self.cancel_async();
+                                self.stop_child();
+                            }
+                            _ => {}
+                        }
+                    }
+                });
+            if !open {
+                self.cmd_palette_open = false;
+            }
         }
         while let Ok(s) = self.rx.try_recv() {
             self.history.push_sample(&s);
@@ -1929,6 +2062,151 @@ impl App {
                     .show(ui, |ui| {
                         ui.monospace(&self.automation_output);
                     });
+            }
+        });
+        ui.add_space(8.0);
+        m3_card(ui, p, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Interactive Workflow Canvas (n8n-inspired · Zero AI Tokens)")
+                        .strong()
+                        .color(p.primary),
+                );
+                if ui.button("Run Demo Workflow (0 tokens)").clicked() {
+                    self.run_core_async(
+                        AsyncJobKind::Automation,
+                        "workflow-run-demo",
+                        vec!["workflow-run-demo".into()],
+                    );
+                }
+                if ui.button("Reset Layout").clicked() {
+                    self.wf_pan = egui::Vec2::ZERO;
+                    for (idx, (_, _, _, pos)) in self.wf_nodes.iter_mut().enumerate() {
+                        *pos = egui::vec2(30.0 + (idx as f32) * 205.0, 70.0);
+                    }
+                }
+            });
+            let (canvas_rect, bg_resp) = ui
+                .allocate_exact_size(egui::vec2(ui.available_width(), 220.0), egui::Sense::drag());
+            if bg_resp.dragged() {
+                self.wf_pan += bg_resp.drag_delta();
+            }
+            let painter = ui.painter_at(canvas_rect);
+            painter.rect_filled(canvas_rect, 8.0, p.code_bg);
+            painter.rect_stroke(
+                canvas_rect,
+                8.0,
+                egui::Stroke::new(1.0, p.outline_variant),
+                egui::StrokeKind::Inside,
+            );
+            // Subtle dotted grid
+            let step = 24.0;
+            let mut gx = canvas_rect.left() + (self.wf_pan.x.rem_euclid(step));
+            while gx < canvas_rect.right() {
+                let mut gy = canvas_rect.top() + (self.wf_pan.y.rem_euclid(step));
+                while gy < canvas_rect.bottom() {
+                    painter.circle_filled(egui::pos2(gx, gy), 1.0, p.outline_variant);
+                    gy += step;
+                }
+                gx += step;
+            }
+            let node_size = egui::vec2(170.0, 68.0);
+            // Draw Bézier edges between consecutive pipeline nodes
+            for i in 0..self.wf_nodes.len().saturating_sub(1) {
+                let p1 = canvas_rect.min
+                    + self.wf_pan
+                    + self.wf_nodes[i].3
+                    + egui::vec2(node_size.x, node_size.y * 0.5);
+                let p2 = canvas_rect.min
+                    + self.wf_pan
+                    + self.wf_nodes[i + 1].3
+                    + egui::vec2(0.0, node_size.y * 0.5);
+                let ctrl = (p2.x - p1.x).abs().max(40.0) * 0.5;
+                let curve = egui::epaint::CubicBezierShape::from_points_stroke(
+                    [
+                        p1,
+                        egui::pos2(p1.x + ctrl, p1.y),
+                        egui::pos2(p2.x - ctrl, p2.y),
+                        p2,
+                    ],
+                    false,
+                    Color32::TRANSPARENT,
+                    egui::Stroke::new(2.0, p.primary),
+                );
+                painter.add(curve);
+            }
+            let run_ok = self.automation_output.contains("\"ok\": true")
+                && self
+                    .automation_output
+                    .contains("demo-deterministic-pipeline");
+            // Draw & interact with draggable nodes
+            for idx in 0..self.wf_nodes.len() {
+                let (id, label, meta, offset) = self.wf_nodes[idx].clone();
+                let rect =
+                    egui::Rect::from_min_size(canvas_rect.min + self.wf_pan + offset, node_size);
+                let resp = ui.interact(
+                    rect,
+                    ui.make_persistent_id(("wf_node", idx)),
+                    egui::Sense::click_and_drag(),
+                );
+                if resp.clicked() {
+                    self.wf_selected = Some(idx);
+                }
+                if resp.dragged() {
+                    self.wf_nodes[idx].3 += resp.drag_delta();
+                }
+                let selected = self.wf_selected == Some(idx);
+                let stroke_color = if selected {
+                    p.primary
+                } else if run_ok {
+                    p.success
+                } else {
+                    p.outline_variant
+                };
+                painter.rect_filled(rect, 8.0, p.surface_container_high);
+                painter.rect_stroke(
+                    rect,
+                    8.0,
+                    egui::Stroke::new(if selected { 2.0 } else { 1.0 }, stroke_color),
+                    egui::StrokeKind::Inside,
+                );
+                painter.text(
+                    rect.min + egui::vec2(10.0, 12.0),
+                    egui::Align2::LEFT_TOP,
+                    label,
+                    egui::FontId::proportional(13.0),
+                    p.on_surface,
+                );
+                painter.text(
+                    rect.min + egui::vec2(10.0, 34.0),
+                    egui::Align2::LEFT_TOP,
+                    meta,
+                    egui::FontId::monospace(10.5),
+                    p.on_surface_variant,
+                );
+                let status_txt = if run_ok { "completed" } else { "idle" };
+                let status_col = if run_ok {
+                    p.success
+                } else {
+                    p.on_surface_variant
+                };
+                painter.text(
+                    rect.min + egui::vec2(10.0, 50.0),
+                    egui::Align2::LEFT_TOP,
+                    format!("{id} · {status_txt}"),
+                    egui::FontId::monospace(9.5),
+                    status_col,
+                );
+            }
+            if let Some(sel) = self.wf_selected.and_then(|i| self.wf_nodes.get(i)) {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Selected Node:").strong().color(p.secondary));
+                    ui.monospace(format!(
+                        "{} ({}) @ ({:.0}, {:.0}) — {}",
+                        sel.1, sel.0, sel.3.x, sel.3.y, sel.2
+                    ));
+                });
             }
         });
     }
