@@ -3365,7 +3365,10 @@ fn main() -> Result<()> {
         }
         Some("workflow-run-demo") => {
             let mut wf = graph_studio::deterministic_demo_workflow();
-            if let Some(payload) = a.windows(2).find(|w| w[0] == "--payload").map(|w| w[1].clone())
+            if let Some(payload) = a
+                .windows(2)
+                .find(|w| w[0] == "--payload")
+                .map(|w| w[1].clone())
             {
                 if let Some(trig) = wf.nodes.first_mut() {
                     trig.config.insert("payload".into(), payload);
@@ -3373,6 +3376,22 @@ fn main() -> Result<()> {
             }
             let report = graph_studio::execute_deterministic_workflow(&wf);
             println!("{}", serde_json::to_string_pretty(&report.to_json())?);
+        }
+        Some("workflow-run") if a.len() >= 2 => {
+            let raw = if a[1] == "-" {
+                use std::io::Read;
+                let mut buf = String::new();
+                std::io::stdin().read_to_string(&mut buf)?;
+                buf
+            } else {
+                fs::read_to_string(&a[1])?
+            };
+            let wf = graph_studio::parse_workflow_json(&raw).map_err(|e| err(&e))?;
+            let report = graph_studio::execute_deterministic_workflow(&wf);
+            println!("{}", serde_json::to_string_pretty(&report.to_json())?);
+            if !report.valid || !report.ok {
+                std::process::exit(2);
+            }
         }
         Some("telemetry") => println!("{}", serde_json::to_string_pretty(&mem()?)?),
         Some("serve") => {

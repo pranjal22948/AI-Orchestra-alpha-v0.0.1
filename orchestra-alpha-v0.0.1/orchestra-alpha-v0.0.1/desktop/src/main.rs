@@ -2087,13 +2087,70 @@ impl App {
                         .strong()
                         .color(p.primary),
                 );
-                if ui.button("Run Demo Workflow (0 tokens)").clicked() {
-                    let payload = self.wf_payload.clone();
-                    self.run_core_async(
-                        AsyncJobKind::Automation,
-                        "workflow-run-demo",
-                        vec!["workflow-run-demo".into(), "--payload".into(), payload],
+                if ui.button("Run Current Graph (0 tokens)").clicked() {
+                    let mut nodes_json = Vec::new();
+                    for (idx, (id, label, meta, pos)) in self.wf_nodes.iter().enumerate() {
+                        let (node_type, cat, in_port, out_port, cfg) = if idx == 0 {
+                            let escaped = self
+                                .wf_payload
+                                .replace('\\', "\\\\")
+                                .replace('"', "\\\"");
+                            (
+                                "manual_trigger",
+                                "trigger",
+                                "null",
+                                "\"text\"",
+                                format!("{{\"payload\":\"{escaped}\"}}"),
+                            )
+                        } else if meta.contains("output") {
+                            ("save_result", "output", "\"any\"", "null", "{}".into())
+                        } else if id.contains("count") {
+                            (
+                                "transform_count_chars",
+                                "logic",
+                                "\"text\"",
+                                "\"any\"",
+                                "{}".into(),
+                            )
+                        } else {
+                            (
+                                "transform_upper",
+                                "logic",
+                                "\"text\"",
+                                "\"text\"",
+                                "{}".into(),
+                            )
+                        };
+                        let esc_label = label.replace('\\', "\\\\").replace('"', "\\\"");
+                        nodes_json.push(format!(
+                            "{{\"id\":\"{id}\",\"label\":\"{esc_label}\",\"node_type\":\"{node_type}\",\"category\":\"{cat}\",\"x\":{:.1},\"y\":{:.1},\"input_port\":{in_port},\"output_port\":{out_port},\"enabled\":true,\"requires_approval\":false,\"config\":{cfg}}}",
+                            pos.x, pos.y
+                        ));
+                    }
+                    let mut edges_json = Vec::new();
+                    for i in 0..self.wf_nodes.len().saturating_sub(1) {
+                        edges_json.push(format!(
+                            "{{\"id\":\"e{i}\",\"from_node\":\"{}\",\"to_node\":\"{}\"}}",
+                            self.wf_nodes[i].0,
+                            self.wf_nodes[i + 1].0
+                        ));
+                    }
+                    let doc = format!(
+                        "{{\"schema\":\"orchestra-workflow/2.1\",\"id\":\"desktop-edited-graph\",\"name\":\"Desktop Graph\",\"permissions_granted\":false,\"nodes\":[{}],\"edges\":[{}]}}",
+                        nodes_json.join(","),
+                        edges_json.join(",")
                     );
+                    let path = std::env::temp_dir().join("orchestra-desktop-graph.json");
+                    if std::fs::write(&path, doc).is_ok() {
+                        self.run_core_async(
+                            AsyncJobKind::Automation,
+                            "workflow-run (current graph)",
+                            vec![
+                                "workflow-run".into(),
+                                path.to_string_lossy().into_owned(),
+                            ],
+                        );
+                    }
                 }
                 if ui.button("+ Upper Node").clicked() {
                     self.wf_undo.push(self.wf_nodes.clone());
@@ -2214,9 +2271,10 @@ impl App {
                 painter.add(curve);
             }
             let run_ok = self.automation_output.contains("\"ok\": true")
-                && self
-                    .automation_output
-                    .contains("demo-deterministic-pipeline");
+                && (self.automation_output.contains("desktop-edited-graph")
+                    || self
+                        .automation_output
+                        .contains("demo-deterministic-pipeline"));
             // Draw & interact with draggable nodes
             for idx in 0..self.wf_nodes.len() {
                 let (id, label, meta, offset) = self.wf_nodes[idx].clone();

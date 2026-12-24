@@ -596,3 +596,47 @@ fn aie_cli_backends_and_plan_contract() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn workflow_run_executes_exact_custom_graph_and_rejects_cycles() {
+    let tmp = TempDir::new("orch-wf-custom");
+    let custom = serde_json::json!({
+        "schema": "orchestra-workflow/2.1",
+        "id": "edited-graph",
+        "name": "User Edited",
+        "permissions_granted": true,
+        "nodes": [
+            {"id": "t", "label": "Start", "node_type": "manual_trigger", "category": "trigger", "x": 10.0, "y": 10.0, "input_port": null, "output_port": "text", "enabled": true, "requires_approval": false, "config": {"payload": "native linux"}},
+            {"id": "u", "label": "Upper", "node_type": "transform_upper", "category": "logic", "x": 100.0, "y": 10.0, "input_port": "text", "output_port": "text", "enabled": true, "requires_approval": false, "config": {}},
+            {"id": "s", "label": "Save", "node_type": "save_result", "category": "output", "x": 200.0, "y": 10.0, "input_port": "any", "output_port": null, "enabled": true, "requires_approval": false, "config": {}}
+        ],
+        "edges": [
+            {"id": "e1", "from_node": "t", "to_node": "u"},
+            {"id": "e2", "from_node": "u", "to_node": "s"}
+        ]
+    });
+    let wf_path = tmp.path().join("custom.json");
+    std::fs::write(&wf_path, serde_json::to_string_pretty(&custom).unwrap()).unwrap();
+    let out = run_cli(&["workflow-run", wf_path.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v = parse_stdout_json(&out);
+    assert_eq!(v["workflow_id"], "edited-graph");
+    assert_eq!(v["ai_tokens_used"], 0);
+    assert_eq!(v["records"].as_array().unwrap().len(), 3);
+    assert_eq!(v["records"][2]["output_preview"], "NATIVE LINUX");
+
+    // Cyclic graph must fail with exit code 2.
+    let mut cyc = custom;
+    cyc["edges"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"id": "e-cyc", "from_node": "s", "to_node": "u"}));
+    let cyc_path = tmp.path().join("cycle.json");
+    std::fs::write(&cyc_path, serde_json::to_string_pretty(&cyc).unwrap()).unwrap();
+    let cyc_out = run_cli(&["workflow-run", cyc_path.to_str().unwrap()]);
+    assert_eq!(cyc_out.status.code(), Some(2));
+}

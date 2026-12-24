@@ -199,6 +199,172 @@ fn contains_secret_marker(s: &str) -> bool {
         .any(|p| low.contains(p))
 }
 
+fn parse_category(s: &str) -> NodeCategory {
+    match s {
+        "trigger" => NodeCategory::Trigger,
+        "intelligence" => NodeCategory::Intelligence,
+        "memory" => NodeCategory::Memory,
+        "logic" => NodeCategory::Logic,
+        "security" => NodeCategory::Security,
+        "tool" => NodeCategory::Tool,
+        _ => NodeCategory::Output,
+    }
+}
+
+fn port_to_str(p: PortType) -> &'static str {
+    match p {
+        PortType::Trigger => "trigger",
+        PortType::Text => "text",
+        PortType::Json => "json",
+        PortType::Bool => "bool",
+        PortType::Number => "number",
+        PortType::Any => "any",
+    }
+}
+
+fn parse_port(s: &str) -> Option<PortType> {
+    match s {
+        "trigger" => Some(PortType::Trigger),
+        "text" => Some(PortType::Text),
+        "json" => Some(PortType::Json),
+        "bool" => Some(PortType::Bool),
+        "number" => Some(PortType::Number),
+        "any" => Some(PortType::Any),
+        _ => None,
+    }
+}
+
+impl WorkflowGraph {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "schema": self.schema,
+            "id": self.id,
+            "name": self.name,
+            "kind": self.kind.as_str(),
+            "permissions_granted": false,
+            "nodes": self.nodes.iter().map(|n| json!({
+                "id": n.id,
+                "label": n.label,
+                "node_type": n.node_type,
+                "category": n.category.as_str(),
+                "x": n.x,
+                "y": n.y,
+                "input_port": n.input_port.map(port_to_str),
+                "output_port": n.output_port.map(port_to_str),
+                "enabled": n.enabled,
+                "requires_approval": n.requires_approval,
+                "config": n.config,
+            })).collect::<Vec<_>>(),
+            "edges": self.edges.iter().map(|e| json!({
+                "id": e.id,
+                "from_node": e.from_node,
+                "to_node": e.to_node,
+                "label": e.label,
+                "conditional_branch": e.conditional_branch,
+            })).collect::<Vec<_>>(),
+        })
+    }
+}
+
+/// Parse a versioned workflow JSON document. Always resets `permissions_granted`
+/// to `false` so imported workflows never receive automatic permissions.
+pub fn parse_workflow_json(raw: &str) -> Result<WorkflowGraph, String> {
+    if raw.len() > 2 * 1024 * 1024 {
+        return Err("workflow JSON exceeds 2 MiB safety limit".into());
+    }
+    let val: Value =
+        serde_json::from_str(raw).map_err(|e| format!("invalid workflow JSON: {e}"))?;
+    let schema = val["schema"].as_str().unwrap_or("");
+    if schema != WORKFLOW_SCHEMA_VERSION {
+        return Err(format!(
+            "unsupported workflow schema '{schema}' (expected '{WORKFLOW_SCHEMA_VERSION}')"
+        ));
+    }
+    let nodes_arr = val["nodes"]
+        .as_array()
+        .ok_or_else(|| "workflow JSON missing 'nodes' array".to_string())?;
+    let edges_arr = val["edges"]
+        .as_array()
+        .ok_or_else(|| "workflow JSON missing 'edges' array".to_string())?;
+    if nodes_arr.len() > MAX_GRAPH_NODES {
+        return Err(format!("node count exceeds limit {MAX_GRAPH_NODES}"));
+    }
+    if edges_arr.len() > MAX_GRAPH_EDGES {
+        return Err(format!("edge count exceeds limit {MAX_GRAPH_EDGES}"));
+    }
+
+    let mut nodes = Vec::with_capacity(nodes_arr.len());
+    for nv in nodes_arr {
+        let id = nv["id"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "workflow node missing id".to_string())?
+            .to_string();
+        let node_type = nv["node_type"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| format!("node '{id}' missing node_type"))?
+            .to_string();
+        let mut cfg = BTreeMap::new();
+        if let Some(obj) = nv["config"].as_object() {
+            for (k, v) in obj {
+                if let Some(s) = v.as_str() {
+                    cfg.insert(k.clone(), s.to_string());
+                }
+            }
+        }
+        nodes.push(WorkflowNode {
+            id,
+            label: nv["label"].as_str().unwrap_or("Node").to_string(),
+            node_type,
+            category: parse_category(nv["category"].as_str().unwrap_or("output")),
+            x: nv["x"].as_f64().unwrap_or(0.0) as f32,
+            y: nv["y"].as_f64().unwrap_or(0.0) as f32,
+            input_port: nv["input_port"].as_str().and_then(parse_port),
+            output_port: nv["output_port"].as_str().and_then(parse_port),
+            enabled: nv["enabled"].as_bool().unwrap_or(true),
+            requires_approval: nv["requires_approval"].as_bool().unwrap_or(false),
+            config: cfg,
+        });
+    }
+
+    let mut edges = Vec::with_capacity(edges_arr.len());
+    for (idx, ev) in edges_arr.iter().enumerate() {
+        let from_node = ev["from_node"]
+            .as_str()
+            .ok_or_else(|| "edge missing from_node".to_string())?
+            .to_string();
+        let to_node = ev["to_node"]
+            .as_str()
+            .ok_or_else(|| "edge missing to_node".to_string())?
+            .to_string();
+        edges.push(WorkflowEdge {
+            id: ev["id"]
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("e-{idx}")),
+            from_node,
+            to_node,
+            label: ev["label"].as_str().map(str::to_string),
+            conditional_branch: ev["conditional_branch"].as_bool(),
+        });
+    }
+
+    Ok(WorkflowGraph {
+        schema: WORKFLOW_SCHEMA_VERSION.into(),
+        id: val["id"].as_str().unwrap_or("custom-workflow").to_string(),
+        name: val["name"]
+            .as_str()
+            .unwrap_or("Custom Workflow")
+            .to_string(),
+        kind: GraphKind::WorkflowAutomation,
+        // Never trust permissions_granted from imported JSON.
+        permissions_granted: false,
+        nodes,
+        edges,
+    })
+}
+
 /// Validate graph size limits, unique IDs, port compatibility, secret hygiene,
 /// and DAG acyclicity (Kahn's algorithm). Returns topological order when valid.
 pub fn validate_and_sort_workflow(wf: &WorkflowGraph) -> Result<Vec<String>, Vec<String>> {
@@ -554,5 +720,37 @@ mod tests {
         assert!(report.valid);
         assert!(!report.ok);
         assert_eq!(report.records[1].state, NodeExecState::WaitingForApproval);
+    }
+
+    #[test]
+    fn json_round_trip_strips_permissions_and_executes_edited_graph() {
+        let wf = deterministic_demo_workflow();
+        let mut raw = wf.to_json();
+        raw["permissions_granted"] = json!(true);
+        // Edit graph: remove n3-count and connect n2-upper directly to n4-save.
+        let mut parsed = parse_workflow_json(&raw.to_string()).unwrap();
+        assert!(!parsed.permissions_granted);
+        parsed.nodes.retain(|n| n.id != "n3-count");
+        parsed.edges = vec![
+            WorkflowEdge {
+                id: "e1".into(),
+                from_node: "n1-trigger".into(),
+                to_node: "n2-upper".into(),
+                label: None,
+                conditional_branch: None,
+            },
+            WorkflowEdge {
+                id: "e2".into(),
+                from_node: "n2-upper".into(),
+                to_node: "n4-save".into(),
+                label: None,
+                conditional_branch: None,
+            },
+        ];
+        let report = execute_deterministic_workflow(&parsed);
+        assert!(report.valid);
+        assert!(report.ok);
+        assert_eq!(report.records.len(), 3);
+        assert_eq!(report.records[2].output_preview, "AI ORCHESTRA 2.1");
     }
 }
