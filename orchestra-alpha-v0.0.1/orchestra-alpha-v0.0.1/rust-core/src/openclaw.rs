@@ -23,14 +23,18 @@ pub const OPENCLAW_DEFAULT_ENDPOINT: &str = "http://127.0.0.1:18789";
 
 fn is_loopback_http(url: &str) -> Result<String, String> {
     let trimmed = url.trim().trim_end_matches('/');
-    let rest = trimmed
-        .strip_prefix("http://")
-        .ok_or_else(|| "OpenClaw adapter allows loopback http:// URLs only".to_string())?;
-    let host_port = rest.split('/').next().unwrap_or("");
-    let host = host_port
-        .rsplit_once(':')
-        .map(|(h, _)| h)
-        .unwrap_or(host_port);
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|e| format!("invalid OpenClaw endpoint URL: {e}"))?;
+    if parsed.scheme() != "http" {
+        return Err("OpenClaw adapter allows loopback http:// URLs only".to_string());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("OpenClaw endpoint URL must not include embedded credentials".to_string());
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err("OpenClaw endpoint URL must not include query or fragment".to_string());
+    }
+    let host = parsed.host_str().unwrap_or("");
     if !matches!(host, "127.0.0.1" | "localhost" | "[::1]") {
         return Err(format!(
             "refusing non-loopback OpenClaw endpoint '{host}' (prevent unauthenticated exposure)"
@@ -118,6 +122,8 @@ pub fn openclaw_chat_gated(
     }
 
     let client = Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_millis(timeout_ms.clamp(500, 60_000)))
         .build()
         .map_err(|e| format!("failed to build HTTP client: {e}"))?;
@@ -152,7 +158,12 @@ mod tests {
     fn openclaw_rejects_non_loopback_and_disabled_by_default() {
         assert!(is_loopback_http("https://example.com:18789").is_err());
         assert!(is_loopback_http("http://0.0.0.0:18789").is_err());
+        assert!(is_loopback_http("http://127.0.0.1@evil.example:18789").is_err());
+        assert!(is_loopback_http("http://127.0.0.1:18789?next=https://evil.example").is_err());
         assert!(is_loopback_http("http://127.0.0.1:18789").is_ok());
+        assert!(is_loopback_http("http://localhost:18789").is_ok());
+        assert!(is_loopback_http("http://[::1]:18789").is_ok());
+        assert!(is_loopback_http("http://[::1]").is_ok());
 
         let st = openclaw_status(None, false);
         assert_eq!(st["status"], "disabled_by_default");

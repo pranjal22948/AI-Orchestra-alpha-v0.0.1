@@ -401,6 +401,19 @@ otebook-run, NVIDIA NOCA computer use, OpenShell OS isolation, interactive PTY c
 
 Verify GitHub Actions 3-OS Rust CI run for Iteration 17, then proceed to Iteration 18 (genuine small-model local inference + cloud-supervised-local hybrid test once approved, and Shield/automation follow-ups).
 
+## Iteration 18/19 Security Slice — 2026-12-25 (OpenClaw Loopback URL Hardening)
+
+### Done (with evidence)
+
+- **DEFECT FIXED (MEDIUM, Security) in `rust-core/src/openclaw.rs`:**
+  - `is_loopback_http()` previously parsed hosts via string splitting (`rsplit_once(':')`), allowing userinfo bypasses (`http://127.0.0.1@evil.example:18789`) and misparsing portless IPv6 loopback URLs (`http://[::1]`). Replaced with strict `reqwest::Url::parse` checking scheme `http`, empty username/password, no query/fragment, and exact loopback host match (`127.0.0.1`, `localhost`, `[::1]`).
+  - `openclaw_chat_gated()` now builds its `reqwest::blocking::Client` with `.no_proxy()` and `.redirect(reqwest::redirect::Policy::none())` so a `302` redirect or system proxy cannot leak `OPENCLAW_GATEWAY_TOKEN` off-loopback.
+  - Added regression assertions covering userinfo bypass, query injection, and portless IPv6 loopback.
+
+### Not done / deferred
+
+- Live OpenClaw gateway test remains deferred until owner approves a disposable container test (`OWNER-ACTIONS.md`).
+
 ## Iteration template for next sessions
 
 ```
