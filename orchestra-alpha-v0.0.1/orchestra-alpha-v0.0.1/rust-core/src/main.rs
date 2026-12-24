@@ -29,6 +29,7 @@ mod resource;
 mod routing;
 mod scheduler;
 mod self_correct;
+mod sentinel;
 mod server;
 mod shield;
 mod state_machine;
