@@ -1065,15 +1065,26 @@ mod tests {
         std::env::set_var("ORCHESTRA_OPENCODE_AUTH", secret);
 
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
         let addr = listener.local_addr().unwrap();
         let authed = Arc::new(AtomicUsize::new(0));
         let deleted = Arc::new(AtomicUsize::new(0));
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let authed_c = Arc::clone(&authed);
         let deleted_c = Arc::clone(&deleted);
+        let done_c = Arc::clone(&done);
 
         let handle = std::thread::spawn(move || {
-            for stream in listener.incoming().take(5).flatten() {
-                let mut s = stream;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !done_c.load(Ordering::Relaxed) && std::time::Instant::now() < deadline {
+                let mut s = match listener.accept() {
+                    Ok((stream, _)) => stream,
+                    Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                        continue;
+                    }
+                    Err(_) => break,
+                };
                 let _ = s.set_nonblocking(false);
                 let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(2)));
                 let mut buf = [0u8; 4096];
@@ -1083,9 +1094,10 @@ mod tests {
                     .lines()
                     .any(|l| l.eq_ignore_ascii_case(&format!("authorization: {secret}")));
                 if !has_auth {
-                    let resp = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 2\r\n\r\n{}";
+                    let resp = "HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 2\r\n\r\n{}";
                     let _ = s.write_all(resp.as_bytes());
                     let _ = s.flush();
+                    let _ = s.shutdown(std::net::Shutdown::Write);
                     continue;
                 }
                 authed_c.fetch_add(1, Ordering::SeqCst);
@@ -1107,7 +1119,7 @@ mod tests {
                     ("404 Not Found", "{}")
                 };
                 let resp = format!(
-                    "HTTP/1.1 {code}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                    "HTTP/1.1 {code}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
                     body.len()
                 );
                 let _ = s.write_all(resp.as_bytes());
@@ -1148,6 +1160,7 @@ mod tests {
             actor: "qa01-test",
         };
         let out = eng.run_due_once(Some(&oc)).unwrap();
+        done.store(true, Ordering::Relaxed);
         let _ = handle.join();
 
         match prev {
