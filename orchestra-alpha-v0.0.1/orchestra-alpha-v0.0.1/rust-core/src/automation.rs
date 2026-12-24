@@ -640,6 +640,93 @@ impl AutomationEngine {
             "results": results,
         }))
     }
+    fn scheduler_lock_path(&self) -> PathBuf {
+        self.dir.join("scheduler.lock")
+    }
+
+    /// Run a continuous scheduler loop guarded by a single-instance lock file.
+    /// Uses bounded 100 ms sleep slices for low idle CPU and fast graceful shutdown.
+    pub fn serve(
+        &self,
+        poll_secs: u64,
+        max_ticks: Option<u64>,
+        stop_flag: &std::sync::atomic::AtomicBool,
+        opencode: Option<&crate::governor::OpencodeBackend<'_>>,
+    ) -> Result<Value, String> {
+        use std::sync::atomic::Ordering;
+        use std::time::Duration;
+
+        fs::create_dir_all(&self.dir)
+            .map_err(|e| format!("failed to create automation dir: {e}"))?;
+        let sched_lock = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(self.scheduler_lock_path())
+            .map_err(|e| format!("failed to open scheduler lock: {e}"))?;
+        sched_lock
+            .try_lock_exclusive()
+            .map_err(|_| "another automation scheduler instance is already running".to_string())?;
+
+        let interval = poll_secs.clamp(1, 3600);
+        let mut ticks = 0u64;
+        let mut total_dispatched = 0u64;
+        let mut all_runs = Vec::new();
+        let mut stopped_emergency = false;
+
+        loop {
+            if stop_flag.load(Ordering::Relaxed) {
+                break;
+            }
+            if let Some(limit) = max_ticks {
+                if ticks >= limit {
+                    break;
+                }
+            }
+            ticks += 1;
+            let tick_out = self.run_due_once(opencode)?;
+            let count = tick_out["due_count"].as_u64().unwrap_or(0);
+            total_dispatched = total_dispatched.saturating_add(count);
+            if count > 0 {
+                all_runs.push(tick_out);
+            }
+            let emerg = self
+                .with_locked(false, |st| Ok(st.emergency_stopped))
+                .unwrap_or(false);
+            if emerg {
+                stopped_emergency = true;
+                break;
+            }
+            if let Some(limit) = max_ticks {
+                if ticks >= limit {
+                    break;
+                }
+            }
+            let mut waited_ms = 0u64;
+            let wait_target_ms = interval.saturating_mul(1000);
+            while waited_ms < wait_target_ms {
+                if stop_flag.load(Ordering::Relaxed) {
+                    break;
+                }
+                let step = (wait_target_ms - waited_ms).min(100);
+                std::thread::sleep(Duration::from_millis(step));
+                waited_ms += step;
+            }
+        }
+
+        let _ = sched_lock.unlock();
+        Ok(json!({
+            "scheduler": "orchestra-automation-serve/2.0",
+            "ticks": ticks,
+            "total_dispatched": total_dispatched,
+            "poll_secs": interval,
+            "stopped_by_signal": stop_flag.load(Ordering::Relaxed),
+            "stopped_by_emergency_stop": stopped_emergency,
+            "ai_tokens_for_scheduling": 0,
+            "runs": all_runs,
+        }))
+    }
     pub fn status(&self) -> Result<Value, String> {
         self.with_locked(false, |st| {
             let mut wf_list = Vec::new();
@@ -794,6 +881,54 @@ mod tests {
         // Second immediate poll inside the same interval window must NOT re-fire.
         let second = eng.run_due_once(None).unwrap();
         assert_eq!(second["due_count"], 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn automation_serve_runs_ticks_and_honors_single_instance_lock() {
+        use std::sync::atomic::AtomicBool;
+
+        let dir = temp_dir("serve-lock");
+        let eng = AutomationEngine::new(dir.clone());
+        eng.add_workflow(WorkflowDef {
+            id: "serve-math".into(),
+            name: "Served Math".into(),
+            trigger_kind: "interval".into(),
+            interval_secs: 3600,
+            backend: "deterministic".into(),
+            payload: "Compute 13 * 19".into(),
+            requires_approval: false,
+            paused: false,
+            max_retries: 1,
+            retry_base_secs: 5,
+            max_requests: 0,
+            requests_used: 0,
+            last_run_unix: 0,
+            created_unix: 0,
+        })
+        .unwrap();
+
+        // Hold scheduler.lock to verify a second concurrent instance is rejected.
+        let held = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(dir.join("scheduler.lock"))
+            .unwrap();
+        held.lock_exclusive().unwrap();
+        let stop = AtomicBool::new(false);
+        assert!(eng.serve(1, Some(1), &stop, None).is_err());
+        held.unlock().unwrap();
+        drop(held);
+
+        // With lock released, serve executes one tick and dispatches once.
+        let out = eng.serve(1, Some(1), &stop, None).unwrap();
+        assert_eq!(out["ticks"], 1);
+        assert_eq!(out["total_dispatched"], 1);
+        assert_eq!(out["ai_tokens_for_scheduling"], 0);
+        let detail = out["runs"][0]["results"][0]["detail"].as_str().unwrap_or("");
+        assert!(detail.contains("247"));
         let _ = fs::remove_dir_all(&dir);
     }
 }
