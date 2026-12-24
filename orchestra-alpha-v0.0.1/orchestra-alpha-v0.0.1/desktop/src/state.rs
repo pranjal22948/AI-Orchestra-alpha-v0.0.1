@@ -111,11 +111,12 @@ pub enum ControlTab {
     Compute,
     Kernel,
     Storage,
+    Automation,
     Diagnostics,
 }
 
 impl ControlTab {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Chat,
         Self::Agents,
         Self::Terminal,
@@ -129,6 +130,7 @@ impl ControlTab {
         Self::Compute,
         Self::Kernel,
         Self::Storage,
+        Self::Automation,
         Self::Diagnostics,
     ];
 
@@ -147,6 +149,7 @@ impl ControlTab {
             Self::Compute => "Compute & GPU",
             Self::Kernel => "Kernel & Optimizer",
             Self::Storage => "Storage & Fabric",
+            Self::Automation => "Automation",
             Self::Diagnostics => "Diagnostics",
         }
     }
@@ -159,6 +162,7 @@ pub enum AsyncJobKind {
     Terminal,
     ComputerUse,
     Storage,
+    Automation,
     Advisory,
     Shield,
     OpenCode,

@@ -1,0 +1,607 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Orchestra Automation Engine — lightweight Rust-first persistent workflow scheduler.
+//!
+//! Design principles:
+//! - Deterministic due-checks never consume AI tokens.
+//! - Persistent state uses exclusive `fs2` locking + atomic `.tmp`/`.bak` swap.
+//! - Idempotency keys prevent duplicate triggers; `MAX_AUTOMATION_DEPTH` prevents
+//!   recursive automation loops.
+//! - Actions requiring human approval remain `awaiting_approval` until explicitly
+//!   approved; AI backends are strictly bounded by `max_requests` and Shield policy.
+
+use crate::storage::{self, StorageConfig};
+use fs2::FileExt;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub const MAX_AUTOMATION_DEPTH: u32 = 3;
+pub const MAX_SEEN_EVENT_KEYS: usize = 500;
+pub const MAX_HISTORY_ENTRIES: usize = 200;
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+pub fn exponential_backoff_secs(base_secs: u64, attempt: u32, cap_secs: u64) -> u64 {
+    let shift = attempt.min(10);
+    base_secs
+        .max(1)
+        .saturating_mul(1u64 << shift)
+        .min(cap_secs.max(base_secs.max(1)))
+}
+
+#[derive(Clone, Debug)]
+pub struct WorkflowDef {
+    pub id: String,
+    pub name: String,
+    /// `manual`, `interval`, or `event`.
+    pub trigger_kind: String,
+    /// Interval seconds (when `trigger_kind == "interval"`).
+    pub interval_secs: u64,
+    /// Backend: `deterministic`, `opencode`, `openclaw`, `noca`.
+    pub backend: String,
+    /// Task prompt or deterministic expression.
+    pub payload: String,
+    pub requires_approval: bool,
+    pub paused: bool,
+    pub max_retries: u32,
+    pub retry_base_secs: u64,
+    pub max_requests: u32,
+    pub requests_used: u32,
+    pub last_run_unix: u64,
+    pub created_unix: u64,
+}
+
+impl WorkflowDef {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.id.trim().is_empty()
+            || self.id.len() > 64
+            || !self
+                .id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err("workflow id must be 1..64 alphanumeric/-/_ chars".into());
+        }
+        if self.name.trim().is_empty() || self.name.len() > 160 {
+            return Err("workflow name must be 1..160 chars".into());
+        }
+        if !matches!(self.trigger_kind.as_str(), "manual" | "interval" | "event") {
+            return Err("trigger_kind must be manual, interval, or event".into());
+        }
+        if !matches!(
+            self.backend.as_str(),
+            "deterministic" | "opencode" | "openclaw" | "noca"
+        ) {
+            return Err("backend must be deterministic, opencode, openclaw, or noca".into());
+        }
+        if self.payload.trim().is_empty() || self.payload.len() > 4096 {
+            return Err("workflow payload must be 1..4096 chars".into());
+        }
+        Ok(())
+    }
+
+    pub fn is_due(&self, now: u64) -> bool {
+        if self.paused || self.trigger_kind != "interval" || self.interval_secs == 0 {
+            return false;
+        }
+        self.last_run_unix == 0 || now.saturating_sub(self.last_run_unix) >= self.interval_secs
+    }
+
+    fn to_json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "name": self.name,
+            "trigger_kind": self.trigger_kind,
+            "interval_secs": self.interval_secs,
+            "backend": self.backend,
+            "payload": self.payload,
+            "requires_approval": self.requires_approval,
+            "paused": self.paused,
+            "max_retries": self.max_retries,
+            "retry_base_secs": self.retry_base_secs,
+            "max_requests": self.max_requests,
+            "requests_used": self.requests_used,
+            "last_run_unix": self.last_run_unix,
+            "created_unix": self.created_unix,
+        })
+    }
+
+    fn from_json(v: &Value) -> Option<Self> {
+        Some(Self {
+            id: v.get("id")?.as_str()?.to_string(),
+            name: v.get("name")?.as_str()?.to_string(),
+            trigger_kind: v.get("trigger_kind")?.as_str()?.to_string(),
+            interval_secs: v.get("interval_secs").and_then(Value::as_u64).unwrap_or(0),
+            backend: v.get("backend")?.as_str()?.to_string(),
+            payload: v.get("payload")?.as_str()?.to_string(),
+            requires_approval: v
+                .get("requires_approval")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            paused: v.get("paused").and_then(Value::as_bool).unwrap_or(false),
+            max_retries: v.get("max_retries").and_then(Value::as_u64).unwrap_or(1) as u32,
+            retry_base_secs: v
+                .get("retry_base_secs")
+                .and_then(Value::as_u64)
+                .unwrap_or(5),
+            max_requests: v.get("max_requests").and_then(Value::as_u64).unwrap_or(0) as u32,
+            requests_used: v.get("requests_used").and_then(Value::as_u64).unwrap_or(0) as u32,
+            last_run_unix: v.get("last_run_unix").and_then(Value::as_u64).unwrap_or(0),
+            created_unix: v.get("created_unix").and_then(Value::as_u64).unwrap_or(0),
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+struct RunRecord {
+    run_id: String,
+    workflow_id: String,
+    event_key: String,
+    status: String,
+    backend: String,
+    detail: String,
+    ai_tokens_used: u64,
+    ts_unix: u64,
+}
+
+impl RunRecord {
+    fn to_json(&self) -> Value {
+        json!({
+            "run_id": self.run_id,
+            "workflow_id": self.workflow_id,
+            "event_key": self.event_key,
+            "status": self.status,
+            "backend": self.backend,
+            "detail": self.detail,
+            "ai_tokens_used": self.ai_tokens_used,
+            "ts_unix": self.ts_unix,
+        })
+    }
+
+    fn from_json(v: &Value) -> Option<Self> {
+        Some(Self {
+            run_id: v.get("run_id")?.as_str()?.to_string(),
+            workflow_id: v.get("workflow_id")?.as_str()?.to_string(),
+            event_key: v.get("event_key")?.as_str()?.to_string(),
+            status: v.get("status")?.as_str()?.to_string(),
+            backend: v.get("backend")?.as_str()?.to_string(),
+            detail: v.get("detail")?.as_str()?.to_string(),
+            ai_tokens_used: v.get("ai_tokens_used").and_then(Value::as_u64).unwrap_or(0),
+            ts_unix: v.get("ts_unix").and_then(Value::as_u64).unwrap_or(0),
+        })
+    }
+}
+
+#[derive(Default)]
+struct AutomationState {
+    emergency_stopped: bool,
+    workflows: BTreeMap<String, WorkflowDef>,
+    seen_event_keys: BTreeSet<String>,
+    history: Vec<RunRecord>,
+}
+
+impl AutomationState {
+    fn push_history(&mut self, rec: RunRecord) {
+        self.history.push(rec);
+        if self.history.len() > MAX_HISTORY_ENTRIES {
+            let drain = self.history.len() - MAX_HISTORY_ENTRIES;
+            self.history.drain(0..drain);
+        }
+    }
+
+    fn record_event_key(&mut self, key: String) -> bool {
+        if self.seen_event_keys.contains(&key) {
+            return false;
+        }
+        if self.seen_event_keys.len() >= MAX_SEEN_EVENT_KEYS {
+            if let Some(first) = self.seen_event_keys.iter().next().cloned() {
+                self.seen_event_keys.remove(&first);
+            }
+        }
+        self.seen_event_keys.insert(key);
+        true
+    }
+
+    fn to_json(&self) -> Value {
+        let mut wf_map = serde_json::Map::new();
+        for (k, v) in &self.workflows {
+            wf_map.insert(k.clone(), v.to_json());
+        }
+        json!({
+            "schema": "orchestra-automation/2.0",
+            "emergency_stopped": self.emergency_stopped,
+            "workflows": wf_map,
+            "seen_event_keys": self.seen_event_keys.iter().collect::<Vec<_>>(),
+            "history": self.history.iter().map(RunRecord::to_json).collect::<Vec<_>>(),
+        })
+    }
+
+    fn from_json(v: &Value) -> Self {
+        let mut st = Self {
+            emergency_stopped: v
+                .get("emergency_stopped")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            ..Self::default()
+        };
+        if let Some(obj) = v.get("workflows").and_then(Value::as_object) {
+            for (k, wv) in obj {
+                if let Some(wf) = WorkflowDef::from_json(wv) {
+                    st.workflows.insert(k.clone(), wf);
+                }
+            }
+        }
+        if let Some(arr) = v.get("seen_event_keys").and_then(Value::as_array) {
+            for ev in arr {
+                if let Some(s) = ev.as_str() {
+                    st.seen_event_keys.insert(s.to_string());
+                }
+            }
+        }
+        if let Some(arr) = v.get("history").and_then(Value::as_array) {
+            for hv in arr {
+                if let Some(r) = RunRecord::from_json(hv) {
+                    st.history.push(r);
+                }
+            }
+        }
+        st
+    }
+}
+
+pub struct AutomationEngine {
+    dir: PathBuf,
+}
+
+impl AutomationEngine {
+    pub fn new(dir: PathBuf) -> Self {
+        Self { dir }
+    }
+
+    #[allow(dead_code)]
+    pub fn from_storage(cfg: &StorageConfig) -> Self {
+        Self::new(cfg.sessions_dir.join("automation"))
+    }
+
+    fn state_path(&self) -> PathBuf {
+        self.dir.join("workflows.json")
+    }
+
+    fn lock_path(&self) -> PathBuf {
+        self.dir.join("workflows.lock")
+    }
+
+    fn with_locked<T, F>(&self, mutate: bool, f: F) -> Result<T, String>
+    where
+        F: FnOnce(&mut AutomationState) -> Result<T, String>,
+    {
+        fs::create_dir_all(&self.dir)
+            .map_err(|e| format!("failed to create automation dir: {e}"))?;
+        let lock_file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(self.lock_path())
+            .map_err(|e| format!("failed to open automation lock: {e}"))?;
+        lock_file
+            .lock_exclusive()
+            .map_err(|e| format!("failed to lock automation state: {e}"))?;
+
+        let path = self.state_path();
+        let mut st = if path.exists() {
+            let mut file =
+                File::open(&path).map_err(|e| format!("failed to open workflows.json: {e}"))?;
+            let mut raw = String::new();
+            let _ = file.seek(SeekFrom::Start(0));
+            file.read_to_string(&mut raw)
+                .map_err(|e| format!("failed to read workflows.json: {e}"))?;
+            serde_json::from_str::<Value>(&raw)
+                .map(|v| AutomationState::from_json(&v))
+                .unwrap_or_default()
+        } else {
+            AutomationState::default()
+        };
+
+        let out = f(&mut st);
+        if mutate {
+            let payload = serde_json::to_string_pretty(&st.to_json())
+                .map_err(|e| format!("failed to serialize automation state: {e}"))?;
+            storage::atomic_write_bytes(&path, payload.as_bytes())?;
+        }
+        let _ = lock_file.unlock();
+        out
+    }
+
+    pub fn add_workflow(&self, mut wf: WorkflowDef) -> Result<Value, String> {
+        wf.validate()?;
+        wf.created_unix = now_secs();
+        self.with_locked(true, |st| {
+            let id = wf.id.clone();
+            let val = wf.to_json();
+            st.workflows.insert(id, wf);
+            Ok(json!({"saved": true, "workflow": val}))
+        })
+    }
+
+    pub fn set_paused(&self, id: &str, paused: bool) -> Result<Value, String> {
+        self.with_locked(true, |st| {
+            let wf = st
+                .workflows
+                .get_mut(id)
+                .ok_or_else(|| format!("unknown workflow: {id}"))?;
+            wf.paused = paused;
+            Ok(json!({"id": id, "paused": paused}))
+        })
+    }
+
+    pub fn emergency_stop(&self, active: bool) -> Result<Value, String> {
+        self.with_locked(true, |st| {
+            st.emergency_stopped = active;
+            Ok(json!({"emergency_stopped": active}))
+        })
+    }
+
+    pub fn due_check(&self) -> Result<Value, String> {
+        let now = now_secs();
+        self.with_locked(false, |st| {
+            let due: Vec<String> = if st.emergency_stopped {
+                Vec::new()
+            } else {
+                st.workflows
+                    .values()
+                    .filter(|w| w.is_due(now))
+                    .map(|w| w.id.clone())
+                    .collect()
+            };
+            Ok(json!({
+                "checked_at_unix": now,
+                "emergency_stopped": st.emergency_stopped,
+                "ai_tokens_used": 0,
+                "due_workflow_ids": due,
+            }))
+        })
+    }
+
+    /// Execute a workflow trigger deterministically with idempotency, recursion
+    /// depth protection, budget enforcement, and human-approval gating.
+    pub fn trigger(
+        &self,
+        workflow_id: &str,
+        event_key: &str,
+        approved: bool,
+        depth: u32,
+    ) -> Result<Value, String> {
+        if depth > MAX_AUTOMATION_DEPTH {
+            return Err(format!(
+                "recursive automation loop blocked (depth {depth} > max {MAX_AUTOMATION_DEPTH})"
+            ));
+        }
+        let now = now_secs();
+        let mut h = Sha256::new();
+        h.update(format!("{workflow_id}:{event_key}:{now}").as_bytes());
+        let run_id = format!("run_{}", &format!("{:x}", h.finalize())[..12]);
+
+        self.with_locked(true, |st| {
+            if st.emergency_stopped {
+                return Ok(json!({
+                    "run_id": run_id,
+                    "workflow_id": workflow_id,
+                    "status": "blocked_emergency_stop",
+                    "ai_tokens_used": 0,
+                }));
+            }
+            let wf = st
+                .workflows
+                .get_mut(workflow_id)
+                .ok_or_else(|| format!("unknown workflow: {workflow_id}"))?;
+            if wf.paused {
+                return Ok(json!({
+                    "run_id": run_id,
+                    "workflow_id": workflow_id,
+                    "status": "skipped_paused",
+                    "ai_tokens_used": 0,
+                }));
+            }
+            let dedup_key = format!("{workflow_id}:{event_key}");
+            if !st.record_event_key(dedup_key) {
+                let rec = RunRecord {
+                    run_id: run_id.clone(),
+                    workflow_id: workflow_id.to_string(),
+                    event_key: event_key.to_string(),
+                    status: "skipped_duplicate".to_string(),
+                    backend: wf.backend.clone(),
+                    detail: "duplicate event_key rejected (idempotent)".to_string(),
+                    ai_tokens_used: 0,
+                    ts_unix: now,
+                };
+                st.push_history(rec);
+                return Ok(json!({
+                    "run_id": run_id,
+                    "workflow_id": workflow_id,
+                    "status": "skipped_duplicate",
+                    "ai_tokens_used": 0,
+                }));
+            }
+            if wf.requires_approval && !approved {
+                let rec = RunRecord {
+                    run_id: run_id.clone(),
+                    workflow_id: workflow_id.to_string(),
+                    event_key: event_key.to_string(),
+                    status: "awaiting_approval".to_string(),
+                    backend: wf.backend.clone(),
+                    detail: "explicit human approval required before execution".to_string(),
+                    ai_tokens_used: 0,
+                    ts_unix: now,
+                };
+                st.push_history(rec);
+                return Ok(json!({
+                    "run_id": run_id,
+                    "workflow_id": workflow_id,
+                    "status": "awaiting_approval",
+                    "ai_tokens_used": 0,
+                }));
+            }
+            if wf.backend != "deterministic" && wf.requests_used >= wf.max_requests {
+                let rec = RunRecord {
+                    run_id: run_id.clone(),
+                    workflow_id: workflow_id.to_string(),
+                    event_key: event_key.to_string(),
+                    status: "blocked_budget".to_string(),
+                    backend: wf.backend.clone(),
+                    detail: format!(
+                        "request budget exhausted ({}/{})",
+                        wf.requests_used, wf.max_requests
+                    ),
+                    ai_tokens_used: 0,
+                    ts_unix: now,
+                };
+                st.push_history(rec);
+                return Ok(json!({
+                    "run_id": run_id,
+                    "workflow_id": workflow_id,
+                    "status": "blocked_budget",
+                    "ai_tokens_used": 0,
+                }));
+            }
+
+            let (status, detail) = if wf.backend == "deterministic" {
+                wf.last_run_unix = now;
+                (
+                    "completed".to_string(),
+                    format!("deterministic workflow ready (0 AI tokens): {}", wf.payload),
+                )
+            } else {
+                // External AI/computer-use backends require explicit runtime adapter
+                // invocation through Governor + Shield; never silently call paid APIs.
+                wf.requests_used = wf.requests_used.saturating_add(1);
+                wf.last_run_unix = now;
+                (
+                    "dispatched_plan_only".to_string(),
+                    format!(
+                        "backend '{}' reserved budget ({}/{}); execute via Governor+Shield",
+                        wf.backend, wf.requests_used, wf.max_requests
+                    ),
+                )
+            };
+
+            let rec = RunRecord {
+                run_id: run_id.clone(),
+                workflow_id: workflow_id.to_string(),
+                event_key: event_key.to_string(),
+                status: status.clone(),
+                backend: wf.backend.clone(),
+                detail: detail.clone(),
+                ai_tokens_used: 0,
+                ts_unix: now,
+            };
+            st.push_history(rec);
+            Ok(json!({
+                "run_id": run_id,
+                "workflow_id": workflow_id,
+                "backend": wf.backend,
+                "status": status,
+                "detail": detail,
+                "ai_tokens_used": 0,
+                "retry_backoff_example_secs": exponential_backoff_secs(wf.retry_base_secs, 1, 300),
+            }))
+        })
+    }
+
+    pub fn status(&self) -> Result<Value, String> {
+        self.with_locked(false, |st| {
+            let mut wf_list = Vec::new();
+            for wf in st.workflows.values() {
+                wf_list.push(wf.to_json());
+            }
+            Ok(json!({
+                "automation": "orchestra-automation/2.0",
+                "dir": self.dir.to_string_lossy(),
+                "emergency_stopped": st.emergency_stopped,
+                "workflow_count": st.workflows.len(),
+                "workflows": wf_list,
+                "history_count": st.history.len(),
+                "recent_history": st.history.iter().rev().take(20).map(RunRecord::to_json).collect::<Vec<_>>(),
+                "openclaw_enabled": false,
+                "note": "Automation is modular and optional. Deterministic due checks use 0 AI tokens.",
+            }))
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "orch-auto-{tag}-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
+    #[test]
+    fn automation_dedup_approval_budget_and_emergency_stop() {
+        let dir = temp_dir("flow");
+        let eng = AutomationEngine::new(dir.clone());
+        eng.add_workflow(WorkflowDef {
+            id: "nightly-check".into(),
+            name: "Nightly Storage Check".into(),
+            trigger_kind: "interval".into(),
+            interval_secs: 60,
+            backend: "deterministic".into(),
+            payload: "storage status".into(),
+            requires_approval: true,
+            paused: false,
+            max_retries: 3,
+            retry_base_secs: 5,
+            max_requests: 0,
+            requests_used: 0,
+            last_run_unix: 0,
+            created_unix: 0,
+        })
+        .unwrap();
+
+        let due = eng.due_check().unwrap();
+        assert_eq!(due["ai_tokens_used"], 0);
+        assert_eq!(due["due_workflow_ids"][0], "nightly-check");
+
+        // Approval required blocks unapproved trigger.
+        let r1 = eng.trigger("nightly-check", "ev-1", false, 0).unwrap();
+        assert_eq!(r1["status"], "awaiting_approval");
+
+        // Duplicate event_key rejected idempotently.
+        let r2 = eng.trigger("nightly-check", "ev-1", true, 0).unwrap();
+        assert_eq!(r2["status"], "skipped_duplicate");
+
+        // Fresh approved event executes with 0 AI tokens.
+        let r3 = eng.trigger("nightly-check", "ev-2", true, 0).unwrap();
+        assert_eq!(r3["status"], "completed");
+        assert_eq!(r3["ai_tokens_used"], 0);
+
+        // Recursive depth guard rejects loops.
+        assert!(eng.trigger("nightly-check", "ev-loop", true, 4).is_err());
+
+        // Emergency stop blocks all triggers.
+        eng.emergency_stop(true).unwrap();
+        let r4 = eng.trigger("nightly-check", "ev-3", true, 0).unwrap();
+        assert_eq!(r4["status"], "blocked_emergency_stop");
+
+        assert_eq!(exponential_backoff_secs(5, 0, 60), 5);
+        assert_eq!(exponential_backoff_secs(5, 2, 60), 20);
+        assert_eq!(exponential_backoff_secs(5, 8, 60), 60);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

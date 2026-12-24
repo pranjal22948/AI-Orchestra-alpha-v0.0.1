@@ -3,6 +3,7 @@
 mod adapters;
 mod advisor;
 mod apple_silicon;
+mod automation;
 mod calibration;
 mod cascade;
 mod context;
@@ -17,6 +18,7 @@ mod kv_budget;
 mod mcp;
 mod memory_fabric;
 mod nvml;
+mod openclaw;
 mod optimizer;
 mod platform;
 mod residency;
@@ -2870,6 +2872,110 @@ fn main() -> Result<()> {
                         "unknown memory-fabric subcommand: {other} (expected status|evict|verify|delete|put|get)"
                     )))
                 }
+            }
+        }
+        Some("automation") if a.len() >= 2 => {
+            let flag = |name: &str| {
+                a.windows(2)
+                    .find(|w| w[0] == name)
+                    .map(|w| w[1].clone())
+            };
+            let cfg = storage::StorageConfig::load_or_default(None).map_err(|e| err(&e))?;
+            let dir = flag("--dir")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| cfg.sessions_dir.join("automation"));
+            let eng = automation::AutomationEngine::new(dir);
+            match a[1].as_str() {
+                "status" => println!("{}", serde_json::to_string_pretty(&eng.status().map_err(|e| err(&e))?)?),
+                "due" => println!("{}", serde_json::to_string_pretty(&eng.due_check().map_err(|e| err(&e))?)?),
+                "emergency-stop" if a.len() >= 3 => {
+                    let active = matches!(a[2].to_ascii_lowercase().as_str(), "on" | "true" | "1");
+                    println!("{}", serde_json::to_string_pretty(&eng.emergency_stop(active).map_err(|e| err(&e))?)?);
+                }
+                "pause" if a.len() >= 3 => println!("{}", serde_json::to_string_pretty(&eng.set_paused(&a[2], true).map_err(|e| err(&e))?)?),
+                "resume" if a.len() >= 3 => println!("{}", serde_json::to_string_pretty(&eng.set_paused(&a[2], false).map_err(|e| err(&e))?)?),
+                "add" => {
+                    let id = flag("--id").ok_or_else(|| err("automation add requires --id"))?;
+                    let name = flag("--name").unwrap_or_else(|| id.clone());
+                    let trigger_kind = flag("--trigger").unwrap_or_else(|| "manual".into());
+                    let interval_secs: u64 = flag("--interval-secs").and_then(|s| s.parse().ok()).unwrap_or(0);
+                    let backend = flag("--backend").unwrap_or_else(|| "deterministic".into());
+                    let payload = flag("--payload").ok_or_else(|| err("automation add requires --payload"))?;
+                    let requires_approval = a.iter().any(|x| x == "--requires-approval");
+                    let max_requests: u32 = flag("--max-requests").and_then(|s| s.parse().ok()).unwrap_or(0);
+                    let wf = automation::WorkflowDef {
+                        id,
+                        name,
+                        trigger_kind,
+                        interval_secs,
+                        backend,
+                        payload,
+                        requires_approval,
+                        paused: false,
+                        max_retries: 3,
+                        retry_base_secs: 5,
+                        max_requests,
+                        requests_used: 0,
+                        last_run_unix: 0,
+                        created_unix: 0,
+                    };
+                    println!("{}", serde_json::to_string_pretty(&eng.add_workflow(wf).map_err(|e| err(&e))?)?);
+                }
+                "trigger" if a.len() >= 3 => {
+                    let event_key = flag("--event-key").unwrap_or_else(|| {
+                        let ts = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0);
+                        format!("manual-{ts}")
+                    });
+                    let approved = a.iter().any(|x| x == "--approved");
+                    let out = eng.trigger(&a[2], &event_key, approved, 0).map_err(|e| err(&e))?;
+                    println!("{}", serde_json::to_string_pretty(&out)?);
+                }
+                other => return Err(err(&format!("unknown automation subcommand: {other}"))),
+            }
+        }
+        Some("openclaw") if a.len() >= 2 => {
+            let flag = |name: &str| {
+                a.windows(2)
+                    .find(|w| w[0] == name)
+                    .map(|w| w[1].clone())
+            };
+            let enabled = a.iter().any(|x| x == "--enable-openclaw");
+            let endpoint = flag("--endpoint");
+            match a[1].as_str() {
+                "status" => {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&openclaw::openclaw_status(
+                            endpoint.as_deref(),
+                            enabled
+                        ))?
+                    );
+                }
+                "chat" => {
+                    let prompt = flag("--prompt").ok_or_else(|| err("openclaw chat requires --prompt"))?;
+                    let model = flag("--model").unwrap_or_else(|| "default".into());
+                    let policy_loaded = match flag("--policy") {
+                        Some(p) => Some(shield::load_policy(Path::new(&p)).map_err(|e| err(&e))?),
+                        None => None,
+                    };
+                    let audit_path = flag("--audit").map(PathBuf::from);
+                    let out = openclaw::openclaw_chat_gated(
+                        endpoint.as_deref().unwrap_or(openclaw::OPENCLAW_DEFAULT_ENDPOINT),
+                        enabled,
+                        &model,
+                        &prompt,
+                        policy_loaded.as_ref(),
+                        audit_path.as_deref(),
+                        "orchestra-openclaw-cli",
+                        20_000,
+                    )
+                    .map_err(|e| err(&e))?;
+                    println!("{}", serde_json::to_string_pretty(&out)?);
+                }
+                other => return Err(err(&format!("unknown openclaw subcommand: {other}"))),
             }
         }
         Some("mcp") if a.len() >= 2 => {
