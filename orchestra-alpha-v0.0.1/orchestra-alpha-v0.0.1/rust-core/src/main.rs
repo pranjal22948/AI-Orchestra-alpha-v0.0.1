@@ -2,6 +2,7 @@
 
 mod adapters;
 mod advisor;
+mod aie;
 mod apple_silicon;
 mod automation;
 mod calibration;
