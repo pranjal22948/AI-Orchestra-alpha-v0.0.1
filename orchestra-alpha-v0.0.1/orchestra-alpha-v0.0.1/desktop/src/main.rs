@@ -375,6 +375,7 @@ struct App {
     wf_undo: Vec<WfSnapshot>,
     wf_redo: Vec<WfSnapshot>,
     wf_selected: Option<usize>,
+    wf_connecting_from: Option<usize>,
     wf_pan: egui::Vec2,
     wf_zoom: f32,
     wf_payload: String,
@@ -545,6 +546,7 @@ impl App {
             wf_undo: Vec::new(),
             wf_redo: Vec::new(),
             wf_selected: Some(0),
+            wf_connecting_from: None,
             wf_pan: egui::Vec2::ZERO,
             wf_zoom: 1.0,
             wf_payload: "AI Orchestra 2.1".into(),
@@ -1400,6 +1402,11 @@ impl eframe::App for App {
                         self.nav_collapsed = !self.nav_collapsed;
                     }
                 });
+                let shortcut_hint = if cfg!(target_os = "macos") {
+                    "⌘K  Search / Actions"
+                } else {
+                    "Ctrl+K  Search / Actions"
+                };
                 if !self.nav_collapsed {
                     ui.label(
                         RichText::new(format!("v{} · Apache-2.0", env!("CARGO_PKG_VERSION")))
@@ -1410,7 +1417,7 @@ impl eframe::App for App {
                     if ui
                         .add(
                             egui::Button::new(
-                                RichText::new("⌘K  Search / Actions")
+                                RichText::new(shortcut_hint)
                                     .size(12.0)
                                     .color(p.on_surface_variant),
                             )
@@ -2460,6 +2467,23 @@ impl App {
                 if ui.button("+").clicked() {
                     self.wf_zoom = (self.wf_zoom + 0.15).min(1.75);
                 }
+                if ui.button("Duplicate").clicked() {
+                    if let Some(sel) = self.wf_selected.and_then(|i| self.wf_nodes.get(i).cloned())
+                    {
+                        self.wf_undo
+                            .push((self.wf_nodes.clone(), self.wf_edges.clone(), self.wf_selected));
+                        self.wf_redo.clear();
+                        let next = self.wf_nodes.len() + 1;
+                        let new_idx = self.wf_nodes.len();
+                        self.wf_nodes.push((
+                            format!("n{next}-copy"),
+                            format!("{} (copy)", sel.1),
+                            sel.2,
+                            sel.3 + egui::vec2(28.0, 28.0),
+                        ));
+                        self.wf_selected = Some(new_idx);
+                    }
+                }
                 if ui.button("Auto Layout").clicked() {
                     self.wf_undo
                         .push((self.wf_nodes.clone(), self.wf_edges.clone(), self.wf_selected));
@@ -2526,18 +2550,64 @@ impl App {
                 );
                 painter.add(curve);
             }
+            // Rubber-band curve while dragging from an output port handle
+            if let Some(src_idx) = self.wf_connecting_from {
+                if let (Some(src), Some(ptr)) =
+                    (self.wf_nodes.get(src_idx), ui.ctx().pointer_latest_pos())
+                {
+                    let p1 = canvas_rect.min
+                        + self.wf_pan
+                        + src.3 * z
+                        + egui::vec2(node_size.x, node_size.y * 0.5);
+                    let ctrl = (ptr.x - p1.x).abs().max(40.0 * z) * 0.5;
+                    painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
+                        [
+                            p1,
+                            egui::pos2(p1.x + ctrl, p1.y),
+                            egui::pos2(ptr.x - ctrl, ptr.y),
+                            ptr,
+                        ],
+                        false,
+                        Color32::TRANSPARENT,
+                        egui::Stroke::new(2.0, p.warning),
+                    ));
+                }
+            }
             let run_ok = self.automation_output.contains("\"ok\": true")
                 && (self.automation_output.contains("desktop-edited-graph")
                     || self
                         .automation_output
                         .contains("demo-deterministic-pipeline"));
-            // Draw & interact with draggable nodes
+            // Draw & interact with draggable nodes + visible port handles
+            let port_r = (6.0 * z).max(4.5);
+            let mut drop_target: Option<usize> = None;
             for idx in 0..self.wf_nodes.len() {
                 let (id, label, meta, offset) = self.wf_nodes[idx].clone();
                 let rect = egui::Rect::from_min_size(
                     canvas_rect.min + self.wf_pan + offset * z,
                     node_size,
                 );
+                let in_pos = egui::pos2(rect.left(), rect.center().y);
+                let out_pos = egui::pos2(rect.right(), rect.center().y);
+                let out_rect =
+                    egui::Rect::from_center_size(out_pos, egui::vec2(port_r * 2.6, port_r * 2.6));
+                let out_resp = ui.interact(
+                    out_rect,
+                    ui.make_persistent_id(("wf_out", idx)),
+                    egui::Sense::drag(),
+                );
+                if out_resp.drag_started() {
+                    self.wf_connecting_from = Some(idx);
+                }
+                let in_rect =
+                    egui::Rect::from_center_size(in_pos, egui::vec2(port_r * 2.8, port_r * 2.8));
+                if self.wf_connecting_from.is_some() {
+                    if let Some(ptr) = ui.ctx().pointer_latest_pos() {
+                        if in_rect.contains(ptr) {
+                            drop_target = Some(idx);
+                        }
+                    }
+                }
                 let resp = ui.interact(
                     rect,
                     ui.make_persistent_id(("wf_node", idx)),
@@ -2546,7 +2616,7 @@ impl App {
                 if resp.clicked() {
                     self.wf_selected = Some(idx);
                 }
-                if resp.dragged() {
+                if resp.dragged() && self.wf_connecting_from.is_none() {
                     self.wf_nodes[idx].3 += resp.drag_delta() / z;
                 }
                 let selected = self.wf_selected == Some(idx);
@@ -2564,6 +2634,10 @@ impl App {
                     egui::Stroke::new(if selected { 2.0 } else { 1.0 }, stroke_color),
                     egui::StrokeKind::Inside,
                 );
+                painter.circle_filled(in_pos, port_r, p.surface_container);
+                painter.circle_stroke(in_pos, port_r, egui::Stroke::new(1.5, p.secondary));
+                painter.circle_filled(out_pos, port_r, p.primary);
+                painter.circle_stroke(out_pos, port_r, egui::Stroke::new(1.5, p.on_primary));
                 painter.text(
                     rect.min + egui::vec2(10.0 * z, 12.0 * z),
                     egui::Align2::LEFT_TOP,
@@ -2623,6 +2697,47 @@ impl App {
                     p.on_surface_variant
                 };
                 painter.rect_filled(nr, 2.0, col);
+            }
+            if ui.ctx().input(|i| i.pointer.any_released()) {
+                if let Some(src) = self.wf_connecting_from.take() {
+                    if let Some(dst) = drop_target {
+                        if src != dst && !self.wf_edges.contains(&(src, dst)) {
+                            self.wf_undo.push((
+                                self.wf_nodes.clone(),
+                                self.wf_edges.clone(),
+                                self.wf_selected,
+                            ));
+                            self.wf_redo.clear();
+                            self.wf_edges.push((src, dst));
+                        }
+                    }
+                }
+            }
+            if !self.wf_edges.is_empty() {
+                let mut remove_edge: Option<usize> = None;
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new("Edges:")
+                            .size(11.5)
+                            .color(p.on_surface_variant),
+                    );
+                    for (ei, &(u, v)) in self.wf_edges.iter().enumerate() {
+                        let a = self.wf_nodes.get(u).map(|n| n.0.as_str()).unwrap_or("?");
+                        let b = self.wf_nodes.get(v).map(|n| n.0.as_str()).unwrap_or("?");
+                        if ui.small_button(format!("{a} → {b} ×")).clicked() {
+                            remove_edge = Some(ei);
+                        }
+                    }
+                });
+                if let Some(ei) = remove_edge {
+                    self.wf_undo.push((
+                        self.wf_nodes.clone(),
+                        self.wf_edges.clone(),
+                        self.wf_selected,
+                    ));
+                    self.wf_redo.clear();
+                    self.wf_edges.remove(ei);
+                }
             }
             // Editable inspector for selected node
             if let Some(sel_idx) = self.wf_selected {
@@ -2880,6 +2995,62 @@ impl App {
                         .color(p.on_surface_variant),
                 );
             } else {
+                // Live Execution Timeline Graph from ACTUAL reported events
+                let shown: Vec<&ObservatoryEvent> = self.observatory.iter().rev().take(8).collect();
+                let (grect, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 92.0),
+                    egui::Sense::hover(),
+                );
+                let gp = ui.painter_at(grect);
+                gp.rect_filled(grect, 8.0, p.code_bg);
+                gp.rect_stroke(
+                    grect,
+                    8.0,
+                    egui::Stroke::new(1.0, p.outline_variant),
+                    egui::StrokeKind::Inside,
+                );
+                let nw = 136.0_f32;
+                let gap = 20.0_f32;
+                for (i, ev) in shown.iter().rev().enumerate() {
+                    let x = grect.left() + 12.0 + (i as f32) * (nw + gap);
+                    if x + nw > grect.right() - 8.0 {
+                        break;
+                    }
+                    let nr = egui::Rect::from_min_size(
+                        egui::pos2(x, grect.top() + 18.0),
+                        egui::vec2(nw, 56.0),
+                    );
+                    if i > 0 {
+                        let prev_r = egui::pos2(x - gap, grect.top() + 46.0);
+                        gp.line_segment(
+                            [prev_r, egui::pos2(x, grect.top() + 46.0)],
+                            egui::Stroke::new(2.0, p.primary),
+                        );
+                    }
+                    let sc = if ev.is_error { p.warning } else { p.success };
+                    gp.rect_filled(nr, 6.0, p.surface_container_high);
+                    gp.rect_stroke(
+                        nr,
+                        6.0,
+                        egui::Stroke::new(1.25, sc),
+                        egui::StrokeKind::Inside,
+                    );
+                    gp.text(
+                        nr.min + egui::vec2(8.0, 10.0),
+                        egui::Align2::LEFT_TOP,
+                        format!("#{} {}", ev.seq, bounded_text(&ev.stage, 14)),
+                        egui::FontId::proportional(11.5),
+                        sc,
+                    );
+                    gp.text(
+                        nr.min + egui::vec2(8.0, 32.0),
+                        egui::Align2::LEFT_TOP,
+                        bounded_text(&ev.detail, 18),
+                        egui::FontId::monospace(9.5),
+                        p.on_surface_variant,
+                    );
+                }
+                ui.add_space(6.0);
                 for ev in self.observatory.iter().rev() {
                     let col = if ev.is_error { p.warning } else { p.success };
                     ui.horizontal_wrapped(|ui| {
