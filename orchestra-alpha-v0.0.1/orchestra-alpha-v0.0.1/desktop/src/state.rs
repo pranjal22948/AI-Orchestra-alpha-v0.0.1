@@ -952,6 +952,107 @@ pub fn build_governor_run_args(
     args
 }
 
+/// Extract a string value for `key` strictly at JSON object depth 1 (top-level).
+/// Handles compact, pretty-printed, reordered, and nested JSON without relying on
+/// indentation, and returns `None` for malformed, truncated, or missing fields.
+pub fn extract_top_level_json_string(raw: &str, key: &str) -> Option<String> {
+    let bytes = raw.as_bytes();
+    let mut depth: i32 = 0;
+    let mut in_str = false;
+    let mut escape = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_str {
+            if escape {
+                escape = false;
+            } else if b == b'\\' {
+                escape = true;
+            } else if b == b'"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => {
+                depth -= 1;
+                if depth < 0 {
+                    return None;
+                }
+            }
+            b'"' if depth == 1 => {
+                let start = i + 1;
+                i = start;
+                let mut esc = false;
+                while i < bytes.len() {
+                    let sb = bytes[i];
+                    if esc {
+                        esc = false;
+                    } else if sb == b'\\' {
+                        esc = true;
+                    } else if sb == b'"' {
+                        break;
+                    }
+                    i += 1;
+                }
+                if i >= bytes.len() {
+                    return None;
+                }
+                let field = std::str::from_utf8(&bytes[start..i]).ok()?;
+                i += 1;
+                while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                    i += 1;
+                }
+                if i < bytes.len() && bytes[i] == b':' {
+                    i += 1;
+                    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                        i += 1;
+                    }
+                    if field == key {
+                        if i < bytes.len() && bytes[i] == b'"' {
+                            let vstart = i + 1;
+                            i = vstart;
+                            let mut val = String::new();
+                            let mut vesc = false;
+                            while i < bytes.len() {
+                                let vb = bytes[i];
+                                if vesc {
+                                    match vb {
+                                        b'"' => val.push('"'),
+                                        b'\\' => val.push('\\'),
+                                        b'n' => val.push('\n'),
+                                        b'r' => val.push('\r'),
+                                        b't' => val.push('\t'),
+                                        _ => val.push(vb as char),
+                                    }
+                                    vesc = false;
+                                } else if vb == b'\\' {
+                                    vesc = true;
+                                } else if vb == b'"' {
+                                    return Some(val);
+                                } else {
+                                    val.push(vb as char);
+                                }
+                                i += 1;
+                            }
+                            return None;
+                        }
+                        return None;
+                    }
+                    continue;
+                }
+                continue;
+            }
+            b'"' => in_str = true,
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
 /// Parse an actual `governor-run` JSON response without inventing missing data.
 #[allow(clippy::too_many_arguments)]
 pub fn parse_governor_result(
@@ -1010,16 +1111,10 @@ pub fn parse_governor_result(
         );
     }
 
-    // In pretty-printed governor-run JSON, `"plan"."admission"."status"` appears
-    // before the top-level `"status"`. Prefer the top-level field (2-space indent)
-    // so completed deterministic runs are never misreported as `admitted` / Error.
-    let top_level_status = raw_stdout
-        .lines()
-        .find(|line| line.starts_with("  \"status\":"))
-        .and_then(|line| extract_json_string(line, "status"));
-    let status = top_level_status
-        .or_else(|| extract_json_string(raw_stdout, "status"))
-        .unwrap_or_else(|| "error".into());
+    // Parse top-level `"status"` structurally (depth 1) so nested `"plan"."admission"."status"`
+    // can never shadow a completed or blocked run regardless of formatting or key order.
+    let status =
+        extract_top_level_json_string(raw_stdout, "status").unwrap_or_else(|| "error".into());
     let answer = extract_json_string(raw_stdout, "answer").unwrap_or_default();
     let reason = extract_json_string(raw_stdout, "reason");
     let exec_mode = extract_section(raw_stdout, "execution")
@@ -1104,4 +1199,32 @@ pub fn parse_governor_result(
         },
         events,
     )
+}
+
+#[cfg(test)]
+mod top_level_json_tests {
+    use super::extract_top_level_json_string;
+
+    #[test]
+    fn extracts_top_level_status_ignoring_nested_compact_reordered_and_malformed() {
+        let compact = r#"{"plan":{"admission":{"status":"admitted"}},"status":"completed"}"#;
+        assert_eq!(
+            extract_top_level_json_string(compact, "status").as_deref(),
+            Some("completed")
+        );
+        let reordered = r#"{"status":"blocked","plan":{"admission":{"status":"admitted"}}}"#;
+        assert_eq!(
+            extract_top_level_json_string(reordered, "status").as_deref(),
+            Some("blocked")
+        );
+        let pretty = "{\n    \"plan\": { \"admission\": { \"status\": \"admitted\" } },\n    \"status\": \"completed\"\n}";
+        assert_eq!(
+            extract_top_level_json_string(pretty, "status").as_deref(),
+            Some("completed")
+        );
+        let nested_only = r#"{"plan":{"admission":{"status":"admitted"}}}"#;
+        assert_eq!(extract_top_level_json_string(nested_only, "status"), None);
+        let malformed = r#"{"status":"unterminated"#;
+        assert_eq!(extract_top_level_json_string(malformed, "status"), None);
+    }
 }

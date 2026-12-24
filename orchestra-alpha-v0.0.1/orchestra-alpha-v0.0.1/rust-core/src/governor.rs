@@ -110,7 +110,10 @@ pub fn plan_governor(
     if budget.memory_blocked {
         block_reasons.push("memory-pressure-or-insufficient-available-ram");
     }
-    if budget.storage_blocked {
+    // Bounded zero-LLM deterministic calculations do not allocate model files or
+    // persist large artifacts, so skip the disk-space floor for them while keeping
+    // storage checks strict for all model/non-deterministic workloads.
+    if !deterministic && budget.storage_blocked {
         block_reasons.push("insufficient-disk-space");
     }
     if budget.thermal_blocked {
@@ -954,11 +957,11 @@ mod tests {
         assert_eq!(model_task["executed"], false);
         assert!(model_task["answer"].is_null());
 
-        // Resource-guard blocks refuse before any execution.
+        // Resource-guard storage floor still blocks non-deterministic/model tasks before execution.
         let mut low_disk = sim("legion-32");
         low_disk.disk_free_gib = Some(2.0);
         let blocked = run_governor(&GovernorRunConfig {
-            task: "Compute 42 * 13",
+            task: "Summarize the trade-offs of KV-cache quantization",
             hw: &low_disk,
             profile: "balanced",
             base_output_tokens: 512,
@@ -1207,5 +1210,44 @@ mod tests {
         assert_eq!(out["escalated"], true);
         assert_eq!(out["answer"], "supervisor correction");
         assert_eq!(out["verification"]["verified"], false);
+    }
+
+    #[test]
+    fn deterministic_task_bypasses_storage_floor_while_model_task_stays_blocked() {
+        let hw = crate::resource::HardwareProfile {
+            name: "low-disk-tmpfs".into(),
+            os: "linux".into(),
+            cpu: None,
+            total_ram_mib: Some(16384),
+            available_ram_mib: Some(10240),
+            gpu_name: None,
+            gpu_total_vram_mib: None,
+            gpu_free_vram_mib: None,
+            gpu_temp_c: None,
+            cpu_temp_c: None,
+            disk_free_gib: Some(2.0),
+            psi_full: Some(0.0),
+            telemetry_age_secs: Some(0.0),
+            headless: true,
+            host_available_mib: None,
+            simulated: true,
+        };
+        let det = plan_governor("Compute 42 * 13", &hw, "balanced", 512, false, None).unwrap();
+        assert_eq!(det["admission"]["status"], "admitted");
+        assert_eq!(det["execution"]["mode"], "deterministic_zero_llm");
+        assert_eq!(det["cascade"]["deterministic_answer"], "546");
+
+        let model = plan_governor(
+            "Summarize the trade-offs of KV-cache quantization",
+            &hw,
+            "balanced",
+            512,
+            false,
+            None,
+        )
+        .unwrap();
+        assert_eq!(model["admission"]["status"], "blocked");
+        let reasons = model["admission"]["block_reasons"].as_array().unwrap();
+        assert!(reasons.iter().any(|r| r == "insufficient-disk-space"));
     }
 }
