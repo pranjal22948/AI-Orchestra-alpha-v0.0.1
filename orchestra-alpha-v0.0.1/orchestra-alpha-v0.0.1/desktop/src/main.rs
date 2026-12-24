@@ -298,6 +298,11 @@ struct App {
     active_conversation: String,
     conversation_name_input: String,
     conversations: Vec<String>,
+    chat_search_query: String,
+    chat_sidebar_open: bool,
+    chat_backend_mode: String,
+    ollama_url: String,
+    ollama_model: String,
     chat_use_opencode: bool,
     chat_wait_ms: u64,
     usage: UsageTracker,
@@ -343,6 +348,7 @@ struct App {
     auto_wf_backend: String,
     auto_wf_payload: String,
     auto_wf_approved: bool,
+    auto_show_scheduler: bool,
     // Live SSE streaming channel (NDJSON lines from `adapters opencode stream`)
     stream_tx: mpsc::Sender<StreamEvent>,
     stream_rx: mpsc::Receiver<StreamEvent>,
@@ -455,6 +461,17 @@ impl App {
             active_conversation,
             conversation_name_input: String::new(),
             conversations,
+            chat_search_query: String::new(),
+            chat_sidebar_open: true,
+            chat_backend_mode: if std::env::var_os("ORCHESTRA_OLLAMA_URL").is_some() {
+                "ollama".into()
+            } else {
+                "auto".into()
+            },
+            ollama_url: std::env::var("ORCHESTRA_OLLAMA_URL")
+                .unwrap_or_else(|_| "http://127.0.0.1:11434".into()),
+            ollama_model: std::env::var("ORCHESTRA_OLLAMA_MODEL")
+                .unwrap_or_else(|_| "qwen2.5:0.5b".into()),
             chat_use_opencode: false,
             chat_wait_ms: 15_000,
             usage,
@@ -490,6 +507,7 @@ impl App {
             auto_wf_backend: "deterministic".into(),
             auto_wf_payload: "storage status".into(),
             auto_wf_approved: false,
+            auto_show_scheduler: false,
             stream_tx,
             stream_rx,
             stream_cancel: None,
@@ -1147,24 +1165,48 @@ impl App {
         }
         let policy_path = PathBuf::from(&self.shield_policy_path);
         let audit_path = PathBuf::from(&self.shield_audit_path);
-        let args = build_governor_run_args(
-            &prompt,
-            &self.profile,
-            self.chat_use_opencode,
-            &self.opencode_url,
-            &self.opencode_provider,
-            &self.opencode_model,
-            self.chat_wait_ms,
-            &policy_path,
-            &audit_path,
-        );
         let id = self.next_job_id;
-        self.pending_chat_prompt = Some((id, prompt, self.profile.clone()));
-        let mode_label = if self.chat_use_opencode {
-            "governor-run (opt-in OpenCode)"
+        let use_ollama = self.chat_backend_mode == "ollama";
+        let (mode_label, args) = if use_ollama {
+            let mut a = vec![
+                "ollama-chat".to_string(),
+                self.ollama_model.trim().to_string(),
+                prompt.clone(),
+                "--url".to_string(),
+                self.ollama_url.trim().to_string(),
+                "--num-ctx".to_string(),
+                "2048".to_string(),
+                "--num-predict".to_string(),
+                "128".to_string(),
+            ];
+            if policy_path.exists() {
+                a.push("--policy".into());
+                a.push(policy_path.to_string_lossy().into_owned());
+            }
+            a.push("--audit".into());
+            a.push(audit_path.to_string_lossy().into_owned());
+            ("ollama-chat (local Shield-gated)", a)
         } else {
-            "governor-run (deterministic / fail-closed)"
+            let use_oc = self.chat_backend_mode == "opencode" || self.chat_use_opencode;
+            let a = build_governor_run_args(
+                &prompt,
+                &self.profile,
+                use_oc,
+                &self.opencode_url,
+                &self.opencode_provider,
+                &self.opencode_model,
+                self.chat_wait_ms,
+                &policy_path,
+                &audit_path,
+            );
+            let lbl = if use_oc {
+                "governor-run (opt-in OpenCode)"
+            } else {
+                "governor-run (deterministic / fail-closed)"
+            };
+            (lbl, a)
         };
+        self.pending_chat_prompt = Some((id, prompt, self.profile.clone()));
         self.run_core_async(AsyncJobKind::GovernorChat, mode_label, args);
     }
 
@@ -1468,46 +1510,96 @@ impl eframe::App for App {
                         self.cmd_palette_query.clear();
                     }
                 }
-                ui.add_space(4.0);
-                let footer_reserve = if self.nav_collapsed { 44.0 } else { 126.0 };
-                let nav_h = (ui.available_height() - footer_reserve).max(120.0);
-                egui::ScrollArea::vertical()
-                    .max_height(nav_h)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        for t in ControlTab::ALL {
-                            let selected = self.tab == t;
-                            let fill = if selected {
-                                p.primary_container
-                            } else {
-                                Color32::TRANSPARENT
-                            };
-                            let txt_col = if selected {
-                                p.primary
-                            } else {
-                                p.on_surface_variant
-                            };
-                            let display = if self.nav_collapsed {
-                                t.label().chars().take(2).collect::<String>()
-                            } else {
-                                t.label().to_string()
-                            };
-                            let btn =
-                                egui::Button::new(RichText::new(display).size(12.5).color(txt_col))
-                                    .fill(fill)
-                                    .stroke(if selected {
-                                        Stroke::new(1.0_f32, p.primary)
-                                    } else {
-                                        Stroke::NONE
-                                    })
-                                    .corner_radius(CornerRadius::same(8))
-                                    .min_size(Vec2::new(ui.available_width(), 26.0));
-                            if ui.add(btn).on_hover_text(t.label()).clicked() {
-                                self.tab = t;
-                            }
-                        }
-                    });
-                ui.add_space(4.0);
+                ui.add_space(6.0);
+                // 9-workspace product navigation rail (Linear / Raycast style; zero sidebar scroll).
+                let primary_nav: [(&str, &str, ControlTab, &[ControlTab]); 9] = [
+                    ("Home", "Hm", ControlTab::Home, &[ControlTab::Home]),
+                    ("Chat", "Ch", ControlTab::Chat, &[ControlTab::Chat]),
+                    ("Agents", "Ag", ControlTab::Agents, &[ControlTab::Agents]),
+                    (
+                        "Automation",
+                        "Au",
+                        ControlTab::Automation,
+                        &[ControlTab::Automation],
+                    ),
+                    (
+                        "Knowledge",
+                        "Kn",
+                        ControlTab::Observatory,
+                        &[ControlTab::Observatory, ControlTab::Vex],
+                    ),
+                    (
+                        "Compute",
+                        "Cp",
+                        ControlTab::Compute,
+                        &[
+                            ControlTab::Compute,
+                            ControlTab::Kernel,
+                            ControlTab::Storage,
+                            ControlTab::RemoteCompute,
+                        ],
+                    ),
+                    (
+                        "Developer",
+                        "Dv",
+                        ControlTab::Git,
+                        &[
+                            ControlTab::Git,
+                            ControlTab::Terminal,
+                            ControlTab::OpenCode,
+                            ControlTab::ComputerUse,
+                        ],
+                    ),
+                    (
+                        "Security",
+                        "Sc",
+                        ControlTab::Shield,
+                        &[ControlTab::Shield, ControlTab::Diagnostics],
+                    ),
+                    (
+                        "Settings",
+                        "St",
+                        ControlTab::Settings,
+                        &[ControlTab::Settings],
+                    ),
+                ];
+                for (name, abbr, default_tab, group) in primary_nav {
+                    let selected = group.contains(&self.tab);
+                    let fill = if selected {
+                        p.primary_container
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+                    let txt_col = if selected {
+                        p.on_surface
+                    } else {
+                        p.on_surface_variant
+                    };
+                    let display = if self.nav_collapsed { abbr } else { name };
+                    let btn = egui::Button::new(
+                        RichText::new(display).size(13.0).strong().color(txt_col),
+                    )
+                    .fill(fill)
+                    .stroke(if selected {
+                        Stroke::new(1.0_f32, p.outline_variant)
+                    } else {
+                        Stroke::NONE
+                    })
+                    .corner_radius(CornerRadius::same(8))
+                    .min_size(Vec2::new(ui.available_width(), 32.0));
+                    let resp = ui.add(btn).on_hover_text(name);
+                    if selected {
+                        let bar = egui::Rect::from_min_size(
+                            egui::pos2(resp.rect.left() + 2.0, resp.rect.top() + 6.0),
+                            Vec2::new(3.0, resp.rect.height() - 12.0),
+                        );
+                        ui.painter().rect_filled(bar, 2.0, p.primary);
+                    }
+                    if resp.clicked() {
+                        self.tab = default_tab;
+                    }
+                }
+                ui.add_space(6.0);
                 let theme_lbl = if self.nav_collapsed {
                     if self.theme == ThemeMode::Dark {
                         "☀"
@@ -1629,6 +1721,64 @@ impl eframe::App for App {
                 });
                 ui.add_space(4.0);
                 ui.separator();
+                // Contextual sub-tab navigation strip for grouped product workspaces.
+                let subtabs: &[(&str, ControlTab)] = match self.tab {
+                    ControlTab::Observatory | ControlTab::Vex => &[
+                        ("Atlas & Observatory", ControlTab::Observatory),
+                        ("VEX Experience", ControlTab::Vex),
+                    ],
+                    ControlTab::Compute
+                    | ControlTab::Kernel
+                    | ControlTab::Storage
+                    | ControlTab::RemoteCompute => &[
+                        ("Models & AIE", ControlTab::Compute),
+                        ("Kernel & Optimizer", ControlTab::Kernel),
+                        ("Storage & Fabric", ControlTab::Storage),
+                        ("Remote Compute", ControlTab::RemoteCompute),
+                    ],
+                    ControlTab::Git
+                    | ControlTab::Terminal
+                    | ControlTab::OpenCode
+                    | ControlTab::ComputerUse => &[
+                        ("Git Workspace", ControlTab::Git),
+                        ("Terminal", ControlTab::Terminal),
+                        ("OpenCode", ControlTab::OpenCode),
+                        ("Computer Use", ControlTab::ComputerUse),
+                    ],
+                    ControlTab::Shield | ControlTab::Diagnostics => &[
+                        ("Shield Center", ControlTab::Shield),
+                        ("Diagnostics", ControlTab::Diagnostics),
+                    ],
+                    _ => &[],
+                };
+                if !subtabs.is_empty() {
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        for &(lbl, target) in subtabs {
+                            let active = self.tab == target;
+                            let btn = egui::Button::new(
+                                RichText::new(lbl).size(12.0).strong().color(if active {
+                                    p.primary
+                                } else {
+                                    p.on_surface_variant
+                                }),
+                            )
+                            .fill(if active {
+                                p.primary_container
+                            } else {
+                                p.surface_container
+                            })
+                            .stroke(Stroke::new(
+                                1.0_f32,
+                                if active { p.primary } else { p.outline_variant },
+                            ))
+                            .corner_radius(CornerRadius::same(8));
+                            if ui.add(btn).clicked() {
+                                self.tab = target;
+                            }
+                        }
+                    });
+                }
                 ui.add_space(6.0);
 
                 match self.tab {
@@ -1702,306 +1852,528 @@ impl eframe::App for App {
 
 impl App {
     fn render_chat_tab(&mut self, ui: &mut egui::Ui, p: M3Palette) {
-        // 1. Compact conversation & usage header bar (Claude / ChatGPT style).
-        egui::Frame::new()
-            .fill(p.surface_container)
-            .stroke(Stroke::new(1.0_f32, p.outline_variant))
-            .corner_radius(CornerRadius::same(10))
-            .inner_margin(Margin::symmetric(12, 8))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.horizontal_wrapped(|ui| {
-                    let mut switch_to: Option<String> = None;
-                    egui::ComboBox::from_id_salt("active_conv_combo")
-                        .selected_text(&self.active_conversation)
-                        .show_ui(ui, |ui| {
-                            for name in &self.conversations {
-                                if ui
-                                    .selectable_label(name == &self.active_conversation, name)
-                                    .clicked()
-                                {
-                                    switch_to = Some(name.clone());
-                                }
-                            }
-                        });
-                    if let Some(target_name) = switch_to {
-                        self.switch_conversation(&target_name);
-                    }
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.conversation_name_input)
-                            .hint_text("new or rename...")
-                            .desired_width(130.0),
-                    );
-                    if ui.small_button("New / Open").clicked() {
-                        let next = state::sanitize_conversation_id(&self.conversation_name_input);
-                        self.conversation_name_input.clear();
-                        self.switch_conversation(&next);
-                    }
-                    if ui.small_button("Rename").clicked() && self.active_conversation != "default"
-                    {
-                        let new_name =
-                            state::sanitize_conversation_id(&self.conversation_name_input);
-                        if new_name != "default" && new_name != self.active_conversation {
-                            let old_path = self.chat_store_path.clone();
-                            let new_path =
-                                state::conversation_file_path(&self.chats_dir, &new_name);
-                            if !new_path.exists()
-                                && (std::fs::rename(&old_path, &new_path).is_ok()
-                                    || save_chat_history_jsonl(&new_path, &self.chat_history)
-                                        .is_ok())
-                            {
-                                self.active_conversation = new_name;
-                                self.chat_store_path = new_path;
-                                self.conversations =
-                                    state::list_conversation_names(&self.chats_dir);
-                                self.conversation_name_input.clear();
-                            }
-                        }
-                    }
-                    if ui.small_button("Delete").clicked() {
-                        let path = self.chat_store_path.clone();
-                        let _ = std::fs::remove_file(&path);
-                        let _ = std::fs::remove_file(path.with_extension("jsonl.bak"));
-                        self.chat_history.clear();
-                        self.usage = UsageTracker::default();
-                        if self.active_conversation != "default" {
-                            self.switch_conversation("default");
-                        }
-                        self.conversations = state::list_conversation_names(&self.chats_dir);
-                    }
-                    ui.separator();
-                    ui.label(
-                        RichText::new(self.usage.summary())
-                            .size(11.0)
-                            .color(p.on_surface_variant),
-                    );
-                    if ui.small_button("Cap +5").clicked() {
-                        let cur = self
-                            .usage
-                            .budget_max_requests
-                            .unwrap_or(self.usage.total_requests);
-                        self.usage.budget_max_requests = Some(cur + 5);
-                    }
-                    if self.usage.budget_max_requests.is_some()
-                        && ui.small_button("Clear cap").clicked()
-                    {
-                        self.usage.budget_max_requests = None;
-                    }
-                });
-            });
+        let total_w = ui.available_width();
+        let show_sidebar = self.chat_sidebar_open && total_w >= 760.0;
+        let sidebar_w = if show_sidebar { 216.0 } else { 0.0 };
+        let main_w = (total_w - sidebar_w - if show_sidebar { 10.0 } else { 0.0 }).max(360.0);
+        let avail_h = ui.available_height().max(420.0);
 
-        ui.add_space(6.0);
-
-        // 2. Full-height scrollable conversation feed (reserves room for bottom composer).
-        let composer_reserve = if self.chat_use_opencode { 168.0 } else { 134.0 };
-        let feed_height = (ui.available_height() - composer_reserve).max(180.0);
         let mut resend_prompt: Option<String> = None;
         let mut edit_prompt: Option<String> = None;
         let mut starter_prompt: Option<String> = None;
+        let mut switch_to: Option<String> = None;
 
-        egui::Frame::new()
-            .fill(p.surface)
-            .corner_radius(CornerRadius::same(10))
-            .inner_margin(Margin::symmetric(6, 4))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                egui::ScrollArea::vertical()
-                    .id_salt("chat_feed_scroll")
-                    .max_height(feed_height)
-                    .auto_shrink([false, false])
-                    .stick_to_bottom(true)
+        ui.horizontal_top(|ui| {
+            // Left searchable conversation sidebar (ChatGPT / Claude style).
+            if show_sidebar {
+                egui::Frame::new()
+                    .fill(p.surface_container)
+                    .stroke(Stroke::new(1.0_f32, p.outline_variant))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(Margin::same(10))
                     .show(ui, |ui| {
-                        if self.chat_history.is_empty() {
-                            ui.add_space((feed_height * 0.22).max(24.0));
-                            ui.vertical_centered(|ui| {
+                        ui.set_width(sidebar_w - 22.0);
+                        ui.set_min_height((avail_h - 14.0).max(380.0));
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new("AI Orchestra")
-                                        .size(26.0)
+                                    RichText::new("Conversations")
+                                        .size(12.5)
                                         .strong()
                                         .color(p.on_surface),
                                 );
-                                ui.add_space(4.0);
-                                ui.label(
-                                    RichText::new(
-                                        "Deterministic tasks run locally with zero AI tokens and independent verification. Model-backed tasks require explicit Shield authorization.",
-                                    )
-                                    .size(12.5)
-                                    .color(p.on_surface_variant),
-                                );
-                                ui.add_space(14.0);
-                                ui.horizontal_wrapped(|ui| {
-                                    for sample in [
-                                        "Compute 42 * 13",
-                                        "What is 15% of 240",
-                                        "Convert 100 km to miles",
-                                    ] {
-                                        if ui
-                                            .add(
-                                                egui::Button::new(
-                                                    RichText::new(sample)
-                                                        .size(12.0)
-                                                        .color(p.primary),
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.small_button("+ New").clicked() {
+                                            let next = if self
+                                                .conversation_name_input
+                                                .trim()
+                                                .is_empty()
+                                            {
+                                                format!("chat-{}", self.conversations.len() + 1)
+                                            } else {
+                                                state::sanitize_conversation_id(
+                                                    &self.conversation_name_input,
                                                 )
-                                                .fill(p.surface_container)
-                                                .stroke(Stroke::new(1.0_f32, p.outline_variant))
-                                                .corner_radius(CornerRadius::same(8)),
-                                            )
-                                            .clicked()
+                                            };
+                                            self.conversation_name_input.clear();
+                                            switch_to = Some(next);
+                                        }
+                                    },
+                                );
+                            });
+                            ui.add_space(4.0);
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.chat_search_query)
+                                    .hint_text("Search history...")
+                                    .desired_width(f32::INFINITY),
+                            );
+                            ui.add_space(6.0);
+                            let q = self.chat_search_query.trim().to_ascii_lowercase();
+                            egui::ScrollArea::vertical()
+                                .id_salt("chat_conv_list")
+                                .max_height((avail_h - 248.0).max(120.0))
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    for name in &self.conversations {
+                                        if !q.is_empty() && !name.to_ascii_lowercase().contains(&q)
                                         {
-                                            starter_prompt = Some(sample.to_string());
+                                            continue;
+                                        }
+                                        let active = name == &self.active_conversation;
+                                        let btn = egui::Button::new(
+                                            RichText::new(name).size(12.0).color(if active {
+                                                p.on_surface
+                                            } else {
+                                                p.on_surface_variant
+                                            }),
+                                        )
+                                        .fill(if active {
+                                            p.primary_container
+                                        } else {
+                                            Color32::TRANSPARENT
+                                        })
+                                        .stroke(if active {
+                                            Stroke::new(1.0_f32, p.outline_variant)
+                                        } else {
+                                            Stroke::NONE
+                                        })
+                                        .corner_radius(CornerRadius::same(6))
+                                        .min_size(Vec2::new(ui.available_width(), 26.0));
+                                        if ui.add(btn).clicked() {
+                                            switch_to = Some(name.clone());
                                         }
                                     }
                                 });
-                            });
-                        } else {
-                            for entry in &self.chat_history {
-                                // User message bubble
-                                egui::Frame::new()
-                                    .fill(p.surface_container_high)
-                                    .stroke(Stroke::new(1.0_f32, p.outline_variant))
-                                    .corner_radius(CornerRadius::same(10))
-                                    .inner_margin(Margin::symmetric(12, 8))
-                                    .show(ui, |ui| {
-                                        ui.set_min_width(ui.available_width());
-                                        ui.label(
-                                            RichText::new(format!("You  ·  #{}", entry.id))
-                                                .size(11.0)
-                                                .strong()
-                                                .color(p.primary),
+                            ui.separator();
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.conversation_name_input)
+                                    .hint_text("rename active...")
+                                    .desired_width(f32::INFINITY),
+                            );
+                            ui.horizontal(|ui| {
+                                if ui.small_button("Rename").clicked()
+                                    && self.active_conversation != "default"
+                                {
+                                    let new_name = state::sanitize_conversation_id(
+                                        &self.conversation_name_input,
+                                    );
+                                    if new_name != "default" && new_name != self.active_conversation
+                                    {
+                                        let old_path = self.chat_store_path.clone();
+                                        let new_path = state::conversation_file_path(
+                                            &self.chats_dir,
+                                            &new_name,
                                         );
+                                        if !new_path.exists()
+                                            && (std::fs::rename(&old_path, &new_path).is_ok()
+                                                || save_chat_history_jsonl(
+                                                    &new_path,
+                                                    &self.chat_history,
+                                                )
+                                                .is_ok())
+                                        {
+                                            self.active_conversation = new_name;
+                                            self.chat_store_path = new_path;
+                                            self.conversations =
+                                                state::list_conversation_names(&self.chats_dir);
+                                            self.conversation_name_input.clear();
+                                        }
+                                    }
+                                }
+                                if ui.small_button("Delete").clicked() {
+                                    let path = self.chat_store_path.clone();
+                                    let _ = std::fs::remove_file(&path);
+                                    let _ = std::fs::remove_file(path.with_extension("jsonl.bak"));
+                                    self.chat_history.clear();
+                                    self.usage = UsageTracker::default();
+                                    if self.active_conversation != "default" {
+                                        switch_to = Some("default".into());
+                                    }
+                                    self.conversations =
+                                        state::list_conversation_names(&self.chats_dir);
+                                }
+                            });
+                            ui.separator();
+                            ui.label(
+                                RichText::new(self.usage.summary())
+                                    .size(10.5)
+                                    .color(p.on_surface_variant),
+                            );
+                            ui.horizontal(|ui| {
+                                if ui.small_button("Cap +5").clicked() {
+                                    let cur = self
+                                        .usage
+                                        .budget_max_requests
+                                        .unwrap_or(self.usage.total_requests);
+                                    self.usage.budget_max_requests = Some(cur + 5);
+                                }
+                                if self.usage.budget_max_requests.is_some()
+                                    && ui.small_button("Clear cap").clicked()
+                                {
+                                    self.usage.budget_max_requests = None;
+                                }
+                            });
+                        });
+                    });
+                ui.add_space(4.0);
+            }
+
+            // Right full-height conversational column + bottom-anchored composer.
+            ui.vertical(|ui| {
+                ui.set_width(main_w);
+                let extra_cfg_h = if self.chat_backend_mode == "ollama"
+                    || self.chat_backend_mode == "opencode"
+                    || self.chat_use_opencode
+                {
+                    36.0
+                } else {
+                    0.0
+                };
+                let composer_reserve = 132.0 + extra_cfg_h;
+                let feed_height = (avail_h - composer_reserve).max(200.0);
+
+                egui::Frame::new()
+                    .fill(p.surface)
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(Margin::symmetric(8, 4))
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        egui::ScrollArea::vertical()
+                            .id_salt("chat_feed_scroll")
+                            .max_height(feed_height)
+                            .auto_shrink([false, false])
+                            .stick_to_bottom(true)
+                            .show(ui, |ui| {
+                                if self.chat_history.is_empty() {
+                                    ui.add_space((feed_height * 0.24).max(28.0));
+                                    ui.vertical_centered(|ui| {
                                         ui.label(
-                                            RichText::new(&entry.prompt)
-                                                .size(13.5)
+                                            RichText::new("AI Orchestra")
+                                                .size(28.0)
+                                                .strong()
                                                 .color(p.on_surface),
                                         );
-                                    });
-                                ui.add_space(3.0);
-
-                                // Assistant / Orchestra response card
-                                egui::Frame::new()
-                                    .fill(p.surface_container)
-                                    .stroke(Stroke::new(1.0_f32, p.outline_variant))
-                                    .corner_radius(CornerRadius::same(10))
-                                    .inner_margin(Margin::symmetric(12, 10))
-                                    .show(ui, |ui| {
-                                        ui.set_min_width(ui.available_width());
+                                        ui.add_space(6.0);
+                                        ui.label(
+                                            RichText::new(
+                                                "Deterministic zero-LLM execution, local Ollama inference, and Shield-gated routing.",
+                                            )
+                                            .size(12.5)
+                                            .color(p.on_surface_variant),
+                                        );
+                                        ui.add_space(16.0);
                                         ui.horizontal_wrapped(|ui| {
-                                            let sc = if entry.status == "completed" {
-                                                p.success
-                                            } else {
-                                                p.warning
-                                            };
-                                            ui.label(
-                                                RichText::new(format!(
-                                                    "Orchestra  ·  {}",
-                                                    entry.status
-                                                ))
-                                                .size(11.5)
-                                                .strong()
-                                                .color(sc),
-                                            );
-                                            ui.label(
-                                                RichText::new(format!(
-                                                    "{}  ·  {}  ·  {} ms",
-                                                    entry.backend_label,
-                                                    entry.profile,
-                                                    entry.duration_ms
-                                                ))
-                                                .size(11.0)
-                                                .color(p.on_surface_variant),
-                                            );
-                                            if let Some(ref eff) = entry.shield_effect {
-                                                ui.label(
-                                                    RichText::new(format!("shield={eff}"))
-                                                        .size(11.0)
-                                                        .color(p.tertiary),
-                                                );
-                                            }
-                                        });
-                                        ui.add_space(3.0);
-                                        if !entry.response.is_empty() {
-                                            for block in split_markdown_blocks(&entry.response) {
-                                                match block {
-                                                    MessageBlock::Prose(t) => {
-                                                        ui.label(
-                                                            RichText::new(t)
-                                                                .size(14.0)
-                                                                .color(p.on_surface),
-                                                        );
-                                                    }
-                                                    MessageBlock::Code { lang, code } => {
-                                                        egui::Frame::new()
-                                                            .fill(p.code_bg)
-                                                            .stroke(Stroke::new(
-                                                                1.0_f32,
-                                                                p.outline_variant,
-                                                            ))
-                                                            .corner_radius(CornerRadius::same(8))
-                                                            .inner_margin(Margin::same(8))
-                                                            .show(ui, |ui| {
-                                                                ui.horizontal(|ui| {
-                                                                    let lbl = if lang.is_empty() {
-                                                                        "code"
-                                                                    } else {
-                                                                        lang.as_str()
-                                                                    };
-                                                                    ui.label(
-                                                                        RichText::new(lbl)
-                                                                            .size(11.0)
-                                                                            .color(p.primary),
-                                                                    );
-                                                                    if ui
-                                                                        .small_button("Copy code")
-                                                                        .clicked()
-                                                                    {
-                                                                        ui.ctx().copy_text(
-                                                                            code.clone(),
-                                                                        );
-                                                                    }
-                                                                });
-                                                                ui.monospace(&code);
-                                                            });
-                                                    }
+                                            for sample in [
+                                                "Compute 42 * 13",
+                                                "What is 15% of 240",
+                                                "Convert 100 km to miles",
+                                            ] {
+                                                if ui
+                                                    .add(
+                                                        egui::Button::new(
+                                                            RichText::new(sample)
+                                                                .size(12.0)
+                                                                .color(p.primary),
+                                                        )
+                                                        .fill(p.surface_container)
+                                                        .stroke(Stroke::new(
+                                                            1.0_f32,
+                                                            p.outline_variant,
+                                                        ))
+                                                        .corner_radius(CornerRadius::same(8)),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    starter_prompt = Some(sample.to_string());
                                                 }
                                             }
-                                        }
-                                        if let Some(ref err) = entry.error {
-                                            ui.label(
-                                                RichText::new(format!("Error / Reason: {err}"))
-                                                    .color(p.warning),
-                                            );
-                                        }
-                                        ui.add_space(4.0);
-                                        ui.horizontal_wrapped(|ui| {
-                                            ui.label(
-                                                RichText::new(format!(
-                                                    "Verification: {}",
-                                                    entry.verification
-                                                ))
-                                                .size(11.0)
-                                                .color(p.on_surface_variant),
-                                            );
-                                            if !entry.response.is_empty()
-                                                && ui.small_button("Copy response").clicked()
-                                            {
-                                                ui.ctx().copy_text(entry.response.clone());
-                                            }
-                                            if !self.async_busy
-                                                && ui.small_button("Regenerate").clicked()
-                                            {
-                                                resend_prompt = Some(entry.prompt.clone());
-                                            }
-                                            if ui.small_button("Edit & resend").clicked() {
-                                                edit_prompt = Some(entry.prompt.clone());
-                                            }
                                         });
                                     });
-                                ui.add_space(8.0);
-                            }
-                        }
-                    });
-            });
+                                } else {
+                                    for entry in &self.chat_history {
+                                        // User message turn
+                                        egui::Frame::new()
+                                            .fill(p.surface_container_high)
+                                            .stroke(Stroke::new(1.0_f32, p.outline_variant))
+                                            .corner_radius(CornerRadius::same(10))
+                                            .inner_margin(Margin::symmetric(12, 8))
+                                            .show(ui, |ui| {
+                                                ui.set_min_width(ui.available_width());
+                                                ui.label(
+                                                    RichText::new(format!("You  ·  #{}", entry.id))
+                                                        .size(11.0)
+                                                        .strong()
+                                                        .color(p.primary),
+                                                );
+                                                ui.label(
+                                                    RichText::new(&entry.prompt)
+                                                        .size(13.5)
+                                                        .color(p.on_surface),
+                                                );
+                                            });
+                                        ui.add_space(3.0);
 
+                                        // Assistant response card
+                                        egui::Frame::new()
+                                            .fill(p.surface_container)
+                                            .stroke(Stroke::new(1.0_f32, p.outline_variant))
+                                            .corner_radius(CornerRadius::same(10))
+                                            .inner_margin(Margin::symmetric(12, 10))
+                                            .show(ui, |ui| {
+                                                ui.set_min_width(ui.available_width());
+                                                ui.horizontal_wrapped(|ui| {
+                                                    let sc = if entry.status == "completed" {
+                                                        p.success
+                                                    } else {
+                                                        p.warning
+                                                    };
+                                                    ui.label(
+                                                        RichText::new(format!(
+                                                            "Orchestra  ·  {}",
+                                                            entry.status
+                                                        ))
+                                                        .size(11.5)
+                                                        .strong()
+                                                        .color(sc),
+                                                    );
+                                                    ui.label(
+                                                        RichText::new(format!(
+                                                            "{}  ·  {}  ·  {} ms",
+                                                            entry.backend_label,
+                                                            entry.profile,
+                                                            entry.duration_ms
+                                                        ))
+                                                        .size(11.0)
+                                                        .color(p.on_surface_variant),
+                                                    );
+                                                    if let Some(ref eff) = entry.shield_effect {
+                                                        ui.label(
+                                                            RichText::new(format!("shield={eff}"))
+                                                                .size(11.0)
+                                                                .color(p.tertiary),
+                                                        );
+                                                    }
+                                                });
+                                                ui.add_space(3.0);
+                                                if !entry.response.is_empty() {
+                                                    for block in
+                                                        split_markdown_blocks(&entry.response)
+                                                    {
+                                                        match block {
+                                                            MessageBlock::Prose(t) => {
+                                                                ui.label(
+                                                                    RichText::new(t)
+                                                                        .size(14.0)
+                                                                        .color(p.on_surface),
+                                                                );
+                                                            }
+                                                            MessageBlock::Code { lang, code } => {
+                                                                egui::Frame::new()
+                                                                    .fill(p.code_bg)
+                                                                    .stroke(Stroke::new(
+                                                                        1.0_f32,
+                                                                        p.outline_variant,
+                                                                    ))
+                                                                    .corner_radius(
+                                                                        CornerRadius::same(8),
+                                                                    )
+                                                                    .inner_margin(Margin::same(8))
+                                                                    .show(ui, |ui| {
+                                                                        ui.horizontal(|ui| {
+                                                                            let lbl =
+                                                                                if lang.is_empty() {
+                                                                                    "code"
+                                                                                } else {
+                                                                                    lang.as_str()
+                                                                                };
+                                                                            ui.label(
+                                                                                RichText::new(lbl)
+                                                                                    .size(11.0)
+                                                                                    .color(
+                                                                                        p.primary,
+                                                                                    ),
+                                                                            );
+                                                                            if ui
+                                                                                .small_button(
+                                                                                    "Copy code",
+                                                                                )
+                                                                                .clicked()
+                                                                            {
+                                                                                ui.ctx().copy_text(
+                                                                                    code.clone(),
+                                                                                );
+                                                                            }
+                                                                        });
+                                                                        ui.monospace(&code);
+                                                                    });
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                if let Some(ref err) = entry.error {
+                                                    ui.label(
+                                                        RichText::new(format!(
+                                                            "Error / Reason: {err}"
+                                                        ))
+                                                        .color(p.warning),
+                                                    );
+                                                }
+                                                ui.add_space(4.0);
+                                                ui.horizontal_wrapped(|ui| {
+                                                    ui.label(
+                                                        RichText::new(format!(
+                                                            "Verification: {}",
+                                                            entry.verification
+                                                        ))
+                                                        .size(11.0)
+                                                        .color(p.on_surface_variant),
+                                                    );
+                                                    if !entry.response.is_empty()
+                                                        && ui
+                                                            .small_button("Copy response")
+                                                            .clicked()
+                                                    {
+                                                        ui.ctx().copy_text(entry.response.clone());
+                                                    }
+                                                    if !self.async_busy
+                                                        && ui.small_button("Regenerate").clicked()
+                                                    {
+                                                        resend_prompt = Some(entry.prompt.clone());
+                                                    }
+                                                    if ui.small_button("Edit & resend").clicked() {
+                                                        edit_prompt = Some(entry.prompt.clone());
+                                                    }
+                                                });
+                                            });
+                                        ui.add_space(8.0);
+                                    }
+                                }
+                            });
+                    });
+
+                ui.add_space(6.0);
+
+                // Bottom-anchored composer with Routing/Backend selector + Ctrl+Enter submit.
+                m3_card(ui, p, |ui| {
+                    let resp = ui.add(
+                        egui::TextEdit::multiline(&mut self.task)
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(2)
+                            .hint_text(
+                                "Message AI Orchestra... (Ctrl+Enter to send · e.g. Compute 42 * 13)",
+                            ),
+                    );
+                    if resp.has_focus()
+                        && ui.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Enter))
+                        && !self.async_busy
+                        && !self.task.trim().is_empty()
+                    {
+                        self.submit_chat();
+                    }
+                    if self.chat_backend_mode == "ollama" {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new("Ollama:")
+                                    .size(11.5)
+                                    .color(p.on_surface_variant),
+                            );
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.ollama_url)
+                                    .desired_width(175.0),
+                            );
+                            ui.label(
+                                RichText::new("Model:")
+                                    .size(11.5)
+                                    .color(p.on_surface_variant),
+                            );
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.ollama_model)
+                                    .desired_width(120.0),
+                            );
+                        });
+                    } else if self.chat_backend_mode == "opencode" || self.chat_use_opencode {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("Endpoint:");
+                            ui.text_edit_singleline(&mut self.opencode_url);
+                            ui.label("Provider:");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.opencode_provider)
+                                    .desired_width(100.0),
+                            );
+                            ui.label("Model:");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.opencode_model)
+                                    .desired_width(130.0),
+                            );
+                        });
+                    }
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        let mode_lbl = match self.chat_backend_mode.as_str() {
+                            "ollama" => "Local Ollama",
+                            "opencode" => "OpenCode",
+                            _ => "Automatic (Governor)",
+                        };
+                        egui::ComboBox::from_id_salt("composer_backend_combo")
+                            .selected_text(mode_lbl)
+                            .width(155.0)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut self.chat_backend_mode,
+                                    "auto".into(),
+                                    "Automatic (Governor)",
+                                );
+                                ui.selectable_value(
+                                    &mut self.chat_backend_mode,
+                                    "ollama".into(),
+                                    "Local Ollama (Shield)",
+                                );
+                                ui.selectable_value(
+                                    &mut self.chat_backend_mode,
+                                    "opencode".into(),
+                                    "OpenCode (Shield)",
+                                );
+                            });
+                        egui::ComboBox::from_id_salt("composer_profile_combo")
+                            .selected_text(&self.profile)
+                            .width(96.0)
+                            .show_ui(ui, |ui| {
+                                for prof in ["eco", "balanced", "performance", "deep"] {
+                                    ui.selectable_value(&mut self.profile, prof.into(), prof);
+                                }
+                            });
+                        if ui
+                            .small_button(if self.chat_sidebar_open {
+                                "Hide History"
+                            } else {
+                                "History"
+                            })
+                            .clicked()
+                        {
+                            self.chat_sidebar_open = !self.chat_sidebar_open;
+                        }
+                        if !self.chat_history.is_empty() && ui.small_button("Clear").clicked() {
+                            self.chat_history.clear();
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let can_send = !self.async_busy && !self.task.trim().is_empty();
+                            if m3_filled_button(ui, p, "Send Task", can_send).clicked() {
+                                self.submit_chat();
+                            }
+                            if self.async_busy && m3_danger_button(ui, p, "Stop").clicked() {
+                                self.cancel_async();
+                            }
+                        });
+                    });
+                });
+            });
+        });
+
+        if let Some(next) = switch_to {
+            self.switch_conversation(&next);
+        }
         if let Some(sample) = starter_prompt {
             self.task = sample;
             self.submit_chat();
@@ -2013,62 +2385,6 @@ impl App {
             self.task = prompt;
             self.submit_chat();
         }
-
-        ui.add_space(6.0);
-
-        // 3. Bottom-anchored full-width composer (Claude / ChatGPT style).
-        m3_card(ui, p, |ui| {
-            ui.add(
-                egui::TextEdit::multiline(&mut self.task)
-                    .desired_width(f32::INFINITY)
-                    .desired_rows(2)
-                    .hint_text("Message AI Orchestra... (e.g. Compute 42 * 13)"),
-            );
-            if self.chat_use_opencode {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("Endpoint:");
-                    ui.text_edit_singleline(&mut self.opencode_url);
-                    ui.label("Provider:");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.opencode_provider)
-                            .desired_width(110.0),
-                    );
-                    ui.label("Model:");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.opencode_model).desired_width(150.0),
-                    );
-                });
-            }
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                egui::ComboBox::from_id_salt("composer_profile_combo")
-                    .selected_text(&self.profile)
-                    .width(105.0)
-                    .show_ui(ui, |ui| {
-                        for prof in ["eco", "balanced", "performance", "deep"] {
-                            ui.selectable_value(&mut self.profile, prof.into(), prof);
-                        }
-                    });
-                ui.checkbox(&mut self.chat_use_opencode, "OpenCode (Shield-gated)");
-                if !self.chat_history.is_empty() && ui.small_button("Clear").clicked() {
-                    self.chat_history.clear();
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let can_send = !self.async_busy && !self.task.trim().is_empty();
-                    if m3_filled_button(ui, p, "Send Task", can_send).clicked() {
-                        self.submit_chat();
-                    }
-                    if self.async_busy && m3_danger_button(ui, p, "Stop").clicked() {
-                        self.cancel_async();
-                    }
-                });
-            });
-            ui.label(
-                RichText::new(format!("Store: {}", self.chat_store_path.display()))
-                    .size(10.5)
-                    .color(p.on_surface_variant),
-            );
-        });
     }
 
     fn render_agents_tab(&mut self, ui: &mut egui::Ui, p: M3Palette) {
@@ -2376,148 +2692,183 @@ impl App {
     }
 
     fn render_automation_tab(&mut self, ui: &mut egui::Ui, p: M3Palette) {
-        m3_card(ui, p, |ui| {
-            ui.label(
-                RichText::new("Automation Engine & OpenClaw (Optional, Modular)")
-                    .strong()
-                    .color(p.primary),
-            );
-            m3_banner(
-                ui,
-                p,
-                p.secondary,
-                "Deterministic due-checks use 0 AI tokens. OpenClaw (MIT, openclaw/openclaw) is disabled by default, loopback-only, and treats external skills as untrusted until reviewed. Strict OS sandbox remains disabled.",
-            );
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Status").clicked() {
-                    self.run_core_async(
-                        AsyncJobKind::Automation,
-                        "automation status",
-                        vec!["automation".into(), "status".into()],
-                    );
+        // Contextual sub-tab switcher: Full-Height Workflow Studio (default) vs Scheduler & OpenClaw.
+        ui.horizontal(|ui| {
+            for (lbl, is_sched) in [
+                ("Workflow Canvas (n8n Studio)", false),
+                ("Scheduler & OpenClaw", true),
+            ] {
+                let active = self.auto_show_scheduler == is_sched;
+                let btn =
+                    egui::Button::new(RichText::new(lbl).size(12.0).strong().color(if active {
+                        p.primary
+                    } else {
+                        p.on_surface_variant
+                    }))
+                    .fill(if active {
+                        p.primary_container
+                    } else {
+                        p.surface_container
+                    })
+                    .stroke(Stroke::new(
+                        1.0_f32,
+                        if active { p.primary } else { p.outline_variant },
+                    ))
+                    .corner_radius(CornerRadius::same(8));
+                if ui.add(btn).clicked() {
+                    self.auto_show_scheduler = is_sched;
                 }
-                if ui.button("Check Due (0 tokens)").clicked() {
-                    self.run_core_async(
-                        AsyncJobKind::Automation,
-                        "automation due",
-                        vec!["automation".into(), "due".into()],
-                    );
-                }
-                if ui.button("Run Due Now").clicked() {
-                    self.run_core_async(
-                        AsyncJobKind::Automation,
-                        "automation run-due",
-                        vec!["automation".into(), "run-due".into()],
-                    );
-                }
-                if ui.button("Serve 1 Tick").clicked() {
-                    self.run_core_async(
-                        AsyncJobKind::Automation,
-                        "automation serve --max-ticks 1",
-                        vec![
-                            "automation".into(),
-                            "serve".into(),
-                            "--poll-secs".into(),
-                            "1".into(),
-                            "--max-ticks".into(),
-                            "1".into(),
-                        ],
-                    );
-                }
-                if ui.button("Global Cap 5").clicked() {
-                    self.run_core_async(
-                        AsyncJobKind::Automation,
-                        "automation set-global-budget 5",
-                        vec!["automation".into(), "set-global-budget".into(), "5".into()],
-                    );
-                }
-                if ui.button("Emergency Stop").clicked() {
-                    self.run_core_async(
-                        AsyncJobKind::Automation,
-                        "automation emergency-stop on",
-                        vec!["automation".into(), "emergency-stop".into(), "on".into()],
-                    );
-                }
-                if ui.button("Clear Stop").clicked() {
-                    self.run_core_async(
-                        AsyncJobKind::Automation,
-                        "automation emergency-stop off",
-                        vec!["automation".into(), "emergency-stop".into(), "off".into()],
-                    );
-                }
-                if ui.button("OpenClaw Status").clicked() {
-                    self.run_core_async(
-                        AsyncJobKind::Automation,
-                        "openclaw status",
-                        vec!["openclaw".into(), "status".into()],
-                    );
-                }
-            });
-            ui.separator();
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Workflow ID:");
-                ui.add(egui::TextEdit::singleline(&mut self.auto_wf_id).desired_width(130.0));
-                ui.label("Backend:");
-                egui::ComboBox::from_id_salt("auto_backend_combo")
-                    .selected_text(&self.auto_wf_backend)
-                    .show_ui(ui, |ui| {
-                        for b in ["deterministic", "opencode", "openclaw", "noca"] {
-                            ui.selectable_value(&mut self.auto_wf_backend, b.into(), b);
-                        }
-                    });
-                ui.label("Payload:");
-                ui.add(egui::TextEdit::singleline(&mut self.auto_wf_payload).desired_width(200.0));
-            });
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Add Workflow").clicked() {
-                    self.run_core_async(
-                        AsyncJobKind::Automation,
-                        "automation add",
-                        vec![
-                            "automation".into(),
-                            "add".into(),
-                            "--id".into(),
-                            self.auto_wf_id.trim().into(),
-                            "--backend".into(),
-                            self.auto_wf_backend.clone(),
-                            "--payload".into(),
-                            self.auto_wf_payload.trim().into(),
-                            "--requires-approval".into(),
-                        ],
-                    );
-                }
-                ui.checkbox(&mut self.auto_wf_approved, "Approve run");
-                if m3_filled_button(
-                    ui,
-                    p,
-                    "Trigger Workflow",
-                    !self.auto_wf_id.trim().is_empty(),
-                )
-                .clicked()
-                {
-                    let mut args = vec![
-                        "automation".into(),
-                        "trigger".into(),
-                        self.auto_wf_id.trim().into(),
-                    ];
-                    if self.auto_wf_approved {
-                        args.push("--approved".into());
-                    }
-                    self.auto_wf_approved = false;
-                    self.run_core_async(AsyncJobKind::Automation, "automation trigger", args);
-                }
-            });
-            if !self.automation_output.is_empty() {
-                ui.separator();
-                egui::ScrollArea::vertical()
-                    .id_salt("auto_out")
-                    .max_height(280.0)
-                    .show(ui, |ui| {
-                        ui.monospace(&self.automation_output);
-                    });
             }
         });
-        ui.add_space(8.0);
+        ui.add_space(6.0);
+
+        if self.auto_show_scheduler {
+            m3_card(ui, p, |ui| {
+                ui.label(
+                    RichText::new("Automation Engine & OpenClaw (Optional, Modular)")
+                        .strong()
+                        .color(p.primary),
+                );
+                m3_banner(
+                    ui,
+                    p,
+                    p.secondary,
+                    "Deterministic due-checks use 0 AI tokens. OpenClaw (MIT, openclaw/openclaw) is disabled by default, loopback-only, and treats external skills as untrusted until reviewed. Strict OS sandbox remains disabled.",
+                );
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Status").clicked() {
+                        self.run_core_async(
+                            AsyncJobKind::Automation,
+                            "automation status",
+                            vec!["automation".into(), "status".into()],
+                        );
+                    }
+                    if ui.button("Check Due (0 tokens)").clicked() {
+                        self.run_core_async(
+                            AsyncJobKind::Automation,
+                            "automation due",
+                            vec!["automation".into(), "due".into()],
+                        );
+                    }
+                    if ui.button("Run Due Now").clicked() {
+                        self.run_core_async(
+                            AsyncJobKind::Automation,
+                            "automation run-due",
+                            vec!["automation".into(), "run-due".into()],
+                        );
+                    }
+                    if ui.button("Serve 1 Tick").clicked() {
+                        self.run_core_async(
+                            AsyncJobKind::Automation,
+                            "automation serve --max-ticks 1",
+                            vec![
+                                "automation".into(),
+                                "serve".into(),
+                                "--poll-secs".into(),
+                                "1".into(),
+                                "--max-ticks".into(),
+                                "1".into(),
+                            ],
+                        );
+                    }
+                    if ui.button("Global Cap 5").clicked() {
+                        self.run_core_async(
+                            AsyncJobKind::Automation,
+                            "automation set-global-budget 5",
+                            vec!["automation".into(), "set-global-budget".into(), "5".into()],
+                        );
+                    }
+                    if ui.button("Emergency Stop").clicked() {
+                        self.run_core_async(
+                            AsyncJobKind::Automation,
+                            "automation emergency-stop on",
+                            vec!["automation".into(), "emergency-stop".into(), "on".into()],
+                        );
+                    }
+                    if ui.button("Clear Stop").clicked() {
+                        self.run_core_async(
+                            AsyncJobKind::Automation,
+                            "automation emergency-stop off",
+                            vec!["automation".into(), "emergency-stop".into(), "off".into()],
+                        );
+                    }
+                    if ui.button("OpenClaw Status").clicked() {
+                        self.run_core_async(
+                            AsyncJobKind::Automation,
+                            "openclaw status",
+                            vec!["openclaw".into(), "status".into()],
+                        );
+                    }
+                });
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Workflow ID:");
+                    ui.add(egui::TextEdit::singleline(&mut self.auto_wf_id).desired_width(130.0));
+                    ui.label("Backend:");
+                    egui::ComboBox::from_id_salt("auto_backend_combo")
+                        .selected_text(&self.auto_wf_backend)
+                        .show_ui(ui, |ui| {
+                            for b in ["deterministic", "opencode", "openclaw", "noca"] {
+                                ui.selectable_value(&mut self.auto_wf_backend, b.into(), b);
+                            }
+                        });
+                    ui.label("Payload:");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.auto_wf_payload).desired_width(200.0),
+                    );
+                });
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Add Workflow").clicked() {
+                        self.run_core_async(
+                            AsyncJobKind::Automation,
+                            "automation add",
+                            vec![
+                                "automation".into(),
+                                "add".into(),
+                                "--id".into(),
+                                self.auto_wf_id.trim().into(),
+                                "--backend".into(),
+                                self.auto_wf_backend.clone(),
+                                "--payload".into(),
+                                self.auto_wf_payload.trim().into(),
+                                "--requires-approval".into(),
+                            ],
+                        );
+                    }
+                    ui.checkbox(&mut self.auto_wf_approved, "Approve run");
+                    if m3_filled_button(
+                        ui,
+                        p,
+                        "Trigger Workflow",
+                        !self.auto_wf_id.trim().is_empty(),
+                    )
+                    .clicked()
+                    {
+                        let mut args = vec![
+                            "automation".into(),
+                            "trigger".into(),
+                            self.auto_wf_id.trim().into(),
+                        ];
+                        if self.auto_wf_approved {
+                            args.push("--approved".into());
+                        }
+                        self.auto_wf_approved = false;
+                        self.run_core_async(AsyncJobKind::Automation, "automation trigger", args);
+                    }
+                });
+                if !self.automation_output.is_empty() {
+                    ui.separator();
+                    egui::ScrollArea::vertical()
+                        .id_salt("auto_out")
+                        .max_height(280.0)
+                        .show(ui, |ui| {
+                            ui.monospace(&self.automation_output);
+                        });
+                }
+            });
+            return;
+        }
+
         m3_card(ui, p, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label(
@@ -2716,8 +3067,11 @@ impl App {
                 ui.label("Trigger Payload:");
                 ui.add(egui::TextEdit::singleline(&mut self.wf_payload).desired_width(260.0));
             });
-            let (canvas_rect, bg_resp) = ui
-                .allocate_exact_size(egui::vec2(ui.available_width(), 240.0), egui::Sense::drag());
+            let wf_canvas_h = (ui.available_height() - 180.0).clamp(360.0, 680.0);
+            let (canvas_rect, bg_resp) = ui.allocate_exact_size(
+                egui::vec2(ui.available_width(), wf_canvas_h),
+                egui::Sense::drag(),
+            );
             if bg_resp.dragged() {
                 self.wf_pan += bg_resp.drag_delta();
             }
@@ -3233,6 +3587,32 @@ impl App {
                 );
             }
             ui.add_space(6.0);
+            // Auto-populate Atlas with real Orchestra workflow records on first visit.
+            if self.atlas_graph.nodes.is_empty() && !self.wf_nodes.is_empty() {
+                self.atlas_graph.nodes = self
+                    .wf_nodes
+                    .iter()
+                    .map(|(id, label, meta, pos)| graph_view::GraphNodeItem {
+                        id: id.clone(),
+                        label: label.clone(),
+                        category: "workflow".into(),
+                        provenance: "actual".into(),
+                        detail: meta.clone(),
+                        pos: *pos,
+                        vel: egui::Vec2::ZERO,
+                    })
+                    .collect();
+                self.atlas_graph.edges = self
+                    .wf_edges
+                    .iter()
+                    .map(|&(u, v)| graph_view::GraphEdgeItem {
+                        from: u,
+                        to: v,
+                        label: "flows_to".into(),
+                    })
+                    .collect();
+                self.atlas_graph.apply_hierarchical_layout();
+            }
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new("Interactive Atlas / Workflow Graph (Actual Orchestra Records)")
@@ -3798,6 +4178,16 @@ impl App {
                 ui.label(format!("| Power: {pwr_txt}"));
             });
             ui.horizontal_wrapped(|ui| {
+                if ui.button("Ollama Local Models").clicked() {
+                    self.run_advisory_cmd(
+                        "ollama-models",
+                        vec![
+                            "ollama-models".into(),
+                            "--url".into(),
+                            self.ollama_url.trim().into(),
+                        ],
+                    );
+                }
                 if ui.button("Hardware Diagnostics").clicked() {
                     self.run_advisory_cmd("hardware", vec!["hardware".into()]);
                 }
@@ -3834,13 +4224,46 @@ impl App {
                     self.run_advisory_cmd("engines", vec!["engines".into()]);
                 }
             });
-            ui.separator();
-            ui.label(
-                RichText::new("Raw Telemetry Snapshot")
-                    .size(12.0)
-                    .color(p.on_surface_variant),
-            );
-            ui.monospace(&self.telemetry);
+            ui.add_space(6.0);
+            // LM Studio-style structured hardware cards (raw JSON collapsed by default).
+            let ram_pct = format!("{:.1}%", self.history.latest() * 100.0);
+            let avail_txt = self
+                .history
+                .avail_ram_mib
+                .map(|m| format!("{:.1} GiB", m as f64 / 1024.0))
+                .unwrap_or_else(|| "Unavailable".into());
+            let vram_txt = self.history.vram_display();
+            let temp_txt = self
+                .history
+                .temp_c
+                .map(|t| format!("{t} C"))
+                .unwrap_or_else(|| "Unavailable".into());
+            ui.columns(4, |cols| {
+                for (idx, (lbl, val, col)) in [
+                    ("Host RAM Used", ram_pct.as_str(), p.primary),
+                    ("Available RAM", avail_txt.as_str(), p.success),
+                    ("Accelerator / VRAM", vram_txt.as_str(), p.tertiary),
+                    ("GPU Temp", temp_txt.as_str(), p.secondary),
+                ]
+                .iter()
+                .enumerate()
+                {
+                    egui::Frame::new()
+                        .fill(p.surface_container_high)
+                        .stroke(Stroke::new(1.0_f32, p.outline_variant))
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(Margin::same(10))
+                        .show(&mut cols[idx], |ui| {
+                            ui.set_min_width(ui.available_width());
+                            ui.label(RichText::new(*lbl).size(11.0).color(p.on_surface_variant));
+                            ui.label(RichText::new(*val).size(15.0).strong().color(*col));
+                        });
+                }
+            });
+            ui.add_space(4.0);
+            ui.collapsing("Raw Telemetry JSON (Diagnostics)", |ui| {
+                ui.monospace(&self.telemetry);
+            });
         });
         ui.add_space(6.0);
         m3_card(ui, p, |ui| {

@@ -188,8 +188,11 @@ impl InteractiveGraphState {
             ui.ctx().request_repaint();
         }
 
-        let (rect, bg_resp) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 240.0), egui::Sense::drag());
+        let canvas_h = (ui.available_height() - 90.0).clamp(240.0, 620.0);
+        let (rect, bg_resp) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), canvas_h),
+            egui::Sense::drag(),
+        );
         if bg_resp.dragged() {
             self.pan += bg_resp.drag_delta();
         }

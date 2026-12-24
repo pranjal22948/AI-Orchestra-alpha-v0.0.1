@@ -118,6 +118,7 @@ pub enum ControlTab {
 }
 
 impl ControlTab {
+    #[allow(dead_code)]
     pub const ALL: [Self; 17] = [
         Self::Home,
         Self::Chat,

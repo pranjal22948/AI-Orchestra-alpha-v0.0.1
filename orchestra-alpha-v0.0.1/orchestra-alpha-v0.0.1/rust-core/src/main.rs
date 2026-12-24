@@ -3357,6 +3357,58 @@ fn main() -> Result<()> {
                 .map_err(|e| err(&e))?;
             println!("{}", serde_json::to_string_pretty(&out)?);
         }
+        Some("ollama-chat") if a.len() >= 3 => {
+            let flag = |name: &str| {
+                a.windows(2)
+                    .find(|w| w[0] == name)
+                    .map(|w| w[1].clone())
+            };
+            let url = flag("--url").unwrap_or_else(|| ollama::OLLAMA_DEFAULT_BASE_URL.into());
+            let num_ctx = flag("--num-ctx")
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(2048)
+                .clamp(256, 32768);
+            let num_predict = flag("--num-predict")
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(256)
+                .clamp(8, 2048);
+            let timeout_ms = flag("--timeout-ms")
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(60_000);
+            let pol = match flag("--policy") {
+                Some(p) if Path::new(&p).exists() => {
+                    shield::Policy::load(Path::new(&p)).map_err(|e| err(&e))?
+                }
+                _ => shield::Policy::default_policy(),
+            };
+            let audit = flag("--audit").map(PathBuf::from);
+            let req = ollama::OllamaChatRequest {
+                base_url: url.clone(),
+                model: a[1].clone(),
+                prompt: a[2].clone(),
+                num_ctx: Some(num_ctx),
+                num_predict: Some(num_predict),
+                timeout_ms,
+            };
+            let res = ollama::chat_once(&req, Some(&pol), audit.as_deref(), "desktop-ollama")
+                .map_err(|e| err(&e))?;
+            let envelope = json!({
+                "status": if res.completed { "completed" } else { "partial" },
+                "answer": res.content,
+                "plan": {
+                    "admission": { "status": "admitted" },
+                    "execution": { "mode": format!("local_ollama:{}", res.model) }
+                },
+                "shield_decision": { "effect": "allow", "resource": url },
+                "verification": {
+                    "performed": false,
+                    "verified": false,
+                    "method": "unverified-local-llm"
+                },
+                "ollama": res.to_json()
+            });
+            println!("{}", serde_json::to_string_pretty(&envelope)?);
+        }
         Some("workflow-templates") => {
             println!(
                 "{}",
