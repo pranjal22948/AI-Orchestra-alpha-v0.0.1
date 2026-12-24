@@ -11,7 +11,7 @@
 #![allow(dead_code)]
 
 use crate::state::M3Palette;
-use eframe::egui::{self, Color32, Pos2, Rect, RichText, Stroke, Vec2};
+use eframe::egui::{self, Color32, Rect, RichText, Stroke, Vec2};
 
 #[derive(Clone, Debug)]
 pub struct GraphNodeItem {
@@ -218,8 +218,8 @@ impl InteractiveGraphState {
         }
 
         let ns = egui::vec2(124.0 * z, 44.0 * z);
-        for i in 0..self.nodes.len() {
-            if !visible[i] {
+        for (i, &is_vis) in visible.iter().enumerate().take(self.nodes.len()) {
+            if !is_vis {
                 continue;
             }
             let npos = rect.min + self.pan + self.nodes[i].pos * z;
@@ -293,6 +293,7 @@ mod tests {
 
     #[test]
     fn force_and_hierarchical_layouts_stay_bounded_and_filter() {
+        use eframe::egui::Pos2;
         let mut g = InteractiveGraphState::default();
         g.nodes.push(GraphNodeItem {
             id: "a".into(),
