@@ -57,6 +57,7 @@
       class="w-[520px] max-w-[92vw] rounded-xl border border-[var(--border)] bg-[var(--elevated)] shadow-2xl overflow-hidden"
       onclick={(e) => e.stopPropagation()}
       role="dialog"
+      tabindex="-1"
       aria-modal="true"
       aria-label="Command palette"
     >

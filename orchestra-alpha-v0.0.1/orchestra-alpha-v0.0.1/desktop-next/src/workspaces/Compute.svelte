@@ -1,7 +1,12 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import * as echarts from 'echarts';
+  import * as echarts from 'echarts/core';
+  import { BarChart } from 'echarts/charts';
+  import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
+  import { CanvasRenderer } from 'echarts/renderers';
   import { appStore } from '../lib/stores/app.svelte';
+
+  echarts.use([BarChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
 
   const profiles = [
     { id: 'intel-iris-xe-16g', label: 'Iris Xe 16G (dev)', vram: 0, ram: 15.3, ssd: 0, simulated: false },

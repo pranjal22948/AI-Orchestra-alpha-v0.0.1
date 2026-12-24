@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    ArrowDown,
     Check,
     Copy,
     Plus,
@@ -18,6 +19,19 @@
   let draft = $state('');
   let copiedId = $state<string | null>(null);
   let feedEl = $state<HTMLDivElement | null>(null);
+  let isComposing = $state(false);
+  let showScrollBottom = $state(false);
+
+  function onFeedScroll() {
+    if (!feedEl) return;
+    const dist = feedEl.scrollHeight - feedEl.scrollTop - feedEl.clientHeight;
+    showScrollBottom = dist > 120;
+  }
+
+  function scrollToBottom() {
+    feedEl?.scrollTo({ top: feedEl.scrollHeight, behavior: 'smooth' });
+    showScrollBottom = false;
+  }
 
   const filteredConversations = $derived(
     appStore.conversations.filter((c) =>
@@ -93,7 +107,7 @@
   }
 
   function onComposerKeydown(e: KeyboardEvent) {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !isComposing) {
       e.preventDefault();
       send();
     }
@@ -126,10 +140,9 @@
     </div>
 
     <div class="flex-1 overflow-y-auto p-2 space-y-1">
-      {#each filteredConversations as conv}
-        {@const isCurrent = conv.id === active.id}
+      {#each filteredConversations as conv (conv.id)}
         <div
-          class="group flex items-center gap-1 rounded-lg px-2.5 h-9 transition-colors {isCurrent
+          class="group flex items-center gap-1 rounded-lg px-2.5 h-9 transition-colors {conv.id === active.id
             ? 'bg-[var(--accent-soft)] text-[var(--text)]'
             : 'text-[var(--text-secondary)] hover:bg-[var(--hover)]'}"
         >
@@ -155,8 +168,8 @@
   </aside>
 
   <!-- Central Full-Height Conversation Timeline + Bottom Composer -->
-  <div class="flex-1 min-w-0 flex flex-col overflow-hidden">
-    <div bind:this={feedEl} class="flex-1 overflow-y-auto px-6 py-6">
+  <div class="relative flex-1 min-w-0 flex flex-col overflow-hidden">
+    <div bind:this={feedEl} onscroll={onFeedScroll} class="flex-1 overflow-y-auto px-6 py-6" data-testid="chat-timeline">
       <div class="max-w-[850px] mx-auto space-y-5">
         {#if active.messages.length === 0}
           <div class="pt-[16vh] text-center space-y-4">
@@ -240,6 +253,18 @@
       </div>
     </div>
 
+    {#if showScrollBottom}
+      <button
+        type="button"
+        onclick={scrollToBottom}
+        class="self-center mb-1 h-7 px-3 rounded-full border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] text-[11.5px] text-[var(--text-secondary)] flex items-center gap-1 shadow-md cursor-pointer"
+        data-testid="chat-scroll-bottom"
+      >
+        <ArrowDown class="w-3 h-3" />
+        Latest messages
+      </button>
+    {/if}
+
     <!-- Bottom-Anchored Composer -->
     <div class="shrink-0 px-6 pb-4 pt-2">
       <div
@@ -248,7 +273,10 @@
         <textarea
           bind:value={draft}
           onkeydown={onComposerKeydown}
+          oncompositionstart={() => (isComposing = true)}
+          oncompositionend={() => (isComposing = false)}
           rows="2"
+          data-testid="chat-composer"
           placeholder="Message AI Orchestra... (Enter to send, Shift+Enter for newline)"
           class="w-full resize-none bg-transparent text-[15px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none leading-relaxed"
         ></textarea>

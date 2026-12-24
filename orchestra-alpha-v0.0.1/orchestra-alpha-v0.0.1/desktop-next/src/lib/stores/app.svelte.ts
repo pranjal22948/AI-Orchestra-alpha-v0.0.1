@@ -48,8 +48,9 @@ export function createAppStore() {
   let bottomPanelOpen = $state(false);
   let sidebarOpen = $state(true);
 
-  let conversations = $state<Conversation[]>(loadConversations());
-  let activeConversationId = $state(conversations[0]?.id ?? 'default');
+  const initialConversations = loadConversations();
+  let conversations = $state<Conversation[]>(initialConversations);
+  let activeConversationId = $state(initialConversations[0]?.id ?? 'default');
   let routingMode = $state<RoutingMode>('automatic');
   let selectedModel = $state('qwen2.5:0.5b');
   let profile = $state<'eco' | 'balanced' | 'performance' | 'deep'>('balanced');

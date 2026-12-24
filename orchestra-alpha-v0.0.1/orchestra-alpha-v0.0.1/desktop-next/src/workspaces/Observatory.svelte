@@ -1,8 +1,13 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import * as echarts from 'echarts';
+  import * as echarts from 'echarts/core';
+  import { LineChart } from 'echarts/charts';
+  import { GridComponent, TooltipComponent } from 'echarts/components';
+  import { CanvasRenderer } from 'echarts/renderers';
   import { Pause, Play } from 'lucide-svelte';
   import { appStore } from '../lib/stores/app.svelte';
+
+  echarts.use([LineChart, GridComponent, TooltipComponent, CanvasRenderer]);
 
   let paused = $state(false);
   let chartEl = $state<HTMLDivElement | null>(null);

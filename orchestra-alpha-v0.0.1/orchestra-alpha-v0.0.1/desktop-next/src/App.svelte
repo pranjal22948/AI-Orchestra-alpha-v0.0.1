@@ -22,15 +22,18 @@
   import CommandPalette from './lib/components/shell/CommandPalette.svelte';
   import Home from './workspaces/Home.svelte';
   import Chat from './workspaces/Chat.svelte';
-  import Automation from './workspaces/Automation.svelte';
-  import Knowledge from './workspaces/Knowledge.svelte';
-  import Compute from './workspaces/Compute.svelte';
-  import Observatory from './workspaces/Observatory.svelte';
-  import Agents from './workspaces/Agents.svelte';
-  import Developer from './workspaces/Developer.svelte';
-  import Security from './workspaces/Security.svelte';
-  import Settings from './workspaces/Settings.svelte';
   import type { WorkspaceId } from './lib/types/orchestra';
+
+  const loadWorkspace = {
+    agents: () => import('./workspaces/Agents.svelte'),
+    automation: () => import('./workspaces/Automation.svelte'),
+    knowledge: () => import('./workspaces/Knowledge.svelte'),
+    compute: () => import('./workspaces/Compute.svelte'),
+    observatory: () => import('./workspaces/Observatory.svelte'),
+    developer: () => import('./workspaces/Developer.svelte'),
+    security: () => import('./workspaces/Security.svelte'),
+    settings: () => import('./workspaces/Settings.svelte')
+  } as const;
 
   const navItems: Array<{ id: WorkspaceId; label: string; icon: typeof House }> = [
     { id: 'home', label: 'Home', icon: House },
@@ -199,22 +202,15 @@
         <Home />
       {:else if appStore.workspace === 'chat'}
         <Chat />
-      {:else if appStore.workspace === 'agents'}
-        <Agents />
-      {:else if appStore.workspace === 'automation'}
-        <Automation />
-      {:else if appStore.workspace === 'knowledge'}
-        <Knowledge />
-      {:else if appStore.workspace === 'compute'}
-        <Compute />
-      {:else if appStore.workspace === 'observatory'}
-        <Observatory />
-      {:else if appStore.workspace === 'developer'}
-        <Developer />
-      {:else if appStore.workspace === 'security'}
-        <Security />
       {:else}
-        <Settings />
+        {#await loadWorkspace[appStore.workspace]()}
+          <div class="flex-1 flex items-center justify-center text-[13px] text-[var(--text-muted)]">
+            Loading workspace...
+          </div>
+        {:then mod}
+          {@const Comp = mod.default}
+          <Comp />
+        {/await}
       {/if}
     </main>
 
