@@ -364,12 +364,21 @@ struct App {
     log_tail: String,
     log_dirty: bool,
     // Command palette (Ctrl+K) & interactive workflow canvas
+    nav_collapsed: bool,
     cmd_palette_open: bool,
     cmd_palette_query: String,
     wf_nodes: Vec<(String, String, String, egui::Vec2)>,
     wf_edges: Vec<(usize, usize)>,
-    wf_undo: Vec<Vec<(String, String, String, egui::Vec2)>>,
-    wf_redo: Vec<Vec<(String, String, String, egui::Vec2)>>,
+    wf_undo: Vec<(
+        Vec<(String, String, String, egui::Vec2)>,
+        Vec<(usize, usize)>,
+        Option<usize>,
+    )>,
+    wf_redo: Vec<(
+        Vec<(String, String, String, egui::Vec2)>,
+        Vec<(usize, usize)>,
+        Option<usize>,
+    )>,
     wf_selected: Option<usize>,
     wf_pan: egui::Vec2,
     wf_zoom: f32,
@@ -508,6 +517,7 @@ impl App {
             status: "Ready".into(),
             log_tail: String::new(),
             log_dirty: true,
+            nav_collapsed: false,
             cmd_palette_open: false,
             cmd_palette_query: String::new(),
             wf_nodes: vec![
@@ -685,21 +695,40 @@ impl App {
             if let Some(mut si) = child.stdin.take() {
                 let _ = si.write_all(stdin_payload.as_bytes());
             }
-            // Drain stdout and stderr concurrently to avoid pipe-full deadlocks.
-            let stdout_handle = child.stdout.take().map(|s| {
-                std::thread::spawn(move || {
-                    let mut b = String::new();
-                    let _ = s.take(65536).read_to_string(&mut b);
-                    b
-                })
-            });
-            let stderr_handle = child.stderr.take().map(|s| {
-                std::thread::spawn(move || {
-                    let mut b = String::new();
-                    let _ = s.take(65536).read_to_string(&mut b);
-                    b
-                })
-            });
+            // Drain stdout and stderr concurrently past the 64 KiB cap to avoid
+            // pipe-full deadlocks or premature SIGPIPE.
+            fn drain_bounded(mut r: impl Read, cap: usize) -> (String, bool) {
+                let mut kept = Vec::new();
+                let mut buf = [0u8; 4096];
+                let mut truncated = false;
+                loop {
+                    match r.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            let rem = cap.saturating_sub(kept.len());
+                            if rem > 0 {
+                                let take = rem.min(n);
+                                kept.extend_from_slice(&buf[..take]);
+                                if take < n {
+                                    truncated = true;
+                                }
+                            } else {
+                                truncated = true;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                (String::from_utf8_lossy(&kept).into_owned(), truncated)
+            }
+            let stdout_handle = child
+                .stdout
+                .take()
+                .map(|s| std::thread::spawn(move || drain_bounded(s, 65536)));
+            let stderr_handle = child
+                .stderr
+                .take()
+                .map(|s| std::thread::spawn(move || drain_bounded(s, 65536)));
             let mut cancelled = false;
             let mut timed_out = false;
             let deadline = started + Duration::from_secs(30);
@@ -720,12 +749,15 @@ impl App {
                     Err(_) => break None,
                 }
             };
-            let stdout = stdout_handle
+            let (stdout, out_trunc) = stdout_handle
                 .and_then(|h| h.join().ok())
                 .unwrap_or_default();
-            let stderr = stderr_handle
+            let (mut stderr, err_trunc) = stderr_handle
                 .and_then(|h| h.join().ok())
                 .unwrap_or_default();
+            if out_trunc || err_trunc {
+                stderr.push_str("\n[note: output exceeded 64 KiB display cap; excess drained]");
+            }
             let _ = tx.send(AsyncJobResult {
                 id,
                 kind,
@@ -1344,28 +1376,61 @@ impl eframe::App for App {
             }
         }
 
-        // Material 3 Navigation Rail
+        // Collapsible Graphite Navigation Rail
+        let rail_w = if self.nav_collapsed { 68.0 } else { 214.0 };
         egui::SidePanel::left("m3_nav_rail")
-            .exact_width(214.0)
+            .exact_width(rail_w)
             .frame(
                 egui::Frame::new()
                     .fill(p.surface_container)
                     .stroke(Stroke::new(1.0_f32, p.outline_variant))
-                    .inner_margin(Margin::same(14)),
+                    .inner_margin(Margin::same(if self.nav_collapsed { 8 } else { 14 })),
             )
             .show(ctx, |ui| {
-                ui.label(
-                    RichText::new("AI ORCHESTRA")
-                        .size(16.0)
-                        .strong()
-                        .color(p.primary),
-                );
-                ui.label(
-                    RichText::new(format!("v{} • Apache-2.0", env!("CARGO_PKG_VERSION")))
-                        .size(11.5)
-                        .color(p.on_surface_variant),
-                );
-                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if !self.nav_collapsed {
+                        ui.label(
+                            RichText::new("AI ORCHESTRA")
+                                .size(15.5)
+                                .strong()
+                                .color(p.primary),
+                        );
+                    }
+                    let toggle_lbl = if self.nav_collapsed { "»" } else { "«" };
+                    if ui
+                        .small_button(toggle_lbl)
+                        .on_hover_text("Collapse / expand navigation")
+                        .clicked()
+                    {
+                        self.nav_collapsed = !self.nav_collapsed;
+                    }
+                });
+                if !self.nav_collapsed {
+                    ui.label(
+                        RichText::new(format!("v{} · Apache-2.0", env!("CARGO_PKG_VERSION")))
+                            .size(11.0)
+                            .color(p.on_surface_variant),
+                    );
+                    ui.add_space(6.0);
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("⌘K  Search / Actions")
+                                    .size(12.0)
+                                    .color(p.on_surface_variant),
+                            )
+                            .fill(p.surface_container_high)
+                            .stroke(Stroke::new(1.0_f32, p.outline_variant))
+                            .corner_radius(CornerRadius::same(8))
+                            .min_size(Vec2::new(ui.available_width(), 28.0)),
+                        )
+                        .clicked()
+                    {
+                        self.cmd_palette_open = true;
+                        self.cmd_palette_query.clear();
+                    }
+                }
+                ui.add_space(8.0);
                 for t in ControlTab::ALL {
                     let selected = self.tab == t;
                     let fill = if selected {
@@ -1378,51 +1443,65 @@ impl eframe::App for App {
                     } else {
                         p.on_surface_variant
                     };
-                    let btn = egui::Button::new(RichText::new(t.label()).size(13.5).color(txt_col))
+                    let display = if self.nav_collapsed {
+                        t.label().chars().take(2).collect::<String>()
+                    } else {
+                        t.label().to_string()
+                    };
+                    let btn = egui::Button::new(RichText::new(display).size(13.0).color(txt_col))
                         .fill(fill)
                         .stroke(if selected {
                             Stroke::new(1.0_f32, p.primary)
                         } else {
                             Stroke::NONE
                         })
-                        .corner_radius(CornerRadius::same(20))
-                        .min_size(Vec2::new(ui.available_width(), 34.0));
-                    if ui.add(btn).clicked() {
+                        .corner_radius(CornerRadius::same(10))
+                        .min_size(Vec2::new(ui.available_width(), 32.0));
+                    if ui.add(btn).on_hover_text(t.label()).clicked() {
                         self.tab = t;
                     }
                 }
                 ui.add_space(8.0);
-                if ui
-                    .button(format!("Theme: {} (Toggle)", self.theme.label()))
-                    .clicked()
-                {
+                let theme_lbl = if self.nav_collapsed {
+                    if self.theme == ThemeMode::Dark {
+                        "☀"
+                    } else {
+                        "☾"
+                    }
+                    .to_string()
+                } else {
+                    format!("Theme: {} (Toggle)", self.theme.label())
+                };
+                if ui.button(theme_lbl).clicked() {
                     self.theme = self.theme.toggle();
                     self.theme_applied = false;
                 }
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                    egui::Frame::new()
-                        .fill(p.surface_container_high)
-                        .corner_radius(CornerRadius::same(12))
-                        .inner_margin(Margin::same(10))
-                        .show(ui, |ui| {
-                            let badge_col = if self.async_busy || self.child.is_some() {
-                                p.tertiary
-                            } else {
-                                p.success
-                            };
-                            ui.label(
-                                RichText::new(format!("● {}", bounded_text(&self.status, 42)))
-                                    .size(11.5)
-                                    .strong()
-                                    .color(badge_col),
-                            );
-                            ui.label(
-                                RichText::new("First Ideology:\nAgents are not models.")
-                                    .size(10.5)
-                                    .color(p.on_surface_variant),
-                            );
-                        });
-                });
+                if !self.nav_collapsed {
+                    ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                        egui::Frame::new()
+                            .fill(p.surface_container_high)
+                            .corner_radius(CornerRadius::same(10))
+                            .inner_margin(Margin::same(10))
+                            .show(ui, |ui| {
+                                let badge_col = if self.async_busy || self.child.is_some() {
+                                    p.tertiary
+                                } else {
+                                    p.success
+                                };
+                                ui.label(
+                                    RichText::new(format!("● {}", bounded_text(&self.status, 42)))
+                                        .size(11.5)
+                                        .strong()
+                                        .color(badge_col),
+                                );
+                                ui.label(
+                                    RichText::new("First Ideology:\nAgents are not models.")
+                                        .size(10.5)
+                                        .color(p.on_surface_variant),
+                                );
+                            });
+                    });
+                }
             });
 
         // Main Surface
@@ -2290,7 +2369,8 @@ impl App {
                     );
                 }
                 if ui.button("+ Upper Node").clicked() {
-                    self.wf_undo.push(self.wf_nodes.clone());
+                    self.wf_undo
+                        .push((self.wf_nodes.clone(), self.wf_edges.clone(), self.wf_selected));
                     self.wf_redo.clear();
                     let next = self.wf_nodes.len() + 1;
                     let new_idx = self.wf_nodes.len();
@@ -2309,7 +2389,8 @@ impl App {
                     self.wf_selected = Some(new_idx);
                 }
                 if ui.button("+ Count Node").clicked() {
-                    self.wf_undo.push(self.wf_nodes.clone());
+                    self.wf_undo
+                        .push((self.wf_nodes.clone(), self.wf_edges.clone(), self.wf_selected));
                     self.wf_redo.clear();
                     let next = self.wf_nodes.len() + 1;
                     let new_idx = self.wf_nodes.len();
@@ -2330,7 +2411,11 @@ impl App {
                 if ui.button("Delete Selected").clicked() && self.wf_nodes.len() > 1 {
                     if let Some(sel) = self.wf_selected {
                         if sel < self.wf_nodes.len() {
-                            self.wf_undo.push(self.wf_nodes.clone());
+                            self.wf_undo.push((
+                                self.wf_nodes.clone(),
+                                self.wf_edges.clone(),
+                                self.wf_selected,
+                            ));
                             self.wf_redo.clear();
                             self.wf_nodes.remove(sel);
                             self.wf_edges.retain_mut(|(u, v)| {
@@ -2353,24 +2438,24 @@ impl App {
                     .add_enabled(!self.wf_undo.is_empty(), egui::Button::new("Undo"))
                     .clicked()
                 {
-                    if let Some(prev) = self.wf_undo.pop() {
-                        self.wf_redo.push(self.wf_nodes.clone());
-                        self.wf_nodes = prev;
-                        self.wf_selected = self
-                            .wf_selected
-                            .map(|s| s.min(self.wf_nodes.len().saturating_sub(1)));
+                    if let Some((pn, pe, ps)) = self.wf_undo.pop() {
+                        self.wf_redo
+                            .push((self.wf_nodes.clone(), self.wf_edges.clone(), self.wf_selected));
+                        self.wf_nodes = pn;
+                        self.wf_edges = pe;
+                        self.wf_selected = ps;
                     }
                 }
                 if ui
                     .add_enabled(!self.wf_redo.is_empty(), egui::Button::new("Redo"))
                     .clicked()
                 {
-                    if let Some(next) = self.wf_redo.pop() {
-                        self.wf_undo.push(self.wf_nodes.clone());
-                        self.wf_nodes = next;
-                        self.wf_selected = self
-                            .wf_selected
-                            .map(|s| s.min(self.wf_nodes.len().saturating_sub(1)));
+                    if let Some((nn, ne, ns)) = self.wf_redo.pop() {
+                        self.wf_undo
+                            .push((self.wf_nodes.clone(), self.wf_edges.clone(), self.wf_selected));
+                        self.wf_nodes = nn;
+                        self.wf_edges = ne;
+                        self.wf_selected = ns;
                     }
                 }
                 if ui.button("-").clicked() {
@@ -2381,7 +2466,8 @@ impl App {
                     self.wf_zoom = (self.wf_zoom + 0.15).min(1.75);
                 }
                 if ui.button("Auto Layout").clicked() {
-                    self.wf_undo.push(self.wf_nodes.clone());
+                    self.wf_undo
+                        .push((self.wf_nodes.clone(), self.wf_edges.clone(), self.wf_selected));
                     self.wf_redo.clear();
                     self.wf_pan = egui::Vec2::ZERO;
                     self.wf_zoom = 1.0;
@@ -3917,23 +4003,34 @@ mod tests {
         let (_tx, rx) = mpsc::channel();
         let mut app = App::new(PathBuf::from("."), rx);
         assert_eq!(app.wf_nodes.len(), 4);
-        app.wf_undo.push(app.wf_nodes.clone());
+        assert_eq!(app.wf_edges.len(), 3);
+        app.wf_undo
+            .push((app.wf_nodes.clone(), app.wf_edges.clone(), app.wf_selected));
         app.wf_nodes.push((
             "n5-upper".into(),
             "Uppercase Transform".into(),
             "logic · text→text".into(),
             egui::vec2(850.0, 70.0),
         ));
+        app.wf_edges.push((3, 4));
         assert_eq!(app.wf_nodes.len(), 5);
-        // Undo restores 4 nodes
-        let prev = app.wf_undo.pop().unwrap();
-        app.wf_redo.push(app.wf_nodes.clone());
-        app.wf_nodes = prev;
+        assert_eq!(app.wf_edges.len(), 4);
+        // Undo restores BOTH nodes AND edges atomically
+        let (pn, pe, ps) = app.wf_undo.pop().unwrap();
+        app.wf_redo
+            .push((app.wf_nodes.clone(), app.wf_edges.clone(), app.wf_selected));
+        app.wf_nodes = pn;
+        app.wf_edges = pe;
+        app.wf_selected = ps;
         assert_eq!(app.wf_nodes.len(), 4);
-        // Redo restores 5 nodes
-        let next = app.wf_redo.pop().unwrap();
-        app.wf_nodes = next;
+        assert_eq!(app.wf_edges.len(), 3);
+        // Redo restores BOTH nodes AND edges atomically
+        let (nn, ne, ns) = app.wf_redo.pop().unwrap();
+        app.wf_nodes = nn;
+        app.wf_edges = ne;
+        app.wf_selected = ns;
         assert_eq!(app.wf_nodes.len(), 5);
+        assert_eq!(app.wf_edges.len(), 4);
         assert_eq!(app.aie_target, "rtx-5080-laptop-64g");
     }
 }
