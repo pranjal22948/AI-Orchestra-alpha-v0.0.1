@@ -1060,7 +1060,7 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::Arc;
 
-        let secret = "Basic dGVzdDppdGVyMTYtc2VjcmV0";
+        let secret = "dGVzdDppdGVyMTYtc2VjcmV0";
         let prev = std::env::var("ORCHESTRA_OPENCODE_AUTH").ok();
         std::env::set_var("ORCHESTRA_OPENCODE_AUTH", secret);
 
@@ -1092,7 +1092,7 @@ mod tests {
                 let req = String::from_utf8_lossy(&buf[..n]);
                 let has_auth = req
                     .lines()
-                    .any(|l| l.eq_ignore_ascii_case(&format!("authorization: {secret}")));
+                    .any(|l| l.eq_ignore_ascii_case(&format!("authorization: Basic {secret}")));
                 if !has_auth {
                     let resp = "HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 2\r\n\r\n{}";
                     let _ = s.write_all(resp.as_bytes());
