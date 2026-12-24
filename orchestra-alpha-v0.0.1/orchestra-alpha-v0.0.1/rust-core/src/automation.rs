@@ -490,7 +490,7 @@ impl AutomationEngine {
                 if let Some(ans) = pred.deterministic_answer {
                     (
                         "completed".to_string(),
-                        format!("deterministic answer={ans} (0 AI tokens, stage={})", pred.initial_stage),
+                        format!("deterministic answer={ans} (0 AI tokens, stage={:?})", pred.initial_stage),
                     )
                 } else {
                     (
