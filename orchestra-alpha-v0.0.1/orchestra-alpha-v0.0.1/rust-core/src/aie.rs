@@ -654,6 +654,189 @@ pub fn simulate_expert_cache(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuantFormat {
+    Bf16,
+    Fp8,
+    Q8_0,
+    Q4KM,
+    Iq3S,
+    Nvfp4,
+}
+
+impl QuantFormat {
+    pub fn bytes_per_param(self) -> f64 {
+        match self {
+            Self::Bf16 => 2.0,
+            Self::Fp8 => 1.0,
+            Self::Q8_0 => 1.0625,
+            Self::Q4KM => 0.59,
+            Self::Iq3S => 0.44,
+            Self::Nvfp4 => 0.5625, // 4-bit value + FP8 block scale per 16 elements
+        }
+    }
+
+    pub fn requires_blackwell_nvfp4(self) -> bool {
+        matches!(self, Self::Nvfp4)
+    }
+
+    pub fn requires_quality_eval(self) -> bool {
+        matches!(self, Self::Q4KM | Self::Iq3S | Self::Nvfp4)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Bf16 => "bf16",
+            Self::Fp8 => "fp8",
+            Self::Q8_0 => "q8_0",
+            Self::Q4KM => "q4_k_m",
+            Self::Iq3S => "iq3_s",
+            Self::Nvfp4 => "nvfp4",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct SpeculativeConfig {
+    pub draft_tokens_k: usize,
+    pub acceptance_rate: f64,
+    pub draft_cost_ratio: f64, // draft step time / target verify step time
+    pub is_moe_offloaded: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct SpeculativeEstimate {
+    pub expected_tokens_per_verify: f64,
+    pub est_step_cost_ratio: f64,
+    pub net_speedup_est: f64,
+    pub recommended: bool,
+    pub warning: Option<String>,
+    pub measured: bool,
+    pub simulated: bool,
+}
+
+/// Analytical speculative decoding estimate using E[tokens] = (1 - a^(k+1)) / (1 - a).
+pub fn estimate_speculative_speedup(cfg: &SpeculativeConfig) -> SpeculativeEstimate {
+    let k = cfg.draft_tokens_k;
+    let a = cfg.acceptance_rate.clamp(0.0, 0.9999);
+    let expected = if k == 0 {
+        1.0
+    } else if (1.0 - a).abs() < 1e-6 {
+        (k + 1) as f64
+    } else {
+        (1.0 - a.powi((k + 1) as i32)) / (1.0 - a)
+    };
+    let step_cost = 1.0 + (k as f64) * cfg.draft_cost_ratio.max(0.0);
+    let mut net = expected / step_cost;
+    let mut warning = None;
+    if cfg.is_moe_offloaded {
+        // Offloaded MoE draft verification triggers extra uncached expert transfers.
+        net *= 0.75;
+        warning = Some(
+            "MoE expert offload penalizes speculative decoding due to extra uncached expert reads"
+                .into(),
+        );
+    }
+    if net < 1.0 && warning.is_none() {
+        warning = Some("Draft overhead outweighs expected acceptance gain".into());
+    }
+    SpeculativeEstimate {
+        expected_tokens_per_verify: expected,
+        est_step_cost_ratio: step_cost,
+        net_speedup_est: net,
+        recommended: net > 1.05 && !cfg.is_moe_offloaded,
+        warning,
+        measured: false,
+        simulated: true,
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct LayerPlacementPlan {
+    pub total_layers: u64,
+    pub vram_layers: u64,
+    pub ram_layers: u64,
+    pub ssd_layers: u64,
+    pub async_prefetch_possible: bool,
+    pub all_layers_accounted: bool,
+    pub measured: bool,
+    pub simulated: bool,
+}
+
+/// Contiguous layer placement planner that never skips required layers.
+pub fn plan_dense_layers(
+    target: &HardwareTarget,
+    model: &ModelProfile,
+    context_tokens: u64,
+    kv_quant: KvQuant,
+    concurrent_agents: usize,
+) -> LayerPlacementPlan {
+    let total = model.layers.max(1);
+    let kv_bytes = model.kv_cache_bytes(context_tokens, kv_quant);
+    let agent_reserve = (concurrent_agents as u64).saturating_mul((0.5 * GIB) as u64);
+    let per_layer_bytes = model.total_weight_bytes / total;
+
+    let vram_avail = if target.unified_memory {
+        0
+    } else {
+        target
+            .dedicated_vram_bytes
+            .saturating_sub(kv_bytes)
+            .saturating_sub(model.runtime_buffer_bytes)
+    };
+    let ram_avail = target
+        .system_ram_bytes
+        .saturating_sub(target.os_reserve_bytes)
+        .saturating_sub(agent_reserve);
+
+    let vram_layers = if per_layer_bytes > 0 {
+        (vram_avail / per_layer_bytes).min(total)
+    } else {
+        total
+    };
+    let remaining_after_vram = total.saturating_sub(vram_layers);
+    let ram_budget_for_layers = if target.unified_memory {
+        ram_avail
+            .saturating_sub(kv_bytes)
+            .saturating_sub(model.runtime_buffer_bytes)
+    } else {
+        ram_avail
+    };
+    let ram_layers = if per_layer_bytes > 0 {
+        (ram_budget_for_layers / per_layer_bytes).min(remaining_after_vram)
+    } else {
+        remaining_after_vram
+    };
+    let ssd_layers = remaining_after_vram.saturating_sub(ram_layers);
+
+    LayerPlacementPlan {
+        total_layers: total,
+        vram_layers,
+        ram_layers,
+        ssd_layers,
+        async_prefetch_possible: !target.unified_memory
+            && target.pcie_bw_gbs > 0.0
+            && ram_layers > 0,
+        all_layers_accounted: vram_layers + ram_layers + ssd_layers == total,
+        measured: false,
+        simulated: true,
+    }
+}
+
+/// Build a dense model profile for `params_billions` at a given `QuantFormat`.
+pub fn dense_profile_for_quant(
+    name: &str,
+    params_billions: f64,
+    quant: QuantFormat,
+    layers: u64,
+    kv_heads: u64,
+    head_dim: u64,
+    runtime_gib: f64,
+) -> ModelProfile {
+    let weight_gib = (params_billions * 1e9 * quant.bytes_per_param()) / GIB;
+    ModelProfile::dense(name, weight_gib, layers, kv_heads, head_dim, runtime_gib)
+}
+
 /// Verified upstream backend capability registry (metadata checked 2026-12-25).
 pub fn backend_registry() -> Value {
     json!({
@@ -804,5 +987,64 @@ mod tests {
         for b in arr {
             assert_eq!(b["live_verified_on_host"], false);
         }
+    }
+
+    #[test]
+    fn dense_quant_and_layer_placement_never_skip_layers() {
+        assert!(QuantFormat::Nvfp4.requires_blackwell_nvfp4());
+        assert!(QuantFormat::Nvfp4.requires_quality_eval());
+        assert!(!QuantFormat::Bf16.requires_quality_eval());
+
+        let m14 = dense_profile_for_quant("dense-14b", 14.0, QuantFormat::Q4KM, 48, 8, 128, 1.0);
+        let m70 = dense_profile_for_quant("dense-70b", 70.0, QuantFormat::Q4KM, 80, 8, 128, 1.5);
+        let t5080 = HardwareTarget::rtx_5080_laptop(64);
+        let tspark = HardwareTarget::rtx_spark_unified(64);
+
+        let l14_5080 = plan_dense_layers(&t5080, &m14, 16_384, KvQuant::Q8_0, 1);
+        assert!(l14_5080.all_layers_accounted);
+        assert_eq!(l14_5080.vram_layers, 48);
+        assert_eq!(l14_5080.ssd_layers, 0);
+
+        let l70_5080 = plan_dense_layers(&t5080, &m70, 16_384, KvQuant::Q8_0, 1);
+        assert!(l70_5080.all_layers_accounted);
+        assert!(l70_5080.ram_layers > 0);
+        assert!(l70_5080.async_prefetch_possible);
+
+        let l70_spark = plan_dense_layers(&tspark, &m70, 16_384, KvQuant::Q8_0, 1);
+        assert!(l70_spark.all_layers_accounted);
+        assert_eq!(l70_spark.vram_layers, 0);
+        assert!(!l70_spark.async_prefetch_possible);
+    }
+
+    #[test]
+    fn speculative_decoding_rewards_dense_and_penalizes_moe_offload() {
+        let good_dense = estimate_speculative_speedup(&SpeculativeConfig {
+            draft_tokens_k: 4,
+            acceptance_rate: 0.85,
+            draft_cost_ratio: 0.10,
+            is_moe_offloaded: false,
+        });
+        assert!(good_dense.recommended);
+        assert!(good_dense.net_speedup_est > 1.5);
+        assert!(!good_dense.measured);
+
+        let slow_draft = estimate_speculative_speedup(&SpeculativeConfig {
+            draft_tokens_k: 4,
+            acceptance_rate: 0.30,
+            draft_cost_ratio: 0.40,
+            is_moe_offloaded: false,
+        });
+        assert!(!slow_draft.recommended);
+        assert!(slow_draft.net_speedup_est < 1.0);
+        assert!(slow_draft.warning.is_some());
+
+        let moe_penalized = estimate_speculative_speedup(&SpeculativeConfig {
+            draft_tokens_k: 4,
+            acceptance_rate: 0.85,
+            draft_cost_ratio: 0.10,
+            is_moe_offloaded: true,
+        });
+        assert!(!moe_penalized.recommended);
+        assert!(moe_penalized.net_speedup_est < good_dense.net_speedup_est);
     }
 }
