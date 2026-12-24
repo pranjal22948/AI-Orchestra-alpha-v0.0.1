@@ -32,7 +32,7 @@
     {
       id: 'knowledge',
       title: 'Atlas Graph',
-      desc: 'Interactive Sigma.js + Graphology relationship exploration with real provenance.',
+      desc: 'Interactive Graphology Canvas2D relationship exploration with real provenance.',
       icon: Network
     },
     {
@@ -61,10 +61,10 @@
     <section class="flex flex-wrap items-end justify-between gap-4">
       <div>
         <h1 class="text-[26px] font-semibold tracking-tight text-[var(--text)]">
-          Welcome back
+          AI Orchestra Next
         </h1>
         <p class="text-[14px] text-[var(--text-secondary)] mt-1">
-          Private, hardware-aware orchestration — measured state, zero fabricated metrics.
+          Local-first intelligence, deterministic workflows, and verified hardware-aware routing.
         </p>
       </div>
       <div class="flex items-center gap-2">
