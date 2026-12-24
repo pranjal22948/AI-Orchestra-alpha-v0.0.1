@@ -2958,7 +2958,7 @@ fn main() -> Result<()> {
                     let prompt = flag("--prompt").ok_or_else(|| err("openclaw chat requires --prompt"))?;
                     let model = flag("--model").unwrap_or_else(|| "default".into());
                     let policy_loaded = match flag("--policy") {
-                        Some(p) => Some(shield::load_policy(Path::new(&p)).map_err(|e| err(&e))?),
+                        Some(p) => Some(shield::Policy::load(Path::new(&p)).map_err(|e| err(&e))?),
                         None => None,
                     };
                     let audit_path = flag("--audit").map(PathBuf::from);

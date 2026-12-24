@@ -105,9 +105,9 @@ pub fn openclaw_chat_gated(
         .ok_or_else(|| "OPENCLAW_GATEWAY_TOKEN is required (never unauthenticated)".to_string())?;
 
     if let Some(pol) = policy {
-        let dec = shield::evaluate(pol, "net.request", &base);
+        let dec = shield::evaluate(pol, "net.request", &base)?;
         if let Some(ap) = audit_path {
-            let _ = shield::append_audit(ap, &dec, actor);
+            let _ = shield::append_audit(ap, actor, &dec);
         }
         if dec.effect != Effect::Allow {
             return Err(format!(
