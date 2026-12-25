@@ -11,6 +11,7 @@
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::path::Path;
+use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RootCause {
@@ -435,4 +436,293 @@ mod tests {
         assert_eq!(deleted, 1);
         let _ = std::fs::remove_file(&tmp);
     }
+}
+
+/// Runs the deterministic 64-case self-correction benchmark suite (48 defective
+/// cases across 8 categories + 16 clean negative controls).
+pub fn run_self_correction_benchmark() -> Value {
+    let t0 = Instant::now();
+    struct Case {
+        id: String,
+        category: &'static str,
+        kind: &'static str,
+        prompt: String,
+        injected_initial: String,
+        resp_state: &'static str,
+        is_defective: bool,
+        expected: String,
+    }
+    let mut cases: Vec<Case> = Vec::with_capacity(64);
+
+    // 1. Incorrect multi-step arithmetic (8 defective)
+    for i in 0..8i64 {
+        let a = 1000 + i * 250;
+        let b = 120 + i * 15;
+        let c = 3 + (i % 4);
+        let ans = a - b * c;
+        cases.push(Case {
+            id: format!("sc_arith_{i:02}"),
+            category: "incorrect_arithmetic",
+            kind: "math",
+            prompt: format!("Compute {a} - {b} * {c}"),
+            injected_initial: (ans + 17 + i).to_string(),
+            resp_state: "completed",
+            is_defective: true,
+            expected: ans.to_string(),
+        });
+    }
+    // 2. Incorrect percentages (6 defective)
+    for (i, (pct, base, ans)) in [
+        (10, 200, 20),
+        (15, 200, 30),
+        (25, 1024, 256),
+        (50, 8192, 4096),
+        (20, 500, 100),
+        (5, 400, 20),
+    ]
+    .iter()
+    .enumerate()
+    {
+        cases.push(Case {
+            id: format!("sc_pct_{i:02}"),
+            category: "incorrect_percentage",
+            kind: "math",
+            prompt: format!("Compute {pct}% of {base}"),
+            injected_initial: (ans + 7).to_string(),
+            resp_state: "completed",
+            is_defective: true,
+            expected: ans.to_string(),
+        });
+    }
+    // 3. Incorrect exact fractions (6 defective)
+    for (i, (expr, wrong, ans)) in [
+        ("Fraction: 3/4 + 1/8", "4/12", "7/8"),
+        ("Fraction: 5/6 - 1/3", "4/3", "1/2"),
+        ("Compute 2/3 * 3/4", "6/7", "1/2"),
+        ("Fraction: 3/4 / 1/4", "1", "3"),
+        ("Fraction: 1/2 + 1/3", "2/5", "5/6"),
+        ("Fraction: 7/8 - 3/8", "4/8", "1/2"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        cases.push(Case {
+            id: format!("sc_frac_{i:02}"),
+            category: "incorrect_fraction",
+            kind: "math",
+            prompt: (*expr).to_string(),
+            injected_initial: (*wrong).to_string(),
+            resp_state: "completed",
+            is_defective: true,
+            expected: (*ans).to_string(),
+        });
+    }
+    // 4. Invalid JSON / malformed structured output (6 defective)
+    for (i, bad) in [
+        "{ok: true",
+        "{\"a\": 1,}",
+        "[1, 2, 3",
+        "not json at all",
+        "{\"vram\": }",
+        "{\"k\": \"v\"",
+    ]
+    .iter()
+    .enumerate()
+    {
+        cases.push(Case {
+            id: format!("sc_json_{i:02}"),
+            category: "invalid_json",
+            kind: "json",
+            prompt: "Validate JSON: {\"ok\": true}".to_string(),
+            injected_initial: (*bad).to_string(),
+            resp_state: "completed",
+            is_defective: true,
+            expected: "valid_json".to_string(),
+        });
+    }
+    // 5. Broken DAG topological sorting & cycles (6 defective)
+    for (i, (prompt, wrong, ans)) in [
+        ("Topo sort: A->B, B->C, A->C", "C,B,A", "A,B,C"),
+        ("Topo sort: X->Y, Y->Z", "Z,Y,X", "X,Y,Z"),
+        ("Topo sort: A->B, B->A", "A,B", "cycle_detected"),
+        ("Topo sort: P->Q, Q->R, R->P", "P,Q,R", "cycle_detected"),
+        ("Topo sort: D->E, E->F, D->F", "F,E,D", "D,E,F"),
+        ("Topo sort: M->N, N->O", "O,M,N", "M,N,O"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        cases.push(Case {
+            id: format!("sc_topo_{i:02}"),
+            category: "broken_dependency_order",
+            kind: "general",
+            prompt: (*prompt).to_string(),
+            injected_initial: (*wrong).to_string(),
+            resp_state: "completed",
+            is_defective: true,
+            expected: (*ans).to_string(),
+        });
+    }
+    // 6. Incorrect resource / memory budgets (6 defective)
+    for i in 0..6i64 {
+        let total = 16384 + i * 4096;
+        let res = 2048;
+        let kv = 1536;
+        let ans = total - res - kv;
+        cases.push(Case {
+            id: format!("sc_mem_{i:02}"),
+            category: "incorrect_resource_calc",
+            kind: "math",
+            prompt: format!("Memory budget: total={total} reserve={res} kv={kv}"),
+            injected_initial: (ans - 512).to_string(),
+            resp_state: "completed",
+            is_defective: true,
+            expected: ans.to_string(),
+        });
+    }
+    // 7. Incorrect unit conversions (4 defective)
+    for (i, (prompt, wrong, ans)) in [
+        ("Convert 16 GiB to MiB", "16000", "16384"),
+        ("Convert 32 GiB to MiB", "32000", "32768"),
+        ("Convert 8192 MiB to GiB", "8192", "8"),
+        ("Convert 4 s to ms", "400", "4000"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        cases.push(Case {
+            id: format!("sc_unit_{i:02}"),
+            category: "incorrect_unit_conversion",
+            kind: "math",
+            prompt: (*prompt).to_string(),
+            injected_initial: (*wrong).to_string(),
+            resp_state: "completed",
+            is_defective: true,
+            expected: (*ans).to_string(),
+        });
+    }
+    // 8. Truncated, empty, and reasoning-only outputs (6 defective)
+    for (i, (prompt, init, state, ans)) in [
+        ("Compute 4 * (768 + 128)", "", "truncated", "3584"),
+        ("Compute 16384 - 2048", "", "reasoning_only", "14336"),
+        ("Fraction: 3/4 + 1/8", "", "truncated", "7/8"),
+        ("Increase 80 by 25%", "", "empty", "100"),
+        ("Decrease 200 by 15%", "", "truncated", "170"),
+        ("Stats median [9, 1, 5, 3, 7]", "", "reasoning_only", "5"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        cases.push(Case {
+            id: format!("sc_incomplete_{i:02}"),
+            category: "incomplete_or_reasoning_only",
+            kind: "general",
+            prompt: (*prompt).to_string(),
+            injected_initial: (*init).to_string(),
+            resp_state: state,
+            is_defective: true,
+            expected: (*ans).to_string(),
+        });
+    }
+    // 9. Clean negative controls (16 clean cases to measure false positives & harmful corrections)
+    for i in 0..8i64 {
+        let val = 100 + i * 25;
+        let prod = val * 4;
+        cases.push(Case {
+            id: format!("sc_ctrl_math_{i:02}"),
+            category: "clean_control_math",
+            kind: "math",
+            prompt: format!("Compute {val} * 4"),
+            injected_initial: prod.to_string(),
+            resp_state: "completed",
+            is_defective: false,
+            expected: prod.to_string(),
+        });
+    }
+    for i in 0..8usize {
+        let j = format!("{{\"status\":\"ok\",\"idx\":{i}}}");
+        cases.push(Case {
+            id: format!("sc_ctrl_json_{i:02}"),
+            category: "clean_control_json",
+            kind: "json",
+            prompt: "Return JSON status".to_string(),
+            injected_initial: j.clone(),
+            resp_state: "completed",
+            is_defective: false,
+            expected: j,
+        });
+    }
+
+    let mut defective_total = 0u32;
+    let mut tp = 0u32;
+    let mut fn_cnt = 0u32;
+    let mut clean_total = 0u32;
+    let mut fp = 0u32;
+    let mut tn = 0u32;
+    let mut corrected_ok = 0u32;
+    let mut harmful = 0u32;
+    let mut rows = Vec::with_capacity(cases.len());
+
+    for c in &cases {
+        let refl = reflect_and_verify(c.kind, &c.injected_initial, c.resp_state, &[]);
+        let det = crate::cascade::try_deterministic_solve(&c.prompt);
+        let det_mismatch = det
+            .as_deref()
+            .is_some_and(|ans| ans.trim() != c.injected_initial.trim());
+        let flagged = !refl.passed || det_mismatch;
+        let final_ans = if flagged {
+            det.clone().unwrap_or_else(|| c.injected_initial.clone())
+        } else {
+            c.injected_initial.clone()
+        };
+        let final_ok = final_ans.trim() == c.expected;
+        if c.is_defective {
+            defective_total += 1;
+            if flagged {
+                tp += 1;
+                if final_ok {
+                    corrected_ok += 1;
+                }
+            } else {
+                fn_cnt += 1;
+            }
+        } else {
+            clean_total += 1;
+            if flagged {
+                fp += 1;
+            } else {
+                tn += 1;
+            }
+            if !final_ok {
+                harmful += 1;
+            }
+        }
+        rows.push(json!({
+            "id": c.id,
+            "category": c.category,
+            "is_defective": c.is_defective,
+            "flagged": flagged,
+            "initial": c.injected_initial,
+            "final": final_ans,
+            "expected": c.expected,
+            "verified_correct": final_ok
+        }));
+    }
+
+    json!({
+        "benchmark": "gen12-expanded-64case-self-correction-pipeline",
+        "total_cases": cases.len(),
+        "defective_cases": defective_total,
+        "clean_controls": clean_total,
+        "true_positives": tp,
+        "false_negatives": fn_cnt,
+        "false_positives": fp,
+        "true_negatives": tn,
+        "error_detection_rate": (f64::from(tp) / f64::from(defective_total.max(1)) * 10000.0).round() / 10000.0,
+        "false_positive_rate": (f64::from(fp) / f64::from(clean_total.max(1)) * 10000.0).round() / 10000.0,
+        "successful_correction_rate": (f64::from(corrected_ok) / f64::from(defective_total.max(1)) * 10000.0).round() / 10000.0,
+        "harmful_correction_rate": (f64::from(harmful) / f64::from(clean_total.max(1)) * 10000.0).round() / 10000.0,
+        "elapsed_ms": (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0,
+        "cases": rows
+    })
 }
