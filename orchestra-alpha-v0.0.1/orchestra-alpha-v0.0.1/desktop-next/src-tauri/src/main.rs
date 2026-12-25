@@ -7,8 +7,13 @@
 //! - Local Ollama endpoints are strictly restricted to loopback addresses.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod core_process;
 mod forge_fs;
 mod process_control;
+
+use core_process::{
+    core_command, git_command, resolve_core_bin, run_core_json, run_core_json_allow_nonzero,
+};
 
 use process_control::{
     cancel_requests_in_map, normalize_request_id, ActiveRequestGuard, ActiveRequests,
@@ -233,24 +238,6 @@ fn compute_cpu_pct(prev: Option<(u64, u64)>, curr: (u64, u64)) -> Option<f64> {
         return None;
     }
     Some(((da as f64 / dt as f64) * 100.0).clamp(0.0, 100.0))
-}
-
-fn resolve_core_bin() -> PathBuf {
-    if let Some(p) = std::env::var_os("ORCHESTRA_CORE_BIN") {
-        let pb = PathBuf::from(p);
-        if pb.is_file() {
-            return pb;
-        }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let sibling = dir.join("orchestra-core");
-            if sibling.is_file() {
-                return sibling;
-            }
-        }
-    }
-    PathBuf::from("orchestra-core")
 }
 
 fn sanitize_loopback_url(raw: &str) -> Option<String> {
@@ -708,8 +695,8 @@ async fn forge_git_status() -> ForgeGitStatus {
                 note: "Set ORCHESTRA_WORKSPACE_ROOT to an authorized repository to enable read-only Forge preview.".into(),
             };
         };
-        let out = Command::new("git")
-            .args(["-C", &root.to_string_lossy(), "status", "--short", "--branch"])
+        let out = git_command(&root)
+            .args(["status", "--short", "--branch"])
             .output();
         match out {
             Ok(o) if o.status.success() => {
@@ -835,7 +822,7 @@ async fn get_vex_experiences() -> Vec<VexExperience> {
         if !db.is_file() {
             return Vec::new();
         }
-        let Ok(out) = Command::new(resolve_core_bin())
+        let Ok(out) = core_command()
             .args(["vex", "list", &db.to_string_lossy(), "--limit", "25"])
             .output()
         else {
@@ -904,7 +891,7 @@ async fn search_vex_experiences(
             args.push("--project".into());
             args.push(p.into());
         }
-        let Ok(out) = Command::new(resolve_core_bin()).args(&args).output() else {
+        let Ok(out) = core_command().args(&args).output() else {
             return Vec::new();
         };
         parse_vex_list_json(&out.stdout)
@@ -920,19 +907,7 @@ async fn get_vex_stats() -> Result<serde_json::Value, String> {
         if !db.is_file() {
             return Err("VEX database not initialized yet".into());
         }
-        let out = Command::new(resolve_core_bin())
-            .args(["vex", "stats", &db.to_string_lossy()])
-            .output()
-            .map_err(|e| format!("failed to run vex stats: {e}"))?;
-        if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            return Err(if stderr.is_empty() {
-                "vex stats failed".into()
-            } else {
-                stderr
-            });
-        }
-        serde_json::from_slice(&out.stdout).map_err(|e| format!("invalid vex stats JSON: {e}"))
+        run_core_json(["vex", "stats", &db.to_string_lossy()], "vex stats")
     })
     .await
     .map_err(|e| format!("get_vex_stats task failed: {e}"))?
@@ -943,25 +918,10 @@ async fn evict_memory_fabric() -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(|| {
         let data_dir = resolve_data_dir();
         let mf_dir = resolve_memory_fabric_dir(&data_dir);
-        let out = Command::new(resolve_core_bin())
-            .args([
-                "memory-fabric",
-                "evict",
-                "--root",
-                &mf_dir.to_string_lossy(),
-            ])
-            .output()
-            .map_err(|e| format!("failed to run memory-fabric evict: {e}"))?;
-        if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            return Err(if stderr.is_empty() {
-                "memory-fabric evict failed".into()
-            } else {
-                stderr
-            });
-        }
-        serde_json::from_slice(&out.stdout)
-            .map_err(|e| format!("invalid memory-fabric evict JSON: {e}"))
+        run_core_json(
+            ["memory-fabric", "evict", "--root", &mf_dir.to_string_lossy()],
+            "memory-fabric evict",
+        )
     })
     .await
     .map_err(|e| format!("evict_memory_fabric task failed: {e}"))?
@@ -972,25 +932,15 @@ async fn verify_memory_fabric() -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(|| {
         let data_dir = resolve_data_dir();
         let mf_dir = resolve_memory_fabric_dir(&data_dir);
-        let out = Command::new(resolve_core_bin())
-            .args([
+        run_core_json_allow_nonzero(
+            [
                 "memory-fabric",
                 "verify",
                 "--root",
                 &mf_dir.to_string_lossy(),
-            ])
-            .output()
-            .map_err(|e| format!("failed to run memory-fabric verify: {e}"))?;
-        if out.stdout.is_empty() {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            return Err(if stderr.is_empty() {
-                "memory-fabric verify produced no output".into()
-            } else {
-                stderr
-            });
-        }
-        serde_json::from_slice(&out.stdout)
-            .map_err(|e| format!("invalid memory-fabric verify JSON: {e}"))
+            ],
+            "memory-fabric verify",
+        )
     })
     .await
     .map_err(|e| format!("verify_memory_fabric task failed: {e}"))?
@@ -1222,7 +1172,7 @@ async fn inspect_ollama_gguf(model_name: String) -> Result<GgufMetadata, String>
         let blob_name = validate_sha256_digest(digest)?;
         let blob_path = safe_resolve_scoped_file(&canon_root, &format!("blobs/{blob_name}"))?;
         let blob_bytes = std::fs::metadata(&blob_path).map(|m| m.len()).unwrap_or(0);
-        let out = Command::new(resolve_core_bin())
+        let out = core_command()
             .args(["aie-gguf", &blob_path.to_string_lossy()])
             .output()
             .map_err(|e| format!("failed to run orchestra-core aie-gguf: {e}"))?;
@@ -1267,7 +1217,7 @@ async fn compute_aie_plan(req: serde_json::Value) -> Result<serde_json::Value, S
         if payload.len() > 256 * 1024 {
             return Err("aie-plan request exceeds 256 KiB limit".into());
         }
-        let mut child = Command::new(resolve_core_bin())
+        let mut child = core_command()
             .args(["aie-plan", "-"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1307,7 +1257,7 @@ async fn build_relay_handoff(req: serde_json::Value) -> Result<serde_json::Value
         if payload.len() > 256 * 1024 {
             return Err("relay-handoff request exceeds 256 KiB limit".into());
         }
-        let mut child = Command::new(resolve_core_bin())
+        let mut child = core_command()
             .args(["relay-handoff", "-"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1343,7 +1293,7 @@ async fn build_relay_handoff(req: serde_json::Value) -> Result<serde_json::Value
 async fn get_sentinel_diagnostics() -> SentinelDiagnostics {
     tauri::async_runtime::spawn_blocking(|| {
         let audit_path = resolve_audit_path();
-        if let Ok(out) = Command::new(resolve_core_bin())
+        if let Ok(out) = core_command()
             .args(["sentinel", "diagnostics", "--audit", &audit_path.to_string_lossy()])
             .output()
         {
@@ -1483,8 +1433,8 @@ async fn forge_git_diff(rel_path: String) -> Result<String, String> {
         let root = resolve_forge_workspace()
             .ok_or_else(|| "ORCHESTRA_WORKSPACE_ROOT is not configured".to_string())?;
         let _target = safe_resolve_scoped_file(&root, &rel_path)?;
-        let out = Command::new("git")
-            .args(["-C", &root.to_string_lossy(), "diff", "--", rel_path.trim()])
+        let out = git_command(&root)
+            .args(["diff", "--", rel_path.trim()])
             .output()
             .map_err(|e| format!("git diff failed: {e}"))?;
         let max_bytes = 64 * 1024;
@@ -1533,7 +1483,7 @@ async fn forge_read_file(rel_path: String) -> Result<ForgeFilePreview, String> {
 async fn get_hardware(cpu_state: tauri::State<'_, CpuSample>) -> Result<HardwareSummary, String> {
     let cpu_arc = Arc::clone(&cpu_state.0);
     tauri::async_runtime::spawn_blocking(move || {
-        let out = Command::new(resolve_core_bin())
+        let out = core_command()
             .arg("hardware")
             .output()
             .map_err(|e| format!("failed to invoke orchestra-core hardware: {e}"))?;
@@ -1591,7 +1541,7 @@ async fn get_hardware(cpu_state: tauri::State<'_, CpuSample>) -> Result<Hardware
 async fn list_models() -> Result<Vec<DiscoveredModel>, String> {
     tauri::async_runtime::spawn_blocking(|| {
         let url = resolve_loopback_ollama_url();
-        let out = Command::new(resolve_core_bin())
+        let out = core_command()
             .args(["ollama-models", "--url", &url])
             .output()
             .map_err(|e| format!("failed to invoke ollama-models: {e}"))?;
@@ -1793,7 +1743,7 @@ async fn submit_chat(
             .map(|s| s.chars().take(128).collect::<String>());
         let started = std::time::Instant::now();
         let is_local_stream = routing_mode == "local_only" || routing_mode == "local_first";
-        let mut cmd = Command::new(resolve_core_bin());
+        let mut cmd = core_command();
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
         if is_local_stream {
@@ -2073,7 +2023,7 @@ async fn execute_workflow(
             args.push("--approval-token".into());
             args.push(tok.to_string());
         }
-        let mut child = Command::new(resolve_core_bin())
+        let mut child = core_command()
             .args(&args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -2370,7 +2320,7 @@ fn consume_shield_approval_via_core(
         args.push("--content-sha256".into());
         args.push(sha.to_string());
     }
-    let out = Command::new(resolve_core_bin())
+    let out = core_command()
         .args(&args)
         .output()
         .map_err(|e| format!("failed to verify Shield approval: {e}"))?;
@@ -2461,9 +2411,8 @@ async fn forge_git_stage(
             Some(&content_sha),
             nonce.as_deref(),
         )?;
-        let mut cmd = Command::new("git");
-        cmd.env_remove("ORCHESTRA_OPERATOR_APPROVAL_SECRET");
-        cmd.arg("-C").arg(&root).arg("add").arg("--");
+        let mut cmd = git_command(&root);
+        cmd.arg("add").arg("--");
         for p in &normalized {
             cmd.arg(p);
         }
@@ -2516,9 +2465,8 @@ async fn forge_git_commit(
             Some(&content_sha),
             nonce.as_deref(),
         )?;
-        let out = Command::new("git")
-            .env_remove("ORCHESTRA_OPERATOR_APPROVAL_SECRET")
-            .args(["-C", &root.to_string_lossy(), "commit", "-m", &msg])
+        let out = git_command(&root)
+            .args(["commit", "-m", &msg])
             .output()
             .map_err(|e| format!("failed to run git commit: {e}"))?;
         if !out.status.success() {
@@ -2605,13 +2553,6 @@ async fn request_shield_approval(
     })
     .await
     .map_err(|e| format!("request_shield_approval task failed: {e}"))?
-}
-
-fn core_command() -> Command {
-    let mut cmd = Command::new(resolve_core_bin());
-    // SEC-05: Never pass out-of-band operator approval secret to child processes.
-    cmd.env_remove("ORCHESTRA_OPERATOR_APPROVAL_SECRET");
-    cmd
 }
 
 /// SEC-05: Enforces the native approval resolution boundary for WebView IPC calls.
@@ -2724,7 +2665,7 @@ async fn resolve_shield_approval(
 async fn list_shield_approvals() -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(|| {
         let store_path = resolve_shield_store_path();
-        let out = Command::new(resolve_core_bin())
+        let out = core_command()
             .args([
                 "shield",
                 "approval-list",
@@ -2776,20 +2717,7 @@ async fn revoke_shield_approval(
             args.push("--reason".into());
             args.push(r.to_string());
         }
-        let out = Command::new(resolve_core_bin())
-            .args(&args)
-            .output()
-            .map_err(|e| format!("failed to run shield approval-revoke: {e}"))?;
-        if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            return Err(if stderr.is_empty() {
-                "approval-revoke failed".into()
-            } else {
-                stderr
-            });
-        }
-        serde_json::from_slice(&out.stdout)
-            .map_err(|e| format!("invalid approval-revoke JSON: {e}"))
+        run_core_json(&args, "shield approval-revoke")
     })
     .await
     .map_err(|e| format!("revoke_shield_approval task failed: {e}"))?
@@ -2799,19 +2727,10 @@ async fn revoke_shield_approval(
 async fn vault_list_handles() -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(|| {
         let data_dir = resolve_data_dir();
-        let out = Command::new(resolve_core_bin())
-            .args(["vault", "list", "--data-root", &data_dir.to_string_lossy()])
-            .output()
-            .map_err(|e| format!("failed to run vault list: {e}"))?;
-        if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            return Err(if stderr.is_empty() {
-                "vault list failed".into()
-            } else {
-                stderr
-            });
-        }
-        serde_json::from_slice(&out.stdout).map_err(|e| format!("invalid vault list JSON: {e}"))
+        run_core_json(
+            ["vault", "list", "--data-root", &data_dir.to_string_lossy()],
+            "vault list",
+        )
     })
     .await
     .map_err(|e| format!("vault_list_handles task failed: {e}"))?
@@ -2828,8 +2747,8 @@ async fn vault_issue_lease(
     tauri::async_runtime::spawn_blocking(move || {
         let data_dir = resolve_data_dir();
         let ttl = ttl_secs.unwrap_or(60).to_string();
-        let out = Command::new(resolve_core_bin())
-            .args([
+        run_core_json(
+            [
                 "vault",
                 "issue-lease",
                 "--data-root",
@@ -2844,19 +2763,9 @@ async fn vault_issue_lease(
                 &operation,
                 "--ttl-secs",
                 &ttl,
-            ])
-            .output()
-            .map_err(|e| format!("failed to run vault issue-lease: {e}"))?;
-        if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            return Err(if stderr.is_empty() {
-                "vault issue-lease failed".into()
-            } else {
-                stderr
-            });
-        }
-        serde_json::from_slice(&out.stdout)
-            .map_err(|e| format!("invalid vault issue-lease JSON: {e}"))
+            ],
+            "vault issue-lease",
+        )
     })
     .await
     .map_err(|e| format!("vault_issue_lease task failed: {e}"))?
@@ -2872,8 +2781,8 @@ async fn vault_verify_lease(
 ) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let data_dir = resolve_data_dir();
-        let out = Command::new(resolve_core_bin())
-            .args([
+        run_core_json_allow_nonzero(
+            [
                 "vault",
                 "verify-lease",
                 "--data-root",
@@ -2888,19 +2797,9 @@ async fn vault_verify_lease(
                 &operation,
                 "--nonce",
                 &nonce,
-            ])
-            .output()
-            .map_err(|e| format!("failed to run vault verify-lease: {e}"))?;
-        if out.stdout.is_empty() {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            return Err(if stderr.is_empty() {
-                "vault verify-lease failed".into()
-            } else {
-                stderr
-            });
-        }
-        serde_json::from_slice(&out.stdout)
-            .map_err(|e| format!("invalid vault verify-lease JSON: {e}"))
+            ],
+            "vault verify-lease",
+        )
     })
     .await
     .map_err(|e| format!("vault_verify_lease task failed: {e}"))?
@@ -2910,27 +2809,17 @@ async fn vault_verify_lease(
 async fn vault_revoke_lease(lease_id: String) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let data_dir = resolve_data_dir();
-        let out = Command::new(resolve_core_bin())
-            .args([
+        run_core_json(
+            [
                 "vault",
                 "revoke-lease",
                 "--data-root",
                 &data_dir.to_string_lossy(),
                 "--lease-id",
                 &lease_id,
-            ])
-            .output()
-            .map_err(|e| format!("failed to run vault revoke-lease: {e}"))?;
-        if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            return Err(if stderr.is_empty() {
-                "vault revoke-lease failed".into()
-            } else {
-                stderr
-            });
-        }
-        serde_json::from_slice(&out.stdout)
-            .map_err(|e| format!("invalid vault revoke-lease JSON: {e}"))
+            ],
+            "vault revoke-lease",
+        )
     })
     .await
     .map_err(|e| format!("vault_revoke_lease task failed: {e}"))?
@@ -2944,19 +2833,7 @@ async fn get_nexus_status() -> Result<serde_json::Value, String> {
             args.push("--root".into());
             args.push(root.to_string_lossy().into_owned());
         }
-        let out = Command::new(resolve_core_bin())
-            .args(&args)
-            .output()
-            .map_err(|e| format!("failed to run nexus status: {e}"))?;
-        if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            return Err(if stderr.is_empty() {
-                "nexus status failed".into()
-            } else {
-                stderr
-            });
-        }
-        serde_json::from_slice(&out.stdout).map_err(|e| format!("invalid nexus status JSON: {e}"))
+        run_core_json(&args, "nexus status")
     })
     .await
     .map_err(|e| format!("get_nexus_status task failed: {e}"))?
