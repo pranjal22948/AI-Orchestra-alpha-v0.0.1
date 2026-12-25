@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import {
     ArrowDown,
     Check,
@@ -30,6 +30,20 @@
   let editingTitle = $state('');
   let expandedDetails = $state<Record<string, boolean>>({});
   let discoveredModels = $state<DiscoveredModel[]>([]);
+  let streamingText = $state('');
+  let pendingChunk = '';
+  let rafId = 0;
+  let unlistenToken: (() => void) | null = null;
+
+  function flushStreamChunk() {
+    rafId = 0;
+    if (!pendingChunk) return;
+    streamingText += pendingChunk;
+    pendingChunk = '';
+    if (!showScrollBottom) {
+      feedEl?.scrollTo({ top: feedEl.scrollHeight });
+    }
+  }
 
   onMount(() => {
     listModels()
@@ -40,6 +54,26 @@
         }
       })
       .catch(() => {});
+
+    if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+      import('@tauri-apps/api/event')
+        .then(({ listen }) =>
+          listen<{ text: string }>('chat-token', (ev) => {
+            if (!ev.payload?.text) return;
+            pendingChunk += ev.payload.text;
+            if (!rafId) rafId = requestAnimationFrame(flushStreamChunk);
+          })
+        )
+        .then((un) => {
+          unlistenToken = un;
+        })
+        .catch(() => {});
+    }
+  });
+
+  onDestroy(() => {
+    if (rafId) cancelAnimationFrame(rafId);
+    unlistenToken?.();
   });
 
   function startRename(id: string, currentTitle: string) {
@@ -93,15 +127,18 @@
       timestamp: new Date().toISOString()
     });
     appStore.busy = true;
-    appStore.statusText = 'Thinking';
+    appStore.statusText = 'Streaming';
+    streamingText = '';
+    pendingChunk = '';
     queueMicrotask(() => feedEl?.scrollTo({ top: feedEl.scrollHeight, behavior: 'smooth' }));
 
     try {
       const res = await submitChat(prompt, appStore.routingMode, appStore.selectedModel, appStore.profile);
+      flushStreamChunk();
       appStore.pushMessage(convId, {
         id: `a-${Date.now()}`,
         role: 'assistant',
-        content: res.answer || `(${res.status}) ${res.verification}`,
+        content: res.answer || streamingText || `(${res.status}) ${res.verification}`,
         timestamp: new Date().toISOString(),
         backend: res.backend,
         status: res.status,
@@ -122,6 +159,8 @@
       });
       appStore.statusText = 'Error';
     } finally {
+      streamingText = '';
+      pendingChunk = '';
       appStore.busy = false;
       queueMicrotask(() => feedEl?.scrollTo({ top: feedEl.scrollHeight, behavior: 'smooth' }));
     }
@@ -424,6 +463,18 @@
               </div>
             {/if}
           {/each}
+          {#if appStore.busy}
+            <div class="space-y-1.5 motion-message" data-testid="chat-streaming-bubble">
+              <div class="orch-prose text-[15px] leading-relaxed text-[var(--text)]">
+                {#if streamingText}
+                  {@html renderSafeMarkdown(streamingText)}
+                {:else}
+                  <span class="text-[var(--text-muted)]">Waiting for local stream...</span>
+                {/if}
+                <span class="inline-block w-2 h-4 ml-1 align-middle bg-[var(--accent)] animate-pulse"></span>
+              </div>
+            </div>
+          {/if}
         {/if}
       </div>
     </div>

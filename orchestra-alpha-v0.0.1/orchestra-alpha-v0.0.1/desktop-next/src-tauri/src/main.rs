@@ -8,10 +8,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use serde::{Deserialize, Serialize};
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
+use tauri::Emitter;
 
 struct ActiveChild(Mutex<Option<u32>>);
 
@@ -403,6 +404,7 @@ fn get_audit_log() -> Result<Vec<AuditEntry>, String> {
 
 #[tauri::command]
 fn submit_chat(
+    window: tauri::Window,
     state: tauri::State<'_, ActiveChild>,
     prompt: String,
     routing_mode: String,
@@ -413,17 +415,18 @@ fn submit_chat(
         return Err("prompt exceeds 32 KiB safety bound".into());
     }
     let started = std::time::Instant::now();
+    let is_local_stream = routing_mode == "local_only" || routing_mode == "local_first";
     let mut cmd = Command::new(resolve_core_bin());
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
-    if routing_mode == "local_only" || routing_mode == "local_first" {
+    if is_local_stream {
         let url = resolve_loopback_ollama_url();
         let audit_path = resolve_audit_path();
         if let Some(parent) = audit_path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
         cmd.args([
-            "ollama-chat",
+            "ollama-stream",
             model.trim(),
             prompt.trim(),
             "--url",
@@ -439,12 +442,88 @@ fn submit_chat(
         cmd.args(["governor-run", prompt.trim(), "--profile", profile.trim()]);
     }
 
-    let child = cmd
+    let mut child = cmd
         .spawn()
         .map_err(|e| format!("failed to spawn orchestra-core: {e}"))?;
     let pid = child.id();
     if let Ok(mut guard) = state.0.lock() {
         *guard = Some(pid);
+    }
+
+    if is_local_stream {
+        let mut final_env: Option<serde_json::Value> = None;
+        let mut streamed_text = String::new();
+        if let Some(stdout) = child.stdout.take() {
+            let reader = BufReader::new(stdout);
+            for line_res in reader.lines() {
+                let Ok(line) = line_res else { break };
+                if let Ok(ev) = serde_json::from_str::<serde_json::Value>(&line) {
+                    match ev["type"].as_str() {
+                        Some("delta") => {
+                            if let Some(txt) = ev["text"].as_str() {
+                                streamed_text.push_str(txt);
+                                let _ = window.emit(
+                                    "chat-token",
+                                    serde_json::json!({ "text": txt }),
+                                );
+                            }
+                        }
+                        Some("done") => {
+                            final_env = Some(ev["envelope"].clone());
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let status = child.wait().ok();
+        if let Ok(mut guard) = state.0.lock() {
+            if *guard == Some(pid) {
+                *guard = None;
+            }
+        }
+        if let Some(v) = final_env {
+            let answer = v["answer"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&streamed_text)
+                .to_string();
+            return Ok(ChatResponse {
+                status: v["status"].as_str().unwrap_or("completed").to_string(),
+                answer,
+                backend: v["plan"]["execution"]["mode"]
+                    .as_str()
+                    .unwrap_or("local_ollama_stream")
+                    .to_string(),
+                duration_ms: started.elapsed().as_millis() as u64,
+                tokens_used: v["ollama"]["eval_count"].as_u64().unwrap_or(0),
+                verification: v["verification"]["method"]
+                    .as_str()
+                    .map(|m| {
+                        let ok = v["verification"]["verified"].as_bool().unwrap_or(false);
+                        format!("{} ({m})", if ok { "verified" } else { "unverified" })
+                    })
+                    .unwrap_or_else(|| "unverified (unverified-local-llm)".into()),
+                shield_effect: v["shield_decision"]["effect"].as_str().map(String::from),
+            });
+        }
+        return Ok(ChatResponse {
+            status: if status.map(|s| s.success()).unwrap_or(false) {
+                "completed".into()
+            } else {
+                "error".into()
+            },
+            answer: if streamed_text.is_empty() {
+                "Local stream cancelled or backend unavailable.".into()
+            } else {
+                streamed_text
+            },
+            backend: format!("local_ollama_stream:{model}"),
+            duration_ms: started.elapsed().as_millis() as u64,
+            tokens_used: 0,
+            verification: "not performed".into(),
+            shield_effect: None,
+        });
     }
 
     let out = child

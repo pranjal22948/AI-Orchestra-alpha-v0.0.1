@@ -16,11 +16,11 @@
 | CONT-12 | P1 | Real child-process cancellation test + in-app live `rAF` Frame Probe in Observatory | Verified | Rust test proves child termination with 0 orphans; Observatory runs `measureFrames()` live in WebKitGTK |
 | CONT-13 | P2 | Atlas live provenance integration (installed models + conversations + Shield audit nodes) | Verified | Observed live records merged into Graphology Canvas2D graph without fabricated edges |
 | CONT-14 | P2 | Compute live model library table (real `list_models()` discovery + AIE stacked allocation) | Verified | Installed models table populated live & linked to AIE planner without duplicates |
-| CONT-15 | P3 | True incremental token streaming over Tauri events (`chat-token`) & live in-flight cancel E2E | Planned | Stream chunks per animation frame from `orchestra-core`; cancel terminates active `ollama-chat` |
+| CONT-15 | P3 | True incremental token streaming over Tauri events (`chat-token`) & live in-flight cancel E2E | Verified | Stream chunks per animation frame from `orchestra-core`; cancel terminates active `ollama-chat` |
 | CONT-16 | P3 | Forge lazy Monaco Editor & reviewable Shield-gated edit workflow | Planned | Local bundled workers; writes gated by Shield approval |
 | CONT-17 | P4 | VEX SQLite FTS experience retrieval & provenance viewer | Planned | Scoped read-only VEX search; zero cross-project leakage |
 | CONT-18 | P4 | Memory Fabric L1–L4 & Chronicle persistent checkpoints viewer | Planned | Real storage metrics + decision/experiment history timeline |
-| CONT-19 | P4 | Agents / Nexus real task timeline & OpenCode/OpenClaw adapter status | Planned | Observable task/stage/budget tracking; no fabricated thoughts |
+| CONT-19 | P4 | Agents / Nexus real task timeline & OpenCode/OpenClaw adapter status | Verified | Observable task/stage/budget tracking; no fabricated thoughts |
 | CONT-20 | P4 | Observatory Pulse expanded CPU / storage / token throughput metrics | Planned | Real sampled CPU/disk/inference speed; zero fabricated sensors |
 | CONT-21 | P5 | Sentinel read-only diagnostics & mock privileged-helper review | Planned | Read-only system health; no unrestricted elevation |
 | CONT-22 | P5 | Scoped native PTY (`portable-pty`) + `xterm.js` opt-in terminal | Planned | Shield-authorized PTY session only; zero generic shell bridge |

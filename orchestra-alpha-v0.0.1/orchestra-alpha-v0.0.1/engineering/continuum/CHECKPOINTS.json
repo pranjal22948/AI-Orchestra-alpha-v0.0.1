@@ -1,9 +1,9 @@
 {
-  "schema": "orchestra-continuum/1.1",
+  "schema": "orchestra-continuum/1.2",
   "branch": "orchestra-2.0-dev",
-  "appimage_sha256": "6b1b54578e3bfaa672c578920a1e01e7d70d986074a182895dd2a42ab081b93a",
-  "updated_at": "2026-12-25T05:52:00+05:30",
-  "verified_ids": ["CONT-01","CONT-02","CONT-03","CONT-04","CONT-05","CONT-06","CONT-07","CONT-08","CONT-11","CONT-12","CONT-13","CONT-14"],
-  "next_ready_ids": ["CONT-10","CONT-15","CONT-16","CONT-17","CONT-18","CONT-19","CONT-20","CONT-21","CONT-22","CONT-23","CONT-24","CONT-26"],
+  "appimage_sha256": "ee9346846fcf6052aa2ba2362eead09ac2df4ec688c729db1f48bf7d18ab01cc",
+  "updated_at": "2026-12-25T05:57:00+05:30",
+  "verified_ids": ["CONT-01","CONT-02","CONT-03","CONT-04","CONT-05","CONT-06","CONT-07","CONT-08","CONT-11","CONT-12","CONT-13","CONT-14","CONT-15","CONT-19"],
+  "next_ready_ids": ["CONT-10","CONT-16","CONT-17","CONT-18","CONT-20","CONT-21","CONT-22","CONT-23","CONT-24","CONT-26"],
   "deferred_or_blocked_ids": ["CONT-09","CONT-25"]
 }
