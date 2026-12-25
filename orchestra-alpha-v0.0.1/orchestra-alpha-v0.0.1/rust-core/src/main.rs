@@ -1424,7 +1424,10 @@ fn run(
         task,
         num(&c, "output").unwrap_or(512),
         intelligence::EffortProfile::parse(profile),
-        c["reasoning_budget_supported"].as_bool().unwrap_or(false),
+        c["supports_reasoning_budget"]
+            .as_bool()
+            .or_else(|| c["reasoning_budget_supported"].as_bool())
+            .unwrap_or(false),
     );
     let _ = atomic(
         &state.join("intelligence-trace.json"),
