@@ -1845,35 +1845,82 @@ fn is_pid_alive_non_zombie(pid: u32) -> bool {
     }
 }
 
-fn terminate_pids(pids: &[u32]) {
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TerminationSummary {
+    supported: bool,
+    stopped: bool,
+    terminated: Vec<u32>,
+    already_exited: Vec<u32>,
+    failed: Vec<u32>,
+    unsupported: Vec<u32>,
+}
+
+/// RUN-06: Terminates tracked PIDs and reports honest per-PID outcomes.
+/// Never reports `stopped = true` on unsupported platforms when PIDs remain un-terminated.
+fn terminate_pids(pids: &[u32]) -> TerminationSummary {
     #[cfg(unix)]
     {
+        let mut summary = TerminationSummary {
+            supported: true,
+            stopped: true,
+            ..Default::default()
+        };
         if pids.is_empty() {
-            return;
+            return summary;
         }
-        for pid in pids {
+        let mut live = Vec::new();
+        for &pid in pids {
+            if is_pid_alive_non_zombie(pid) {
+                live.push(pid);
+            } else {
+                summary.already_exited.push(pid);
+            }
+        }
+        for &pid in &live {
             let _ = Command::new("kill")
                 .args(["-TERM", &pid.to_string()])
                 .status();
         }
         let deadline = Instant::now() + Duration::from_millis(350);
         while Instant::now() < deadline {
-            if !pids.iter().any(|&p| is_pid_alive_non_zombie(p)) {
-                return;
+            if !live.iter().any(|&p| is_pid_alive_non_zombie(p)) {
+                break;
             }
             std::thread::sleep(Duration::from_millis(25));
         }
-        for &pid in pids {
+        let mut needed_kill = false;
+        for &pid in &live {
             if is_pid_alive_non_zombie(pid) {
+                needed_kill = true;
                 let _ = Command::new("kill")
                     .args(["-KILL", &pid.to_string()])
                     .status();
             }
         }
+        if needed_kill {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        for &pid in &live {
+            if is_pid_alive_non_zombie(pid) {
+                summary.failed.push(pid);
+            } else {
+                summary.terminated.push(pid);
+            }
+        }
+        summary.stopped = summary.failed.is_empty() && summary.unsupported.is_empty();
+        summary
     }
     #[cfg(not(unix))]
     {
-        let _ = pids;
+        TerminationSummary {
+            supported: false,
+            stopped: pids.is_empty(),
+            terminated: Vec::new(),
+            already_exited: Vec::new(),
+            failed: Vec::new(),
+            unsupported: pids.to_vec(),
+        }
     }
 }
 
@@ -1898,12 +1945,14 @@ fn cancel_requests_in_map(
         (Vec::new(), 0)
     };
 
-    terminate_pids(&pids);
+    let summary = terminate_pids(&pids);
 
     serde_json::json!({
-        "stopped": true,
-        "terminatedPid": pids.first().copied(),
+        "stopped": summary.stopped,
+        "supported": summary.supported,
+        "terminatedPid": summary.terminated.first().copied().or_else(|| pids.first().copied()),
         "terminatedPids": pids,
+        "termination": summary,
         "remainingActive": remaining_active
     })
 }
@@ -3150,7 +3199,7 @@ async fn shield_emergency_stop(
             .chars()
             .take(240)
             .collect::<String>();
-        let out = Command::new(resolve_core_bin())
+        let out = core_command()
             .args([
                 "shield",
                 "emergency-stop",
@@ -3181,8 +3230,9 @@ async fn shield_emergency_stop(
         let cancel_res = cancel_requests_in_map(&requests, None);
         let _ = app.emit("shield-emergency-stop", &shield_json);
         Ok(serde_json::json!({
-            "stopped": true,
+            "stopped": cancel_res["stopped"],
             "terminatedPids": cancel_res["terminatedPids"],
+            "termination": cancel_res["termination"],
             "remainingActive": cancel_res["remainingActive"],
             "shield": shield_json,
         }))
@@ -3617,5 +3667,41 @@ mod tests {
                 .expect("matching out-of-band secret should authorize");
         assert_eq!(safe_reason.as_deref(), Some("out-of-band-operator-approved"));
         assert!(!safe_reason.unwrap().contains("host-sec"));
+    }
+
+    #[test]
+    fn run06_termination_reports_accurate_outcomes_for_live_exited_and_empty_pids() {
+        // 1. Empty slice succeeds honestly
+        let empty = terminate_pids(&[]);
+        assert!(empty.stopped);
+        assert!(empty.terminated.is_empty());
+        assert!(empty.failed.is_empty());
+
+        // 2. Unknown request ID in map does not fail and leaves map empty
+        let map = Mutex::new(HashMap::new());
+        let unknown = cancel_requests_in_map(&map, Some("nonexistent-req"));
+        assert_eq!(unknown["stopped"].as_bool(), Some(true));
+        assert_eq!(unknown["terminatedPids"].as_array().map(Vec::len), Some(0));
+
+        // 3. Disposable child process: live -> terminated, then repeated -> already_exited
+        #[cfg(unix)]
+        {
+            let mut child = Command::new("sleep")
+                .arg("10")
+                .spawn()
+                .expect("spawn disposable sleep");
+            let pid = child.id();
+            let first = terminate_pids(&[pid]);
+            let _ = child.wait();
+            assert!(first.supported);
+            assert!(first.stopped);
+            assert_eq!(first.terminated, vec![pid]);
+            assert!(first.failed.is_empty());
+
+            let second = terminate_pids(&[pid]);
+            assert!(second.stopped);
+            assert_eq!(second.already_exited, vec![pid]);
+            assert!(second.terminated.is_empty());
+        }
     }
 }
