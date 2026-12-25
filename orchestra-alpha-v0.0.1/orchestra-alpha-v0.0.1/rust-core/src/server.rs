@@ -80,7 +80,7 @@ struct ServiceState {
     rate_limit_per_min: usize,
     request_timestamps: VecDeque<Instant>,
     seen_nonces: VecDeque<(String, u64)>,
-    active_stream_cancel: Option<Arc<AtomicBool>>,
+    active_streams: BTreeMap<String, Arc<AtomicBool>>,
     jobs: BTreeMap<String, JobRecord>,
     job_order: VecDeque<String>,
     next_job_seq: u64,
@@ -96,7 +96,7 @@ impl ServiceState {
             rate_limit_per_min: cfg.rate_limit_per_min.max(1),
             request_timestamps: VecDeque::new(),
             seen_nonces: VecDeque::new(),
-            active_stream_cancel: None,
+            active_streams: BTreeMap::new(),
             jobs: BTreeMap::new(),
             job_order: VecDeque::new(),
             next_job_seq: 1,
@@ -426,18 +426,30 @@ fn handle_request(
             (200, "OK", res)
         }
         ("POST", "/api/cancel") => {
-            let mut cancelled_stream = false;
-            if let Some(flag) = guard.active_stream_cancel.take() {
-                flag.store(true, Ordering::SeqCst);
-                cancelled_stream = true;
+            let target_stream = serde_json::from_slice::<Value>(&req.body)
+                .ok()
+                .and_then(|v| v.get("stream_id").and_then(Value::as_str).map(String::from));
+            let mut cancelled_streams = 0usize;
+            if let Some(ref sid) = target_stream {
+                if let Some(flag) = guard.active_streams.remove(sid) {
+                    flag.store(true, Ordering::SeqCst);
+                    cancelled_streams = 1;
+                }
+            } else {
+                for (_sid, flag) in std::mem::take(&mut guard.active_streams) {
+                    flag.store(true, Ordering::SeqCst);
+                    cancelled_streams += 1;
+                }
             }
             let mut cancelled_jobs = 0usize;
-            for job in guard.jobs.values_mut() {
-                if job.status == "queued" || job.status == "running" {
-                    job.status = "cancelled".to_string();
-                    job.cancelled = true;
-                    job.updated_unix_ms = now_unix_ms();
-                    cancelled_jobs += 1;
+            if target_stream.is_none() {
+                for job in guard.jobs.values_mut() {
+                    if job.status == "queued" || job.status == "running" {
+                        job.status = "cancelled".to_string();
+                        job.cancelled = true;
+                        job.updated_unix_ms = now_unix_ms();
+                        cancelled_jobs += 1;
+                    }
                 }
             }
             (
@@ -445,7 +457,8 @@ fn handle_request(
                 "OK",
                 json!({
                     "stopped": true,
-                    "cancelled_stream": cancelled_stream,
+                    "cancelled_stream": cancelled_streams > 0,
+                    "cancelled_streams": cancelled_streams,
                     "cancelled_jobs": cancelled_jobs
                 }),
             )
@@ -956,12 +969,18 @@ where
                             } else if active_streams.load(Ordering::SeqCst) >= MAX_CONCURRENT_STREAMS {
                                 write_json_response(&mut stream, 503, "Service Unavailable", &json!({"error": "too_many_concurrent_streams"}));
                             } else {
-                                // RUN-01: Execute streaming on a bounded worker thread so /health and /api/cancel are never blocked.
+                                // RUN-01 / Task 7: Execute streaming on a bounded worker thread with independent
+                                // per-stream cancellation ID so cancelling one stream never cancels another.
                                 active_streams.fetch_add(1, Ordering::SeqCst);
                                 let state_cl = Arc::clone(&state);
                                 let active_cl = Arc::clone(&active_streams);
+                                let stream_id = crate::enforce::random_hex(12);
+                                let cancel_flag = Arc::new(AtomicBool::new(false));
+                                if let Ok(mut g) = state_cl.lock() {
+                                    g.active_streams.insert(stream_id.clone(), cancel_flag.clone());
+                                }
                                 std::thread::spawn(move || {
-                                    let _guard = scopeguard_decrement(active_cl);
+                                    let _guard = scopeguard_decrement(active_cl, Arc::clone(&state_cl), stream_id.clone());
                                     let parsed: Value = serde_json::from_slice(&req.body).unwrap_or(json!({}));
                                     let prompt = parsed.get("prompt").and_then(Value::as_str).unwrap_or("").trim().to_string();
                                     let model = parsed.get("model").and_then(Value::as_str).unwrap_or("qwen2.5:0.5b").to_string();
@@ -979,6 +998,7 @@ where
                                                 && s.write_all(b"\r\n").is_ok()
                                                 && s.flush().is_ok()
                                         };
+                                        let _ = send_chunk(&mut stream, &json!({"event": "start", "stream_id": stream_id}));
                                         let cas = cascade::predict_and_cascade(&prompt);
                                         if let Some(ans) = cas.deterministic_answer {
                                             let _ = send_chunk(&mut stream, &json!({"event": "token", "text": ans}));
@@ -1000,10 +1020,6 @@ where
                                                 match client.and_then(|c| c.post(format!("{base}/api/generate")).json(&body).send()) {
                                                     Ok(resp) if resp.status().is_success() => {
                                                         use std::io::{BufRead, BufReader};
-                                                        let cancel_flag = Arc::new(AtomicBool::new(false));
-                                                        if let Ok(mut g) = state_cl.lock() {
-                                                            g.active_stream_cancel = Some(cancel_flag.clone());
-                                                        }
                                                         let reader = BufReader::new(resp);
                                                         let mut eval_count = 0u64;
                                                         let mut was_cancelled = false;
@@ -1024,9 +1040,6 @@ where
                                                                     break;
                                                                 }
                                                             }
-                                                        }
-                                                        if let Ok(mut g) = state_cl.lock() {
-                                                            g.active_stream_cancel = None;
                                                         }
                                                         let _ = send_chunk(&mut stream, &json!({"event": "done", "cancelled": was_cancelled, "backend": format!("laptop_ollama_stream:{model}"), "tokens_used": eval_count, "verification": if was_cancelled { "cancelled (server-side)" } else { "unverified (local-llm-stream)" }}));
                                                     }
@@ -1321,12 +1334,27 @@ mod tests {
     }
 }
 
-struct ActiveStreamGuard(Arc<std::sync::atomic::AtomicUsize>);
+struct ActiveStreamGuard {
+    counter: Arc<std::sync::atomic::AtomicUsize>,
+    state: Arc<Mutex<ServiceState>>,
+    stream_id: String,
+}
 impl Drop for ActiveStreamGuard {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        if let Ok(mut g) = self.state.lock() {
+            g.active_streams.remove(&self.stream_id);
+        }
+        self.counter.fetch_sub(1, Ordering::SeqCst);
     }
 }
-fn scopeguard_decrement(counter: Arc<std::sync::atomic::AtomicUsize>) -> ActiveStreamGuard {
-    ActiveStreamGuard(counter)
+fn scopeguard_decrement(
+    counter: Arc<std::sync::atomic::AtomicUsize>,
+    state: Arc<Mutex<ServiceState>>,
+    stream_id: String,
+) -> ActiveStreamGuard {
+    ActiveStreamGuard {
+        counter,
+        state,
+        stream_id,
+    }
 }
