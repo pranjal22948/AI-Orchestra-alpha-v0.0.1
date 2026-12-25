@@ -7,19 +7,23 @@
 //! - Local Ollama endpoints are strictly restricted to loopback addresses.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod approval_control;
 mod core_process;
 mod forge_fs;
 mod process_control;
 
+use approval_control::{
+    authorize_webview_approval_resolution, consume_shield_approval_via_core, ApprovalTokens,
+};
 use core_process::{
     core_command, git_command, resolve_core_bin, run_core_json, run_core_json_allow_nonzero,
 };
 
+#[cfg(test)]
+use process_control::terminate_pids;
 use process_control::{
     cancel_requests_in_map, normalize_request_id, ActiveRequestGuard, ActiveRequests,
 };
-#[cfg(test)]
-use process_control::terminate_pids;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -30,7 +34,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::Emitter;
 
 struct CpuSample(Arc<Mutex<Option<(u64, u64)>>>);
-struct ApprovalTokens(Arc<Mutex<HashMap<String, (String, String)>>>);
 
 static CHAT_HISTORY_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
@@ -919,7 +922,12 @@ async fn evict_memory_fabric() -> Result<serde_json::Value, String> {
         let data_dir = resolve_data_dir();
         let mf_dir = resolve_memory_fabric_dir(&data_dir);
         run_core_json(
-            ["memory-fabric", "evict", "--root", &mf_dir.to_string_lossy()],
+            [
+                "memory-fabric",
+                "evict",
+                "--root",
+                &mf_dir.to_string_lossy(),
+            ],
             "memory-fabric evict",
         )
     })
@@ -2265,76 +2273,6 @@ async fn get_process_telemetry(
     .map_err(|e| format!("process telemetry task failed: {e}"))?
 }
 
-fn consume_shield_approval_via_core(
-    tokens: &Mutex<HashMap<String, (String, String)>>,
-    approval_id: &str,
-    action: &str,
-    resource: &str,
-    scope: &str,
-    content_sha256: Option<&str>,
-    explicit_nonce: Option<&str>,
-) -> Result<(), String> {
-    let trimmed_id = approval_id.trim();
-    if trimmed_id.is_empty() {
-        return Err("approval_id is required".into());
-    }
-    let stored = tokens.lock().ok().and_then(|mut g| g.remove(trimmed_id));
-    let (nonce, token_opt) = match (
-        explicit_nonce.map(str::trim).filter(|s| !s.is_empty()),
-        stored,
-    ) {
-        (Some(n), Some((_, tok))) => (n.to_string(), Some(tok)),
-        (Some(n), None) => (n.to_string(), None),
-        (None, Some((n, tok))) => (n, Some(tok)),
-        (None, None) => {
-            return Err(
-                "approval must be resolved via Shield approval queue before execution".into(),
-            )
-        }
-    };
-    let store_path = resolve_shield_store_path();
-    let audit_path = resolve_audit_path();
-    let mut args = vec![
-        "shield".to_string(),
-        "approval-consume".to_string(),
-        "--store".to_string(),
-        store_path.to_string_lossy().into_owned(),
-        "--audit".to_string(),
-        audit_path.to_string_lossy().into_owned(),
-        "--id".to_string(),
-        trimmed_id.to_string(),
-        "--action".to_string(),
-        action.to_string(),
-        "--resource".to_string(),
-        resource.to_string(),
-        "--scope".to_string(),
-        scope.to_string(),
-        "--nonce".to_string(),
-        nonce,
-    ];
-    if let Some(tok) = token_opt {
-        args.push("--token".into());
-        args.push(tok);
-    }
-    if let Some(sha) = content_sha256 {
-        args.push("--content-sha256".into());
-        args.push(sha.to_string());
-    }
-    let out = core_command()
-        .args(&args)
-        .output()
-        .map_err(|e| format!("failed to verify Shield approval: {e}"))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(if stderr.is_empty() {
-            "Shield approval rejected".into()
-        } else {
-            stderr
-        });
-    }
-    Ok(())
-}
-
 #[tauri::command]
 async fn forge_write_file(
     tokens_state: tauri::State<'_, ApprovalTokens>,
@@ -2343,7 +2281,7 @@ async fn forge_write_file(
     approval_id: String,
     nonce: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let tokens = Arc::clone(&tokens_state.0);
+    let tokens = tokens_state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         const MAX_FORGE_WRITE_BYTES: usize = 512 * 1024;
         if content.len() > MAX_FORGE_WRITE_BYTES {
@@ -2357,8 +2295,12 @@ async fn forge_write_file(
         let trimmed = rel_path.trim().to_string();
         let _target = safe_resolve_scoped_write_path(&root, &trimmed)?;
         let content_sha = sha256_hex(content.as_bytes());
+        let store_path = resolve_shield_store_path();
+        let audit_path = resolve_audit_path();
         consume_shield_approval_via_core(
             &tokens,
+            &store_path,
+            &audit_path,
             &approval_id,
             "fs.write",
             &trimmed,
@@ -2386,7 +2328,7 @@ async fn forge_git_stage(
     approval_id: String,
     nonce: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let tokens = Arc::clone(&tokens_state.0);
+    let tokens = tokens_state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         if rel_paths.is_empty() || rel_paths.len() > 100 {
             return Err("forge_git_stage requires 1..=100 paths".into());
@@ -2402,8 +2344,12 @@ async fn forge_git_stage(
         let payload_json = serde_json::to_string(&normalized)
             .map_err(|e| format!("failed to serialize stage paths: {e}"))?;
         let content_sha = sha256_hex(payload_json.as_bytes());
+        let store_path = resolve_shield_store_path();
+        let audit_path = resolve_audit_path();
         consume_shield_approval_via_core(
             &tokens,
+            &store_path,
+            &audit_path,
             &approval_id,
             "git.stage",
             &normalized.join(", "),
@@ -2443,7 +2389,7 @@ async fn forge_git_commit(
     approval_id: String,
     nonce: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let tokens = Arc::clone(&tokens_state.0);
+    let tokens = tokens_state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let msg = message.trim().to_string();
         if msg.is_empty() || msg.len() > 4096 || msg.contains('\0') {
@@ -2456,8 +2402,12 @@ async fn forge_git_commit(
             .ok_or_else(|| "ORCHESTRA_WORKSPACE_ROOT is not configured".to_string())?;
         let content_sha = sha256_hex(msg.as_bytes());
         let resource_preview: String = msg.chars().take(120).collect();
+        let store_path = resolve_shield_store_path();
+        let audit_path = resolve_audit_path();
         consume_shield_approval_via_core(
             &tokens,
+            &store_path,
+            &audit_path,
             &approval_id,
             "git.commit",
             &resource_preview,
@@ -2555,47 +2505,6 @@ async fn request_shield_approval(
     .map_err(|e| format!("request_shield_approval task failed: {e}"))?
 }
 
-/// SEC-05: Enforces the native approval resolution boundary for WebView IPC calls.
-/// Denial/revocation is permitted from WebView; approval fails closed unless an
-/// out-of-band host secret matches in constant time, and the secret is NEVER
-/// forwarded as `--reason` to `orchestra-core` or audit logs.
-fn authorize_webview_approval_resolution(
-    decision: &str,
-    reason: Option<&str>,
-    host_secret: &str,
-) -> Result<Option<String>, String> {
-    let norm_decision = decision.trim().to_ascii_lowercase();
-    if norm_decision == "deny" || norm_decision == "revoke" {
-        let cleaned = reason
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|s| {
-                if !host_secret.is_empty() && s.contains(host_secret) {
-                    "operator-action".to_string()
-                } else {
-                    s.to_string()
-                }
-            });
-        return Ok(cleaned);
-    }
-    let provided = reason.unwrap_or("").trim();
-    let authorized = !host_secret.is_empty()
-        && host_secret.len() == provided.len()
-        && host_secret
-            .as_bytes()
-            .iter()
-            .zip(provided.as_bytes())
-            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-            == 0;
-    if !authorized {
-        return Err(
-            "SEC-05 containment: WebView self-approval is disabled; approve privileged actions via the native CLI (`orchestra-core shield approval-resolve`) until an OS-native confirmation dialog is integrated."
-                .into(),
-        );
-    }
-    Ok(Some("out-of-band-operator-approved".to_string()))
-}
-
 #[tauri::command]
 async fn resolve_shield_approval(
     tokens_state: tauri::State<'_, ApprovalTokens>,
@@ -2606,7 +2515,8 @@ async fn resolve_shield_approval(
     let host_secret = std::env::var("ORCHESTRA_OPERATOR_APPROVAL_SECRET").unwrap_or_default();
     let safe_reason =
         authorize_webview_approval_resolution(&decision, reason.as_deref(), &host_secret)?;
-    let tokens = Arc::clone(&tokens_state.0);
+    let tokens = tokens_state.inner().clone();
+    let expected_gen = tokens.current_generation_if_active()?;
     tauri::async_runtime::spawn_blocking(move || {
         let store_path = resolve_shield_store_path();
         let audit_path = resolve_audit_path();
@@ -2624,36 +2534,24 @@ async fn resolve_shield_approval(
             "--approver".to_string(),
             "operator".to_string(),
         ];
-        if let Some(r) = safe_reason.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(r) = safe_reason
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             args.push("--reason".into());
             args.push(r.to_string());
         }
-        let out = core_command()
-            .args(&args)
-            .output()
-            .map_err(|e| format!("failed to run shield approval-resolve: {e}"))?;
-        if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            return Err(if stderr.is_empty() {
-                "approval resolution failed".into()
-            } else {
-                stderr
-            });
-        }
-        let v: serde_json::Value = serde_json::from_slice(&out.stdout)
-            .map_err(|e| format!("invalid approval-resolve JSON: {e}"))?;
+        let v = run_core_json(&args, "shield approval-resolve")?;
         if let (Some(tok), Some(nonce)) =
             (v["approval_token"].as_str(), v["record"]["nonce"].as_str())
         {
-            if let Ok(mut guard) = tokens.lock() {
-                if guard.len() >= 256 {
-                    guard.clear();
-                }
-                guard.insert(
-                    approval_id.trim().to_string(),
-                    (nonce.to_string(), tok.to_string()),
-                );
-            }
+            tokens.insert_if_generation(
+                &approval_id,
+                nonce.to_string(),
+                tok.to_string(),
+                expected_gen,
+            )?;
         }
         Ok(v["record"].clone())
     })
@@ -2665,24 +2563,15 @@ async fn resolve_shield_approval(
 async fn list_shield_approvals() -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(|| {
         let store_path = resolve_shield_store_path();
-        let out = core_command()
-            .args([
+        run_core_json(
+            [
                 "shield",
                 "approval-list",
                 "--store",
                 &store_path.to_string_lossy(),
-            ])
-            .output()
-            .map_err(|e| format!("failed to run shield approval-list: {e}"))?;
-        if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            return Err(if stderr.is_empty() {
-                "approval-list failed".into()
-            } else {
-                stderr
-            });
-        }
-        serde_json::from_slice(&out.stdout).map_err(|e| format!("invalid approval-list JSON: {e}"))
+            ],
+            "shield approval-list",
+        )
     })
     .await
     .map_err(|e| format!("list_shield_approvals task failed: {e}"))?
@@ -2694,11 +2583,9 @@ async fn revoke_shield_approval(
     approval_id: String,
     reason: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let tokens = Arc::clone(&tokens_state.0);
+    let tokens = tokens_state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        if let Ok(mut guard) = tokens.lock() {
-            guard.remove(approval_id.trim());
-        }
+        tokens.remove(&approval_id);
         let store_path = resolve_shield_store_path();
         let audit_path = resolve_audit_path();
         let mut args = vec![
@@ -2875,7 +2762,7 @@ async fn shield_emergency_stop(
     approvals: tauri::State<'_, ApprovalTokens>,
 ) -> Result<serde_json::Value, String> {
     let requests = Arc::clone(&state.0);
-    let approvals_arc = Arc::clone(&approvals.0);
+    let approvals_ctrl = approvals.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let store_path = resolve_shield_store_path();
         let audit_path = resolve_audit_path();
@@ -2887,11 +2774,8 @@ async fn shield_emergency_stop(
             .chars()
             .take(240)
             .collect::<String>();
-        // Close concurrency window: invalidate cached tokens immediately before invoking
-        // core revocation, and again after cancellation completes.
-        if let Ok(mut guard) = approvals_arc.lock() {
-            guard.clear();
-        }
+        // Atomically activate Emergency Stop generation barrier before invoking core revocation.
+        let stop_gen = approvals_ctrl.trigger_emergency_stop();
         let shield_json = run_core_json(
             [
                 "shield",
@@ -2908,12 +2792,10 @@ async fn shield_emergency_stop(
             "shield emergency-stop",
         )?;
         let cancel_res = cancel_requests_in_map(&requests, None);
-        if let Ok(mut guard) = approvals_arc.lock() {
-            guard.clear();
-        }
         let _ = app.emit("shield-emergency-stop", &shield_json);
         Ok(serde_json::json!({
             "stopped": cancel_res["stopped"],
+            "stopGeneration": stop_gen,
             "terminatedPids": cancel_res["terminatedPids"],
             "termination": cancel_res["termination"],
             "remainingActive": cancel_res["remainingActive"],
@@ -2941,7 +2823,7 @@ fn main() {
     tauri::Builder::default()
         .manage(ActiveRequests::new())
         .manage(CpuSample(Arc::new(Mutex::new(read_proc_cpu_totals()))))
-        .manage(ApprovalTokens(Arc::new(Mutex::new(HashMap::new()))))
+        .manage(ApprovalTokens::new())
         .invoke_handler(tauri::generate_handler![
             get_hardware,
             list_models,
@@ -3326,33 +3208,6 @@ mod tests {
     }
 
     #[test]
-    fn sec05_approval_boundary_blocks_self_approval_and_never_forwards_secret() {
-        // 1. Default empty host secret: WebView self-approval MUST fail closed
-        assert!(authorize_webview_approval_resolution("approve", None, "").is_err());
-        assert!(authorize_webview_approval_resolution("approve", Some("anything"), "").is_err());
-
-        // 2. Wrong secret: rejected
-        assert!(authorize_webview_approval_resolution("approve", Some("wrong"), "host-sec").is_err());
-
-        // 3. Deny/revoke permitted from WebView; accidental secret substring redacted
-        assert_eq!(
-            authorize_webview_approval_resolution("deny", Some("user declined"), "host-sec"),
-            Ok(Some("user declined".to_string()))
-        );
-        assert_eq!(
-            authorize_webview_approval_resolution("revoke", Some("leaked host-sec"), "host-sec"),
-            Ok(Some("operator-action".to_string()))
-        );
-
-        // 4. Valid out-of-band secret succeeds AND NEVER forwards the secret as --reason
-        let safe_reason =
-            authorize_webview_approval_resolution("approve", Some("host-sec"), "host-sec")
-                .expect("matching out-of-band secret should authorize");
-        assert_eq!(safe_reason.as_deref(), Some("out-of-band-operator-approved"));
-        assert!(!safe_reason.unwrap().contains("host-sec"));
-    }
-
-    #[test]
     fn run06_termination_reports_accurate_outcomes_for_live_exited_and_empty_pids() {
         // 1. Empty slice succeeds honestly
         let empty = terminate_pids(&[]);
@@ -3458,14 +3313,19 @@ mod tests {
                 args,
                 String::from_utf8_lossy(&out.stderr)
             );
-            let parsed: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
-                panic!(
-                    "core contract {:?} returned invalid JSON: {e}\nstdout={}",
-                    args,
-                    String::from_utf8_lossy(&out.stdout)
-                )
-            });
-            assert!(parsed.is_object(), "core contract {:?} must return JSON object", args);
+            let parsed: serde_json::Value =
+                serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+                    panic!(
+                        "core contract {:?} returned invalid JSON: {e}\nstdout={}",
+                        args,
+                        String::from_utf8_lossy(&out.stdout)
+                    )
+                });
+            assert!(
+                parsed.is_object(),
+                "core contract {:?} must return JSON object",
+                args
+            );
         }
 
         let _ = std::fs::remove_dir_all(&dir);
