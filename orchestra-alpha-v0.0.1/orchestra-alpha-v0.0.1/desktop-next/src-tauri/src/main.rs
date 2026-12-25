@@ -637,42 +637,42 @@ fn safe_resolve_scoped_file(root: &std::path::Path, rel_path: &str) -> Result<Pa
     if trimmed.is_empty() || trimmed.starts_with('/') || trimmed.contains('\0') {
         return Err("invalid relative file path".into());
     }
-    // Reject any symlink components so that a path like `notes.txt -> .env`
-    // resolves to an outside target and passes the canonicalize/containment check.
-    for comp in std::path::Path::new(trimmed).components() {
-        if let std::path::Component::Normal(seg) = comp {
-            let mid = root.join(trimmed).parent().unwrap_or(root).join(seg);
-            if std::fs::symlink_metadata(&mid)
-                .map(|m| m.file_type().is_symlink())
-                .unwrap_or(false)
-            {
-                return Err("symlink components are forbidden in Forge read paths".into());
-            }
-        }
-    }
-    for comp in std::path::Path::new(trimmed).components() {
-        if matches!(
-            comp,
-            std::path::Component::ParentDir
-                | std::path::Component::RootDir
-                | std::path::Component::Prefix(_)
-        ) {
-            return Err("path traversal is forbidden".into());
-        }
+    // SEC-03: Apply credential-path restrictions consistently to ALL scoped Forge operations
+    // (reads, diffs, writes) before touching the filesystem.
+    if let Some(reason) = is_forbidden_forge_credential_rel_path(trimmed) {
+        return Err(reason.into());
     }
     let canon_root = root
         .canonicalize()
         .map_err(|e| format!("workspace root unavailable: {e}"))?;
-    let candidate = canon_root
-        .join(trimmed)
+    // SEC-03: Walk every component cumulatively from canon_root so nested symlinked parent
+    // directories (e.g. `a/b/c.txt` where `a` is a symlink) are caught reliably.
+    let mut cur = canon_root.clone();
+    for comp in std::path::Path::new(trimmed).components() {
+        match comp {
+            std::path::Component::Normal(seg) => {
+                cur.push(seg);
+                if std::fs::symlink_metadata(&cur)
+                    .map(|m| m.file_type().is_symlink())
+                    .unwrap_or(false)
+                {
+                    return Err("symlink components are forbidden in Forge paths".into());
+                }
+            }
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir
+            | std::path::Component::RootDir
+            | std::path::Component::Prefix(_) => {
+                return Err("path traversal is forbidden".into());
+            }
+        }
+    }
+    let candidate = cur
         .canonicalize()
         .map_err(|e| format!("file not found: {e}"))?;
     if !candidate.starts_with(&canon_root) {
         return Err("resolved path escapes workspace root".into());
     }
-    // Ensure the resolved target's filename (last component) is the same as
-    // the original relative path's filename; if a symlink deeper in the tree
-    // redirected to a different file, the stems will differ and we reject it.
     let rel_stem = Path::new(trimmed)
         .file_name()
         .unwrap_or_default()
@@ -1496,20 +1496,20 @@ async fn forge_git_diff(rel_path: String) -> Result<String, String> {
 }
 
 fn read_scoped_forge_file(root: &Path, rel_path: &str) -> Result<ForgeFilePreview, String> {
-    if let Some(reason) = is_forbidden_forge_credential_rel_path(rel_path.trim()) {
-        return Err(reason.into());
-    }
+    use std::io::Read as _;
     let target = safe_resolve_scoped_file(root, rel_path)?;
-    let meta = std::fs::metadata(&target).map_err(|e| format!("stat failed: {e}"))?;
     let max_bytes: u64 = 128 * 1024;
-    let raw = std::fs::read(&target).map_err(|e| format!("read failed: {e}"))?;
-    let truncated = meta.len() > max_bytes;
-    let slice = if raw.len() > max_bytes as usize {
-        &raw[..max_bytes as usize]
-    } else {
-        &raw[..]
-    };
-    let content = String::from_utf8_lossy(slice).to_string();
+    // SEC-03: Bound file read BEFORE allocating full file contents to prevent OOM on huge files.
+    let file = std::fs::File::open(&target).map_err(|e| format!("open failed: {e}"))?;
+    let mut raw = Vec::with_capacity(16 * 1024);
+    file.take(max_bytes + 1)
+        .read_to_end(&mut raw)
+        .map_err(|e| format!("read failed: {e}"))?;
+    let truncated = raw.len() as u64 > max_bytes;
+    if truncated {
+        raw.truncate(max_bytes as usize);
+    }
+    let content = String::from_utf8_lossy(&raw).to_string();
     let line_count = content.lines().count();
     Ok(ForgeFilePreview {
         path: rel_path.to_string(),
@@ -2775,6 +2775,28 @@ async fn resolve_shield_approval(
     decision: String,
     reason: Option<String>,
 ) -> Result<serde_json::Value, String> {
+    // SEC-05 containment: WebView JavaScript must NOT be able to self-approve privileged actions
+    // without an independent native operator confirmation boundary. Denial/revocation remains
+    // permitted from WebView; approval fails closed unless an out-of-band host secret is set.
+    let norm_decision = decision.trim().to_ascii_lowercase();
+    if norm_decision != "deny" && norm_decision != "revoke" {
+        let host_secret = std::env::var("ORCHESTRA_OPERATOR_APPROVAL_SECRET").unwrap_or_default();
+        let provided = reason.as_deref().unwrap_or("").trim();
+        let authorized = !host_secret.is_empty()
+            && host_secret.len() == provided.len()
+            && host_secret
+                .as_bytes()
+                .iter()
+                .zip(provided.as_bytes())
+                .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+                == 0;
+        if !authorized {
+            return Err(
+                "SEC-05 containment: WebView self-approval is disabled; approve privileged actions via the native CLI (`orchestra-core shield approval-resolve`) until an OS-native confirmation dialog is integrated."
+                    .into(),
+            );
+        }
+    }
     let tokens = Arc::clone(&tokens_state.0);
     tauri::async_runtime::spawn_blocking(move || {
         let store_path = resolve_shield_store_path();
@@ -3525,5 +3547,40 @@ mod tests {
         {
             assert!(tel.rss_mib.unwrap_or(0.0) > 0.0);
         }
+    }
+
+    #[test]
+    fn sec02_and_sec03_tauri_loopback_and_forge_boundaries() {
+        // SEC-02: embedded credentials & misleading hostnames rejected
+        assert!(sanitize_loopback_url("http://127.0.0.1:11434@evil.com").is_none());
+        assert!(sanitize_loopback_url("http://localhost:11434?x=1").is_none());
+        assert!(sanitize_loopback_url("http://[::1]:11434").is_some());
+
+        // SEC-03: nested symlink parent dir, forbidden .env in safe_resolve_scoped_file, oversized bounded read
+        let sandbox = std::env::temp_dir().join(format!("orch-sec03-{}", std::process::id()));
+        let outside = std::env::temp_dir().join(format!("orch-sec03-out-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&sandbox);
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(sandbox.join("nested")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("secret.txt"), "outside").unwrap();
+        std::fs::write(sandbox.join(".env"), "SYNTHETIC_KEY=test").unwrap();
+        let big = vec![b'A'; 200 * 1024];
+        std::fs::write(sandbox.join("nested/large.txt"), &big).unwrap();
+
+        assert!(safe_resolve_scoped_file(&sandbox, ".env").is_err());
+
+        let preview = read_scoped_forge_file(&sandbox, "nested/large.txt").unwrap();
+        assert!(preview.truncated);
+        assert_eq!(preview.content.len(), 128 * 1024);
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, sandbox.join("linkdir")).unwrap();
+            assert!(safe_resolve_scoped_file(&sandbox, "linkdir/secret.txt").is_err());
+        }
+
+        let _ = std::fs::remove_dir_all(&sandbox);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 }
