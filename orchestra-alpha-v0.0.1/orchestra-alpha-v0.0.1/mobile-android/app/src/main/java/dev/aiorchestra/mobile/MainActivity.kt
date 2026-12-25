@@ -539,7 +539,7 @@ private fun OrchestraApp(
                                         messages = messages.map { m ->
                                             if (m.id == streamId) m.copy(
                                                 content = if (res.ok) res.text else (res.error ?: "JNI generation error"),
-                                                backend = if (nanoConfig.gpuLayers > 0) "llamacpp_jni_vulkan_hybrid" else "llamacpp_jni_cpu",
+                                                backend = if (LlamaNativeEngine.vulkanLoaded && nanoConfig.gpuLayers > 0) "llamacpp_jni_vulkan_hybrid" else "llamacpp_jni_cpu",
                                                 verification = if (res.ok) "in-process JNI · ttft=${res.ttftMs}ms · gpuLayers=${if (LlamaNativeEngine.vulkanLoaded) nanoConfig.gpuLayers else 0} · ${effectiveThreads}t" else "error",
                                                 tokensUsed = res.chunkCount.toLong(),
                                                 durationMs = res.durationMs
@@ -636,7 +636,11 @@ private fun OrchestraApp(
                                 }
                             } else {
                                 val decision = if (routingMode == "Laptop") {
-                                    RoutingDecision("laptop_ollama_stream", "Pinned to laptop bridge.")
+                                    if (!jarvisSettings.privacyMode.allowLaptop) {
+                                        RoutingDecision("privacy_blocked", "Laptop Bridge blocked by ${jarvisSettings.privacyMode.label} privacy policy.")
+                                    } else {
+                                        RoutingDecision("laptop_ollama_stream", "Pinned to laptop bridge.")
+                                    }
                                 } else {
                                     NanoFusionEngine.decideRoute(
                                         cfg = nanoConfig,
@@ -644,7 +648,7 @@ private fun OrchestraApp(
                                         topology = cpuTopology,
                                         qwenLocalOnline = qwenHealth.online,
                                         geminiAvailable = geminiProbe?.statusLabel == "AVAILABLE",
-                                        laptopOnline = health.online,
+                                        laptopOnline = health.online && jarvisSettings.privacyMode.allowLaptop,
                                         isDeterministic = false
                                     )
                                 }
@@ -691,27 +695,47 @@ private fun OrchestraApp(
                                             if (m.id == streamId) m.copy(content = res.combinedText, verification = res.verificationNote, durationMs = res.wallMs) else m
                                         }
                                     }
-                                    else -> {
-                                        val streamId = UUID.randomUUID().toString()
-                                        messages = messages + ChatEntry(streamId, "assistant", "…", "laptop_ollama_stream:qwen2.5:0.5b", "streaming")
-                                        val res = OrchestraClient.streamLaptopChat(
-                                            token = pairingToken,
-                                            prompt = clean,
-                                            model = "qwen2.5:0.5b",
+                                    "laptop_ollama_stream" -> {
+                                        if (!jarvisSettings.privacyMode.allowLaptop) {
+                                            messages = messages + ChatEntry(
+                                                id = UUID.randomUUID().toString(),
+                                                role = "assistant",
+                                                content = "Remote Laptop Bridge blocked by ${jarvisSettings.privacyMode.label} mode.",
+                                                backend = "privacy_gate",
+                                                verification = "blocked (fail-closed)"
+                                            )
+                                        } else {
+                                            val streamId = UUID.randomUUID().toString()
+                                            messages = messages + ChatEntry(streamId, "assistant", "…", "laptop_ollama_stream:qwen2.5:0.5b", "streaming")
+                                            val res = OrchestraClient.streamLaptopChat(
+                                                token = pairingToken,
+                                                prompt = clean,
+                                                model = "qwen2.5:0.5b",
                                             cancelled = currentCancel,
                                             onToken = { partial ->
                                                 messages = messages.map { m -> if (m.id == streamId) m.copy(content = partial) else m }
                                             }
                                         )
-                                        messages = messages.map { m ->
-                                            if (m.id == streamId) m.copy(
-                                                content = res.answer,
-                                                backend = res.backend,
-                                                verification = "${res.status} · ${res.verification}",
-                                                tokensUsed = res.tokensUsed,
-                                                durationMs = res.durationMs
-                                            ) else m
+                                            messages = messages.map { m ->
+                                                if (m.id == streamId) m.copy(
+                                                    content = res.answer,
+                                                    backend = res.backend,
+                                                    verification = "${res.status} · ${res.verification}",
+                                                    tokensUsed = res.tokensUsed,
+                                                    durationMs = res.durationMs
+                                                ) else m
+                                            }
                                         }
+                                    }
+                                    else -> {
+                                        // AND-01: Unknown, offline-reflex, or privacy-blocked backends fail closed locally.
+                                        messages = messages + ChatEntry(
+                                            id = UUID.randomUUID().toString(),
+                                            role = "assistant",
+                                            content = decision.reason.ifBlank { "No permitted local backend available (fail-closed)." },
+                                            backend = if (decision.selectedBackend == "on_device_reflex") "on_device_reflex" else "privacy_gate",
+                                            verification = "blocked (fail-closed)"
+                                        )
                                     }
                                 }
                             }

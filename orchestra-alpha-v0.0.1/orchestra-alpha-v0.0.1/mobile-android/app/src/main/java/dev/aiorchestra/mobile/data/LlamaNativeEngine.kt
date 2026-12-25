@@ -78,7 +78,10 @@ object LlamaNativeEngine {
     }
 
     fun unload() {
-        if (librariesLoaded) runCatching { nativeUnload() }
+        // AND-04: Signal cancel immediately and unload off the UI thread so onTrimMemory never blocks.
+        if (!librariesLoaded) return
+        runCatching { nativeCancel() }
+        Thread { runCatching { nativeUnload() } }.start()
     }
 
     fun cancel() {
@@ -107,16 +110,26 @@ object LlamaNativeEngine {
         }
         val t0 = System.nanoTime()
         var ttftMs = -1L
+        var lastEmitNs = 0L
         var chunks = 0
         val acc = StringBuilder()
         val formatted = formatChatMl(systemPrompt, userPrompt)
         val result = runCatching {
             nativeGenerateStream(formatted, maxTokens) { piece ->
+                val now = System.nanoTime()
                 if (ttftMs < 0L) {
-                    ttftMs = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(1L)
+                    ttftMs = ((now - t0) / 1_000_000L).coerceAtLeast(1L)
                 }
                 chunks++
                 acc.append(piece)
+                // AND-05: Deliver incremental partial output during generation (throttled ~50ms).
+                if (now - lastEmitNs >= 50_000_000L || chunks == 1) {
+                    lastEmitNs = now
+                    val snapshot = acc.toString()
+                    kotlinx.coroutines.runBlocking(Dispatchers.Main.immediate) {
+                        onPartial(snapshot)
+                    }
+                }
             }
         }
         val ms = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(1L)
@@ -124,8 +137,12 @@ object LlamaNativeEngine {
             LlamaNativeResult(false, acc.toString(), ttftMs, ms, chunks, result.exceptionOrNull()?.message)
         } else {
             val finalTxt = result.getOrDefault(acc.toString())
-            onPartial(finalTxt)
-            LlamaNativeResult(finalTxt.isNotEmpty(), finalTxt, ttftMs, ms, chunks)
+            if (finalTxt.startsWith("[error:")) {
+                LlamaNativeResult(false, "", ttftMs, ms, chunks, finalTxt)
+            } else {
+                onPartial(finalTxt)
+                LlamaNativeResult(finalTxt.isNotEmpty(), finalTxt, ttftMs, ms, chunks)
+            }
         }
     }
 }

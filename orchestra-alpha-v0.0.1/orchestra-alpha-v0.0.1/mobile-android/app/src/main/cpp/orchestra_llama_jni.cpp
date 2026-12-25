@@ -4,6 +4,7 @@
 #include <atomic>
 #include <mutex>
 #include <cstring>
+#include <algorithm>
 #include <android/log.h>
 #include "llama.h"
 
@@ -19,6 +20,7 @@ std::string g_loaded_path;
 int g_n_threads = 6;
 int g_n_gpu_layers = 0;
 std::atomic<bool> g_cancel{false};
+std::atomic<bool> g_loaded{false};
 bool g_backend_initialized = false;
 
 void ensure_backend() {
@@ -29,6 +31,7 @@ void ensure_backend() {
 }
 
 void unload_locked() {
+    g_loaded.store(false, std::memory_order_release);
     if (g_ctx) {
         llama_free(g_ctx);
         g_ctx = nullptr;
@@ -46,6 +49,63 @@ std::string token_to_piece(const llama_vocab* vocab, llama_token tok) {
     if (n < 0) return "";
     return std::string(buf, static_cast<size_t>(n));
 }
+
+// AND-02: Convert standard UTF-8 bytes (including 4-byte emoji / supplementary code points)
+// safely to a Java String using String(byte[], "UTF-8") instead of Modified-UTF-8 NewStringUTF.
+jstring utf8_bytes_to_jstring(JNIEnv* env, const std::string& bytes) {
+    jbyteArray arr = env->NewByteArray(static_cast<jsize>(bytes.size()));
+    if (!arr || env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return nullptr;
+    }
+    if (!bytes.empty()) {
+        env->SetByteArrayRegion(arr, 0, static_cast<jsize>(bytes.size()),
+                                reinterpret_cast<const jbyte*>(bytes.data()));
+    }
+    jclass strClass = env->FindClass("java/lang/String");
+    jmethodID ctor = strClass ? env->GetMethodID(strClass, "<init>", "([BLjava/lang/String;)V") : nullptr;
+    jstring charset = env->NewStringUTF("UTF-8");
+    jstring result = nullptr;
+    if (strClass && ctor && charset) {
+        result = static_cast<jstring>(env->NewObject(strClass, ctor, arr, charset));
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            result = nullptr;
+        }
+    }
+    if (charset) env->DeleteLocalRef(charset);
+    if (strClass) env->DeleteLocalRef(strClass);
+    env->DeleteLocalRef(arr);
+    return result;
+}
+
+// Returns the byte length of the longest complete UTF-8 prefix in `buf`.
+size_t complete_utf8_prefix_len(const std::string& buf) {
+    size_t i = 0;
+    const size_t n = buf.size();
+    while (i < n) {
+        unsigned char c = static_cast<unsigned char>(buf[i]);
+        size_t need = 1;
+        if ((c & 0x80) == 0x00) {
+            need = 1;
+        } else if ((c & 0xE0) == 0xC0) {
+            need = 2;
+        } else if ((c & 0xF0) == 0xE0) {
+            need = 3;
+        } else if ((c & 0xF8) == 0xF0) {
+            need = 4;
+        } else {
+            // Invalid leading byte: advance 1 byte so replacement char handles it cleanly.
+            i += 1;
+            continue;
+        }
+        if (i + need > n) {
+            break; // Incomplete multibyte sequence at tail; wait for next token.
+        }
+        i += need;
+    }
+    return i;
+}
 } // namespace
 
 extern "C" {
@@ -59,6 +119,7 @@ Java_dev_aiorchestra_mobile_data_LlamaNativeEngine_nativeLoadModel(
     jint n_threads,
     jint n_gpu_layers
 ) {
+    g_cancel.store(true, std::memory_order_release);
     std::lock_guard<std::mutex> lock(g_mutex);
     ensure_backend();
     const char* cpath = env->GetStringUTFChars(jpath, nullptr);
@@ -80,6 +141,7 @@ Java_dev_aiorchestra_mobile_data_LlamaNativeEngine_nativeLoadModel(
 
     llama_context_params cparams = llama_context_default_params();
     cparams.n_ctx = static_cast<uint32_t>(n_ctx > 0 ? n_ctx : 2048);
+    cparams.n_batch = std::min<uint32_t>(cparams.n_ctx, 512u);
     cparams.n_threads = n_threads > 0 ? n_threads : 4;
     cparams.n_threads_batch = cparams.n_threads;
 
@@ -94,34 +156,36 @@ Java_dev_aiorchestra_mobile_data_LlamaNativeEngine_nativeLoadModel(
     g_loaded_path = path;
     g_n_threads = cparams.n_threads;
     g_n_gpu_layers = n_gpu_layers;
-    LOGI("Model loaded successfully (threads=%d, gpu_layers=%d)", g_n_threads, g_n_gpu_layers);
+    g_loaded.store(true, std::memory_order_release);
+    LOGI("Model loaded successfully (threads=%d, gpu_layers=%d, n_batch=%u)", g_n_threads, g_n_gpu_layers, cparams.n_batch);
     return JNI_TRUE;
 }
 
 JNIEXPORT void JNICALL
 Java_dev_aiorchestra_mobile_data_LlamaNativeEngine_nativeUnload(JNIEnv* /*env*/, jobject /*thiz*/) {
+    // AND-04: Signal cancellation BEFORE acquiring mutex so active generation stops immediately.
+    g_cancel.store(true, std::memory_order_release);
     std::lock_guard<std::mutex> lock(g_mutex);
-    g_cancel.store(true);
     unload_locked();
     LOGI("Model unloaded");
 }
 
 JNIEXPORT void JNICALL
 Java_dev_aiorchestra_mobile_data_LlamaNativeEngine_nativeCancel(JNIEnv* /*env*/, jobject /*thiz*/) {
-    g_cancel.store(true);
+    g_cancel.store(true, std::memory_order_release);
 }
 
 JNIEXPORT jboolean JNICALL
 Java_dev_aiorchestra_mobile_data_LlamaNativeEngine_nativeIsLoaded(JNIEnv* /*env*/, jobject /*thiz*/) {
-    std::lock_guard<std::mutex> lock(g_mutex);
-    return (g_model != nullptr && g_ctx != nullptr) ? JNI_TRUE : JNI_FALSE;
+    // AND-04: Lock-free query so Compose UI never blocks on active generation.
+    return g_loaded.load(std::memory_order_acquire) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jstring JNICALL
 Java_dev_aiorchestra_mobile_data_LlamaNativeEngine_nativeSystemInfo(JNIEnv* env, jobject /*thiz*/) {
     ensure_backend();
     const char* info = llama_print_system_info();
-    return env->NewStringUTF(info ? info : "unavailable");
+    return utf8_bytes_to_jstring(env, info ? std::string(info) : std::string("unavailable"));
 }
 
 JNIEXPORT jstring JNICALL
@@ -134,12 +198,12 @@ Java_dev_aiorchestra_mobile_data_LlamaNativeEngine_nativeGenerateStream(
 ) {
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!g_model || !g_ctx) {
-        return env->NewStringUTF("");
+        return utf8_bytes_to_jstring(env, "");
     }
-    g_cancel.store(false);
+    g_cancel.store(false, std::memory_order_release);
 
     const char* cprompt = env->GetStringUTFChars(jprompt, nullptr);
-    if (!cprompt) return env->NewStringUTF("");
+    if (!cprompt) return utf8_bytes_to_jstring(env, "");
     std::string prompt(cprompt);
     env->ReleaseStringUTFChars(jprompt, cprompt);
 
@@ -159,13 +223,32 @@ Java_dev_aiorchestra_mobile_data_LlamaNativeEngine_nativeGenerateStream(
         n_tokens = llama_tokenize(vocab, prompt.c_str(), static_cast<int32_t>(prompt.size()),
                                   tokens.data(), static_cast<int32_t>(tokens.size()), true, true);
     }
-    if (n_tokens <= 0) return env->NewStringUTF("");
-    tokens.resize(n_tokens);
+    if (n_tokens <= 0) {
+        if (cbClass) env->DeleteLocalRef(cbClass);
+        return utf8_bytes_to_jstring(env, "");
+    }
+    tokens.resize(static_cast<size_t>(n_tokens));
 
-    llama_batch batch = llama_batch_get_one(tokens.data(), n_tokens);
-    if (llama_decode(g_ctx, batch) != 0) {
-        LOGE("Prompt decode failed");
-        return env->NewStringUTF("");
+    // AND-03: Check context overflow & chunk prompt evaluation by n_batch with cancellation checks.
+    const uint32_t n_ctx = llama_n_ctx(g_ctx);
+    if (static_cast<uint32_t>(n_tokens) >= n_ctx) {
+        LOGE("Prompt overflow: %d tokens >= n_ctx %u", n_tokens, n_ctx);
+        if (cbClass) env->DeleteLocalRef(cbClass);
+        return utf8_bytes_to_jstring(env, "[error: prompt exceeds context length]");
+    }
+    const int32_t n_batch = std::max<int32_t>(1, static_cast<int32_t>(llama_n_batch(g_ctx)));
+    for (int32_t offset = 0; offset < n_tokens; offset += n_batch) {
+        if (g_cancel.load(std::memory_order_acquire)) {
+            if (cbClass) env->DeleteLocalRef(cbClass);
+            return utf8_bytes_to_jstring(env, "");
+        }
+        int32_t chunk = std::min<int32_t>(n_batch, n_tokens - offset);
+        llama_batch batch = llama_batch_get_one(tokens.data() + offset, chunk);
+        if (llama_decode(g_ctx, batch) != 0) {
+            LOGE("Prompt decode failed at offset %d (chunk %d)", offset, chunk);
+            if (cbClass) env->DeleteLocalRef(cbClass);
+            return utf8_bytes_to_jstring(env, "[error: prompt decode failed]");
+        }
     }
 
     auto sparams = llama_sampler_chain_default_params();
@@ -173,25 +256,46 @@ Java_dev_aiorchestra_mobile_data_LlamaNativeEngine_nativeGenerateStream(
     llama_sampler_chain_add(smpl, llama_sampler_init_greedy());
 
     std::string out;
+    std::string pending_utf8;
     int limit = max_tokens > 0 ? max_tokens : 128;
-    for (int i = 0; i < limit && !g_cancel.load(); ++i) {
+    for (int i = 0; i < limit && !g_cancel.load(std::memory_order_acquire); ++i) {
         llama_token tok = llama_sampler_sample(smpl, g_ctx, -1);
         if (llama_vocab_is_eog(vocab, tok)) break;
         std::string piece = token_to_piece(vocab, tok);
         if (!piece.empty()) {
             out += piece;
-            if (callback && onToken) {
-                jstring jpiece = env->NewStringUTF(piece.c_str());
-                env->CallVoidMethod(callback, onToken, jpiece);
-                env->DeleteLocalRef(jpiece);
+            pending_utf8 += piece;
+            size_t valid_len = complete_utf8_prefix_len(pending_utf8);
+            if (valid_len > 0 && callback && onToken) {
+                std::string emit = pending_utf8.substr(0, valid_len);
+                pending_utf8.erase(0, valid_len);
+                jstring jpiece = utf8_bytes_to_jstring(env, emit);
+                if (jpiece) {
+                    env->CallVoidMethod(callback, onToken, jpiece);
+                    if (env->ExceptionCheck()) {
+                        env->ExceptionClear();
+                        g_cancel.store(true, std::memory_order_release);
+                    }
+                    env->DeleteLocalRef(jpiece);
+                }
             }
         }
-        batch = llama_batch_get_one(&tok, 1);
-        if (llama_decode(g_ctx, batch) != 0) break;
+        llama_batch step = llama_batch_get_one(&tok, 1);
+        if (llama_decode(g_ctx, step) != 0) break;
+    }
+
+    if (!pending_utf8.empty() && callback && onToken && !g_cancel.load(std::memory_order_acquire)) {
+        jstring jtail = utf8_bytes_to_jstring(env, pending_utf8);
+        if (jtail) {
+            env->CallVoidMethod(callback, onToken, jtail);
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            env->DeleteLocalRef(jtail);
+        }
     }
 
     llama_sampler_free(smpl);
-    return env->NewStringUTF(out.c_str());
+    if (cbClass) env->DeleteLocalRef(cbClass);
+    return utf8_bytes_to_jstring(env, out);
 }
 
 } // extern "C"
