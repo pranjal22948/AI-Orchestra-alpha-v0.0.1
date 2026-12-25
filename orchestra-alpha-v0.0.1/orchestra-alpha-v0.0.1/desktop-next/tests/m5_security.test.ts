@@ -179,6 +179,9 @@ describe('M5 Security, Sentinel, Vault, Nexus, Echo & Lens contracts', () => {
     expect(tauriStop.emergency_stopped).toBe(true);
     expect(tauriStop.revoked_count).toBe(2);
     expect(tauriStop.updated_at_unix).toBe(12345);
+    expect(tauriStop.stopped).toBe(true);
+    expect(tauriStop.terminatedPids).toEqual([4242]);
+    expect(tauriStop.remainingActive).toBe(0);
 
     // Outside Tauri runtime, browser-preview helpers work without invoking Tauri
     delete (globalThis as Record<string, unknown>).window;

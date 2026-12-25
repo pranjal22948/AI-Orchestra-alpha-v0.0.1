@@ -8,7 +8,7 @@
 
 ## Verified Offline Dependency Absences (Disclosed Honestly, Never Stubbed)
 - **`svelte-check`:** Absent from `desktop-next/node_modules` and `~/.npm/_cacache`. Svelte 5 compilation is verified via `vite build` + `tsc --noEmit` + `vitest run`.
-- **`monaco-editor@0.56.0` (`CONT-22`):** Cached tarball (`18.2 MB`) exists in `~/.npm/_cacache` only and is not installed in offline `node_modules` to preserve `/tmp` tmpfs headroom & bundle size; Forge uses its responsive built-in line-numbered code/diff editor and discloses this honestly.
+- **`monaco-editor@0.56.0` (`CONT-22`):** `monaco-editor-0.56.0.tgz` (`18.2 MB` compressed, `97.9 MB` uncompressed across 1,909 files) is cached in `~/.npm/_cacache`, but its exact dependency `dompurify@3.4.8` is absent from `~/.npm/_cacache` (only `3.4.14` cached; `node_modules` uses `dompurify@3.2.x` and `marked@15.0.12`), so offline install fails exact resolution and would bloat `/tmp` tmpfs and the embedded Tauri `dist/` bundle (`1.3 MiB` -> ~10+ MiB). Forge keeps its responsive built-in accessible line-numbered code/diff editor and discloses this honestly.
 - **`@xterm/xterm` & `portable-pty` (`CONT-23`):** Absent from offline npm and `/tmp/cargo` caches; PTY terminal remains detached in Forge with honest footer status.
 - **`bits-ui` & `shiki`:** Absent from offline npm cache; UI uses native accessible Svelte 5 + Tailwind 4 + Lucide primitives.
 - **`@playwright/test` / Chromium binary (`CONT-09`):** Absent from offline caches; GUI/E2E verification runs natively against `ai-orchestra-tauri` in isolated Xvfb (`qa_gui.sh`, `qa_gui_functional.sh`, `test_appimage.sh`).

@@ -5,6 +5,15 @@
 # Preserves prior AppImages (2.0-alpha, .prev, and egui fallback) cleanly.
 set -euo pipefail
 
+export RUSTUP_HOME="${RUSTUP_HOME:-/tmp/rustup}"
+export CARGO_HOME="${CARGO_HOME:-/tmp/cargo}"
+for _bin_dir in "/home/rd/.local/node24/bin" "${CARGO_HOME}/bin" "/tmp/cargo/bin"; do
+  if [[ -d "$_bin_dir" && ":$PATH:" != *":$_bin_dir:"* ]]; then
+    export PATH="$_bin_dir:$PATH"
+  fi
+done
+unset _bin_dir
+
 VERSION="${1:-${ORCHESTRA_APPIMAGE_VERSION:-2.0.0-alpha.2}}"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TARGET_DIR="${CARGO_TARGET_DIR:-/tmp/orchestra-target}"

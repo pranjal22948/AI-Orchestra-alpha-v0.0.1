@@ -608,7 +608,10 @@ fn safe_resolve_scoped_file(root: &std::path::Path, rel_path: &str) -> Result<Pa
     for comp in std::path::Path::new(trimmed).components() {
         if let std::path::Component::Normal(seg) = comp {
             let mid = root.join(trimmed).parent().unwrap_or(root).join(seg);
-            if std::fs::symlink_metadata(&mid).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
+            if std::fs::symlink_metadata(&mid)
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(false)
+            {
                 return Err("symlink components are forbidden in Forge read paths".into());
             }
         }
@@ -636,8 +639,16 @@ fn safe_resolve_scoped_file(root: &std::path::Path, rel_path: &str) -> Result<Pa
     // Ensure the resolved target's filename (last component) is the same as
     // the original relative path's filename; if a symlink deeper in the tree
     // redirected to a different file, the stems will differ and we reject it.
-    let rel_stem = Path::new(trimmed).file_name().unwrap_or_default().to_string_lossy().to_string();
-    let cand_stem = candidate.file_name().unwrap_or_default().to_string_lossy().to_string();
+    let rel_stem = Path::new(trimmed)
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
+    let cand_stem = candidate
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
     if rel_stem != cand_stem {
         return Err("resolved path stem differs from requested path (symlink redirect)".into());
     }

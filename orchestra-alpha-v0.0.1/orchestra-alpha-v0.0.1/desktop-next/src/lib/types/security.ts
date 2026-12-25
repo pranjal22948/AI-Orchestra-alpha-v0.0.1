@@ -483,24 +483,43 @@ export interface ShieldEmergencyStopResult {
   emergency_stopped: boolean;
   revoked_count: number;
   updated_at_unix: number;
+  stopped?: boolean;
+  terminatedPids?: number[];
+  remainingActive?: number;
+}
+
+export interface ShieldEmergencyStopIpcEnvelope {
+  stopped?: boolean;
+  terminatedPids?: number[];
+  remainingActive?: number;
+  shield?: Partial<ShieldEmergencyStopResult>;
 }
 
 export async function triggerShieldEmergencyStop(
   reason = 'user_emergency_stop'
 ): Promise<ShieldEmergencyStopResult> {
   if (isTauriRuntime()) {
-    const raw = await invokeTauri<Record<string, unknown>>('shield_emergency_stop', { reason });
-    const inner = (raw.shield as Record<string, unknown> | undefined) ?? raw;
+    const raw = await invokeTauri<ShieldEmergencyStopIpcEnvelope & Partial<ShieldEmergencyStopResult>>(
+      'shield_emergency_stop',
+      { reason }
+    );
+    const inner = raw.shield ?? raw;
     return {
       emergency_stopped: Boolean(inner.emergency_stopped ?? raw.stopped ?? true),
       revoked_count: Number(inner.revoked_count ?? 0),
-      updated_at_unix: Number(inner.updated_at_unix ?? 0)
+      updated_at_unix: Number(inner.updated_at_unix ?? 0),
+      ...(typeof raw.stopped === 'boolean' ? { stopped: raw.stopped } : {}),
+      ...(Array.isArray(raw.terminatedPids) ? { terminatedPids: raw.terminatedPids } : {}),
+      ...(typeof raw.remainingActive === 'number' ? { remainingActive: raw.remainingActive } : {})
     };
   }
   return {
     emergency_stopped: true,
     revoked_count: 0,
-    updated_at_unix: Math.floor(Date.now() / 1000)
+    updated_at_unix: Math.floor(Date.now() / 1000),
+    stopped: true,
+    terminatedPids: [],
+    remainingActive: 0
   };
 }
 
