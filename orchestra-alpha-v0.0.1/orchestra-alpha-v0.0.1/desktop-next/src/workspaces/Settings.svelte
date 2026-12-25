@@ -51,6 +51,28 @@
       </div>
     {/if}
 
+    {#if show('motion animation reduced spring transitions speed accessibility')}
+      <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] flex items-center justify-between gap-4">
+        <div>
+          <div class="text-[14px] font-medium">Motion & Transitions</div>
+          <div class="text-[12.5px] text-[var(--text-secondary)]">
+            Controls CSS and chart animations. OS reduced-motion preference is always respected.
+          </div>
+        </div>
+        <select
+          bind:value={appStore.motionMode}
+          data-testid="settings-motion-select"
+          aria-label="Motion preference"
+          class="h-9 px-3 rounded-lg border border-[var(--border)] text-[13px]"
+        >
+          <option value="full">Full (smooth)</option>
+          <option value="balanced">Balanced (crisp)</option>
+          <option value="reduced">Reduced (minimal)</option>
+          <option value="off">Off (instant)</option>
+        </select>
+      </div>
+    {/if}
+
     {#if show('routing profile governor budget intelligence eco balanced performance deep')}
       <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] flex items-center justify-between gap-4">
         <div>

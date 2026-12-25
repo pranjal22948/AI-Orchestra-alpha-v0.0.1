@@ -57,7 +57,10 @@
 
   function renderChart() {
     if (!chart) return;
+    const animate = appStore.motionMode !== 'reduced' && appStore.motionMode !== 'off';
     chart.setOption({
+      animation: animate,
+      animationDuration: animate ? (appStore.motionMode === 'balanced' ? 180 : 280) : 0,
       backgroundColor: 'transparent',
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
       legend: { top: 0, textStyle: { color: '#a1a6b3', fontSize: 12 } },

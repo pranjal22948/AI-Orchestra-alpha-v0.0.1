@@ -24,7 +24,10 @@
   const maxPoints = $derived(range === '30s' ? 15 : range === '1m' ? 30 : 120);
 
   function renderCharts() {
+    const animate = appStore.motionMode !== 'reduced' && appStore.motionMode !== 'off';
     ramChart?.setOption({
+      animation: animate,
+      animationDuration: animate ? 220 : 0,
       backgroundColor: 'transparent',
       tooltip: { trigger: 'axis', valueFormatter: (v: unknown) => `${v}%` },
       grid: { left: 48, right: 16, top: 30, bottom: 26 },
@@ -43,6 +46,8 @@
       }]
     });
     swapChart?.setOption({
+      animation: animate,
+      animationDuration: animate ? 220 : 0,
       backgroundColor: 'transparent',
       tooltip: { trigger: 'axis', valueFormatter: (v: unknown) => `${v} GiB` },
       grid: { left: 52, right: 16, top: 30, bottom: 26 },

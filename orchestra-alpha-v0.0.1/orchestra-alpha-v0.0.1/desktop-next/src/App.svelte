@@ -55,6 +55,7 @@
   onMount(() => {
     document.documentElement.classList.toggle('dark', appStore.theme === 'dark');
     document.documentElement.classList.toggle('light', appStore.theme === 'light');
+    document.documentElement.dataset.motion = appStore.motionMode;
     getHardware().then((hw) => (appStore.hardware = hw)).catch(() => {});
 
     const onKey = (e: KeyboardEvent) => {
@@ -198,25 +199,29 @@
     </nav>
 
     <main class="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-[var(--bg)]">
-      {#if appStore.workspace === 'home'}
-        <Home />
-      {:else if appStore.workspace === 'chat'}
-        <Chat />
-      {:else}
-        {#await loadWorkspace[appStore.workspace]()}
-          <div class="flex-1 flex items-center justify-center text-[13px] text-[var(--text-muted)]">
-            Loading workspace...
-          </div>
-        {:then mod}
-          {@const Comp = mod.default}
-          <Comp />
-        {/await}
-      {/if}
+      {#key appStore.workspace}
+        <div class="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden motion-workspace">
+          {#if appStore.workspace === 'home'}
+            <Home />
+          {:else if appStore.workspace === 'chat'}
+            <Chat />
+          {:else}
+            {#await loadWorkspace[appStore.workspace]()}
+              <div class="flex-1 flex items-center justify-center text-[13px] text-[var(--text-muted)]">
+                Loading workspace...
+              </div>
+            {:then mod}
+              {@const Comp = mod.default}
+              <Comp />
+            {/await}
+          {/if}
+        </div>
+      {/key}
     </main>
 
     {#if appStore.inspectorOpen}
       <aside
-        class="w-[320px] shrink-0 border-l border-[var(--border)] bg-[var(--sidebar)] p-4 overflow-y-auto"
+        class="w-[320px] shrink-0 border-l border-[var(--border)] bg-[var(--sidebar)] p-4 overflow-y-auto motion-panel-right"
         aria-label="Context inspector"
       >
         <div class="text-[12px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-3">
@@ -248,7 +253,7 @@
 
   {#if appStore.bottomPanelOpen}
     <div
-      class="h-[140px] shrink-0 border-t border-[var(--border)] bg-[var(--sidebar)] px-4 py-2.5 overflow-y-auto mono text-[12px] text-[var(--text-secondary)]"
+      class="h-[140px] shrink-0 border-t border-[var(--border)] bg-[var(--sidebar)] px-4 py-2.5 overflow-y-auto mono text-[12px] text-[var(--text-secondary)] motion-panel-bottom"
     >
       <div class="flex items-center justify-between mb-1.5">
         <span class="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">Activity</span>

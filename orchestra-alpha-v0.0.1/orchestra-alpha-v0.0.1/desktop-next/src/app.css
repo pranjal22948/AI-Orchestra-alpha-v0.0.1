@@ -20,6 +20,116 @@ html.dark {
   --code-bg: #0d0f14;
   --font-sans: "Inter", "Geist", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  /* Project Fluidity semantic motion tokens */
+  --motion-feedback: 80ms;
+  --motion-fast: 120ms;
+  --motion-standard: 180ms;
+  --motion-panel: 240ms;
+  --motion-complex: 320ms;
+  --motion-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --motion-exit: cubic-bezier(0.4, 0, 1, 1);
+}
+
+[data-motion="balanced"] {
+  --motion-standard: 140ms;
+  --motion-panel: 180ms;
+  --motion-complex: 220ms;
+}
+
+[data-motion="reduced"],
+[data-motion="off"] {
+  --motion-feedback: 0ms;
+  --motion-fast: 0ms;
+  --motion-standard: 0ms;
+  --motion-panel: 0ms;
+  --motion-complex: 0ms;
+  scroll-behavior: auto;
+}
+
+.motion-control {
+  transition:
+    background-color var(--motion-fast) var(--motion-enter),
+    color var(--motion-fast) var(--motion-enter),
+    border-color var(--motion-fast) var(--motion-enter),
+    opacity var(--motion-fast) var(--motion-enter),
+    transform var(--motion-feedback) var(--motion-enter);
+}
+.motion-control:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.motion-overlay {
+  animation: orch-enter var(--motion-standard) var(--motion-enter) both;
+}
+
+.motion-backdrop {
+  animation: orch-fade var(--motion-fast) ease-out both;
+}
+
+.motion-workspace {
+  animation: orch-workspace var(--motion-standard) var(--motion-enter) both;
+}
+
+.motion-message {
+  animation: orch-message var(--motion-standard) var(--motion-enter) both;
+}
+
+.motion-panel-right {
+  animation: orch-panel-right var(--motion-panel) var(--motion-enter) both;
+}
+
+.motion-panel-bottom {
+  animation: orch-panel-bottom var(--motion-panel) var(--motion-enter) both;
+}
+
+@keyframes orch-enter {
+  from { opacity: 0; transform: translateY(6px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes orch-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes orch-workspace {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes orch-message {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes orch-panel-right {
+  from { opacity: 0; transform: translateX(12px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes orch-panel-bottom {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-feedback: 0ms;
+    --motion-fast: 0ms;
+    --motion-standard: 0ms;
+    --motion-panel: 0ms;
+    --motion-complex: 0ms;
+  }
+  .motion-control,
+  .motion-overlay,
+  .motion-backdrop,
+  .motion-workspace,
+  .motion-message,
+  .motion-panel-right,
+  .motion-panel-bottom {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
 html.light {

@@ -333,7 +333,7 @@
         {:else}
           {#each active.messages as msg}
             {#if msg.role === 'user'}
-              <div class="flex justify-end">
+              <div class="flex justify-end motion-message">
                 <div
                   class="max-w-[80%] px-4 py-2.5 rounded-2xl bg-[var(--elevated)] border border-[var(--border)] text-[15px] leading-relaxed text-[var(--text)]"
                 >
@@ -341,7 +341,7 @@
                 </div>
               </div>
             {:else}
-              <div class="space-y-1.5">
+              <div class="space-y-1.5 motion-message">
                 <div class="orch-prose text-[15px] leading-relaxed text-[var(--text)]">
                   {@html renderSafeMarkdown(msg.content)}
                 </div>

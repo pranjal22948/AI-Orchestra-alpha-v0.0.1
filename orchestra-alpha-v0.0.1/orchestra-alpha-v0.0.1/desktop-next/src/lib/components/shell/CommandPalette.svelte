@@ -4,6 +4,7 @@
   import type { WorkspaceId } from '../../types/orchestra';
 
   let query = $state('');
+  let activeIdx = $state(0);
   let inputEl = $state<HTMLInputElement | null>(null);
 
   const actions: Array<{ label: string; group: string; run: () => void }> = [
@@ -29,8 +30,14 @@
   $effect(() => {
     if (appStore.paletteOpen) {
       query = '';
+      activeIdx = 0;
       setTimeout(() => inputEl?.focus(), 10);
     }
+  });
+
+  $effect(() => {
+    void query;
+    activeIdx = 0;
   });
 
   function exec(run: () => void) {
@@ -39,9 +46,15 @@
   }
 
   function onKeydown(e: KeyboardEvent) {
-    if (e.key === 'Enter' && filtered.length > 0) {
+    if (e.key === 'ArrowDown') {
       e.preventDefault();
-      exec(filtered[0].run);
+      if (filtered.length > 0) activeIdx = (activeIdx + 1) % filtered.length;
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (filtered.length > 0) activeIdx = (activeIdx - 1 + filtered.length) % filtered.length;
+    } else if (e.key === 'Enter' && filtered.length > 0) {
+      e.preventDefault();
+      exec(filtered[Math.min(activeIdx, filtered.length - 1)].run);
     }
   }
 </script>
@@ -50,11 +63,11 @@
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
-    class="fixed inset-0 z-50 bg-black/55 flex items-start justify-center pt-[14vh]"
+    class="fixed inset-0 z-50 bg-black/55 flex items-start justify-center pt-[14vh] motion-backdrop"
     onclick={() => (appStore.paletteOpen = false)}
   >
     <div
-      class="w-[520px] max-w-[92vw] rounded-xl border border-[var(--border)] bg-[var(--elevated)] shadow-2xl overflow-hidden"
+      class="w-[520px] max-w-[92vw] rounded-xl border border-[var(--border)] bg-[var(--elevated)] shadow-2xl overflow-hidden motion-overlay"
       onclick={(e) => e.stopPropagation()}
       role="dialog"
       tabindex="-1"
@@ -75,11 +88,14 @@
         </kbd>
       </div>
       <div class="max-h-[320px] overflow-y-auto p-1.5">
-        {#each filtered as item}
+        {#each filtered as item, idx}
           <button
             type="button"
             onclick={() => exec(item.run)}
-            class="w-full flex items-center justify-between px-3 h-9 rounded-lg text-[13px] text-[var(--text)] hover:bg-[var(--hover)] transition-colors cursor-pointer"
+            onmouseenter={() => (activeIdx = idx)}
+            class="w-full flex items-center justify-between px-3 h-9 rounded-lg text-[13px] text-[var(--text)] motion-control cursor-pointer {idx === activeIdx
+              ? 'bg-[var(--accent-soft)] text-[var(--text)]'
+              : 'hover:bg-[var(--hover)]'}"
           >
             <span>{item.label}</span>
             <span class="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">

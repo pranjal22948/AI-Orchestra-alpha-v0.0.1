@@ -265,6 +265,8 @@
   async function runGraph() {
     running = true;
     runSummary = null;
+    // Animate edges only while real execution is in flight.
+    edges = edges.map((e) => ({ ...e, animated: true }));
     try {
       const res = await executeWorkflow(buildSchema());
       const byNode = new Map(res.records.map((r) => [r.node_id, r]));
@@ -284,6 +286,7 @@
       });
       runSummary = `${res.ok ? 'Completed' : 'Failed'} · ${res.records.length} nodes · ${res.ai_tokens_used} AI tokens`;
     } finally {
+      edges = edges.map((e) => ({ ...e, animated: false }));
       running = false;
     }
   }
@@ -336,21 +339,16 @@
 
   <!-- Full-height Svelte Flow Canvas -->
   <div class="flex-1 min-w-0 flex flex-col overflow-hidden">
-    <div class="h-11 shrink-0 flex items-center justify-between px-4 border-b border-[var(--border)] bg-[var(--surface)] gap-2">
-      <div class="flex items-center gap-2 min-w-0">
-        <span class="text-[13px] font-semibold">Studio Workflow</span>
+    <div class="h-11 shrink-0 flex items-center justify-between px-3 border-b border-[var(--border)] bg-[var(--surface)] gap-2 overflow-x-auto">
+      <div class="flex items-center gap-2 shrink-0">
+        <span class="text-[13px] font-semibold whitespace-nowrap">Studio Workflow</span>
         <input
           bind:value={payload}
           aria-label="Trigger payload"
-          class="h-7 w-[190px] px-2.5 rounded-md border border-[var(--border)] bg-[var(--bg)] mono text-[12px] focus:outline-none"
+          class="h-7 w-[170px] px-2.5 rounded-md border border-[var(--border)] bg-[var(--bg)] mono text-[12px] focus:outline-none"
         />
       </div>
-      <div class="flex items-center gap-1.5">
-        {#if notice}
-          <span class="mono text-[11.5px] text-[var(--warning)] mr-1">{notice}</span>
-        {:else if runSummary}
-          <span class="mono text-[11.5px] text-[var(--success)] mr-1">{runSummary}</span>
-        {/if}
+      <div class="flex items-center gap-1.5 shrink-0">
         <button
           type="button"
           data-testid="workflow-undo"
@@ -436,7 +434,7 @@
           data-testid="workflow-run"
           onclick={runGraph}
           disabled={running}
-          class="h-8 px-3.5 rounded-lg bg-[var(--accent)] text-[#0b0c0f] font-medium text-[12.5px] flex items-center gap-1.5 cursor-pointer"
+          class="h-8 px-3.5 rounded-lg bg-[var(--accent)] text-[#0b0c0f] font-medium text-[12.5px] flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 motion-control"
         >
           <Play class="w-3.5 h-3.5" />
           Run Graph
@@ -444,7 +442,16 @@
       </div>
     </div>
 
-    <div class="flex-1 min-h-0">
+    <div class="relative flex-1 min-h-0">
+      {#if notice || runSummary}
+        <div
+          class="absolute top-3 left-1/2 -translate-x-1/2 z-10 px-3 py-1 rounded-full border border-[var(--border)] bg-[var(--elevated)]/95 mono text-[11.5px] shadow-md whitespace-nowrap motion-overlay {notice
+            ? 'text-[var(--warning)]'
+            : 'text-[var(--success)]'}"
+        >
+          {notice ?? runSummary}
+        </div>
+      {/if}
       <SvelteFlow
         bind:nodes
         bind:edges

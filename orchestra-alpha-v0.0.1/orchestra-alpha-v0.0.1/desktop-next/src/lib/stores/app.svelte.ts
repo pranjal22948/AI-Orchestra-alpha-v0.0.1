@@ -17,6 +17,18 @@ const DEFAULT_CONVERSATIONS: Conversation[] = [
   }
 ];
 
+export type MotionMode = 'full' | 'balanced' | 'reduced' | 'off';
+
+function loadInitialMotion(): MotionMode {
+  if (typeof localStorage !== 'undefined') {
+    const saved = localStorage.getItem('orchestra.motion');
+    if (saved === 'full' || saved === 'balanced' || saved === 'reduced' || saved === 'off') {
+      return saved;
+    }
+  }
+  return 'full';
+}
+
 function loadInitialTheme(): ThemeMode {
   if (typeof localStorage !== 'undefined') {
     const saved = localStorage.getItem('orchestra.theme');
@@ -43,6 +55,7 @@ function loadConversations(): Conversation[] {
 export function createAppStore() {
   let workspace = $state<WorkspaceId>('home');
   let theme = $state<ThemeMode>(loadInitialTheme());
+  let motionMode = $state<MotionMode>(loadInitialMotion());
   let paletteOpen = $state(false);
   let inspectorOpen = $state(false);
   let bottomPanelOpen = $state(false);
@@ -90,13 +103,33 @@ export function createAppStore() {
       return theme;
     },
     toggleTheme() {
-      theme = theme === 'dark' ? 'light' : 'dark';
+      const apply = () => {
+        theme = theme === 'dark' ? 'light' : 'dark';
+        if (typeof document !== 'undefined') {
+          document.documentElement.classList.toggle('dark', theme === 'dark');
+          document.documentElement.classList.toggle('light', theme === 'light');
+        }
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem('orchestra.theme', theme);
+        }
+      };
+      const doc = typeof document !== 'undefined' ? (document as Document & { startViewTransition?: (cb: () => void) => unknown }) : null;
+      if (doc?.startViewTransition && motionMode !== 'reduced' && motionMode !== 'off') {
+        doc.startViewTransition(apply);
+      } else {
+        apply();
+      }
+    },
+    get motionMode() {
+      return motionMode;
+    },
+    set motionMode(v: MotionMode) {
+      motionMode = v;
       if (typeof document !== 'undefined') {
-        document.documentElement.classList.toggle('dark', theme === 'dark');
-        document.documentElement.classList.toggle('light', theme === 'light');
+        document.documentElement.dataset.motion = v;
       }
       if (typeof localStorage !== 'undefined') {
-        localStorage.setItem('orchestra.theme', theme);
+        localStorage.setItem('orchestra.motion', v);
       }
     },
     get paletteOpen() {
