@@ -251,7 +251,11 @@ fn resolve_core_bin() -> PathBuf {
 
 fn sanitize_loopback_url(raw: &str) -> Option<String> {
     let trimmed = raw.trim().trim_end_matches('/');
-    if trimmed.is_empty() {
+    if trimmed.is_empty()
+        || trimmed
+            .bytes()
+            .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+    {
         return None;
     }
     let normalized = if trimmed.starts_with("http://") {
@@ -262,15 +266,45 @@ fn sanitize_loopback_url(raw: &str) -> Option<String> {
         return None;
     };
     let rest = normalized.strip_prefix("http://")?;
-    let host_port = rest.split('/').next()?;
-    let is_loopback = host_port.starts_with("127.0.0.1:")
-        || host_port == "127.0.0.1"
-        || host_port.starts_with("localhost:")
-        || host_port == "localhost"
-        || host_port.starts_with("[::1]:")
-        || host_port == "[::1]";
-    if is_loopback {
-        Some(format!("http://{host_port}"))
+    if rest.contains('@') || rest.contains('?') || rest.contains('#') || rest.contains('\\') {
+        return None;
+    }
+    let (authority, path) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, ""),
+    };
+    if !path.is_empty() && path != "/" {
+        return None;
+    }
+    let (host, port_opt) = if let Some(after_bracket) = authority.strip_prefix('[') {
+        let end_bracket = after_bracket.find(']')?;
+        let ipv6_host = &after_bracket[..end_bracket];
+        let tail = &after_bracket[end_bracket + 1..];
+        let port = if tail.is_empty() {
+            None
+        } else {
+            Some(tail.strip_prefix(':')?)
+        };
+        (ipv6_host, port)
+    } else {
+        match authority.rsplit_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (authority, None),
+        }
+    };
+    if let Some(p) = port_opt {
+        if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        if p.parse::<u16>().map_or(true, |n| n == 0) {
+            return None;
+        }
+    }
+    if matches!(
+        host.to_ascii_lowercase().as_str(),
+        "127.0.0.1" | "localhost" | "::1"
+    ) {
+        Some(format!("http://{authority}"))
     } else {
         None
     }

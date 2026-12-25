@@ -36,31 +36,18 @@ fn now_unix_secs() -> u64 {
 fn generate_random_hex(n_bytes: usize) -> String {
     #[cfg(unix)]
     {
-        if let Ok(mut f) = fs::File::open("/dev/urandom") {
-            let mut buf = vec![0u8; n_bytes];
-            if f.read_exact(&mut buf).is_ok() {
-                return buf.iter().map(|b| format!("{b:02x}")).collect();
-            }
-        }
+        let mut f = fs::File::open("/dev/urandom")
+            .expect("SEC-07 fail-closed: OS cryptographic randomness (/dev/urandom) unavailable");
+        let mut buf = vec![0u8; n_bytes];
+        f.read_exact(&mut buf)
+            .expect("SEC-07 fail-closed: failed to read OS cryptographic randomness");
+        return buf.iter().map(|b| format!("{b:02x}")).collect();
     }
-    use std::hash::{BuildHasher, Hasher};
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0);
-    let pid = std::process::id() as u64;
-    let mut out = Vec::with_capacity(n_bytes);
-    let mut counter = 0u64;
-    while out.len() < n_bytes {
-        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-        h.write_u64(nanos);
-        h.write_u64(pid);
-        h.write_u64(counter);
-        out.extend_from_slice(&h.finish().to_le_bytes());
-        counter += 1;
+    #[cfg(not(unix))]
+    {
+        let _ = n_bytes;
+        panic!("SEC-07 fail-closed: OS-backed CSPRNG required on non-Unix platforms");
     }
-    out.truncate(n_bytes);
-    out.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 pub fn resolve_vault_state_path(data_root: Option<&Path>) -> PathBuf {

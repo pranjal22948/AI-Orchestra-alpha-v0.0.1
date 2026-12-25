@@ -543,15 +543,12 @@ fn handle_request(
             drop(guard);
             let ollama_url = std::env::var("ORCHESTRA_OLLAMA_URL")
                 .unwrap_or_else(|_| "http://127.0.0.1:11435".into());
-            let is_loopback = ollama_url.starts_with("http://127.0.0.1")
-                || ollama_url.starts_with("http://localhost");
-            if !is_loopback {
+            if !is_strict_loopback_http_url(&ollama_url) {
                 return (403, "Forbidden", json!({"error": "non-loopback ollama URL rejected"}));
             }
-            let client = reqwest::blocking::Client::builder()
-                .timeout(Duration::from_secs(3))
-                .build();
-            match client.and_then(|c| c.get(format!("{ollama_url}/api/tags")).send()) {
+            let base = ollama_url.trim().trim_end_matches('/');
+            let client = build_loopback_http_client(Duration::from_secs(3));
+            match client.and_then(|c| c.get(format!("{base}/api/tags")).send()) {
                 Ok(r) if r.status().is_success() => {
                     let v: Value = r.json().unwrap_or(json!({"models": []}));
                     let models: Vec<Value> = v["models"]
@@ -609,11 +606,10 @@ fn handle_request(
             // Loopback Ollama call only if configured / running locally.
             let ollama_url = std::env::var("ORCHESTRA_OLLAMA_URL")
                 .unwrap_or_else(|_| "http://127.0.0.1:11435".into());
-            let is_loopback = ollama_url.starts_with("http://127.0.0.1")
-                || ollama_url.starts_with("http://localhost");
-            if !is_loopback {
+            if !is_strict_loopback_http_url(&ollama_url) {
                 return (403, "Forbidden", json!({"error": "non-loopback ollama URL rejected"}));
             }
+            let base = ollama_url.trim().trim_end_matches('/');
             let model = parsed.get("model").and_then(Value::as_str).unwrap_or("qwen2.5:0.5b");
             let body = json!({
                 "model": model,
@@ -621,10 +617,8 @@ fn handle_request(
                 "stream": false,
                 "options": { "num_predict": 128 }
             });
-            let client = reqwest::blocking::Client::builder()
-                .timeout(Duration::from_secs(30))
-                .build();
-            match client.and_then(|c| c.post(format!("{ollama_url}/api/generate")).json(&body).send()) {
+            let client = build_loopback_http_client(Duration::from_secs(30));
+            match client.and_then(|c| c.post(format!("{base}/api/generate")).json(&body).send()) {
                 Ok(resp) if resp.status().is_success() => {
                     let v: Value = resp.json().unwrap_or(json!({}));
                     let ans = v.get("response").and_then(Value::as_str).unwrap_or("").trim();
@@ -807,6 +801,69 @@ fn handle_request(
     }
 }
 
+/// Strict structural validation for local-only loopback HTTP base URLs (SEC-02).
+/// Rejects embedded credentials (`@`), misleading hostnames (`localhost.evil.com`),
+/// non-loopback IPs, query/fragment smuggling, and unexpected schemes.
+pub fn is_strict_loopback_http_url(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.bytes().any(|b| b.is_ascii_control() || b.is_ascii_whitespace()) {
+        return false;
+    }
+    let Some(rest) = trimmed.strip_prefix("http://") else {
+        return false;
+    };
+    if rest.contains('@') || rest.contains('?') || rest.contains('#') || rest.contains('\\') {
+        return false;
+    }
+    let (authority, path) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, ""),
+    };
+    if !path.is_empty() && path != "/" {
+        return false;
+    }
+    if authority.is_empty() {
+        return false;
+    }
+    let (host, port_opt) = if let Some(after_bracket) = authority.strip_prefix('[') {
+        let Some(end_bracket) = after_bracket.find(']') else {
+            return false;
+        };
+        let ipv6_host = &after_bracket[..end_bracket];
+        let tail = &after_bracket[end_bracket + 1..];
+        let port = if tail.is_empty() {
+            None
+        } else if let Some(p) = tail.strip_prefix(':') {
+            Some(p)
+        } else {
+            return false;
+        };
+        (ipv6_host, port)
+    } else {
+        match authority.rsplit_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (authority, None),
+        }
+    };
+    if let Some(p) = port_opt {
+        if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        if p.parse::<u16>().map_or(true, |n| n == 0) {
+            return false;
+        }
+    }
+    matches!(host.to_ascii_lowercase().as_str(), "127.0.0.1" | "localhost" | "::1")
+}
+
+fn build_loopback_http_client(timeout: Duration) -> Result<reqwest::blocking::Client, reqwest::Error> {
+    reqwest::blocking::Client::builder()
+        .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .build()
+}
+
 pub fn run_server_with_listener<F>(
     listener: TcpListener,
     cfg: ServerConfig,
@@ -822,6 +879,8 @@ where
         .unwrap_or_else(|_| cfg.bind_addr.clone());
     let state = Arc::new(Mutex::new(ServiceState::new(&cfg, actual_bind)));
     let handled = Arc::new(AtomicU64::new(0));
+    let active_streams = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    const MAX_CONCURRENT_STREAMS: usize = 4;
     listener.set_nonblocking(true)?;
 
     loop {
@@ -839,108 +898,148 @@ where
                 match read_http_request(&mut stream) {
                     Ok(req) => {
                         if req.method == "POST" && req.path == "/api/chat/stream" {
-                            // Authorize + replay check before opening stream
+                            // Authorize + replay check before opening stream (SEC-08)
                             let auth_err = {
                                 let mut g = state.lock().unwrap();
                                 g.total_requests = g.total_requests.saturating_add(1);
                                 if !g.check_rate_limit() {
                                     Some((429, "Too Many Requests", json!({"error": "rate_limit_exceeded"})))
-                                } else if let Some(exp) = g.auth_token.as_deref() {
-                                    let prov = req
-                                        .headers
-                                        .get("authorization")
-                                        .and_then(|v| v.strip_prefix("Bearer "))
-                                        .unwrap_or("");
-                                    if !constant_time_eq(prov.as_bytes(), exp.as_bytes()) {
-                                        Some((401, "Unauthorized", json!({"error": "missing or invalid Bearer token"})))
+                                } else {
+                                    let auth_fail = if let Some(exp) = g.auth_token.as_deref() {
+                                        let prov = req
+                                            .headers
+                                            .get("authorization")
+                                            .and_then(|v| v.strip_prefix("Bearer "))
+                                            .unwrap_or("");
+                                        if !constant_time_eq(prov.as_bytes(), exp.as_bytes()) {
+                                            Some((401, "Unauthorized", json!({"error": "missing or invalid Bearer token"})))
+                                        } else {
+                                            None
+                                        }
                                     } else {
                                         None
+                                    };
+                                    if auth_fail.is_some() {
+                                        auth_fail
+                                    } else {
+                                        let session_key = req
+                                            .headers
+                                            .get("authorization")
+                                            .cloned()
+                                            .unwrap_or_else(|| "anon".to_string());
+                                        let req_ts = req
+                                            .headers
+                                            .get("x-orchestra-timestamp")
+                                            .and_then(|s| s.parse::<u64>().ok());
+                                        if let Some(nonce) = req.headers.get("x-orchestra-nonce") {
+                                            if nonce.len() > 128 {
+                                                Some((409, "Conflict", json!({"error": "replay_detected_or_invalid_nonce"})))
+                                            } else if let Err(code) = g.record_nonce_if_fresh(&session_key, nonce, req_ts) {
+                                                Some((409, "Conflict", json!({"error": code})))
+                                            } else {
+                                                None
+                                            }
+                                        } else if req_ts.is_some() {
+                                            if let Err(code) = g.record_nonce_if_fresh(&session_key, "", req_ts) {
+                                                Some((409, "Conflict", json!({"error": code})))
+                                            } else {
+                                                None
+                                            }
+                                        } else {
+                                            None
+                                        }
                                     }
-                                } else {
-                                    None
                                 }
                             };
                             if let Some((st, rsn, bdy)) = auth_err {
                                 write_json_response(&mut stream, st, rsn, &bdy);
+                            } else if active_streams.load(Ordering::SeqCst) >= MAX_CONCURRENT_STREAMS {
+                                write_json_response(&mut stream, 503, "Service Unavailable", &json!({"error": "too_many_concurrent_streams"}));
                             } else {
-                                let parsed: Value = serde_json::from_slice(&req.body).unwrap_or(json!({}));
-                                let prompt = parsed.get("prompt").and_then(Value::as_str).unwrap_or("").trim().to_string();
-                                let model = parsed.get("model").and_then(Value::as_str).unwrap_or("qwen2.5:0.5b").to_string();
-                                if prompt.is_empty() || prompt.len() > 8192 {
-                                    write_json_response(&mut stream, 400, "Bad Request", &json!({"error": "prompt must be 1..=8192 bytes"}));
-                                } else {
-                                    let hdr = "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\nConnection: close\r\nX-Orchestra-Service: headless-v1\r\n\r\n";
-                                    let _ = stream.write_all(hdr.as_bytes());
-                                    let send_chunk = |s: &mut TcpStream, v: &Value| -> bool {
-                                        let line = format!("{}\n", v);
-                                        let bytes = line.as_bytes();
-                                        let frame = format!("{:x}\r\n", bytes.len());
-                                        s.write_all(frame.as_bytes()).is_ok()
-                                            && s.write_all(bytes).is_ok()
-                                            && s.write_all(b"\r\n").is_ok()
-                                            && s.flush().is_ok()
-                                    };
-                                    let cas = cascade::predict_and_cascade(&prompt);
-                                    if let Some(ans) = cas.deterministic_answer {
-                                        let _ = send_chunk(&mut stream, &json!({"event": "token", "text": ans}));
-                                        let _ = send_chunk(&mut stream, &json!({"event": "done", "backend": "deterministic_zero_llm", "tokens_used": 0, "verification": "verified (deterministic-recompute)"}));
+                                // RUN-01: Execute streaming on a bounded worker thread so /health and /api/cancel are never blocked.
+                                active_streams.fetch_add(1, Ordering::SeqCst);
+                                let state_cl = Arc::clone(&state);
+                                let active_cl = Arc::clone(&active_streams);
+                                std::thread::spawn(move || {
+                                    let _guard = scopeguard_decrement(active_cl);
+                                    let parsed: Value = serde_json::from_slice(&req.body).unwrap_or(json!({}));
+                                    let prompt = parsed.get("prompt").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                                    let model = parsed.get("model").and_then(Value::as_str).unwrap_or("qwen2.5:0.5b").to_string();
+                                    if prompt.is_empty() || prompt.len() > 8192 {
+                                        write_json_response(&mut stream, 400, "Bad Request", &json!({"error": "prompt must be 1..=8192 bytes"}));
                                     } else {
-                                        let ollama_url = std::env::var("ORCHESTRA_OLLAMA_URL")
-                                            .unwrap_or_else(|_| "http://127.0.0.1:11435".into());
-                                        if !(ollama_url.starts_with("http://127.0.0.1") || ollama_url.starts_with("http://localhost")) {
-                                            let _ = send_chunk(&mut stream, &json!({"event": "error", "error": "non-loopback ollama URL rejected"}));
+                                        let hdr = "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\nConnection: close\r\nX-Orchestra-Service: headless-v1\r\n\r\n";
+                                        let _ = stream.write_all(hdr.as_bytes());
+                                        let send_chunk = |s: &mut TcpStream, v: &Value| -> bool {
+                                            let line = format!("{}\n", v);
+                                            let bytes = line.as_bytes();
+                                            let frame = format!("{:x}\r\n", bytes.len());
+                                            s.write_all(frame.as_bytes()).is_ok()
+                                                && s.write_all(bytes).is_ok()
+                                                && s.write_all(b"\r\n").is_ok()
+                                                && s.flush().is_ok()
+                                        };
+                                        let cas = cascade::predict_and_cascade(&prompt);
+                                        if let Some(ans) = cas.deterministic_answer {
+                                            let _ = send_chunk(&mut stream, &json!({"event": "token", "text": ans}));
+                                            let _ = send_chunk(&mut stream, &json!({"event": "done", "backend": "deterministic_zero_llm", "tokens_used": 0, "verification": "verified (deterministic-recompute)"}));
                                         } else {
-                                            let client = reqwest::blocking::Client::builder()
-                                                .timeout(Duration::from_secs(60))
-                                                .build();
-                                            let body = json!({
-                                                "model": model,
-                                                "prompt": prompt,
-                                                "stream": true,
-                                                "options": { "num_predict": 160 }
-                                            });
-                                            match client.and_then(|c| c.post(format!("{ollama_url}/api/generate")).json(&body).send()) {
-                                                Ok(resp) if resp.status().is_success() => {
-                                                    use std::io::{BufRead, BufReader};
-                                                    let cancel_flag = Arc::new(AtomicBool::new(false));
-                                                    if let Ok(mut g) = state.lock() {
-                                                        g.active_stream_cancel = Some(cancel_flag.clone());
-                                                    }
-                                                    let reader = BufReader::new(resp);
-                                                    let mut eval_count = 0u64;
-                                                    let mut was_cancelled = false;
-                                                    for line in reader.lines().map_while(Result::ok) {
-                                                        if cancel_flag.load(Ordering::SeqCst) {
-                                                            was_cancelled = true;
-                                                            break;
+                                            let ollama_url = std::env::var("ORCHESTRA_OLLAMA_URL")
+                                                .unwrap_or_else(|_| "http://127.0.0.1:11435".into());
+                                            if !is_strict_loopback_http_url(&ollama_url) {
+                                                let _ = send_chunk(&mut stream, &json!({"event": "error", "error": "non-loopback ollama URL rejected"}));
+                                            } else {
+                                                let base = ollama_url.trim().trim_end_matches('/');
+                                                let client = build_loopback_http_client(Duration::from_secs(60));
+                                                let body = json!({
+                                                    "model": model,
+                                                    "prompt": prompt,
+                                                    "stream": true,
+                                                    "options": { "num_predict": 160 }
+                                                });
+                                                match client.and_then(|c| c.post(format!("{base}/api/generate")).json(&body).send()) {
+                                                    Ok(resp) if resp.status().is_success() => {
+                                                        use std::io::{BufRead, BufReader};
+                                                        let cancel_flag = Arc::new(AtomicBool::new(false));
+                                                        if let Ok(mut g) = state_cl.lock() {
+                                                            g.active_stream_cancel = Some(cancel_flag.clone());
                                                         }
-                                                        if let Ok(v) = serde_json::from_str::<Value>(&line) {
-                                                            if let Some(tok) = v.get("response").and_then(Value::as_str) {
-                                                                if !tok.is_empty() && !send_chunk(&mut stream, &json!({"event": "token", "text": tok})) {
-                                                                    was_cancelled = true;
+                                                        let reader = BufReader::new(resp);
+                                                        let mut eval_count = 0u64;
+                                                        let mut was_cancelled = false;
+                                                        for line in reader.lines().map_while(Result::ok) {
+                                                            if cancel_flag.load(Ordering::SeqCst) {
+                                                                was_cancelled = true;
+                                                                break;
+                                                            }
+                                                            if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                                                                if let Some(tok) = v.get("response").and_then(Value::as_str) {
+                                                                    if !tok.is_empty() && !send_chunk(&mut stream, &json!({"event": "token", "text": tok})) {
+                                                                        was_cancelled = true;
+                                                                        break;
+                                                                    }
+                                                                }
+                                                                if v.get("done").and_then(Value::as_bool).unwrap_or(false) {
+                                                                    eval_count = v.get("eval_count").and_then(Value::as_u64).unwrap_or(0);
                                                                     break;
                                                                 }
                                                             }
-                                                            if v.get("done").and_then(Value::as_bool).unwrap_or(false) {
-                                                                eval_count = v.get("eval_count").and_then(Value::as_u64).unwrap_or(0);
-                                                                break;
-                                                            }
                                                         }
+                                                        if let Ok(mut g) = state_cl.lock() {
+                                                            g.active_stream_cancel = None;
+                                                        }
+                                                        let _ = send_chunk(&mut stream, &json!({"event": "done", "cancelled": was_cancelled, "backend": format!("laptop_ollama_stream:{model}"), "tokens_used": eval_count, "verification": if was_cancelled { "cancelled (server-side)" } else { "unverified (local-llm-stream)" }}));
                                                     }
-                                                    if let Ok(mut g) = state.lock() {
-                                                        g.active_stream_cancel = None;
+                                                    _ => {
+                                                        let _ = send_chunk(&mut stream, &json!({"event": "error", "error": "laptop ollama daemon offline"}));
                                                     }
-                                                    let _ = send_chunk(&mut stream, &json!({"event": "done", "cancelled": was_cancelled, "backend": format!("laptop_ollama_stream:{model}"), "tokens_used": eval_count, "verification": if was_cancelled { "cancelled (server-side)" } else { "unverified (local-llm-stream)" }}));
-                                                }
-                                                _ => {
-                                                    let _ = send_chunk(&mut stream, &json!({"event": "error", "error": "laptop ollama daemon offline"}));
                                                 }
                                             }
                                         }
+                                        let _ = stream.write_all(b"0\r\n\r\n");
+                                        let _ = stream.flush();
                                     }
-                                    let _ = stream.write_all(b"0\r\n\r\n");
-                                    let _ = stream.flush();
-                                }
+                                });
                             }
                         } else {
                             let (status, reason, body) =
@@ -1158,4 +1257,76 @@ mod tests {
         let count = handle.join().unwrap();
         assert_eq!(count, 11);
     }
+
+    #[test]
+    fn sec02_strict_loopback_url_rejects_ssrf_bypasses() {
+        assert!(is_strict_loopback_http_url("http://127.0.0.1:11435"));
+        assert!(is_strict_loopback_http_url("http://localhost:11434"));
+        assert!(is_strict_loopback_http_url("http://[::1]:11435"));
+        assert!(is_strict_loopback_http_url("http://127.0.0.1:11435/"));
+        // SSRF bypasses that starts_with previously allowed:
+        assert!(!is_strict_loopback_http_url("http://localhost.evil.com:11435"));
+        assert!(!is_strict_loopback_http_url("http://127.0.0.1.evil.com"));
+        assert!(!is_strict_loopback_http_url("http://127.0.0.1@evil.com:11435"));
+        assert!(!is_strict_loopback_http_url("http://localhost:11435@evil.com"));
+        assert!(!is_strict_loopback_http_url("http://127.0.0.1:11435?next=http://evil"));
+        assert!(!is_strict_loopback_http_url("http://127.0.0.2:11435"));
+        assert!(!is_strict_loopback_http_url("http://169.254.169.254/latest/meta-data"));
+        assert!(!is_strict_loopback_http_url("https://127.0.0.1:11435"));
+        assert!(!is_strict_loopback_http_url("http://127.0.0.1:0"));
+    }
+
+    #[test]
+    fn sec08_chat_stream_enforces_replay_nonce_protection() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let shutdown_cl = Arc::clone(&shutdown);
+        let cfg = ServerConfig {
+            bind_addr: addr.to_string(),
+            auth_token: Some("stream-token-987654321".into()),
+            max_requests: Some(2),
+            rate_limit_per_min: 100,
+        };
+        let handle = std::thread::spawn(move || {
+            run_server_with_listener(
+                listener,
+                cfg,
+                shutdown_cl,
+                Arc::new(|| json!({"ram_avail_gib": 8.0})),
+            )
+            .unwrap()
+        });
+        let body = r#"{"prompt":"Compute 6 * 7"}"#;
+        let req = format!(
+            "POST /api/chat/stream HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer stream-token-987654321\r\nX-Orchestra-Nonce: stream-nonce-1\r\nContent-Length: {}\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        // First request succeeds (200 OK chunked NDJSON)
+        let mut s1 = TcpStream::connect(addr).unwrap();
+        s1.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        s1.write_all(req.as_bytes()).unwrap();
+        let mut out1 = String::new();
+        let _ = std::io::Read::read_to_string(&mut s1, &mut out1);
+        assert!(out1.starts_with("HTTP/1.1 200 OK"));
+        assert!(out1.contains("42"));
+        // Replay with same nonce is rejected (409 Conflict)
+        let (st2, v2) = raw_http_call(addr, &req);
+        assert_eq!(st2, 409);
+        assert_eq!(v2["error"], "replay_detected_or_invalid_nonce");
+
+        shutdown.store(true, Ordering::SeqCst);
+        let _ = handle.join().unwrap();
+    }
+}
+
+struct ActiveStreamGuard(Arc<std::sync::atomic::AtomicUsize>);
+impl Drop for ActiveStreamGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+fn scopeguard_decrement(counter: Arc<std::sync::atomic::AtomicUsize>) -> ActiveStreamGuard {
+    ActiveStreamGuard(counter)
 }
