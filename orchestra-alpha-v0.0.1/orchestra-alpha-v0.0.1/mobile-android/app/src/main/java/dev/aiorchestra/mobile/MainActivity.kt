@@ -142,6 +142,7 @@ private fun OrchestraApp(
     val memoryDb = remember { LocalMemoryDb(ctx) }
     val voiceEngine = remember { VoiceEngine(ctx) }
     val autoResidency = remember { AutoResidencyManager(scope) }
+    val chatCoordinator = remember { ChatInferenceCoordinator() }
     DisposableEffect(Unit) { onDispose { voiceEngine.release(); autoResidency.cancel() } }
     val voiceState by voiceEngine.state.collectAsState()
     val rmsLevel by voiceEngine.rmsLevel.collectAsState()
@@ -369,11 +370,13 @@ private fun OrchestraApp(
                     onChangeMode = { routingMode = it },
                     onChangeCoopMode = { coopMode = it },
                     onStop = {
-                        cancelFlag.set(true)
-                        LlamaNativeEngine.cancel()
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        if (jarvisSettings.privacyMode.allowLaptop) {
-                            scope.launch { OrchestraClient.cancelServerActive(pairingToken) }
+                        scope.launch {
+                            chatCoordinator.stopActive(
+                                cancelFlag = cancelFlag,
+                                privacyMode = jarvisSettings.privacyMode,
+                                pairingToken = pairingToken
+                            )
                         }
                     },
                     onClear = {
@@ -422,327 +425,34 @@ private fun OrchestraApp(
                                 chatBusy = false
                                 return@launch
                             }
-                            val local = if (routingMode == "Auto" || routingMode == "Reflex") ReflexEngine.trySolve(clean) else null
-                            if (local != null) {
-                                lastPerfSummary = "Reflex · ${local.durationMs}ms · 0 tok"
-                                messages = messages + ChatEntry(
-                                    id = UUID.randomUUID().toString(),
-                                    role = "assistant",
-                                    content = local.answer,
-                                    backend = "on_device_reflex",
-                                    verification = local.method,
-                                    tokensUsed = 0,
-                                    durationMs = local.durationMs
-                                )
-                            } else if (routingMode == "Reflex") {
-                                messages = messages + ChatEntry(
-                                    id = UUID.randomUUID().toString(),
-                                    role = "assistant",
-                                    content = "Phone-Only Privacy mode: deterministic Reflex handles arithmetic, percentages, and unit conversions offline.",
-                                    backend = "on_device_reflex",
-                                    verification = "not performed"
-                                )
-                            } else if (routingMode == "Web") {
-                                if (jarvisSettings.privacyMode == OperatingPrivacyMode.STRICT_OFFLINE ||
-                                    jarvisSettings.privacyMode == OperatingPrivacyMode.PHONE_ONLY
-                                ) {
-                                    messages = messages + ChatEntry(
-                                        id = UUID.randomUUID().toString(),
-                                        role = "assistant",
-                                        content = "Web lookup blocked by ${jarvisSettings.privacyMode.label} mode. Switch to Phone First or Automatic in the Jarvis tab to allow privacy-gated HTTPS lookups.",
-                                        backend = "privacy_gate",
-                                        verification = "blocked (fail-closed)"
-                                    )
-                                } else {
-                                    val streamId = UUID.randomUUID().toString()
-                                    messages = messages + ChatEntry(
-                                        id = streamId,
-                                        role = "assistant",
-                                        content = "Searching DuckDuckGo / Wikipedia / Open-Meteo…",
-                                        backend = "web_search_https",
-                                        verification = "fetching"
-                                    )
-                                    val web = WebSearchProvider.search(clean)
-                                    val sourcesBlock = if (web.ok) {
-                                        web.snippets.joinToString("\n") { s -> "• [${s.provider}] ${s.sourceUrl}" }
-                                    } else ""
-                                    val synth = if (web.ok && geminiProbe?.statusLabel == "AVAILABLE") {
-                                        val synthPrompt = WebSearchProvider.buildUntrustedSynthesisPrompt(clean, web)
-                                        val n = GeminiNanoProvider.generateStream(synthPrompt) {}
-                                        if (n.ok && n.text.isNotBlank()) n.text.trim() else null
-                                    } else null
-                                    val formatted = if (web.ok) {
-                                        val body = if (synth != null) {
-                                            "$synth\n\nSources (${web.retrievedAt}):\n$sourcesBlock"
-                                        } else {
-                                            web.snippets.joinToString("\n\n") { s ->
-                                                "${s.title}\n${s.summary}\nSource (${s.provider}): ${s.sourceUrl}"
-                                            }
-                                        }
-                                        body
-                                    } else {
-                                        web.error ?: "No web results found."
-                                    }
-                                    val label = if (synth != null) "web+gemini_nano_synthesis" else "web_search_https"
-                                    lastPerfSummary = if (web.ok) "$label (${web.snippets.size} src) · ${web.durationMs}ms" else "Web miss · ${web.durationMs}ms"
-                                    messages = messages.map { m ->
-                                        if (m.id == streamId) m.copy(
-                                            content = formatted,
-                                            backend = label,
-                                            verification = if (web.ok) {
-                                                if (synth != null) "cited synthesis · untrusted evidence isolated · ${web.retrievedAt}"
-                                                else "live web · ${web.snippets.size} source(s) · ${web.retrievedAt}"
-                                            } else "no match",
-                                            tokensUsed = 0,
-                                            durationMs = web.durationMs
-                                        ) else m
-                                    }
-                                }
-                            } else if (routingMode == "Qwen") {
-                                val streamId = UUID.randomUUID().toString()
-                                val modelFile = scopedModels.firstOrNull { it.validHeader }
-                                if (LlamaNativeEngine.librariesLoaded && modelFile != null) {
-                                    messages = messages + ChatEntry(
-                                        id = streamId,
-                                        role = "assistant",
-                                        content = "Loading ${modelFile.fileName} via in-process JNI…",
-                                        backend = "llamacpp_jni_arm64",
-                                        verification = "loading (gpuLayers=${nanoConfig.gpuLayers}, threads=${nanoConfig.cpuThreads})"
-                                    )
-                                    val effectiveThreads = AdaptiveCpuScheduler.selectThreads(
-                                        topology = cpuTopology,
-                                        manualOverride = nanoConfig.cpuThreads,
-                                        thermalStatus = hwSnapshot.thermalStatus,
-                                        batteryPct = hwSnapshot.batteryPct,
-                                        isCharging = hwSnapshot.isCharging,
-                                        profile = nanoConfig.profile
-                                    )
-                                    val loaded = if (LlamaNativeEngine.isLoaded()) true else {
-                                        LlamaNativeEngine.loadModel(
-                                            path = modelFile.absolutePath,
-                                            nCtx = nanoConfig.contextLength,
-                                            nThreads = effectiveThreads,
-                                            nGpuLayers = if (LlamaNativeEngine.vulkanLoaded) nanoConfig.gpuLayers else 0
-                                        )
-                                    }
-                                    if (!loaded) {
-                                        messages = messages.map { m ->
-                                            if (m.id == streamId) m.copy(content = "Failed to load ${modelFile.fileName} in native JNI.", verification = "load error") else m
-                                        }
-                                    } else {
-                                        val res = LlamaNativeEngine.generateStream(
-                                            userPrompt = clean,
-                                            systemPrompt = jarvisSettings.buildSystemPrompt(),
-                                            maxTokens = 128,
-                                            onPartial = { partial ->
-                                                messages = messages.map { m -> if (m.id == streamId) m.copy(content = partial) else m }
-                                            }
-                                        )
-                                        lastPerfSummary = if (res.ok) "JNI Qwen · ttft=${res.ttftMs}ms · ${res.durationMs}ms · ${res.chunkCount} tok" else "JNI error: ${res.error}"
-                                        messages = messages.map { m ->
-                                            if (m.id == streamId) m.copy(
-                                                content = if (res.ok) res.text else (res.error ?: "JNI generation error"),
-                                                backend = if (LlamaNativeEngine.vulkanLoaded && nanoConfig.gpuLayers > 0) "llamacpp_jni_vulkan_hybrid" else "llamacpp_jni_cpu",
-                                                verification = if (res.ok) "in-process JNI · ttft=${res.ttftMs}ms · gpuLayers=${if (LlamaNativeEngine.vulkanLoaded) nanoConfig.gpuLayers else 0} · ${effectiveThreads}t" else "error",
-                                                tokensUsed = res.chunkCount.toLong(),
-                                                durationMs = res.durationMs
-                                            ) else m
-                                        }
-                                    }
-                                } else {
-                                    messages = messages + ChatEntry(
-                                        id = streamId,
-                                        role = "assistant",
-                                        content = "…",
-                                        backend = "qwen2.5_0.5b_local_cpu",
-                                        verification = "streaming (ChatML · 127.0.0.1:8080)"
-                                    )
-                                    val res = QwenLocalProvider.streamChat(
-                                        prompt = clean,
-                                        maxTokens = 128,
-                                        cancelled = currentCancel,
-                                        onPartial = { partial ->
-                                            messages = messages.map { m ->
-                                                if (m.id == streamId) m.copy(content = partial) else m
-                                            }
-                                        }
-                                    )
-                                    val tg = String.format(java.util.Locale.US, "%.1f", res.genTokPerSec)
-                                    val pp = String.format(java.util.Locale.US, "%.1f", res.promptTokPerSec)
-                                    lastPerfSummary = if (res.ok) "Qwen · ttft=${res.ttftMs}ms · pp=${pp} t/s · tg=${tg} t/s" else "Qwen error: ${res.error}"
-                                    messages = messages.map { m ->
-                                        if (m.id == streamId) m.copy(
-                                            content = if (res.ok) res.text else (res.error ?: "Local llama-server unavailable"),
-                                            backend = "qwen2.5_0.5b_local_cpu",
-                                            verification = if (res.ok) "completed · ttft=${res.ttftMs}ms · pp=${pp} t/s · tg=${tg} t/s" else "error",
-                                            tokensUsed = res.completionTokens,
-                                            durationMs = res.durationMs
-                                        ) else m
-                                    }
-                                }
-                            } else if (routingMode == "Coop") {
-                                val streamId = UUID.randomUUID().toString()
-                                messages = messages + ChatEntry(
-                                    id = streamId,
-                                    role = "assistant",
-                                    content = "Starting ${coopMode.label}…",
-                                    backend = "coop_${coopMode.name.lowercase()}",
-                                    verification = "running"
-                                )
-                                val res = CooperationEngine.run(
-                                    mode = coopMode,
+                            chatCoordinator.dispatch(
+                                req = ChatDispatchRequest(
                                     prompt = clean,
-                                    onProgress = { status ->
-                                        messages = messages.map { m ->
-                                            if (m.id == streamId) m.copy(content = status) else m
-                                        }
+                                    routingMode = routingMode,
+                                    coopMode = coopMode,
+                                    jarvisSettings = jarvisSettings,
+                                    nanoConfig = nanoConfig,
+                                    hwSnapshot = hwSnapshot,
+                                    cpuTopology = cpuTopology,
+                                    qwenLoopbackOnline = qwenHealth.online,
+                                    geminiAvailable = geminiProbe?.statusLabel == "AVAILABLE",
+                                    laptopOnline = health.online,
+                                    pairingToken = pairingToken,
+                                    scopedModels = scopedModels,
+                                    cancelFlag = currentCancel
+                                ),
+                                sink = object : ChatMessageSink {
+                                    override fun append(entry: ChatEntry) {
+                                        messages = messages + entry
                                     }
-                                )
-                                lastPerfSummary = "Coop (${coopMode.label}) · wall=${res.wallMs}ms · qwen=${res.qwenMs}ms · nano=${res.nanoMs}ms"
-                                messages = messages.map { m ->
-                                    if (m.id == streamId) m.copy(
-                                        content = res.combinedText,
-                                        backend = "coop_${coopMode.name.lowercase()}",
-                                        verification = res.verificationNote,
-                                        tokensUsed = 0,
-                                        durationMs = res.wallMs
-                                    ) else m
-                                }
-                            } else if (routingMode == "Nano") {
-                                val streamId = UUID.randomUUID().toString()
-                                messages = messages + ChatEntry(
-                                    id = streamId,
-                                    role = "assistant",
-                                    content = "…",
-                                    backend = "gemini_nano_aicore",
-                                    verification = "streaming (on-device AICore)"
-                                )
-                                val res = GeminiNanoProvider.generateStream(
-                                    prompt = clean,
-                                    onPartial = { partial ->
-                                        messages = messages.map { m ->
-                                            if (m.id == streamId) m.copy(content = partial) else m
-                                        }
+                                    override fun update(id: String, transform: (ChatEntry) -> ChatEntry) {
+                                        messages = messages.map { m -> if (m.id == id) transform(m) else m }
                                     }
-                                )
-                                lastPerfSummary = if (res.ok) "Nano · ttft=${res.ttftMs}ms · total=${res.durationMs}ms · ${res.chunkCount} chunks" else "Nano unavailable"
-                                messages = messages.map { m ->
-                                    if (m.id == streamId) m.copy(
-                                        content = if (res.ok) res.text else (res.error ?: "Gemini Nano unavailable"),
-                                        backend = "gemini_nano_aicore",
-                                        verification = if (res.ok)
-                                            "completed · ttft=${res.ttftMs}ms · ${res.chunkCount} chunks (AICore system-managed)"
-                                        else "unavailable",
-                                        tokensUsed = res.chunkCount.toLong(),
-                                        durationMs = res.durationMs
-                                    ) else m
-                                }
-                            } else {
-                                val rawDecision = if (routingMode == "Laptop") {
-                                    if (!jarvisSettings.privacyMode.allowLaptop) {
-                                        RoutingDecision("privacy_blocked", "Laptop Bridge blocked by ${jarvisSettings.privacyMode.label} privacy policy.")
-                                    } else {
-                                        RoutingDecision("laptop_ollama_stream", "Pinned to laptop bridge.")
-                                    }
-                                } else {
-                                    NanoFusionEngine.decideRoute(
-                                        cfg = nanoConfig,
-                                        hw = hwSnapshot,
-                                        topology = cpuTopology,
-                                        qwenLocalOnline = qwenHealth.online,
-                                        geminiAvailable = geminiProbe?.statusLabel == "AVAILABLE",
-                                        laptopOnline = health.online && jarvisSettings.privacyMode.allowLaptop,
-                                        isDeterministic = false
-                                    )
-                                }
-                                val decision = NanoFusionEngine.enforcePrivacyPolicy(rawDecision, jarvisSettings.privacyMode)
-                                when (decision.selectedBackend) {
-                                    "qwen_local_cpu" -> {
-                                        val streamId = UUID.randomUUID().toString()
-                                        messages = messages + ChatEntry(streamId, "assistant", "…", "qwen2.5_0.5b_local_cpu", decision.reason)
-                                        val res = QwenLocalProvider.streamChat(clean, maxTokens = 128, cancelled = currentCancel) { partial ->
-                                            messages = messages.map { m -> if (m.id == streamId) m.copy(content = partial) else m }
-                                        }
-                                        val tg = String.format(java.util.Locale.US, "%.1f", res.genTokPerSec)
-                                        lastPerfSummary = "Auto→Qwen · ttft=${res.ttftMs}ms · tg=${tg} t/s"
-                                        messages = messages.map { m ->
-                                            if (m.id == streamId) m.copy(
-                                                content = if (res.ok) res.text else (res.error ?: "Qwen error"),
-                                                verification = "${decision.reason} · tg=${tg} t/s",
-                                                tokensUsed = res.completionTokens,
-                                                durationMs = res.durationMs
-                                            ) else m
-                                        }
-                                    }
-                                    "gemini_nano_aicore" -> {
-                                        val streamId = UUID.randomUUID().toString()
-                                        messages = messages + ChatEntry(streamId, "assistant", "…", "gemini_nano_aicore", decision.reason)
-                                        val res = GeminiNanoProvider.generateStream(clean) { partial ->
-                                            messages = messages.map { m -> if (m.id == streamId) m.copy(content = partial) else m }
-                                        }
-                                        lastPerfSummary = "Auto→Nano · ttft=${res.ttftMs}ms · total=${res.durationMs}ms"
-                                        messages = messages.map { m ->
-                                            if (m.id == streamId) m.copy(
-                                                content = if (res.ok) res.text else (res.error ?: "Gemini Nano unavailable"),
-                                                verification = "${decision.reason} · ttft=${res.ttftMs}ms",
-                                                tokensUsed = res.chunkCount.toLong(),
-                                                durationMs = res.durationMs
-                                            ) else m
-                                        }
-                                    }
-                                    "coop_parallel" -> {
-                                        val streamId = UUID.randomUUID().toString()
-                                        messages = messages + ChatEntry(streamId, "assistant", "Running parallel Qwen + Nano…", "coop_parallel", decision.reason)
-                                        val res = CooperationEngine.run(CooperationMode.PARALLEL, clean) {}
-                                        lastPerfSummary = "Auto→Parallel · wall=${res.wallMs}ms"
-                                        messages = messages.map { m ->
-                                            if (m.id == streamId) m.copy(content = res.combinedText, verification = res.verificationNote, durationMs = res.wallMs) else m
-                                        }
-                                    }
-                                    "laptop_ollama_stream" -> {
-                                        if (!jarvisSettings.privacyMode.allowLaptop) {
-                                            messages = messages + ChatEntry(
-                                                id = UUID.randomUUID().toString(),
-                                                role = "assistant",
-                                                content = "Remote Laptop Bridge blocked by ${jarvisSettings.privacyMode.label} mode.",
-                                                backend = "privacy_gate",
-                                                verification = "blocked (fail-closed)"
-                                            )
-                                        } else {
-                                            val streamId = UUID.randomUUID().toString()
-                                            messages = messages + ChatEntry(streamId, "assistant", "…", "laptop_ollama_stream:qwen2.5:0.5b", "streaming")
-                                            val res = OrchestraClient.streamLaptopChat(
-                                                token = pairingToken,
-                                                prompt = clean,
-                                                model = "qwen2.5:0.5b",
-                                            cancelled = currentCancel,
-                                            onToken = { partial ->
-                                                messages = messages.map { m -> if (m.id == streamId) m.copy(content = partial) else m }
-                                            }
-                                        )
-                                            messages = messages.map { m ->
-                                                if (m.id == streamId) m.copy(
-                                                    content = res.answer,
-                                                    backend = res.backend,
-                                                    verification = "${res.status} · ${res.verification}",
-                                                    tokensUsed = res.tokensUsed,
-                                                    durationMs = res.durationMs
-                                                ) else m
-                                            }
-                                        }
-                                    }
-                                    else -> {
-                                        // AND-01: Unknown, offline-reflex, or privacy-blocked backends fail closed locally.
-                                        messages = messages + ChatEntry(
-                                            id = UUID.randomUUID().toString(),
-                                            role = "assistant",
-                                            content = decision.reason.ifBlank { "No permitted local backend available (fail-closed)." },
-                                            backend = if (decision.selectedBackend == "on_device_reflex") "on_device_reflex" else "privacy_gate",
-                                            verification = "blocked (fail-closed)"
-                                        )
+                                    override fun onPerfSummary(summary: String) {
+                                        lastPerfSummary = summary
                                     }
                                 }
-                            }
+                            )
                             store.saveMessages(messages)
                             chatBusy = false
                         }
