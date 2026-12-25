@@ -6,10 +6,137 @@
 //! and consistent JSON output / error extraction.
 
 use std::ffi::OsStr;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 
 pub(crate) const OPERATOR_APPROVAL_SECRET_ENV: &str = "ORCHESTRA_OPERATOR_APPROVAL_SECRET";
+pub(crate) const DEFAULT_CORE_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const MAX_CORE_STDOUT_BYTES: usize = 4 * 1024 * 1024;
+pub(crate) const MAX_CORE_STDERR_BYTES: usize = 64 * 1024;
+
+struct BoundedCommandOutput {
+    status: ExitStatus,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    stdout_truncated: bool,
+}
+
+fn read_stream_bounded<R: Read>(mut reader: R, limit: usize) -> (Vec<u8>, bool) {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 8192];
+    let mut truncated = false;
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                let remaining = limit.saturating_sub(buf.len());
+                if n <= remaining {
+                    buf.extend_from_slice(&chunk[..n]);
+                } else {
+                    if remaining > 0 {
+                        buf.extend_from_slice(&chunk[..remaining]);
+                    }
+                    truncated = true;
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    (buf, truncated)
+}
+
+fn run_command_bounded(
+    mut cmd: Command,
+    timeout: Duration,
+    max_stdout: usize,
+    max_stderr: usize,
+    label: &str,
+) -> Result<BoundedCommandOutput, String> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("failed to run {label}: {e}"))?;
+
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let stdout_thread = std::thread::spawn(move || match stdout_pipe {
+        Some(pipe) => read_stream_bounded(pipe, max_stdout),
+        None => (Vec::new(), false),
+    });
+    let stderr_thread = std::thread::spawn(move || match stderr_pipe {
+        Some(pipe) => read_stream_bounded(pipe, max_stderr),
+        None => (Vec::new(), false),
+    });
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = stdout_thread.join();
+                    let _ = stderr_thread.join();
+                    return Err(format!("{label} timed out after {}ms", timeout.as_millis()));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_thread.join();
+                let _ = stderr_thread.join();
+                return Err(format!("failed waiting for {label}: {e}"));
+            }
+        }
+    };
+
+    let (stdout, stdout_truncated) = stdout_thread.join().unwrap_or_else(|_| (Vec::new(), false));
+    let (stderr, _) = stderr_thread.join().unwrap_or_else(|_| (Vec::new(), false));
+    Ok(BoundedCommandOutput {
+        status,
+        stdout,
+        stderr,
+        stdout_truncated,
+    })
+}
+
+fn run_json_command(
+    cmd: Command,
+    timeout: Duration,
+    max_stdout: usize,
+    max_stderr: usize,
+    allow_nonzero: bool,
+    label: &str,
+) -> Result<serde_json::Value, String> {
+    let out = run_command_bounded(cmd, timeout, max_stdout, max_stderr, label)?;
+    if out.stdout_truncated {
+        return Err(format!("{label} output exceeded {max_stdout} byte limit"));
+    }
+    if !allow_nonzero && !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            format!("{label} failed")
+        } else {
+            stderr
+        });
+    }
+    if allow_nonzero && out.stdout.is_empty() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            format!("{label} failed")
+        } else {
+            stderr
+        });
+    }
+    serde_json::from_slice(&out.stdout).map_err(|e| format!("invalid {label} JSON: {e}"))
+}
 
 pub(crate) fn resolve_core_bin() -> PathBuf {
     if let Some(p) = std::env::var_os("ORCHESTRA_CORE_BIN") {
@@ -47,29 +174,27 @@ pub(crate) fn git_command(root: &Path) -> Command {
 }
 
 /// Runs `orchestra-core` with structured `args`, requires a zero exit status,
-/// and parses stdout as JSON.
+/// enforces bounded output and an execution deadline, and parses stdout as JSON.
 pub(crate) fn run_core_json<I, S>(args: I, label: &str) -> Result<serde_json::Value, String>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let out = core_command()
-        .args(args)
-        .output()
-        .map_err(|e| format!("failed to run {label}: {e}"))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(if stderr.is_empty() {
-            format!("{label} failed")
-        } else {
-            stderr
-        });
-    }
-    serde_json::from_slice(&out.stdout).map_err(|e| format!("invalid {label} JSON: {e}"))
+    let mut cmd = core_command();
+    cmd.args(args);
+    run_json_command(
+        cmd,
+        DEFAULT_CORE_TIMEOUT,
+        MAX_CORE_STDOUT_BYTES,
+        MAX_CORE_STDERR_BYTES,
+        false,
+        label,
+    )
 }
 
 /// Runs `orchestra-core` with structured `args` for commands that emit structured
-/// JSON on stdout even when returning a non-zero exit code (e.g. `verify` / `verify-lease`).
+/// JSON on stdout even when returning a non-zero exit code (e.g. `verify` / `verify-lease`),
+/// enforcing bounded output and an execution deadline.
 pub(crate) fn run_core_json_allow_nonzero<I, S>(
     args: I,
     label: &str,
@@ -78,19 +203,16 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let out = core_command()
-        .args(args)
-        .output()
-        .map_err(|e| format!("failed to run {label}: {e}"))?;
-    if out.stdout.is_empty() {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(if stderr.is_empty() {
-            format!("{label} failed")
-        } else {
-            stderr
-        });
-    }
-    serde_json::from_slice(&out.stdout).map_err(|e| format!("invalid {label} JSON: {e}"))
+    let mut cmd = core_command();
+    cmd.args(args);
+    run_json_command(
+        cmd,
+        DEFAULT_CORE_TIMEOUT,
+        MAX_CORE_STDOUT_BYTES,
+        MAX_CORE_STDERR_BYTES,
+        true,
+        label,
+    )
 }
 
 #[cfg(test)]
@@ -128,5 +250,95 @@ mod tests {
             git_removed,
             "git_command() must explicitly remove ORCHESTRA_OPERATOR_APPROVAL_SECRET"
         );
+    }
+
+    #[test]
+    fn bounded_json_runner_handles_valid_malformed_nonzero_oversized_and_timeout() {
+        #[cfg(unix)]
+        {
+            // 1. Valid JSON
+            let mut ok_cmd = Command::new("printf");
+            ok_cmd.arg(r#"{"ok":true,"n":7}"#);
+            let parsed = run_json_command(
+                ok_cmd,
+                Duration::from_secs(2),
+                1024,
+                1024,
+                false,
+                "valid-json",
+            )
+            .expect("valid JSON should parse");
+            assert_eq!(parsed["ok"], true);
+            assert_eq!(parsed["n"], 7);
+
+            // 2. Malformed JSON
+            let mut bad_cmd = Command::new("printf");
+            bad_cmd.arg("{not-json");
+            let bad_err = run_json_command(
+                bad_cmd,
+                Duration::from_secs(2),
+                1024,
+                1024,
+                false,
+                "malformed-json",
+            )
+            .expect_err("malformed JSON must fail");
+            assert!(bad_err.contains("invalid malformed-json JSON"));
+
+            // 3. Non-zero exit (disallowed vs allowed)
+            let mut nz_cmd = Command::new("sh");
+            nz_cmd.args(["-c", "printf '{\"status\":\"denied\"}'; exit 3"]);
+            let nz_err = run_json_command(
+                nz_cmd,
+                Duration::from_secs(2),
+                1024,
+                1024,
+                false,
+                "nonzero-strict",
+            )
+            .expect_err("non-zero exit must fail when allow_nonzero=false");
+            assert!(nz_err.contains("nonzero-strict failed"));
+
+            let mut nz_allow = Command::new("sh");
+            nz_allow.args(["-c", "printf '{\"status\":\"denied\"}'; exit 3"]);
+            let nz_val = run_json_command(
+                nz_allow,
+                Duration::from_secs(2),
+                1024,
+                1024,
+                true,
+                "nonzero-allowed",
+            )
+            .expect("non-zero with JSON stdout must succeed when allow_nonzero=true");
+            assert_eq!(nz_val["status"], "denied");
+
+            // 4. Oversized output rejected cleanly
+            let mut big_cmd = Command::new("printf");
+            big_cmd.arg("{\"data\":\"01234567890123456789012345678901234567890123456789\"}");
+            let big_err = run_json_command(
+                big_cmd,
+                Duration::from_secs(2),
+                32,
+                1024,
+                false,
+                "oversized",
+            )
+            .expect_err("oversized stdout must fail");
+            assert!(big_err.contains("exceeded 32 byte limit"));
+
+            // 5. Execution timeout terminates child and returns timeout error
+            let mut slow_cmd = Command::new("sleep");
+            slow_cmd.arg("5");
+            let to_err = run_json_command(
+                slow_cmd,
+                Duration::from_millis(120),
+                1024,
+                1024,
+                false,
+                "slow-op",
+            )
+            .expect_err("timed-out child must fail");
+            assert!(to_err.contains("timed out"));
+        }
     }
 }
