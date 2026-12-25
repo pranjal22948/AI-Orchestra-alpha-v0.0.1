@@ -2478,6 +2478,18 @@ fn main() -> Result<()> {
                         )?
                     );
                 }
+                "search" if a.len() >= 4 => {
+                    let limit = flag("--limit").and_then(|s| s.parse().ok()).unwrap_or(20);
+                    let conn = vex::open(db).map_err(|e| err(&e))?;
+                    let rows = vex::search_experiences(&conn, &a[3], limit)
+                        .map_err(|e| err(&e))?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(
+                            &json!({"count": rows.len(), "fts5": true, "query": a[3], "experiences": rows.iter().map(|r| r.to_json()).collect::<Vec<_>>()})
+                        )?
+                    );
+                }
                 "verify" => {
                     let conn = vex::open(db).map_err(|e| err(&e))?;
                     println!(
@@ -3443,13 +3455,34 @@ fn main() -> Result<()> {
                 num_predict: Some(num_predict),
                 timeout_ms,
             };
-            let cancel = std::sync::atomic::AtomicBool::new(false);
+            static STREAM_CANCEL: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            STREAM_CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
+            let _ = ctrlc::set_handler(|| {
+                STREAM_CANCEL.store(true, std::sync::atomic::Ordering::SeqCst);
+            });
+            #[cfg(unix)]
+            {
+                extern "C" {
+                    fn signal(
+                        sig: std::ffi::c_int,
+                        handler: extern "C" fn(std::ffi::c_int),
+                    ) -> usize;
+                }
+                extern "C" fn handle_sigterm(_sig: std::ffi::c_int) {
+                    STREAM_CANCEL.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                const SIGTERM: std::ffi::c_int = 15;
+                unsafe {
+                    signal(SIGTERM, handle_sigterm);
+                }
+            }
             let res = ollama::chat_stream(
                 &req,
                 Some(&pol),
                 audit.as_deref(),
                 "desktop-ollama-stream",
-                &cancel,
+                &STREAM_CANCEL,
                 |delta| {
                     let line = json!({ "type": "delta", "text": delta });
                     let _ = writeln!(std::io::stdout(), "{line}");
@@ -3457,8 +3490,15 @@ fn main() -> Result<()> {
                 },
             )
             .map_err(|e| err(&e))?;
+            let status_str = if res.cancelled {
+                "cancelled"
+            } else if res.completed {
+                "completed"
+            } else {
+                "partial"
+            };
             let envelope = json!({
-                "status": if res.completed { "completed" } else { "partial" },
+                "status": status_str,
                 "answer": res.content,
                 "plan": {
                     "admission": { "status": "admitted" },
@@ -3472,7 +3512,12 @@ fn main() -> Result<()> {
                 },
                 "ollama": res.to_json()
             });
-            println!("{}", json!({ "type": "done", "envelope": envelope }));
+            let _ = writeln!(
+                std::io::stdout(),
+                "{}",
+                json!({ "type": "done", "envelope": envelope })
+            );
+            let _ = std::io::stdout().flush();
         }
         Some("workflow-templates") => {
             println!(

@@ -5,17 +5,37 @@
   import {
     getAuditLog,
     getChronicle,
+    getMemoryFabricSummary,
     getVexExperiences,
     listModels,
+    searchVexExperiences,
     type ChronicleSnapshot,
+    type MemoryTierStatus,
     type VexExperience
   } from '../lib/services/backend';
   import { appStore } from '../lib/stores/app.svelte';
 
   let mode = $state<'graph' | 'chronicle'>('graph');
   let vexList = $state<VexExperience[]>([]);
+  let vexQuery = $state('');
+  let vexSearching = $state(false);
+  let vexError = $state<string | null>(null);
+  let memoryTiers = $state<MemoryTierStatus[]>([]);
   let chronicle = $state<ChronicleSnapshot>({ available: false, decisions: '', completed: '' });
   let chronicleSearch = $state('');
+
+  async function runVexSearch() {
+    vexSearching = true;
+    vexError = null;
+    try {
+      vexList = await searchVexExperiences(vexQuery);
+    } catch (e) {
+      vexList = [];
+      vexError = e instanceof Error ? e.message : String(e);
+    } finally {
+      vexSearching = false;
+    }
+  }
 
   let canvasEl = $state<HTMLCanvasElement | null>(null);
   let graph: Graph | null = null;
@@ -397,16 +417,25 @@
     }
     draw();
 
-    // Merge real observed runtime records (installed Ollama models, Shield audit, VEX & Chronicle)
+    // Merge real observed runtime records (installed Ollama models, Shield audit, VEX, Memory Fabric & Chronicle)
     Promise.all([
       listModels().catch(() => []),
       getAuditLog().catch(() => []),
       getVexExperiences().catch(() => []),
-      getChronicle().catch(() => ({ available: false, decisions: '', completed: '' }))
-    ]).then(([models, audits, vexRows, chron]) => {
+      getChronicle().catch(() => ({ available: false, decisions: '', completed: '' })),
+      getMemoryFabricSummary().catch(() => [])
+    ]).then(([models, audits, vexRows, chron, tiers]) => {
       vexList = vexRows;
       chronicle = chron;
+      memoryTiers = tiers;
       if (!graph) return;
+      if (vexRows.length > 0 && graph.hasNode('vex')) {
+        graph.setNodeAttribute(
+          'vex',
+          'detail',
+          `SQLite FTS5 verified experience store (${vexRows.length} observed records)`
+        );
+      }
       let added = 0;
       models.slice(0, 4).forEach((m, idx) => {
         const nid = `model-${idx}`;
@@ -464,66 +493,6 @@
     void relationFilter;
     void selected;
     draw();
-
-    // Merge real observed runtime records (installed Ollama models, Shield audit, VEX & Chronicle)
-    Promise.all([
-      listModels().catch(() => []),
-      getAuditLog().catch(() => []),
-      getVexExperiences().catch(() => []),
-      getChronicle().catch(() => ({ available: false, decisions: '', completed: '' }))
-    ]).then(([models, audits, vexRows, chron]) => {
-      vexList = vexRows;
-      chronicle = chron;
-      if (!graph) return;
-      let added = 0;
-      models.slice(0, 4).forEach((m, idx) => {
-        const nid = `model-${idx}`;
-        if (!graph!.hasNode(nid)) {
-          graph!.addNode(nid, {
-            label: `${m.name} (${(m.sizeBytes / 1e6).toFixed(0)} MB)`,
-            x: 3.4,
-            y: 1.4 - idx * 0.8,
-            size: 11,
-            color: '#34d399',
-            category: 'backend',
-            detail: `Observed installed model via loopback Ollama API (${m.sizeBytes} bytes)`
-          });
-          graph!.addEdge('ollama', nid, { label: 'hosts_model', rel: 'hosts_model', size: 1.5, color: '#34d399' });
-          added++;
-        }
-      });
-      if (audits.length > 0 && !graph.hasNode('audit-chain')) {
-        graph.addNode('audit-chain', {
-          label: `Audit Chain (${audits.length} events)`,
-          x: -3.4,
-          y: 1.2,
-          size: 11,
-          color: '#fbbf24',
-          category: 'security',
-          detail: `Observed shield-audit.jsonl · latest: ${audits[0].action} (${audits[0].effect})`
-        });
-        graph.addEdge('shield', 'audit-chain', { label: 'recorded_audit', rel: 'recorded_audit', size: 1.5, color: '#fbbf24' });
-        added++;
-      }
-      appStore.conversations.slice(0, 3).forEach((conv, idx) => {
-        const cid = `conv-${idx}`;
-        if (!graph!.hasNode(cid)) {
-          graph!.addNode(cid, {
-            label: `${conv.title} (${conv.messages.length} msg)`,
-            x: -2.0 + idx * 2.0,
-            y: 2.35,
-            size: 10,
-            color: '#c4b5fd',
-            category: 'ui',
-            detail: `User-session conversation (${conv.messages.length} messages, updated ${conv.updatedAt.slice(0, 19)})`
-          });
-          graph!.addEdge('app', cid, { label: 'conversation', rel: 'conversation', size: 1.4, color: '#a78bfa' });
-          added++;
-        }
-      });
-      liveObservedCount = added;
-      if (added > 0) draw();
-    });
   });
 
   onDestroy(() => {
@@ -651,17 +620,70 @@
           />
         </div>
 
-        <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] space-y-2">
-          <div class="text-[13px] font-semibold">VEX Experiences ({vexList.length})</div>
+        <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div class="text-[13px] font-semibold">Memory Fabric Tiers (L1–L4 Honest Boundaries)</div>
+              <div class="text-[11.5px] text-[var(--text-muted)]">L1/L2 remain owned by the inference runtime; L3 reflects real local data root bytes.</div>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2.5 text-[12px]">
+            {#each memoryTiers as t}
+              <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--bg)] space-y-1">
+                <div class="flex items-center justify-between">
+                  <span class="mono font-semibold text-[var(--accent)]">{t.tier} · {t.label}</span>
+                  <span class="mono text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--elevated)] text-[var(--text-secondary)]">{t.status}</span>
+                </div>
+                <div class="text-[11px] text-[var(--text-muted)]">{t.owner}</div>
+                <div class="text-[11.5px] text-[var(--text-secondary)] leading-snug">{t.detail}</div>
+              </div>
+            {/each}
+          </div>
+        </div>
+
+        <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="text-[13px] font-semibold">VEX SQLite FTS5 Experiences ({vexList.length})</div>
+            <div class="flex items-center gap-1.5">
+              <input
+                bind:value={vexQuery}
+                data-testid="vex-fts5-search"
+                onkeydown={(e) => {
+                  if (e.key === 'Enter') void runVexSearch();
+                }}
+                placeholder="SQLite FTS5 search (e.g. arithmetic)..."
+                class="h-8 w-[220px] px-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] text-[12px] focus:outline-none"
+              />
+              <button
+                type="button"
+                data-testid="vex-fts5-run"
+                onclick={runVexSearch}
+                disabled={vexSearching}
+                class="h-8 px-3 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] text-[12px] cursor-pointer"
+              >
+                {vexSearching ? 'Searching...' : 'Search FTS5'}
+              </button>
+            </div>
+          </div>
+          {#if vexError}
+            <div class="text-[12px] text-[var(--error)] mono" data-testid="vex-error">
+              VEX search failed: {vexError}
+            </div>
+          {/if}
           {#if vexList.length === 0}
             <div class="text-[12.5px] text-[var(--text-secondary)]">
-              No SQLite <span class="mono">vex.db</span> entries found in this data root yet. Verified execution records appear here automatically.
+              {vexQuery.trim()
+                ? `No VEX FTS5 matches for "${vexQuery.trim()}". Clear query to list all records.`
+                : 'No SQLite vex.db entries found in this data root yet. Verified execution records appear here automatically.'}
             </div>
           {:else}
             <div class="space-y-1.5 text-[12px]">
               {#each vexList as v}
                 <div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] flex items-center justify-between gap-2">
-                  <span class="text-[var(--text)] truncate">{v.task}</span>
+                  <div class="min-w-0">
+                    <div class="text-[var(--text)] truncate">#{v.id} · {v.task}</div>
+                    <div class="mono text-[10.5px] text-[var(--text-muted)]">verifier: {v.verifier || 'none'} · {v.createdAt}</div>
+                  </div>
                   <span class="mono text-[11px] text-[var(--accent)] shrink-0">{v.model} · {v.outcome}</span>
                 </div>
               {/each}

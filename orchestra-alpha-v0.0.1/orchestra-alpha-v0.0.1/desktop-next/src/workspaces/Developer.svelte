@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { Code2, Copy, Check, FileDiff, FileText, GitBranch, Lock, RefreshCw, Search, Terminal, X } from 'lucide-svelte';
   import {
     forgeGitDiff,
@@ -31,6 +31,7 @@
   let loadError = $state<string | null>(null);
   let loading = $state(false);
   let copied = $state(false);
+  let copyTimer: ReturnType<typeof setTimeout> | null = null;
 
   const filteredFiles = $derived(
     allFiles.filter((f) => f.toLowerCase().includes(fileQuery.trim().toLowerCase())).slice(0, 60)
@@ -77,11 +78,22 @@
     try {
       await navigator.clipboard.writeText(txt);
       copied = true;
-      setTimeout(() => (copied = false), 1400);
+      if (copyTimer) clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => {
+        copyTimer = null;
+        copied = false;
+      }, 1400);
     } catch {
       // ignore headless clipboard errors
     }
   }
+
+  onDestroy(() => {
+    if (copyTimer) {
+      clearTimeout(copyTimer);
+      copyTimer = null;
+    }
+  });
 
   onMount(() => {
     void refreshGit();

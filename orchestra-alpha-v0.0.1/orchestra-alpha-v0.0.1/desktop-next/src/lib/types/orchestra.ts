@@ -27,7 +27,7 @@ export interface ChatMessage {
   backend?: string;
   status?: 'completed' | 'blocked' | 'error' | 'cancelled';
   durationMs?: number;
-  tokensUsed?: number;
+  tokensUsed?: number | null;
   verification?: string;
   shieldEffect?: string | null;
 }

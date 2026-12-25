@@ -16,9 +16,14 @@
     Trash2
   } from 'lucide-svelte';
   import { appStore } from '../lib/stores/app.svelte';
-  import { emergencyStop, listModels, submitChat, type DiscoveredModel } from '../lib/services/backend';
+  import {
+    emergencyStop,
+    listModels,
+    submitChat,
+    type ChatTokenEvent,
+    type DiscoveredModel
+  } from '../lib/services/backend';
   import { renderSafeMarkdown } from '../lib/utils/sanitize';
-  import type { RoutingMode } from '../lib/types/orchestra';
 
   let search = $state('');
   let draft = $state('');
@@ -31,8 +36,13 @@
   let expandedDetails = $state<Record<string, boolean>>({});
   let discoveredModels = $state<DiscoveredModel[]>([]);
   let streamingText = $state('');
+  let activeRequestId = $state<string | null>(null);
+  let activeStreamConvId = $state<string | null>(null);
+  let cancelledRequestId: string | null = null;
   let pendingChunk = '';
   let rafId = 0;
+  let copyTimer: ReturnType<typeof setTimeout> | null = null;
+  let disposed = false;
   let unlistenToken: (() => void) | null = null;
 
   function flushStreamChunk() {
@@ -40,14 +50,16 @@
     if (!pendingChunk) return;
     streamingText += pendingChunk;
     pendingChunk = '';
-    if (!showScrollBottom) {
+    if (!showScrollBottom && active.id === activeStreamConvId) {
       feedEl?.scrollTo({ top: feedEl.scrollHeight });
     }
   }
 
   onMount(() => {
+    disposed = false;
     listModels()
       .then((models) => {
+        if (disposed) return;
         discoveredModels = models;
         if (models.length > 0 && !models.some((m) => m.name === appStore.selectedModel)) {
           appStore.selectedModel = models[0].name;
@@ -58,22 +70,36 @@
     if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
       import('@tauri-apps/api/event')
         .then(({ listen }) =>
-          listen<{ text: string }>('chat-token', (ev) => {
-            if (!ev.payload?.text) return;
+          listen<ChatTokenEvent>('chat-token', (ev) => {
+            if (disposed || !ev.payload?.text) return;
+            if (!activeRequestId || ev.payload.requestId !== activeRequestId) return;
             pendingChunk += ev.payload.text;
             if (!rafId) rafId = requestAnimationFrame(flushStreamChunk);
           })
         )
         .then((un) => {
-          unlistenToken = un;
+          if (disposed) {
+            un();
+          } else {
+            unlistenToken = un;
+          }
         })
         .catch(() => {});
     }
   });
 
   onDestroy(() => {
-    if (rafId) cancelAnimationFrame(rafId);
+    disposed = true;
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    if (copyTimer) {
+      clearTimeout(copyTimer);
+      copyTimer = null;
+    }
     unlistenToken?.();
+    unlistenToken = null;
   });
 
   function startRename(id: string, currentTitle: string) {
@@ -119,6 +145,7 @@
     if (!prompt || appStore.busy) return;
     if (!overridePrompt) draft = '';
     const convId = active.id;
+    const reqId = `chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 
     appStore.pushMessage(convId, {
       id: `u-${Date.now()}`,
@@ -126,6 +153,9 @@
       content: prompt,
       timestamp: new Date().toISOString()
     });
+    activeRequestId = reqId;
+    activeStreamConvId = convId;
+    cancelledRequestId = null;
     appStore.busy = true;
     appStore.statusText = 'Streaming';
     streamingText = '';
@@ -133,41 +163,80 @@
     queueMicrotask(() => feedEl?.scrollTo({ top: feedEl.scrollHeight, behavior: 'smooth' }));
 
     try {
-      const res = await submitChat(prompt, appStore.routingMode, appStore.selectedModel, appStore.profile);
+      const res = await submitChat(
+        prompt,
+        appStore.routingMode,
+        appStore.selectedModel,
+        appStore.profile,
+        { requestId: reqId, conversationId: convId }
+      );
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
       flushStreamChunk();
+      const wasCancelled = res.status === 'cancelled' || cancelledRequestId === reqId;
+      const finalStatus = wasCancelled ? 'cancelled' : res.status;
+      const partialOrAnswer = streamingText || res.answer;
+      const content = wasCancelled
+        ? partialOrAnswer || 'Generation stopped by user.'
+        : res.answer || streamingText || `(${res.status}) ${res.verification}`;
+
       appStore.pushMessage(convId, {
         id: `a-${Date.now()}`,
         role: 'assistant',
-        content: res.answer || streamingText || `(${res.status}) ${res.verification}`,
+        content,
         timestamp: new Date().toISOString(),
         backend: res.backend,
-        status: res.status,
+        status: finalStatus,
         durationMs: res.durationMs,
-        tokensUsed: res.tokensUsed,
+        tokensUsed: res.tokensUsed ?? null,
         verification: res.verification,
         shieldEffect: res.shieldEffect
       });
-      appStore.statusText = 'Ready';
+      if (!wasCancelled) {
+        appStore.statusText = 'Ready';
+      } else {
+        appStore.statusText = 'Stopped';
+      }
     } catch (e) {
+      const wasCancelled = cancelledRequestId === reqId;
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      flushStreamChunk();
       appStore.pushMessage(convId, {
         id: `e-${Date.now()}`,
         role: 'assistant',
-        content: `Error: ${e instanceof Error ? e.message : String(e)}`,
+        content: wasCancelled
+          ? streamingText || 'Generation stopped by user.'
+          : `Error: ${e instanceof Error ? e.message : String(e)}`,
         timestamp: new Date().toISOString(),
-        status: 'error',
-        verification: 'not performed'
+        status: wasCancelled ? 'cancelled' : 'error',
+        tokensUsed: null,
+        verification: wasCancelled ? 'unverified (cancelled mid-stream)' : 'not performed'
       });
-      appStore.statusText = 'Error';
+      appStore.statusText = wasCancelled ? 'Stopped' : 'Error';
     } finally {
-      streamingText = '';
-      pendingChunk = '';
-      appStore.busy = false;
-      queueMicrotask(() => feedEl?.scrollTo({ top: feedEl.scrollHeight, behavior: 'smooth' }));
+      if (activeRequestId === reqId) {
+        activeRequestId = null;
+        activeStreamConvId = null;
+        streamingText = '';
+        pendingChunk = '';
+        appStore.busy = false;
+      }
+      if (active.id === convId) {
+        queueMicrotask(() => feedEl?.scrollTo({ top: feedEl.scrollHeight, behavior: 'smooth' }));
+      }
     }
   }
 
   async function stop() {
-    await emergencyStop();
+    const reqId = activeRequestId;
+    cancelledRequestId = reqId;
+    appStore.statusText = 'Stopped';
+    await emergencyStop(reqId ?? undefined);
     appStore.busy = false;
     appStore.statusText = 'Stopped';
   }
@@ -176,7 +245,9 @@
     try {
       await navigator.clipboard.writeText(text);
       copiedId = id;
-      setTimeout(() => {
+      if (copyTimer) clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => {
+        copyTimer = null;
         if (copiedId === id) copiedId = null;
       }, 1500);
     } catch {
@@ -404,7 +475,7 @@
                   {#if msg.durationMs !== undefined}
                     <span class="mono">{msg.durationMs} ms</span>
                   {/if}
-                  {#if msg.tokensUsed !== undefined}
+                  {#if msg.tokensUsed !== undefined && msg.tokensUsed !== null}
                     <span class="mono">{msg.tokensUsed} tok</span>
                   {/if}
                   {#if msg.verification}
@@ -463,7 +534,7 @@
               </div>
             {/if}
           {/each}
-          {#if appStore.busy}
+          {#if appStore.busy && active.id === activeStreamConvId}
             <div class="space-y-1.5 motion-message" data-testid="chat-streaming-bubble">
               <div class="orch-prose text-[15px] leading-relaxed text-[var(--text)]">
                 {#if streamingText}

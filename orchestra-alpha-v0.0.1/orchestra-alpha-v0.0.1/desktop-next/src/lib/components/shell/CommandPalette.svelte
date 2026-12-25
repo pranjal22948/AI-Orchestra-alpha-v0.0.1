@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { Search, ArrowRight } from 'lucide-svelte';
   import { appStore } from '../../stores/app.svelte';
   import type { WorkspaceId } from '../../types/orchestra';
@@ -6,6 +7,7 @@
   let query = $state('');
   let activeIdx = $state(0);
   let inputEl = $state<HTMLInputElement | null>(null);
+  let focusTimer: ReturnType<typeof setTimeout> | null = null;
 
   const actions: Array<{ label: string; group: string; run: () => void }> = [
     { label: 'Go to Home', group: 'Navigate', run: () => (appStore.workspace = 'home' as WorkspaceId) },
@@ -31,7 +33,21 @@
     if (appStore.paletteOpen) {
       query = '';
       activeIdx = 0;
-      setTimeout(() => inputEl?.focus(), 10);
+      if (focusTimer) clearTimeout(focusTimer);
+      focusTimer = setTimeout(() => {
+        focusTimer = null;
+        inputEl?.focus();
+      }, 10);
+    } else if (focusTimer) {
+      clearTimeout(focusTimer);
+      focusTimer = null;
+    }
+  });
+
+  onDestroy(() => {
+    if (focusTimer) {
+      clearTimeout(focusTimer);
+      focusTimer = null;
     }
   });
 

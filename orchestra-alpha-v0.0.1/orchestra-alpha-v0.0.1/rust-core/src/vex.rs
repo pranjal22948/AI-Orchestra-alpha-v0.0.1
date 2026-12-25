@@ -198,6 +198,41 @@ pub fn open(path: &Path) -> std::result::Result<Connection, String> {
         )
         .map_err(|e| format!("cannot migrate experience schema: {e}"))?;
     }
+    // SQLite FTS5 full-text index synchronized via triggers (CONT-18).
+    let fts_existed: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'experiences_fts'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    conn.execute_batch(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS experiences_fts USING fts5(
+            task, model, strategy, evidence,
+            content='experiences',
+            content_rowid='id',
+            tokenize='porter unicode61'
+        );
+        CREATE TRIGGER IF NOT EXISTS experiences_fts_ai AFTER INSERT ON experiences BEGIN
+            INSERT INTO experiences_fts(rowid, task, model, strategy, evidence)
+            VALUES (new.id, new.task, new.model, new.strategy, new.evidence);
+        END;
+        CREATE TRIGGER IF NOT EXISTS experiences_fts_ad AFTER DELETE ON experiences BEGIN
+            INSERT INTO experiences_fts(experiences_fts, rowid, task, model, strategy, evidence)
+            VALUES ('delete', old.id, old.task, old.model, old.strategy, old.evidence);
+        END;
+        CREATE TRIGGER IF NOT EXISTS experiences_fts_au AFTER UPDATE ON experiences BEGIN
+            INSERT INTO experiences_fts(experiences_fts, rowid, task, model, strategy, evidence)
+            VALUES ('delete', old.id, old.task, old.model, old.strategy, old.evidence);
+            INSERT INTO experiences_fts(rowid, task, model, strategy, evidence)
+            VALUES (new.id, new.task, new.model, new.strategy, new.evidence);
+        END;",
+    )
+    .map_err(|e| format!("cannot initialize VEX FTS5 index: {e}"))?;
+    if fts_existed == 0 {
+        conn.execute("INSERT INTO experiences_fts(experiences_fts) VALUES('rebuild')", [])
+            .map_err(|e| format!("cannot rebuild VEX FTS5 index: {e}"))?;
+    }
     Ok(conn)
 }
 
@@ -379,6 +414,53 @@ pub fn list_experiences(
         for r in rows {
             out.push(r.map_err(|e| e.to_string())?);
         }
+    }
+    Ok(out)
+}
+
+/// Sanitize a free-text query into safe quoted FTS5 prefix tokens so special
+/// characters (`"`, `*`, `:`, boolean keywords) cannot cause syntax errors.
+fn build_fts5_query(raw: &str) -> Option<String> {
+    let tokens: Vec<String> = raw
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|t| !t.is_empty() && t.chars().any(char::is_alphanumeric))
+        .take(12)
+        .map(|t| format!("\"{}\"*", t.replace('"', "")))
+        .collect();
+    if tokens.is_empty() {
+        None
+    } else {
+        Some(tokens.join(" "))
+    }
+}
+
+/// Full-text search over VEX experiences using SQLite FTS5 (`bm25` ranked).
+pub fn search_experiences(
+    conn: &Connection,
+    query: &str,
+    limit: usize,
+) -> std::result::Result<Vec<ExperienceRecord>, String> {
+    let limit = limit.clamp(1, 200) as i64;
+    let Some(fts_query) = build_fts5_query(query) else {
+        return list_experiences(conn, limit as usize, None);
+    };
+    let sql = format!(
+        "SELECT e.id, e.created_at_unix, e.task, e.task_hash, e.model, e.strategy,
+                e.outcome, e.verifier, e.evidence, e.tokens, e.latency_ms,
+                e.prev_hash, e.entry_hash, e.status, e.status_reason
+         FROM experiences_fts f
+         JOIN experiences e ON e.id = f.rowid
+         WHERE experiences_fts MATCH ?1
+         ORDER BY bm25(experiences_fts), e.id DESC
+         LIMIT ?2"
+    );
+    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![fts_query, limit], row_to_record)
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r.map_err(|e| e.to_string())?);
     }
     Ok(out)
 }
@@ -1058,6 +1140,50 @@ mod tests {
         assert_eq!(tampered["reuse_recommended"], false);
         assert_eq!(tampered["chain_valid"], false);
         assert!(tampered["matches"].as_array().unwrap().is_empty());
+        let _ = fs::remove_dir_all(db.parent().unwrap());
+    }
+
+    #[test]
+    fn fts5_search_ranks_and_sanitizes_queries() {
+        let db = temp_db("fts5");
+        let conn = open(&db).unwrap();
+        let a = add_experience(
+            &conn,
+            &sample(
+                "Calculate deterministic arithmetic multiplication 42 * 13",
+                "verified_success",
+                "deterministic-recompute",
+                "exact product 546 verified with 0 tokens",
+                Some(0),
+            ),
+        )
+        .unwrap();
+        let _b = add_experience(
+            &conn,
+            &sample(
+                "Inspect GGUF v3 header metadata for Qwen2.5",
+                "verified_success",
+                "gguf-header-parser",
+                "24 blocks 32768 context",
+                Some(0),
+            ),
+        )
+        .unwrap();
+        let hits = search_experiences(&conn, "multiplication 546", 10).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, a.id);
+
+        // Special FTS5 characters must never trigger syntax errors.
+        let safe = search_experiences(&conn, "Qwen2.5: (***) --", 10).unwrap();
+        assert_eq!(safe.len(), 1);
+        assert!(safe[0].task.contains("GGUF"));
+        let op_safe = search_experiences(&conn, "\"OR\" NOT NEAR/3 (***)", 10).unwrap();
+        assert!(op_safe.is_empty());
+
+        // Deleting a row removes it cleanly from the FTS5 index via trigger.
+        delete_experience(&conn, a.id).unwrap();
+        let after_del = search_experiences(&conn, "multiplication", 10).unwrap();
+        assert!(after_del.is_empty());
         let _ = fs::remove_dir_all(db.parent().unwrap());
     }
 }

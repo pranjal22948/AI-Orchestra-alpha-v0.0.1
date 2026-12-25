@@ -5,7 +5,12 @@
   import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
   import { CanvasRenderer } from 'echarts/renderers';
   import { appStore } from '../lib/stores/app.svelte';
-  import { listModels, type DiscoveredModel } from '../lib/services/backend';
+  import {
+    inspectOllamaGguf,
+    listModels,
+    type DiscoveredModel,
+    type GgufMetadata
+  } from '../lib/services/backend';
 
   echarts.use([BarChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
 
@@ -29,8 +34,33 @@
   let selectedModelId = $state('dense-14b');
   let contextLen = $state(8192);
   let installedModels = $state<DiscoveredModel[]>([]);
+  let inspectedGguf = $state<GgufMetadata | null>(null);
+  let ggufError = $state<string | null>(null);
+  let inspectingGguf = $state(false);
   let chartEl = $state<HTMLDivElement | null>(null);
   let chart: echarts.ECharts | null = null;
+
+  async function inspectModelGguf(name: string) {
+    inspectingGguf = true;
+    ggufError = null;
+    try {
+      inspectedGguf = await inspectOllamaGguf(name);
+    } catch (e) {
+      inspectedGguf = null;
+      ggufError = String(e);
+    } finally {
+      inspectingGguf = false;
+    }
+  }
+
+  function applyGgufToPlanner() {
+    if (!inspectedGguf) return;
+    const match = models.find((m) => m.id === inspectedGguf!.modelName);
+    if (match) selectedModelId = match.id;
+    if (inspectedGguf.contextLength) {
+      contextLen = inspectedGguf.contextLength >= 32768 ? 32768 : inspectedGguf.contextLength >= 8192 ? 8192 : 4096;
+    }
+  }
 
   const active = $derived(profiles.find((p) => p.id === selectedId) ?? profiles[0]);
   const activeModel = $derived(models.find((m) => m.id === selectedModelId) ?? models[0]);
@@ -95,7 +125,12 @@
     if (!chartEl) return;
     chart = echarts.init(chartEl);
     renderChart();
-    listModels().then((m) => (installedModels = m)).catch(() => {});
+    listModels()
+      .then((m) => {
+        installedModels = m;
+        if (m.length > 0) void inspectModelGguf(m[0].name);
+      })
+      .catch(() => {});
     const onResize = () => chart?.resize();
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
@@ -176,6 +211,7 @@
               <th class="text-left py-1.5">Disk Size</th>
               <th class="text-left py-1.5">Backend</th>
               <th class="text-left py-1.5">Status</th>
+              <th class="text-right py-1.5">GGUF Header</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-[var(--border)] mono text-[12px]">
@@ -188,10 +224,52 @@
                 <td class="py-1.5 text-[var(--text-secondary)]">{(im.sizeBytes / 1e6).toFixed(1)} MB</td>
                 <td class="py-1.5 text-[var(--text-muted)]">ollama (loopback)</td>
                 <td class="py-1.5 text-[var(--success)]">available · click to plan</td>
+                <td class="py-1.5 text-right">
+                  <button
+                    type="button"
+                    data-testid="compute-inspect-gguf"
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      void inspectModelGguf(im.name);
+                    }}
+                    class="h-7 px-2.5 rounded-md border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] text-[11px] text-[var(--text)] cursor-pointer"
+                  >
+                    {inspectingGguf ? 'Reading...' : 'Inspect GGUF'}
+                  </button>
+                </td>
               </tr>
             {/each}
           </tbody>
         </table>
+      {/if}
+      {#if inspectedGguf}
+        <div class="mt-2 p-3 rounded-lg border border-[var(--accent)]/40 bg-[var(--bg)] space-y-2" data-testid="gguf-metadata-panel">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="text-[12.5px] font-semibold text-[var(--text)]">
+              Measured GGUF v{inspectedGguf.ggufVersion} Header · <span class="mono text-[var(--accent)]">{inspectedGguf.name ?? inspectedGguf.modelName}</span>
+            </div>
+            <button
+              type="button"
+              onclick={applyGgufToPlanner}
+              class="h-7 px-2.5 rounded-md border border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] text-[11px] cursor-pointer"
+            >
+              Apply to Host Planner
+            </button>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 mono text-[11.5px]">
+            <div><span class="text-[var(--text-muted)]">arch:</span> {inspectedGguf.architecture ?? 'n/a'}</div>
+            <div><span class="text-[var(--text-muted)]">layers:</span> {inspectedGguf.blockCount ?? 'n/a'}</div>
+            <div><span class="text-[var(--text-muted)]">ctx max:</span> {inspectedGguf.contextLength ?? 'n/a'}</div>
+            <div><span class="text-[var(--text-muted)]">embed:</span> {inspectedGguf.embeddingLength ?? 'n/a'}</div>
+            <div><span class="text-[var(--text-muted)]">kv heads:</span> {inspectedGguf.kvHeads ?? 'n/a'}</div>
+            <div><span class="text-[var(--text-muted)]">tensors:</span> {inspectedGguf.tensorCount}</div>
+          </div>
+          <div class="mono text-[11px] text-[var(--text-muted)]">
+            tokenizer: {inspectedGguf.tokenizerModel ?? 'unknown'} · blob: {(inspectedGguf.blobBytes / (1024 * 1024)).toFixed(1)} MiB · parsed via bounded orchestra-core aie-gguf
+          </div>
+        </div>
+      {:else if ggufError}
+        <div class="text-[11.5px] text-[var(--warning)] mono">{ggufError}</div>
       {/if}
     </div>
 
