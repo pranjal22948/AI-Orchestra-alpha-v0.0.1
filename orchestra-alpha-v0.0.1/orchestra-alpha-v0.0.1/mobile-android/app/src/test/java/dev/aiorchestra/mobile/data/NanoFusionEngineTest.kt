@@ -397,4 +397,63 @@ class NanoFusionEngineTest {
             NanoFusionEngine.decideRoute(NanoLabConfig(profile = "Maximum Performance"), hw(), flagshipTopology, true, true, true, false).selectedBackend
         )
     }
+
+    @Test
+    fun enforcePrivacyPolicy_blocksRemoteAndUnknownBackendsFailClosed() {
+        var remoteCalls = 0
+        fun dispatchWithSpy(decision: RoutingDecision, mode: OperatingPrivacyMode): RoutingDecision {
+            val safe = NanoFusionEngine.enforcePrivacyPolicy(decision, mode)
+            if (NanoFusionEngine.isRemoteExecutionPermitted(safe, mode)) {
+                remoteCalls++
+            }
+            return safe
+        }
+
+        // 1. PHONE_ONLY and STRICT_OFFLINE never permit remote transmission even if laptop_ollama_stream requested
+        for (mode in listOf(OperatingPrivacyMode.PHONE_ONLY, OperatingPrivacyMode.STRICT_OFFLINE)) {
+            val blocked = dispatchWithSpy(RoutingDecision("laptop_ollama_stream", "pinned"), mode)
+            assertEquals("privacy_blocked", blocked.selectedBackend)
+            assertFalse(NanoFusionEngine.isRemoteExecutionPermitted(blocked, mode))
+        }
+
+        // 2. Unknown backend identifiers fail closed regardless of privacy mode
+        for (mode in OperatingPrivacyMode.values()) {
+            val unknown = dispatchWithSpy(RoutingDecision("untrusted_cloud_backend", "injected"), mode)
+            assertEquals("privacy_blocked", unknown.selectedBackend)
+            assertFalse(NanoFusionEngine.isRemoteExecutionPermitted(unknown, mode))
+        }
+
+        // 3. Thermal throttling and low battery never silently enable remote inference
+        val thermal = NanoFusionEngine.decideRoute(
+            NanoLabConfig(profile = "Automatic", thermalAutoThrottle = true),
+            hw(thermalStatus = "Critical"),
+            flagshipTopology,
+            qwenLocalOnline = false,
+            geminiAvailable = false,
+            laptopOnline = true,
+            isDeterministic = false
+        )
+        assertEquals("on_device_reflex", thermal.selectedBackend)
+        assertFalse(NanoFusionEngine.isRemoteExecutionPermitted(thermal, OperatingPrivacyMode.AUTOMATIC))
+
+        val lowBattery = NanoFusionEngine.decideRoute(
+            NanoLabConfig(profile = "Battery Saver", batteryFloorPct = 20),
+            hw(batteryPct = 10, isCharging = false),
+            flagshipTopology,
+            qwenLocalOnline = false,
+            geminiAvailable = false,
+            laptopOnline = true,
+            isDeterministic = false
+        )
+        assertEquals("on_device_reflex", lowBattery.selectedBackend)
+        assertFalse(NanoFusionEngine.isRemoteExecutionPermitted(lowBattery, OperatingPrivacyMode.AUTOMATIC))
+
+        // Zero remote calls occurred for all denied/local cases
+        assertEquals(0, remoteCalls)
+
+        // 4. Explicit permitted mode allows laptop_ollama_stream
+        val allowed = dispatchWithSpy(RoutingDecision("laptop_ollama_stream", "allowed"), OperatingPrivacyMode.PHONE_FIRST)
+        assertEquals("laptop_ollama_stream", allowed.selectedBackend)
+        assertEquals(1, remoteCalls)
+    }
 }

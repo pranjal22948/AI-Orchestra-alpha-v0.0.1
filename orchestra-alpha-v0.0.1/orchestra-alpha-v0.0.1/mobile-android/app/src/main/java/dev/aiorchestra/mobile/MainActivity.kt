@@ -370,8 +370,11 @@ private fun OrchestraApp(
                     onChangeCoopMode = { coopMode = it },
                     onStop = {
                         cancelFlag.set(true)
+                        LlamaNativeEngine.cancel()
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        scope.launch { OrchestraClient.cancelServerActive(pairingToken) }
+                        if (jarvisSettings.privacyMode.allowLaptop) {
+                            scope.launch { OrchestraClient.cancelServerActive(pairingToken) }
+                        }
                     },
                     onClear = {
                         messages = emptyList()
@@ -635,7 +638,7 @@ private fun OrchestraApp(
                                     ) else m
                                 }
                             } else {
-                                val decision = if (routingMode == "Laptop") {
+                                val rawDecision = if (routingMode == "Laptop") {
                                     if (!jarvisSettings.privacyMode.allowLaptop) {
                                         RoutingDecision("privacy_blocked", "Laptop Bridge blocked by ${jarvisSettings.privacyMode.label} privacy policy.")
                                     } else {
@@ -652,6 +655,7 @@ private fun OrchestraApp(
                                         isDeterministic = false
                                     )
                                 }
+                                val decision = NanoFusionEngine.enforcePrivacyPolicy(rawDecision, jarvisSettings.privacyMode)
                                 when (decision.selectedBackend) {
                                     "qwen_local_cpu" -> {
                                         val streamId = UUID.randomUUID().toString()

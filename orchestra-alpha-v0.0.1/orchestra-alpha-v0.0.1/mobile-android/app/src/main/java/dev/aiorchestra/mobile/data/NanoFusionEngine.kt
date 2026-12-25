@@ -195,4 +195,45 @@ object NanoFusionEngine {
                     RoutingDecision("on_device_reflex", "Offline; deterministic Reflex active.", threads)
         }
     }
+
+    private val knownBackends = setOf(
+        "on_device_reflex",
+        "qwen_local_cpu",
+        "gemini_nano_aicore",
+        "coop_parallel",
+        "laptop_ollama_stream",
+        "privacy_blocked"
+    )
+
+    /**
+     * Final privacy-gate boundary before any inference dispatch:
+     * - Blocks remote Laptop Bridge transmission when [privacyMode.allowLaptop] is false
+     *   (STRICT_OFFLINE, PHONE_ONLY).
+     * - Fails closed on any unknown backend identifier.
+     */
+    fun enforcePrivacyPolicy(
+        decision: RoutingDecision,
+        privacyMode: OperatingPrivacyMode
+    ): RoutingDecision {
+        if (decision.selectedBackend !in knownBackends) {
+            return RoutingDecision(
+                selectedBackend = "privacy_blocked",
+                reason = "Unknown backend '${decision.selectedBackend}' blocked (fail-closed).",
+                effectiveThreads = 0
+            )
+        }
+        if (decision.selectedBackend == "laptop_ollama_stream" && !privacyMode.allowLaptop) {
+            return RoutingDecision(
+                selectedBackend = "privacy_blocked",
+                reason = "Remote Laptop Bridge blocked by ${privacyMode.label} privacy policy.",
+                effectiveThreads = 0
+            )
+        }
+        return decision
+    }
+
+    fun isRemoteExecutionPermitted(
+        decision: RoutingDecision,
+        privacyMode: OperatingPrivacyMode
+    ): Boolean = enforcePrivacyPolicy(decision, privacyMode).selectedBackend == "laptop_ollama_stream"
 }

@@ -108,15 +108,33 @@ object LlamaNativeEngine {
                 error = loadError ?: "No model loaded in native JNI engine."
             )
         }
-        val t0 = System.nanoTime()
+        val formatted = formatChatMl(systemPrompt, userPrompt)
+        runStreamingSession(
+            formattedPrompt = formatted,
+            maxTokens = maxTokens,
+            onPartial = onPartial,
+            emitDispatcher = Dispatchers.Main.immediate,
+            runner = { p, maxTok, cb -> nativeGenerateStream(p, maxTok, cb) }
+        )
+    }
+
+    internal suspend fun runStreamingSession(
+        formattedPrompt: String,
+        maxTokens: Int,
+        onPartial: suspend (String) -> Unit,
+        emitDispatcher: kotlin.coroutines.CoroutineContext = Dispatchers.Unconfined,
+        clockNs: () -> Long = System::nanoTime,
+        runner: (String, Int, LlamaTokenCallback) -> String
+    ): LlamaNativeResult {
+        val t0 = clockNs()
         var ttftMs = -1L
         var lastEmitNs = 0L
+        var lastEmitted: String? = null
         var chunks = 0
         val acc = StringBuilder()
-        val formatted = formatChatMl(systemPrompt, userPrompt)
         val result = runCatching {
-            nativeGenerateStream(formatted, maxTokens) { piece ->
-                val now = System.nanoTime()
+            runner(formattedPrompt, maxTokens, LlamaTokenCallback { piece ->
+                val now = clockNs()
                 if (ttftMs < 0L) {
                     ttftMs = ((now - t0) / 1_000_000L).coerceAtLeast(1L)
                 }
@@ -126,21 +144,24 @@ object LlamaNativeEngine {
                 if (now - lastEmitNs >= 50_000_000L || chunks == 1) {
                     lastEmitNs = now
                     val snapshot = acc.toString()
-                    kotlinx.coroutines.runBlocking(Dispatchers.Main.immediate) {
+                    lastEmitted = snapshot
+                    kotlinx.coroutines.runBlocking(emitDispatcher) {
                         onPartial(snapshot)
                     }
                 }
-            }
+            })
         }
-        val ms = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(1L)
-        if (result.isFailure) {
+        val ms = ((clockNs() - t0) / 1_000_000L).coerceAtLeast(1L)
+        return if (result.isFailure) {
             LlamaNativeResult(false, acc.toString(), ttftMs, ms, chunks, result.exceptionOrNull()?.message)
         } else {
             val finalTxt = result.getOrDefault(acc.toString())
             if (finalTxt.startsWith("[error:")) {
                 LlamaNativeResult(false, "", ttftMs, ms, chunks, finalTxt)
             } else {
-                onPartial(finalTxt)
+                if (finalTxt.isNotEmpty() && finalTxt != lastEmitted) {
+                    onPartial(finalTxt)
+                }
                 LlamaNativeResult(finalTxt.isNotEmpty(), finalTxt, ttftMs, ms, chunks)
             }
         }

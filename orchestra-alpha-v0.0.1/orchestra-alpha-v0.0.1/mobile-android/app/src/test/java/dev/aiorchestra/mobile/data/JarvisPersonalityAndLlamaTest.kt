@@ -94,4 +94,80 @@ class JarvisPersonalityAndLlamaTest {
         LlamaNativeEngine.unload()
         LlamaNativeEngine.cancel()
     }
+
+    @Test
+    fun llamaStreamingSession_deliversThrottledPartialsWithoutDuplicatingFinal() {
+        val partials = mutableListOf<String>()
+        var fakeClock = 1_000_000_000L // 1s
+        val result = kotlinx.coroutines.runBlocking {
+            LlamaNativeEngine.runStreamingSession(
+                formattedPrompt = "test",
+                maxTokens = 16,
+                onPartial = { partials.add(it) },
+                clockNs = { fakeClock }
+            ) { _, _, cb ->
+                fakeClock += 10_000_000L // +10ms (chunk 1 -> always emitted)
+                cb.onToken("Hel")
+                fakeClock += 10_000_000L // +10ms (throttled)
+                cb.onToken("lo ")
+                fakeClock += 60_000_000L // +60ms (>=50ms -> emitted)
+                cb.onToken("world")
+                fakeClock += 10_000_000L // +10ms (throttled, flushed once at end)
+                cb.onToken("!")
+                "Hello world!"
+            }
+        }
+        assertTrue(result.ok)
+        assertEquals("Hello world!", result.text)
+        assertEquals(4, result.chunkCount)
+        assertEquals(listOf("Hel", "Hello world", "Hello world!"), partials)
+    }
+
+    @Test
+    fun llamaStreamingSession_surfacesNativeErrorsAndPreservesPartialOnException() {
+        val errResult = kotlinx.coroutines.runBlocking {
+            LlamaNativeEngine.runStreamingSession(
+                formattedPrompt = "overflow",
+                maxTokens = 16,
+                onPartial = {}
+            ) { _, _, _ -> "[error: prompt exceeds context length]" }
+        }
+        assertFalse(errResult.ok)
+        assertEquals("", errResult.text)
+        assertEquals("[error: prompt exceeds context length]", errResult.error)
+
+        val exResult = kotlinx.coroutines.runBlocking {
+            LlamaNativeEngine.runStreamingSession(
+                formattedPrompt = "boom",
+                maxTokens = 16,
+                onPartial = {}
+            ) { _, _, cb ->
+                cb.onToken("partial ")
+                throw IllegalStateException("native fault")
+            }
+        }
+        assertFalse(exResult.ok)
+        assertEquals("partial ", exResult.text)
+        assertEquals("native fault", exResult.error)
+    }
+
+    @Test
+    fun llamaStreamingSession_preservesPartialOutputOnCancellation() {
+        val partials = mutableListOf<String>()
+        val result = kotlinx.coroutines.runBlocking {
+            LlamaNativeEngine.runStreamingSession(
+                formattedPrompt = "cancel-me",
+                maxTokens = 64,
+                onPartial = { partials.add(it) }
+            ) { _, _, cb ->
+                cb.onToken("First ")
+                cb.onToken("part")
+                // Simulate native loop breaking early on cancellation and returning partial text
+                "First part"
+            }
+        }
+        assertTrue(result.ok)
+        assertEquals("First part", result.text)
+        assertEquals("First part", partials.last())
+    }
 }
