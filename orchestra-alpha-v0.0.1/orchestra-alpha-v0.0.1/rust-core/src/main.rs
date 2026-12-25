@@ -1897,12 +1897,14 @@ fn main() -> Result<()> {
         }
         Some("shield") if a.len() >= 2 => match a[1].as_str() {
             "default-policy" => {
+                let _ = parse_cli_flags(&a[2..], &[], &[]).map_err(|e| err(&e))?;
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&shield::Policy::default_policy().to_json())?
                 );
             }
             "lint" if a.len() >= 3 => {
+                let _ = parse_cli_flags(&a[3..], &[], &[]).map_err(|e| err(&e))?;
                 let policy = shield::Policy::load(Path::new(&a[2])).map_err(|e| err(&e))?;
                 let report = shield::lint_policy(&policy);
                 let ok = report["valid"].as_bool().unwrap_or(false);
@@ -1912,19 +1914,16 @@ fn main() -> Result<()> {
                 }
             }
             "evaluate" if a.len() >= 4 => {
-                let flag = |name: &str| {
-                    a.windows(2)
-                        .find(|w| w[0] == name)
-                        .map(|w| w[1].clone())
-                };
-                let policy = match flag("--policy") {
+                let parsed = parse_cli_flags(&a[4..], &["--policy", "--actor", "--audit"], &[])
+                    .map_err(|e| err(&e))?;
+                let policy = match parsed.get("--policy") {
                     Some(p) => shield::Policy::load(Path::new(&p)).map_err(|e| err(&e))?,
                     None => shield::Policy::default_policy(),
                 };
-                let actor = flag("--actor").unwrap_or_else(|| "cli".into());
+                let actor = parsed.get("--actor").unwrap_or_else(|| "cli".into());
                 let decision = shield::evaluate(&policy, &a[2], &a[3]).map_err(|e| err(&e))?;
                 let mut out = decision.to_json();
-                if let Some(audit_path) = flag("--audit") {
+                if let Some(audit_path) = parsed.get("--audit") {
                     let entry = shield::append_audit(Path::new(&audit_path), &actor, &decision)
                         .map_err(|e| err(&e))?;
                     out["audit_entry"] = entry.to_json();
@@ -1932,6 +1931,7 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&out)?);
             }
             "audit-verify" if a.len() >= 3 => {
+                let _ = parse_cli_flags(&a[3..], &[], &[]).map_err(|e| err(&e))?;
                 println!(
                     "{}",
                     serde_json::to_string_pretty(
@@ -2065,23 +2065,43 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&rec.to_json())?);
             }
             "approval-consume" => {
-                let flag = |name: &str| {
-                    a.windows(2)
-                        .find(|w| w[0] == name)
-                        .map(|w| w[1].clone())
-                };
+                let parsed = parse_cli_flags(
+                    &a[2..],
+                    &[
+                        "--store",
+                        "--audit",
+                        "--id",
+                        "--token",
+                        "--action",
+                        "--resource",
+                        "--scope",
+                        "--content-sha256",
+                        "--nonce",
+                    ],
+                    &[],
+                )
+                .map_err(|e| err(&e))?;
                 let cfg = storage::StorageConfig::load_or_default(None).map_err(|e| err(&e))?;
-                let store_path = flag("--store")
+                let store_path = parsed
+                    .get("--store")
                     .map(PathBuf::from)
                     .unwrap_or_else(|| cfg.audit_dir.join("shield-approvals.json"));
-                let audit_path = flag("--audit").map(PathBuf::from);
-                let approval_id = flag("--id").ok_or_else(|| err("approval-consume requires --id"))?;
-                let token = flag("--token");
-                let action = flag("--action").ok_or_else(|| err("approval-consume requires --action"))?;
-                let resource = flag("--resource").ok_or_else(|| err("approval-consume requires --resource"))?;
-                let scope = flag("--scope").ok_or_else(|| err("approval-consume requires --scope"))?;
-                let content_sha256 = flag("--content-sha256");
-                let nonce = flag("--nonce").ok_or_else(|| err("approval-consume requires --nonce"))?;
+                let audit_path = parsed.get("--audit").map(PathBuf::from);
+                let approval_id = parsed.require("--id", "approval-consume").map_err(|e| err(&e))?;
+                let token = parsed.get("--token");
+                let action = parsed
+                    .require("--action", "approval-consume")
+                    .map_err(|e| err(&e))?;
+                let resource = parsed
+                    .require("--resource", "approval-consume")
+                    .map_err(|e| err(&e))?;
+                let scope = parsed
+                    .require("--scope", "approval-consume")
+                    .map_err(|e| err(&e))?;
+                let content_sha256 = parsed.get("--content-sha256");
+                let nonce = parsed
+                    .require("--nonce", "approval-consume")
+                    .map_err(|e| err(&e))?;
                 let rec = shield::consume_scoped_approval(
                     &store_path,
                     audit_path.as_deref(),
@@ -2148,25 +2168,38 @@ fn main() -> Result<()> {
                         "usage: shield approve [--policy FILE] [--actor NAME] [--audit FILE] [--approvals DB] [--ttl-secs N] -- PROGRAM [ARGS...] | shield exec [--policy FILE] [--actor NAME] [--audit FILE] [--approvals DB] [--approval TOKEN] [--timeout-ms N] [--max-output-bytes N] [--cwd DIR] -- PROGRAM [ARGS...]",
                     ));
                 }
-                let flag = |name: &str| {
-                    before
-                        .windows(2)
-                        .find(|w| w[0] == name)
-                        .map(|w| w[1].clone())
+                let allowed: &[&str] = if a[1] == "approve" {
+                    &["--policy", "--actor", "--audit", "--approvals", "--ttl-secs"]
+                } else {
+                    &[
+                        "--policy",
+                        "--actor",
+                        "--audit",
+                        "--approvals",
+                        "--approval",
+                        "--timeout-ms",
+                        "--max-output-bytes",
+                        "--cwd",
+                    ]
                 };
-                let policy = match flag("--policy") {
+                let parsed = parse_cli_flags(&before[2..], allowed, &[]).map_err(|e| err(&e))?;
+                let policy = match parsed.get("--policy") {
                     Some(p) => shield::Policy::load(Path::new(&p)).map_err(|e| err(&e))?,
                     None => shield::Policy::default_policy(),
                 };
-                let audit = flag("--audit").map(PathBuf::from);
-                let approvals_db = flag("--approvals")
+                let audit = parsed.get("--audit").map(PathBuf::from);
+                let approvals_db = parsed
+                    .get("--approvals")
                     .map(PathBuf::from)
                     .unwrap_or_else(enforce::default_approvals_db);
                 if a[1] == "approve" {
-                    let actor = flag("--actor").unwrap_or_else(|| "approver".into());
-                    let ttl_secs = flag("--ttl-secs")
-                        .and_then(|s| s.parse().ok())
-                        .unwrap_or_else(enforce::default_ttl_secs);
+                    let actor = parsed.get("--actor").unwrap_or_else(|| "approver".into());
+                    let ttl_secs = match parsed.get("--ttl-secs") {
+                        Some(raw) => raw
+                            .parse()
+                            .map_err(|_| err("shield approve --ttl-secs must be an unsigned integer"))?,
+                        None => enforce::default_ttl_secs(),
+                    };
                     let req = enforce::ApproveRequest {
                         argv,
                         policy,
@@ -2178,14 +2211,21 @@ fn main() -> Result<()> {
                     let out = enforce::approve_request(&req)?;
                     println!("{}", serde_json::to_string_pretty(&out)?);
                 } else {
-                    let actor = flag("--actor").unwrap_or_else(|| "cli".into());
-                    let timeout_ms = flag("--timeout-ms")
-                        .and_then(|s| s.parse().ok())
-                        .unwrap_or_else(enforce::default_timeout_ms);
-                    let max_output_bytes = flag("--max-output-bytes")
-                        .and_then(|s| s.parse().ok())
-                        .unwrap_or_else(enforce::default_max_output_bytes);
-                    let cwd = flag("--cwd")
+                    let actor = parsed.get("--actor").unwrap_or_else(|| "cli".into());
+                    let timeout_ms = match parsed.get("--timeout-ms") {
+                        Some(raw) => raw
+                            .parse()
+                            .map_err(|_| err("shield exec --timeout-ms must be an unsigned integer"))?,
+                        None => enforce::default_timeout_ms(),
+                    };
+                    let max_output_bytes = match parsed.get("--max-output-bytes") {
+                        Some(raw) => raw.parse().map_err(|_| {
+                            err("shield exec --max-output-bytes must be an unsigned integer")
+                        })?,
+                        None => enforce::default_max_output_bytes(),
+                    };
+                    let cwd = parsed
+                        .get("--cwd")
                         .map(PathBuf::from)
                         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
                     let req = enforce::ExecRequest {
@@ -2194,7 +2234,7 @@ fn main() -> Result<()> {
                         actor,
                         audit,
                         approvals_db,
-                        approval_token: flag("--approval"),
+                        approval_token: parsed.get("--approval"),
                         timeout_ms,
                         max_output_bytes,
                         cwd,

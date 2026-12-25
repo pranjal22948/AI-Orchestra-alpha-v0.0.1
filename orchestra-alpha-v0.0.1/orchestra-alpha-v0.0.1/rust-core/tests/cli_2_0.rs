@@ -693,3 +693,106 @@ fn workflow_run_stdin_executes_branching_dag_and_strips_permissions() {
         .unwrap();
     assert_eq!(merge["output_preview"], "ORCHESTRA | 9");
 }
+
+#[test]
+fn shield_cli_hardens_evaluate_approve_exec_and_consume_boundaries() {
+    // 1. shield evaluate: positional RESOURCE starting with "--policy" is NOT parsed as an option
+    let eval_ok = run_cli(&["shield", "evaluate", "shell.exec", "--policy"]);
+    assert!(
+        eval_ok.status.success(),
+        "positional flag-like resource must be evaluated safely; stderr={}",
+        String::from_utf8_lossy(&eval_ok.stderr)
+    );
+    let eval_json = parse_stdout_json(&eval_ok);
+    assert_eq!(eval_json["resource"], "--policy");
+
+    // 2. shield evaluate: duplicate --policy is rejected
+    let eval_dup = run_cli(&[
+        "shield",
+        "evaluate",
+        "shell.exec",
+        "git status",
+        "--policy",
+        "/nonexistent-a.json",
+        "--policy",
+        "/nonexistent-b.json",
+    ]);
+    assert!(!eval_dup.status.success(), "duplicate --policy must fail");
+
+    // 3. shield evaluate: unknown flag is rejected
+    let eval_unk = run_cli(&["shield", "evaluate", "shell.exec", "git status", "--evil", "1"]);
+    assert!(!eval_unk.status.success(), "unknown flag must fail");
+
+    // 4. shield approval-consume: unknown flag is rejected
+    let consume_unk = run_cli(&[
+        "shield",
+        "approval-consume",
+        "--id",
+        "apr-1",
+        "--action",
+        "shell.exec",
+        "--resource",
+        "git status",
+        "--scope",
+        "ws",
+        "--nonce",
+        "n1",
+        "--evil",
+        "1",
+    ]);
+    assert!(
+        !consume_unk.status.success(),
+        "approval-consume must reject unknown flags"
+    );
+
+    // 5. shield exec: duplicate --policy before '--' is rejected
+    let exec_dup = run_cli(&[
+        "shield",
+        "exec",
+        "--policy",
+        "/a.json",
+        "--policy",
+        "/b.json",
+        "--",
+        "git",
+        "status",
+    ]);
+    assert!(
+        !exec_dup.status.success(),
+        "duplicate --policy before '--' must fail"
+    );
+
+    // 6. shield exec: invalid --timeout-ms before '--' is rejected
+    let exec_bad_num = run_cli(&[
+        "shield",
+        "exec",
+        "--timeout-ms",
+        "not-a-number",
+        "--",
+        "git",
+        "status",
+    ]);
+    assert!(
+        !exec_bad_num.status.success(),
+        "non-numeric --timeout-ms must fail"
+    );
+
+    // 7. shield approve: '--policy /evil.json' AFTER '--' is forwarded as child argv data, NOT parsed as Orchestra --policy
+    let tmp = TempDir::new("orch-shield-ddash");
+    let db = tmp.path().join("approvals.db");
+    let appr = run_cli(&[
+        "shield",
+        "approve",
+        "--approvals",
+        db.to_str().unwrap(),
+        "--",
+        "echo",
+        "--policy",
+        "/nonexistent-evil.json",
+    ]);
+    assert!(
+        appr.status.success(),
+        "child args after '--' must never be parsed as Orchestra --policy; stderr={}",
+        String::from_utf8_lossy(&appr.stderr)
+    );
+}
