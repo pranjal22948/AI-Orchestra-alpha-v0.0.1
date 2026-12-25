@@ -17,8 +17,8 @@
 
 | Adapter | Hardware Target | Status | Notes |
 |---|---|---|---|
-| **A. `llama.cpp` CPU** | ARM64 (`i8mm`, `SVE2`, `BF16`, `asimddp`) | `PENDING APPROVAL` | Requires Android NDK (~600 MB) + GGUF transfer (`qwen2.5:0.5b` 380 MB) |
-| **B. `llama.cpp` Vulkan GPU** | PowerVR DXT-48-1536 (`Vulkan 1.4.0`) | `PENDING APPROVAL` | Vulkan compute verified; requires NDK + real driver benchmark |
+| **A. `llama.cpp` CPU** | ARMv9 (`i8mm`, `SVE2`, `BF16`, `DOTPROD`, `REPACK`) | **`LIVE (CLI)`** | **Verified offline on Pixel 10!** `qwen2.5-0.5b-q4.gguf` (`b13712`), peak **`6t: 225.60 pp64 / 65.94 tg32 t/s`**, `llama-completion` **`65.07 t/s`** (`32.2°C`, `Thermal 0`) |
+| **B. `llama.cpp` Vulkan GPU** | PowerVR DXT-48-1536 (`Vulkan 1.4.0`) | **`UNBUILT`** | Official `llama-b13712-bin-android-arm64.tar.gz` omits `libggml-vulkan.so`; requires Android NDK `r27c` build when storage/tmpfs is approved |
 | **C. LiteRT / LiteRT-LM** | Runtime Delegate | `PENDING APPROVAL` | Only `tensorflow-lite-metadata-0.1.0-rc2.jar` cached locally |
 | **D. Direct TPU Delegate** | Tensor G5 TPU | **`UNSUPPORTED`** | No public API for arbitrary custom GGUF execution on Tensor G5 TPU |
 | **E. Gemini Nano (AICore)** | System-Managed AICore (`nano-v4-full`, `32K` ctx) | **`LIVE`** | **Verified offline on Pixel 10!** `ttft=466ms`, `total=1031ms`, `3` chunks, `99.8 MiB` app PSS, `30.8°C`, `Thermal 0` |
