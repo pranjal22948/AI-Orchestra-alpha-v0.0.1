@@ -25,6 +25,7 @@ use process_control::{
     cancel_requests_in_map, normalize_request_id, ActiveRequestGuard, ActiveRequests,
 };
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
