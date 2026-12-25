@@ -24,13 +24,18 @@
 | `AND-05` | `UNIT_TEST_VERIFIED` | Added throttled ~50 ms incremental `onPartial` streaming in `LlamaNativeEngine.kt`; physical Pixel 10 verification `DEFERRED` | `70aba3a` |
 | `AND-06` | `DEFERRED` | `MainActivity.kt` lifecycle modularisation deferred to Phase 7 | — |
 
-## Phase 5 & 6 — Runtime & Desktop
-| ID | Status | Notes | Commit |
-|---|---|---|---|
-| `RUN-01` | `INTEGRATION_TEST_VERIFIED` | Non-blocking worker thread (`MAX_CONCURRENT_STREAMS = 4`) for `/api/chat/stream` | `5c0765f` |
-| `RUN-03` | `UNIT_TEST_VERIFIED` | Unified `supports_reasoning_budget` key in `rust-core/src/main.rs:1427` | `98d57cf` |
-| `DESK-01` | `UNIT_TEST_VERIFIED` | Deferred `URL.revokeObjectURL` in `Knowledge.svelte` (`setTimeout(..., 1000)`) | `ce35de6` |
-| `DESK-02` | `UNIT_TEST_VERIFIED` | Integrated verified Automation Studio + `forge_store.test.ts` (`187/187` Vitest PASS) | `ce35de6` |
+## Phase 5 & 5B — Runtime Reliability, Persistence & Efficiency
+| ID | Status | Root Cause / Notes | Files Modified | Regression Test |
+|---|---|---|---|---|
+| `RUN-01` | `INTEGRATION_TEST_VERIFIED` | Non-blocking worker thread (`MAX_CONCURRENT_STREAMS = 4`) + per-stream cancel IDs | `rust-core/src/server.rs` | `task7_independent_stream_cancellation_does_not_cancel_sibling` |
+| `RUN-02` | `UNIT_TEST_VERIFIED` | Replaced `buf[end..].ends_with(b"0\r\n\r\n")` with stateful `chunked_body_is_complete()` handling embedded sentinels, trailers, fragmented reads & malformed chunk sizes | `rust-core/src/main.rs` | `run02_chunked_framing_handles_embedded_sentinel_trailers_and_malformed_chunks` |
+| `RUN-03` | `UNIT_TEST_VERIFIED` | Unified `supports_reasoning_budget` key in `rust-core/src/main.rs:1427` with backward-compatible fallback | `rust-core/src/main.rs` | Existing routing/main suites |
+| `RUN-04` | `UNIT_TEST_VERIFIED` | Replaced fixed `{name}.tmp` / `with_extension("tmp")` with exclusive `create_new(true)` `.{name}.{pid}.{rand}.tmp` + `sync_all()` + atomic replace + failure cleanup | `rust-core/src/storage.rs`, `rust-core/src/main.rs` | `run04_atomic_write_handles_concurrency_same_basename_and_failure_cleanup` |
+| `RUN-06` | `DEFERRED` | Non-Unix process supervision verified absent (`#[cfg(not(unix))]` fails closed on CSPRNG/sentinel; Windows runtime test `DEFERRED`) | — | — |
+| `RUN-07` | `UNIT_TEST_VERIFIED` | Replaced O(N) full-file parse in `shield::append_entry` with O(1) 16 KiB tail-seek (measured 1,000 entries: `115.24s` = ~`115 ms`/append dominated by per-entry `fsync` + regex compilation; verified 100% chain integrity) and replaced permanent >2 MiB failure in Tauri `get_audit_log` with bounded 256 KiB tail-read | `rust-core/src/shield.rs`, `desktop-next/src-tauri/src/main.rs` | `run07_audit_append_200_entries_o1_tail_seek_and_verify` |
+| `SEC-06` (CLI) | `UNIT_TEST_VERIFIED` | Wired `shield emergency-stop` CLI to use `parse_cli_flags` (`SEC-01`) and invoke `enforce::revoke_all_approvals` on sibling `approvals.db` alongside JSON store | `rust-core/src/main.rs` | `sec06_revoke_all_approvals_invalidates_sqlite_tokens` |
+| `DESK-01` | `UNIT_TEST_VERIFIED` | Deferred `URL.revokeObjectURL` + reactive `$effect` re-binding `ResizeObserver` on `Knowledge.svelte` graph mode switch | `desktop-next/src/workspaces/Knowledge.svelte` | `187/187` Vitest + `tsc` 0 err + `vite build` PASS |
+| `DESK-02` | `UNIT_TEST_VERIFIED` | Integrated verified Automation Studio + `forge_store.test.ts` (`187/187` Vitest PASS) | `desktop-next/` | `automation_controller.test.ts` (`18/18`), `forge_store.test.ts` (`2/2`) |
 
 ## Deferred Physical / Remote Verification Gates
 - **Pixel 10 physical hardware (`DEFERRED`):** Native JNI inference, streaming, cancellation, airplane-mode privacy, thermal/battery, microphone/voice (device disconnected).

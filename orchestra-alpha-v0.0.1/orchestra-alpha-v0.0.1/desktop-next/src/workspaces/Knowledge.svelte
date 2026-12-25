@@ -798,19 +798,6 @@
     }
 
     if (canvasEl) {
-      const parent = canvasEl.parentElement;
-      if (parent) {
-        width = parent.clientWidth || 800;
-        height = parent.clientHeight || 560;
-        resizeObs = new ResizeObserver((entries) => {
-          for (const entry of entries) {
-            width = Math.max(320, entry.contentRect.width);
-            height = Math.max(240, entry.contentRect.height);
-            draw();
-          }
-        });
-        resizeObs.observe(parent);
-      }
       applyHierarchicalLayout();
     }
 
@@ -915,6 +902,37 @@
   });
 
   $effect(() => {
+    // Task 8: Re-bind ResizeObserver whenever mode switches back to 'graph' and canvasEl recreates.
+    const el = canvasEl;
+    if (mode !== 'graph' || !el) {
+      resizeObs?.disconnect();
+      resizeObs = null;
+      return;
+    }
+    const parent = el.parentElement;
+    if (parent) {
+      width = Math.max(320, parent.clientWidth || 800);
+      height = Math.max(240, parent.clientHeight || 560);
+      const obs = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          width = Math.max(320, entry.contentRect.width);
+          height = Math.max(240, entry.contentRect.height);
+          draw();
+        }
+      });
+      obs.observe(parent);
+      resizeObs = obs;
+      draw();
+      return () => {
+        obs.disconnect();
+        if (resizeObs === obs) resizeObs = null;
+      };
+    }
+  });
+
+  $effect(() => {
+    void mode;
+    void canvasEl;
     void search;
     void categoryFilter;
     void relationFilter;
