@@ -143,14 +143,27 @@ pub(crate) fn is_pid_alive_non_zombie(pid: u32) -> bool {
     }
 }
 
-fn process_matches_identity(tp: TrackedProcess) -> bool {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProcessIdentityState {
+    AliveMatched,
+    Exited,
+    IdentityMismatch,
+}
+
+fn check_process_identity(tp: TrackedProcess) -> ProcessIdentityState {
     if !is_pid_alive_non_zombie(tp.pid) {
-        return false;
+        return ProcessIdentityState::Exited;
     }
     if let Some(expected_ticks) = tp.start_ticks {
-        return read_proc_start_ticks(tp.pid) == Some(expected_ticks);
+        if read_proc_start_ticks(tp.pid) != Some(expected_ticks) {
+            return ProcessIdentityState::IdentityMismatch;
+        }
     }
-    true
+    ProcessIdentityState::AliveMatched
+}
+
+fn process_matches_identity(tp: TrackedProcess) -> bool {
+    check_process_identity(tp) == ProcessIdentityState::AliveMatched
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -160,6 +173,7 @@ pub(crate) struct TerminationSummary {
     pub(crate) stopped: bool,
     pub(crate) terminated: Vec<u32>,
     pub(crate) already_exited: Vec<u32>,
+    pub(crate) identity_mismatch: Vec<u32>,
     pub(crate) failed: Vec<u32>,
     pub(crate) unsupported: Vec<u32>,
 }
@@ -180,10 +194,10 @@ pub(crate) fn terminate_tracked_processes(procs: &[TrackedProcess]) -> Terminati
         }
         let mut live = Vec::new();
         for &tp in procs {
-            if process_matches_identity(tp) {
-                live.push(tp);
-            } else {
-                summary.already_exited.push(tp.pid);
+            match check_process_identity(tp) {
+                ProcessIdentityState::AliveMatched => live.push(tp),
+                ProcessIdentityState::Exited => summary.already_exited.push(tp.pid),
+                ProcessIdentityState::IdentityMismatch => summary.identity_mismatch.push(tp.pid),
             }
         }
         for &tp in &live {
@@ -229,6 +243,7 @@ pub(crate) fn terminate_tracked_processes(procs: &[TrackedProcess]) -> Terminati
             stopped: procs.is_empty(),
             terminated: Vec::new(),
             already_exited: Vec::new(),
+            identity_mismatch: Vec::new(),
             failed: Vec::new(),
             unsupported: procs.iter().map(|tp| tp.pid).collect(),
         }
@@ -307,7 +322,8 @@ mod tests {
             };
             let res = terminate_tracked_processes(&[mismatched]);
             assert!(res.stopped);
-            assert_eq!(res.already_exited, vec![pid]);
+            assert_eq!(res.identity_mismatch, vec![pid]);
+            assert!(res.already_exited.is_empty());
             assert!(res.terminated.is_empty());
             assert!(
                 is_pid_alive_non_zombie(pid),
