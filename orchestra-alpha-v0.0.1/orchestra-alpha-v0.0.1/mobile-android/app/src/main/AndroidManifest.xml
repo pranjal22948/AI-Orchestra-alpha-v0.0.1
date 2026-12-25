@@ -65,5 +65,11 @@
             android:name=".OrchestraVoiceInteractionSessionService"
             android:exported="true"
             android:permission="android.permission.BIND_VOICE_INTERACTION" />
+
+        <!-- Crash-isolated experimental Vulkan probe process (never exported, never crashes main app). -->
+        <service
+            android:name=".VulkanProbeService"
+            android:exported="false"
+            android:process=":vkprobe" />
     </application>
 </manifest>

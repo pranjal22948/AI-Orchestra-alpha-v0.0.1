@@ -1226,6 +1226,30 @@ private fun KnowledgeScreen(
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (LlamaNativeEngine.librariesLoaded) {
+                        var resident by remember(lastPerfSummary) { mutableStateOf(LlamaNativeEngine.isLoaded()) }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "JNI Residency: ${if (resident) "LOADED" else "UNLOADED"}",
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = if (resident) Color(0xFF34D399) else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedButton(
+                                enabled = resident,
+                                onClick = {
+                                    LlamaNativeEngine.unload()
+                                    resident = LlamaNativeEngine.isLoaded()
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                            ) { Text("Unload", fontSize = 11.sp) }
+                        }
+                    }
                     if (scopedModels.isEmpty()) {
                         Text(
                             "App-scoped models/ empty (import GGUF into Android/data/.../files/models/)",
