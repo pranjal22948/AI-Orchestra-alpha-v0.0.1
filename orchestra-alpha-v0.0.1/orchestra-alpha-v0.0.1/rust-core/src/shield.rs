@@ -1189,19 +1189,41 @@ fn append_entry(
     file.lock_exclusive()
         .map_err(|e| format!("cannot lock audit log: {e}"))?;
     let result = (|| -> std::result::Result<AuditEntry, String> {
-        let mut existing = String::new();
         use std::io::{Read as _, Seek as _, SeekFrom};
-        file.seek(SeekFrom::Start(0))
-            .map_err(|e| format!("cannot seek audit log: {e}"))?;
-        file.read_to_string(&mut existing)
-            .map_err(|e| format!("cannot read audit log: {e}"))?;
+        // RUN-07: O(1) bounded tail seek to read the previous entry's (seq, hash)
+        // instead of parsing the entire audit log from byte 0 on every append.
+        let file_len = file
+            .seek(SeekFrom::End(0))
+            .map_err(|e| format!("cannot seek audit log end: {e}"))?;
         let mut prev_hash = "0".repeat(64);
         let mut prev_seq = 0u64;
-        for line in existing.lines().filter(|l| !l.trim().is_empty()) {
-            let entry = parse_audit_line(line)
-                .map_err(|e| format!("existing audit log is corrupt: {e}"))?;
-            prev_hash = entry.hash;
-            prev_seq = entry.seq;
+        if file_len > 0 {
+            let tail_window: u64 = 16 * 1024;
+            let start_pos = file_len.saturating_sub(tail_window);
+            file.seek(SeekFrom::Start(start_pos))
+                .map_err(|e| format!("cannot seek audit log tail: {e}"))?;
+            let mut tail_bytes = Vec::new();
+            file.read_to_end(&mut tail_bytes)
+                .map_err(|e| format!("cannot read audit log tail: {e}"))?;
+            let tail_str = String::from_utf8(tail_bytes)
+                .map_err(|e| format!("existing audit log tail is not valid UTF-8: {e}"))?;
+            // If we started mid-file, skip the first (possibly partial) line.
+            let slice = if start_pos > 0 {
+                match tail_str.find('\n') {
+                    Some(idx) => &tail_str[idx + 1..],
+                    None => {
+                        return Err("existing audit log tail line exceeds 16 KiB bound".into());
+                    }
+                }
+            } else {
+                tail_str.as_str()
+            };
+            if let Some(last_line) = slice.lines().rev().find(|l| !l.trim().is_empty()) {
+                let entry = parse_audit_line(last_line)
+                    .map_err(|e| format!("existing audit log is corrupt: {e}"))?;
+                prev_hash = entry.hash;
+                prev_seq = entry.seq;
+            }
         }
         let ts_unix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -2492,6 +2514,26 @@ mod tests {
         let audit_check = verify_audit(&audit_path).unwrap();
         assert_eq!(audit_check["valid"], true);
         assert!(audit_check["entries"].as_u64().unwrap() >= 5);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn run07_audit_append_200_entries_o1_tail_seek_and_verify() {
+        let dir = std::env::temp_dir().join(format!(
+            "orch-run07-{}",
+            generate_random_hex(6)
+        ));
+        let audit_path = dir.join("bench-audit.jsonl");
+        let p = policy();
+        let dec = evaluate(&p, "fs.read", "workspace/src/main.rs").unwrap();
+        // 200 entries (~64 KiB) exceeds the 16 KiB tail-seek window by 4x, proving O(1) tail seek.
+        for i in 1..=200u64 {
+            let entry = append_audit(&audit_path, "bench-actor", &dec).unwrap();
+            assert_eq!(entry.seq, i);
+        }
+        let verified = verify_audit(&audit_path).unwrap();
+        assert_eq!(verified["valid"], true);
+        assert_eq!(verified["entries"], 200);
         let _ = fs::remove_dir_all(&dir);
     }
 }

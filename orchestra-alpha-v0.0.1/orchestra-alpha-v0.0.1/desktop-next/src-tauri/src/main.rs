@@ -1628,14 +1628,29 @@ async fn list_models() -> Result<Vec<DiscoveredModel>, String> {
 #[tauri::command]
 async fn get_audit_log() -> Result<Vec<AuditEntry>, String> {
     tauri::async_runtime::spawn_blocking(|| {
+        use std::io::{Read as _, Seek as _, SeekFrom};
         let path = resolve_audit_path();
-        let Ok(meta) = std::fs::metadata(&path) else {
+        let Ok(mut file) = std::fs::File::open(&path) else {
             return Ok(Vec::new());
         };
-        if meta.len() > 2 * 1024 * 1024 {
-            return Err("audit log exceeds bounded read limit".into());
-        }
-        let content = std::fs::read_to_string(&path).unwrap_or_default();
+        // RUN-07: Bounded tail read (last 256 KiB) so large audit logs never cause
+        // permanent UI failure or unbounded memory allocation.
+        let file_len = file
+            .seek(SeekFrom::End(0))
+            .map_err(|e| format!("audit log seek failed: {e}"))?;
+        let tail_window: u64 = 256 * 1024;
+        let start_pos = file_len.saturating_sub(tail_window);
+        file.seek(SeekFrom::Start(start_pos))
+            .map_err(|e| format!("audit log tail seek failed: {e}"))?;
+        let mut buf = Vec::new();
+        file.read_to_end(&mut buf)
+            .map_err(|e| format!("audit log tail read failed: {e}"))?;
+        let raw = String::from_utf8_lossy(&buf);
+        let content = if start_pos > 0 {
+            raw.find('\n').map(|i| &raw[i + 1..]).unwrap_or("")
+        } else {
+            raw.as_ref()
+        };
         let mut entries = Vec::new();
         for line in content.lines().rev().take(30) {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
