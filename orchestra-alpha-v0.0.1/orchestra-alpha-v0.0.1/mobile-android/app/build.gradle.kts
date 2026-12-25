@@ -12,8 +12,8 @@ android {
         applicationId = "dev.aiorchestra.mobile"
         minSdk = 29
         targetSdk = 35
-        versionCode = 4
-        versionName = "2.0.0-nano-fusion.1"
+        versionCode = 5
+        versionName = "2.0.0-nano-fusion.2"
     }
 
     buildTypes {

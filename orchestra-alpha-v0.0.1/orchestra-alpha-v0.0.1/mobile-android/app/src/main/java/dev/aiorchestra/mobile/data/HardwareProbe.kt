@@ -27,8 +27,17 @@ data class MobileHardwareSnapshot(
     val batteryPct: Int,
     val isCharging: Boolean,
     val thermalStatus: String,
+    val thermalHeadroom: Float?,
+    val memoryPressure: String,
     val displayRefreshHz: Int
-)
+) {
+    /** Honest runtime fit check reserving 512 MiB for Android OS stability. */
+    fun canFitModelMb(weightsMb: Int, kvOverheadMb: Int = 180): Boolean {
+        val osReserveMib = 512L
+        val neededMib = weightsMb.toLong() + kvOverheadMb.toLong() + osReserveMib
+        return !lowMemory && memAvailableMib >= neededMib
+    }
+}
 
 /**
  * Strictly read-only Android hardware capability registry (Project Nano Fusion).
@@ -81,6 +90,21 @@ object HardwareProbe {
             }
         } else "Unavailable"
 
+        // Filter invalid sentinel readings (e.g. NaN / -3.4028235E38) honestly as null.
+        val headroom: Float? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && powerMgr != null) {
+            runCatching {
+                val h = powerMgr.getThermalHeadroom(10)
+                if (h.isNaN() || h.isInfinite() || h < 0f || h > 10f) null else h
+            }.getOrNull()
+        } else null
+
+        val availMib = mi.availMem / (1024 * 1024)
+        val memPressure = when {
+            mi.lowMemory || availMib < 1024 -> "Critical"
+            availMib < 2048 -> "Moderate"
+            else -> "Normal"
+        }
+
         val hz = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             context.display?.refreshRate?.toInt() ?: 60
         } else 60
@@ -105,6 +129,8 @@ object HardwareProbe {
             batteryPct = battPct,
             isCharging = charging,
             thermalStatus = thermal,
+            thermalHeadroom = headroom,
+            memoryPressure = memPressure,
             displayRefreshHz = hz
         )
     }

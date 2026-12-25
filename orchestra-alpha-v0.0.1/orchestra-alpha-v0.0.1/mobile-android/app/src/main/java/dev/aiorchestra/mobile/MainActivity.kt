@@ -53,6 +53,12 @@ private enum class Tab(val label: String, val icon: ImageVector) {
 
 class MainActivity : ComponentActivity() {
     private var sharedTextState = mutableStateOf("")
+    private var lastTrimLevel = mutableStateOf(0)
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        lastTrimLevel.value = level
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -748,8 +754,14 @@ private fun KnowledgeScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        "RAM ${hw.memAvailableMib}/${hw.memTotalMib} MiB · Free ${hw.storageFreeGib} GiB · Batt ${hw.batteryPct}%${if (hw.isCharging) "+" else ""} · ${hw.thermalStatus}",
+                        "RAM ${hw.memAvailableMib}/${hw.memTotalMib} MiB (${hw.memoryPressure}) · Free ${hw.storageFreeGib} GiB",
                         fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = if (hw.memoryPressure == "Normal") MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFFFBBF24)
+                    )
+                    Text(
+                        "Batt ${hw.batteryPct}%${if (hw.isCharging) "+" else ""} · ${hw.thermalStatus} · Headroom ${hw.thermalHeadroom?.let { String.format(java.util.Locale.US, "%.2f", it) } ?: "n/a"} · 0.5B fit=${hw.canFitModelMb(397)}",
+                        fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
