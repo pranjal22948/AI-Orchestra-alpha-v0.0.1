@@ -102,6 +102,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onDestroy() {
+        if (isFinishing) {
+            LlamaNativeEngine.cancel()
+        }
+        super.onDestroy()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val shared = extractSharedText(intent)
@@ -141,9 +148,13 @@ private fun OrchestraApp(
     val cpuTopology = remember { AdaptiveCpuScheduler.discoverTopology() }
     val memoryDb = remember { LocalMemoryDb(ctx) }
     val voiceEngine = remember { VoiceEngine(ctx) }
-    val autoResidency = remember { AutoResidencyManager(scope) }
     val chatCoordinator = remember { ChatInferenceCoordinator() }
-    DisposableEffect(Unit) { onDispose { voiceEngine.release(); autoResidency.cancel() } }
+    DisposableEffect(Unit) {
+        onDispose {
+            voiceEngine.release()
+            memoryDb.close()
+        }
+    }
     val voiceState by voiceEngine.state.collectAsState()
     val rmsLevel by voiceEngine.rmsLevel.collectAsState()
     val partialTranscript by voiceEngine.partialText.collectAsState()
@@ -188,6 +199,12 @@ private fun OrchestraApp(
     var chatBusy by remember { mutableStateOf(false) }
     var cancelFlag by remember { mutableStateOf(AtomicBoolean(false)) }
 
+    LaunchedEffect(initialSharedText) {
+        if (initialSharedText.isNotEmpty()) {
+            activeTab = Tab.Chat
+        }
+    }
+
     LaunchedEffect(Unit) {
         geminiProbe = GeminiNanoProvider.probe()
         qwenHealth = QwenLocalProvider.checkHealth()
@@ -203,6 +220,13 @@ private fun OrchestraApp(
     }
 
     fun refreshBridge() {
+        if (!jarvisSettings.privacyMode.allowLaptop) {
+            health = LaptopHealth(
+                online = false,
+                note = "Disabled by ${jarvisSettings.privacyMode.label} privacy mode"
+            )
+            return
+        }
         scope.launch {
             health = OrchestraClient.checkHealth(pairingToken)
             if (health.online) {
@@ -213,7 +237,7 @@ private fun OrchestraApp(
         }
     }
 
-    LaunchedEffect(pairingToken) { refreshBridge() }
+    LaunchedEffect(pairingToken, jarvisSettings.privacyMode) { refreshBridge() }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -463,6 +487,7 @@ private fun OrchestraApp(
                     missions = missions,
                     online = health.online,
                     onCreate = { objective ->
+                        if (!jarvisSettings.privacyMode.allowLaptop) return@MissionsScreen
                         val id = "mob-${System.currentTimeMillis() % 100000}"
                         scope.launch {
                             if (OrchestraClient.createMission(pairingToken, id, objective)) {
@@ -506,155 +531,6 @@ private fun OrchestraApp(
                     onToggleDynamic = onToggleDynamic
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun HomeScreen(
-    health: LaptopHealth,
-    guardian: GuardianSnapshot?,
-    missionCount: Int,
-    messageCount: Int,
-    onOpenChat: () -> Unit,
-    onOpenMissions: () -> Unit,
-    onOpenGuardian: () -> Unit,
-    onRefresh: () -> Unit
-) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-                shape = RoundedCornerShape(18.dp)
-            ) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(
-                            Modifier
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(if (health.online) Color(0xFF34D399) else Color(0xFFFBBF24))
-                        )
-                        Text(
-                            if (health.online) "Laptop Bridge Connected" else "Offline Mode (Reflex Active)",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 16.sp
-                        )
-                    }
-                    Text(
-                        health.note,
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onOpenChat, shape = RoundedCornerShape(12.dp)) {
-                            Text("Open Chat")
-                        }
-                        OutlinedButton(onClick = onRefresh, shape = RoundedCornerShape(12.dp)) {
-                            Text("Sync")
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                MetricTile("Missions", missionCount.toString(), "SQLite Durable", Modifier.weight(1f), onOpenMissions)
-                MetricTile("History", messageCount.toString(), "Cached Local", Modifier.weight(1f), onOpenChat)
-            }
-        }
-
-        item {
-            Card(
-                onClick = onOpenGuardian,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Guardian Host Health (Read-Only)", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    if (guardian != null) {
-                        val availG = String.format(java.util.Locale.US, "%.1f", guardian.memAvailableMib / 1024.0)
-                        val totG = String.format(java.util.Locale.US, "%.1f", guardian.memTotalMib / 1024.0)
-                        Text(
-                            "RAM $availG / $totG GiB · tmpfs ${guardian.tmpFreeGib} GiB free · CPU ${guardian.cpuTempMaxC}°C",
-                            fontSize = 12.5.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            "Btrfs corruption_errs: ${guardian.btrfsCorruptionErrs} (preserved read-only)",
-                            fontSize = 12.sp,
-                            color = if (guardian.btrfsCorruptionErrs > 0) Color(0xFFFBBF24) else MaterialTheme.colorScheme.secondary
-                        )
-                    } else {
-                        Text(
-                            "Pair via ADB reverse loopback (127.0.0.1:8787) to stream live laptop Guardian telemetry.",
-                            fontSize = 12.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-
-        item {
-            val ctx = LocalContext.current
-            val bm = remember { ctx.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager }
-            val pm = remember { ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager }
-            val battPct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
-            val thermalLabel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                when (pm?.currentThermalStatus) {
-                    PowerManager.THERMAL_STATUS_NONE -> "Nominal"
-                    PowerManager.THERMAL_STATUS_LIGHT -> "Light"
-                    PowerManager.THERMAL_STATUS_MODERATE -> "Moderate"
-                    PowerManager.THERMAL_STATUS_SEVERE -> "Severe (throttle)"
-                    else -> "Normal"
-                }
-            } else "n/a"
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Device & Mobile Governor", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    Text(
-                        "Pixel 10 (${android.os.Build.DEVICE}) · Android ${android.os.Build.VERSION.RELEASE} · Battery ${if (battPct >= 0) "$battPct%" else "n/a"} · Thermal $thermalLabel",
-                        fontSize = 12.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        "Orchestra Genesis v2.0.0-genesis.3 · R8 + Material You",
-                        fontSize = 11.5.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MetricTile(title: String, value: String, subtitle: String, modifier: Modifier, onClick: () -> Unit) {
-    Card(
-        onClick = onClick,
-        modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-        shape = RoundedCornerShape(16.dp)
-    ) {
-        Column(Modifier.padding(14.dp)) {
-            Text(title, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value, fontSize = 24.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-            Text(subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
         }
     }
 }
