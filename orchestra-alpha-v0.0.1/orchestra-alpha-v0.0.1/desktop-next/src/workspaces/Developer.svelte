@@ -26,57 +26,16 @@
     forgeReadFile,
     type ForgeGitStatus
   } from '../lib/services/backend';
+  import { forgeStore } from '../lib/stores/forge.svelte';
   import {
-    FORGE_MAX_WRITE_BYTES,
-    computeSha256Hex,
-    validateForgePath
-  } from '../lib/utils/sanitize';
+    FORGE_DEFAULT_FILES,
+    countUtf8Bytes,
+    extractStageablePaths
+  } from '../lib/utils/forge-controller';
+  import type { ForgeTabBuffer } from '../lib/utils/forge-controller';
 
-  interface TabBuffer {
-    path: string;
-    savedContent: string;
-    draftContent: string;
-    lineCount: number;
-    truncated: boolean;
-    undoStack: string[];
-    redoStack: string[];
-    loadedFromTauri: boolean;
-    error: string | null;
-  }
-
-  interface PendingForgeApproval {
-    approvalId: string;
-    action: 'fs.write' | 'git.stage' | 'git.commit';
-    resource: string;
-    scope: string;
-    contentSha256: string;
-    reversible: boolean;
-    risk: string;
-    status: string;
-    payload:
-      | { kind: 'write'; relPath: string; content: string }
-      | { kind: 'stage'; relPaths: string[] }
-      | { kind: 'commit'; message: string };
-  }
-
-  const MAX_UNDO_HISTORY = 80;
-
-  const fallbackFiles = [
-    'rust-core/src/governor.rs',
-    'desktop-next/src-tauri/src/main.rs',
-    'desktop-next/src/App.svelte',
-    'desktop-next/src/lib/utils/workflow.ts',
-    'desktop-next/src/workspaces/Knowledge.svelte',
-    'engineering/continuum/NEXT-SESSION.md',
-    'engineering/continuum/MASTER-BACKLOG.md'
-  ];
-
-  let allFiles = $state<string[]>(fallbackFiles);
+  let allFiles = $state<string[]>([...FORGE_DEFAULT_FILES]);
   let fileQuery = $state('');
-  let openTabs = $state<string[]>([fallbackFiles[0]]);
-  let activeFile = $state(fallbackFiles[0]);
-  let buffers = $state<Record<string, TabBuffer>>({});
-  let viewMode = $state<'code' | 'diff'>('code');
   let gitStatus = $state<ForgeGitStatus | null>(null);
   let diffText = $state('');
   let loading = $state(false);
@@ -84,15 +43,19 @@
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
   let gutterEl = $state<HTMLDivElement | null>(null);
   let editorEl = $state<HTMLTextAreaElement | null>(null);
-  let tabIndentEnabled = $state(true);
   let cursorLine = $state(1);
   let cursorCol = $state(1);
-
-  let selectedStageFiles = $state<string[]>([]);
-  let commitMessage = $state('');
-  let pendingApproval = $state<PendingForgeApproval | null>(null);
-  let forgeNotice = $state<{ tone: 'info' | 'success' | 'error'; text: string } | null>(null);
   let ipcBusy = $state(false);
+
+  const openTabs = $derived(forgeStore.openTabs);
+  const activeFile = $derived(forgeStore.activeFile);
+  const buffers = $derived(forgeStore.buffers);
+  const viewMode = $derived(forgeStore.viewMode);
+  const tabIndentEnabled = $derived(forgeStore.tabIndentEnabled);
+  const selectedStageFiles = $derived(forgeStore.selectedStageFiles);
+  const commitMessage = $derived(forgeStore.commitMessage);
+  const pendingApproval = $derived(forgeStore.pendingApproval);
+  const forgeNotice = $derived(forgeStore.notice);
 
   const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -105,13 +68,10 @@
     allFiles.filter((f) => f.toLowerCase().includes(fileQuery.trim().toLowerCase())).slice(0, 80)
   );
 
-  const activeBuffer = $derived<TabBuffer | null>(buffers[activeFile] ?? null);
-  const isDirty = $derived(
-    Boolean(activeBuffer && activeBuffer.draftContent !== activeBuffer.savedContent)
-  );
-  const draftBytes = $derived(
-    activeBuffer ? new TextEncoder().encode(activeBuffer.draftContent).length : 0
-  );
+  const activeBuffer = $derived<ForgeTabBuffer | null>(buffers[activeFile] ?? null);
+  const isDirty = $derived(forgeStore.isTabDirty(activeFile));
+  const draftBytes = $derived(activeBuffer ? countUtf8Bytes(activeBuffer.draftContent) : 0);
+  const inMemoryDiff = $derived(forgeStore.getActiveDiff(3));
   const lineNumbers = $derived.by(() => {
     const count = activeBuffer ? activeBuffer.draftContent.split('\n').length : 1;
     return Array.from({ length: Math.min(count, 5000) }, (_, i) => i + 1);
@@ -119,72 +79,43 @@
 
   const stageableChangedFiles = $derived.by(() => {
     if (!gitStatus?.changedFiles) return [];
-    return gitStatus.changedFiles
-      .map((line) => {
-        const trimmed = line.length > 3 ? line.slice(3).trim() : line.trim();
-        const arrowIdx = trimmed.indexOf(' -> ');
-        return arrowIdx >= 0 ? trimmed.slice(arrowIdx + 4).trim() : trimmed;
-      })
-      .filter((p) => validateForgePath(p).ok);
+    return extractStageablePaths(gitStatus.changedFiles);
   });
 
   function isTabDirty(path: string): boolean {
-    const buf = buffers[path];
-    return Boolean(buf && buf.draftContent !== buf.savedContent);
+    return forgeStore.isTabDirty(path);
   }
 
   async function refreshGit() {
     gitStatus = await forgeGitStatus();
-    const validSet = new Set(stageableChangedFiles);
-    selectedStageFiles = selectedStageFiles.filter((f) => validSet.has(f));
+    if (gitStatus?.changedFiles) {
+      forgeStore.reconcileStageableFiles(gitStatus.changedFiles);
+    }
   }
 
   async function openFile(relPath: string) {
-    if (!openTabs.includes(relPath)) {
-      openTabs = [...openTabs.slice(-7), relPath];
-    }
-    activeFile = relPath;
-    if (buffers[relPath] && buffers[relPath].loadedFromTauri) {
-      diffText = await forgeGitDiff(relPath).catch(() => '');
+    const opened = forgeStore.openTab(relPath);
+    if (!opened.ok) return;
+    const targetPath = opened.value;
+    if (forgeStore.buffers[targetPath]?.loadedFromTauri) {
+      diffText = await forgeGitDiff(targetPath).catch(() => '');
       return;
     }
     loading = true;
     try {
       const [fileRes, diffRes] = await Promise.all([
-        forgeReadFile(relPath),
-        forgeGitDiff(relPath).catch(() => '')
+        forgeReadFile(targetPath),
+        forgeGitDiff(targetPath).catch(() => '')
       ]);
-      buffers = {
-        ...buffers,
-        [relPath]: {
-          path: relPath,
-          savedContent: fileRes.content,
-          draftContent: fileRes.content,
-          lineCount: fileRes.lineCount,
-          truncated: fileRes.truncated,
-          undoStack: [],
-          redoStack: [],
-          loadedFromTauri: true,
-          error: null
-        }
-      };
+      forgeStore.setBufferLoaded(targetPath, {
+        content: fileRes.content,
+        lineCount: fileRes.lineCount,
+        truncated: fileRes.truncated
+      });
       diffText = diffRes;
     } catch (e) {
       const errMsg = e instanceof Error ? e.message : String(e);
-      buffers = {
-        ...buffers,
-        [relPath]: {
-          path: relPath,
-          savedContent: '',
-          draftContent: '',
-          lineCount: 0,
-          truncated: false,
-          undoStack: [],
-          redoStack: [],
-          loadedFromTauri: false,
-          error: errMsg
-        }
-      };
+      forgeStore.setBufferError(targetPath, errMsg);
       diffText = '';
     } finally {
       loading = false;
@@ -192,59 +123,22 @@
   }
 
   function closeTab(relPath: string) {
-    if (openTabs.length <= 1) return;
-    openTabs = openTabs.filter((t) => t !== relPath);
-    if (activeFile === relPath) {
-      void openFile(openTabs[0]);
+    const prevActive = forgeStore.activeFile;
+    if (forgeStore.closeTab(relPath) && prevActive === relPath) {
+      void openFile(forgeStore.activeFile);
     }
   }
 
   function updateDraft(nextContent: string) {
-    const buf = buffers[activeFile];
-    if (!buf || buf.draftContent === nextContent) return;
-    const nextUndo = [...buf.undoStack.slice(-(MAX_UNDO_HISTORY - 1)), buf.draftContent];
-    buffers = {
-      ...buffers,
-      [activeFile]: {
-        ...buf,
-        draftContent: nextContent,
-        lineCount: nextContent.split('\n').length,
-        undoStack: nextUndo,
-        redoStack: []
-      }
-    };
+    forgeStore.updateDraft(nextContent, activeFile);
   }
 
   function undoEdit() {
-    const buf = buffers[activeFile];
-    if (!buf || buf.undoStack.length === 0) return;
-    const previous = buf.undoStack[buf.undoStack.length - 1];
-    buffers = {
-      ...buffers,
-      [activeFile]: {
-        ...buf,
-        draftContent: previous,
-        lineCount: previous.split('\n').length,
-        undoStack: buf.undoStack.slice(0, -1),
-        redoStack: [...buf.redoStack.slice(-(MAX_UNDO_HISTORY - 1)), buf.draftContent]
-      }
-    };
+    forgeStore.undoEdit(activeFile);
   }
 
   function redoEdit() {
-    const buf = buffers[activeFile];
-    if (!buf || buf.redoStack.length === 0) return;
-    const next = buf.redoStack[buf.redoStack.length - 1];
-    buffers = {
-      ...buffers,
-      [activeFile]: {
-        ...buf,
-        draftContent: next,
-        lineCount: next.split('\n').length,
-        undoStack: [...buf.undoStack.slice(-(MAX_UNDO_HISTORY - 1)), buf.draftContent],
-        redoStack: buf.redoStack.slice(0, -1)
-      }
-    };
+    forgeStore.redoEdit(activeFile);
   }
 
   function syncCursorStats() {
@@ -301,40 +195,20 @@
   }
 
   async function initiateShieldSave() {
-    const buf = buffers[activeFile];
-    if (!buf) return;
-    if (buf.truncated) {
-      forgeNotice = {
-        tone: 'error',
-        text: 'Refused: preview was truncated above read cap; full file write is blocked to prevent data loss.'
-      };
-      return;
-    }
-    const validation = validateForgePath(buf.path);
-    if (!validation.ok) {
-      forgeNotice = { tone: 'error', text: validation.reason };
-      return;
-    }
-    const bytes = new TextEncoder().encode(buf.draftContent).length;
-    if (bytes > FORGE_MAX_WRITE_BYTES) {
-      forgeNotice = {
-        tone: 'error',
-        text: `File size (${bytes} B) exceeds Shield write cap (${FORGE_MAX_WRITE_BYTES} B).`
-      };
-      return;
-    }
+    const prepared = await forgeStore.prepareWriteRequest(activeFile);
+    if (!prepared.ok) return;
+    const req = prepared.value;
 
-    const contentSha256 = await computeSha256Hex(buf.draftContent);
     if (!isTauri()) {
-      forgeNotice = {
+      forgeStore.setNotice({
         tone: 'info',
-        text: `Browser preview mode: Shield-gated write (${validation.normalized}, sha256=${contentSha256.slice(0, 12)}…) requires native Tauri IPC.`
-      };
+        text: `Browser preview mode: Shield-gated write (${req.resource}, sha256=${req.contentSha256.slice(0, 12)}…) requires native Tauri IPC.`
+      });
       return;
     }
 
     ipcBusy = true;
-    forgeNotice = null;
+    forgeStore.clearNotice();
     try {
       const appr = await invokeTauri<{
         approval_id?: string;
@@ -342,58 +216,46 @@
         risk?: string;
         status?: string;
       }>('request_shield_approval', {
-        action: 'fs.write',
-        resource: validation.normalized,
-        scope: 'workspace:forge',
-        contentSha256,
-        reversible: true
+        action: req.action,
+        resource: req.resource,
+        scope: req.scope,
+        contentSha256: req.contentSha256,
+        reversible: req.reversible
       });
-      pendingApproval = {
+      forgeStore.setPendingApproval({
         approvalId: appr.approval_id ?? appr.approvalId ?? '',
-        action: 'fs.write',
-        resource: validation.normalized,
-        scope: 'workspace:forge',
-        contentSha256,
-        reversible: true,
+        action: req.action,
+        resource: req.resource,
+        scope: req.scope,
+        contentSha256: req.contentSha256,
+        reversible: req.reversible,
         risk: appr.risk ?? 'medium',
         status: appr.status ?? 'pending',
-        payload: {
-          kind: 'write',
-          relPath: validation.normalized,
-          content: buf.draftContent
-        }
-      };
+        payload: req.payload
+      });
     } catch (e) {
-      forgeNotice = {
-        tone: 'error',
-        text: `Shield approval request failed: ${e instanceof Error ? e.message : String(e)}`
-      };
+      const msg = `Shield approval request failed: ${e instanceof Error ? e.message : String(e)}`;
+      forgeStore.recordAudit('shield.reject', msg, false, req.resource, req.contentSha256);
+      forgeStore.setNotice({ tone: 'error', text: msg });
     } finally {
       ipcBusy = false;
     }
   }
 
   async function initiateShieldStage() {
-    if (selectedStageFiles.length === 0) return;
-    const normalizedList: string[] = [];
-    for (const raw of selectedStageFiles) {
-      const v = validateForgePath(raw);
-      if (!v.ok) {
-        forgeNotice = { tone: 'error', text: `${raw}: ${v.reason}` };
-        return;
-      }
-      normalizedList.push(v.normalized);
-    }
-    const contentSha256 = await computeSha256Hex(JSON.stringify(normalizedList));
+    const prepared = await forgeStore.prepareStageRequest(selectedStageFiles);
+    if (!prepared.ok) return;
+    const req = prepared.value;
+
     if (!isTauri()) {
-      forgeNotice = {
+      forgeStore.setNotice({
         tone: 'info',
-        text: `Browser preview mode: Shield-gated git stage (${normalizedList.length} file(s)) requires native Tauri IPC.`
-      };
+        text: `Browser preview mode: Shield-gated git stage (${req.payload.relPaths.length} file(s)) requires native Tauri IPC.`
+      });
       return;
     }
     ipcBusy = true;
-    forgeNotice = null;
+    forgeStore.clearNotice();
     try {
       const appr = await invokeTauri<{
         approval_id?: string;
@@ -401,46 +263,46 @@
         risk?: string;
         status?: string;
       }>('request_shield_approval', {
-        action: 'git.stage',
-        resource: normalizedList.join(', '),
-        scope: 'workspace:git-stage',
-        contentSha256,
-        reversible: true
+        action: req.action,
+        resource: req.resource,
+        scope: req.scope,
+        contentSha256: req.contentSha256,
+        reversible: req.reversible
       });
-      pendingApproval = {
+      forgeStore.setPendingApproval({
         approvalId: appr.approval_id ?? appr.approvalId ?? '',
-        action: 'git.stage',
-        resource: normalizedList.join(', '),
-        scope: 'workspace:git-stage',
-        contentSha256,
-        reversible: true,
+        action: req.action,
+        resource: req.resource,
+        scope: req.scope,
+        contentSha256: req.contentSha256,
+        reversible: req.reversible,
         risk: appr.risk ?? 'medium',
         status: appr.status ?? 'pending',
-        payload: { kind: 'stage', relPaths: normalizedList }
-      };
+        payload: req.payload
+      });
     } catch (e) {
-      forgeNotice = {
-        tone: 'error',
-        text: `Shield git-stage approval failed: ${e instanceof Error ? e.message : String(e)}`
-      };
+      const msg = `Shield git-stage approval failed: ${e instanceof Error ? e.message : String(e)}`;
+      forgeStore.recordAudit('shield.reject', msg, false, req.resource, req.contentSha256);
+      forgeStore.setNotice({ tone: 'error', text: msg });
     } finally {
       ipcBusy = false;
     }
   }
 
   async function initiateShieldCommit() {
-    const msg = commitMessage.trim();
-    if (!msg) return;
-    const contentSha256 = await computeSha256Hex(msg);
+    const prepared = await forgeStore.prepareCommitRequest(commitMessage);
+    if (!prepared.ok) return;
+    const req = prepared.value;
+
     if (!isTauri()) {
-      forgeNotice = {
+      forgeStore.setNotice({
         tone: 'info',
         text: 'Browser preview mode: Shield-gated git commit requires native Tauri IPC.'
-      };
+      });
       return;
     }
     ipcBusy = true;
-    forgeNotice = null;
+    forgeStore.clearNotice();
     try {
       const appr = await invokeTauri<{
         approval_id?: string;
@@ -448,28 +310,27 @@
         risk?: string;
         status?: string;
       }>('request_shield_approval', {
-        action: 'git.commit',
-        resource: msg.slice(0, 120),
-        scope: 'workspace:git-commit',
-        contentSha256,
-        reversible: true
+        action: req.action,
+        resource: req.resource,
+        scope: req.scope,
+        contentSha256: req.contentSha256,
+        reversible: req.reversible
       });
-      pendingApproval = {
+      forgeStore.setPendingApproval({
         approvalId: appr.approval_id ?? appr.approvalId ?? '',
-        action: 'git.commit',
-        resource: msg.slice(0, 120),
-        scope: 'workspace:git-commit',
-        contentSha256,
-        reversible: true,
+        action: req.action,
+        resource: req.resource,
+        scope: req.scope,
+        contentSha256: req.contentSha256,
+        reversible: req.reversible,
         risk: appr.risk ?? 'medium',
         status: appr.status ?? 'pending',
-        payload: { kind: 'commit', message: msg }
-      };
+        payload: req.payload
+      });
     } catch (e) {
-      forgeNotice = {
-        tone: 'error',
-        text: `Shield git-commit approval failed: ${e instanceof Error ? e.message : String(e)}`
-      };
+      const msg = `Shield git-commit approval failed: ${e instanceof Error ? e.message : String(e)}`;
+      forgeStore.recordAudit('shield.reject', msg, false, undefined, req.contentSha256);
+      forgeStore.setNotice({ tone: 'error', text: msg });
     } finally {
       ipcBusy = false;
     }
@@ -479,7 +340,7 @@
     const req = pendingApproval;
     if (!req || !isTauri()) return;
     ipcBusy = true;
-    forgeNotice = null;
+    forgeStore.clearNotice();
     try {
       if (req.status === 'pending') {
         await invokeTauri('resolve_shield_approval', {
@@ -493,51 +354,55 @@
           content: req.payload.content,
           approvalId: req.approvalId
         });
-        const existing = buffers[req.payload.relPath];
-        if (existing) {
-          buffers = {
-            ...buffers,
-            [req.payload.relPath]: {
-              ...existing,
-              savedContent: req.payload.content
-            }
-          };
-        }
+        forgeStore.markBufferSaved(req.payload.relPath, req.payload.content, req.contentSha256);
         diffText = await forgeGitDiff(req.payload.relPath).catch(() => '');
         await refreshGit();
-        forgeNotice = {
+        forgeStore.setNotice({
           tone: 'success',
           text: `Saved ${req.payload.relPath} (approval ${req.approvalId}, sha256=${req.contentSha256.slice(0, 12)}…).`
-        };
+        });
       } else if (req.payload.kind === 'stage') {
         await invokeTauri('forge_git_stage', {
           relPaths: req.payload.relPaths,
           approvalId: req.approvalId
         });
+        forgeStore.recordAudit(
+          'git.stage',
+          `Staged ${req.payload.relPaths.length} file(s)`,
+          true,
+          req.resource,
+          req.contentSha256
+        );
         await refreshGit();
-        forgeNotice = {
+        forgeStore.setNotice({
           tone: 'success',
           text: `Staged ${req.payload.relPaths.length} file(s) with Shield approval ${req.approvalId}.`
-        };
+        });
       } else if (req.payload.kind === 'commit') {
         await invokeTauri('forge_git_commit', {
           message: req.payload.message,
           approvalId: req.approvalId
         });
-        commitMessage = '';
-        selectedStageFiles = [];
+        forgeStore.recordAudit(
+          'git.commit',
+          `Committed: ${req.payload.message.slice(0, 80)}`,
+          true,
+          undefined,
+          req.contentSha256
+        );
+        forgeStore.setCommitMessage('');
+        forgeStore.clearStageSelection();
         await refreshGit();
-        forgeNotice = {
+        forgeStore.setNotice({
           tone: 'success',
           text: `Committed staged changes cleanly (no --amend, no force-push).`
-        };
+        });
       }
-      pendingApproval = null;
+      forgeStore.setPendingApproval(null);
     } catch (e) {
-      forgeNotice = {
-        tone: 'error',
-        text: `Shield-gated operation rejected: ${e instanceof Error ? e.message : String(e)}`
-      };
+      const msg = `Shield-gated operation rejected: ${e instanceof Error ? e.message : String(e)}`;
+      forgeStore.recordAudit('shield.reject', msg, false, req.resource, req.contentSha256);
+      forgeStore.setNotice({ tone: 'error', text: msg });
     } finally {
       ipcBusy = false;
     }
@@ -545,7 +410,7 @@
 
   async function denyPendingApproval() {
     const req = pendingApproval;
-    pendingApproval = null;
+    forgeStore.setPendingApproval(null);
     if (!req) return;
     if (isTauri() && req.status === 'pending') {
       await invokeTauri('resolve_shield_approval', {
@@ -553,19 +418,21 @@
         decision: 'deny'
       }).catch(() => {});
     }
-    forgeNotice = { tone: 'info', text: `Denied ${req.action} for ${req.resource}.` };
+    forgeStore.recordAudit('shield.deny', `Denied ${req.action}`, true, req.resource, req.contentSha256);
+    forgeStore.setNotice({ tone: 'info', text: `Denied ${req.action} for ${req.resource}.` });
   }
 
   function toggleStageSelection(path: string) {
-    if (selectedStageFiles.includes(path)) {
-      selectedStageFiles = selectedStageFiles.filter((p) => p !== path);
-    } else {
-      selectedStageFiles = [...selectedStageFiles, path];
-    }
+    forgeStore.toggleStageSelection(path);
   }
 
   async function copyContent() {
-    const txt = viewMode === 'diff' ? diffText : activeBuffer?.draftContent;
+    const txt =
+      viewMode === 'diff'
+        ? inMemoryDiff?.hasChanges
+          ? inMemoryDiff.unifiedText
+          : diffText
+        : activeBuffer?.draftContent;
     if (!txt) return;
     try {
       await navigator.clipboard.writeText(txt);
@@ -693,7 +560,8 @@
 
           <div class="space-y-1.5 pt-1.5 border-t border-[var(--border)]">
             <input
-              bind:value={commitMessage}
+              value={commitMessage}
+              oninput={(e) => forgeStore.setCommitMessage(e.currentTarget.value)}
               data-testid="forge-commit-message"
               aria-label="Commit message"
               placeholder="Commit message..."
@@ -759,7 +627,7 @@
       <div class="flex flex-wrap items-center gap-1.5 shrink-0">
         <button
           type="button"
-          onclick={() => (viewMode = 'code')}
+          onclick={() => forgeStore.setViewMode('code')}
           class="h-7 px-2.5 rounded-md text-[11.5px] flex items-center gap-1 cursor-pointer {viewMode === 'code'
             ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
             : 'text-[var(--text-secondary)] hover:bg-[var(--hover)]'}"
@@ -769,7 +637,7 @@
         </button>
         <button
           type="button"
-          onclick={() => (viewMode = 'diff')}
+          onclick={() => forgeStore.setViewMode('diff')}
           class="h-7 px-2.5 rounded-md text-[11.5px] flex items-center gap-1 cursor-pointer {viewMode === 'diff'
             ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
             : 'text-[var(--text-secondary)] hover:bg-[var(--hover)]'}"
@@ -799,7 +667,7 @@
         </button>
         <button
           type="button"
-          onclick={() => (tabIndentEnabled = !tabIndentEnabled)}
+          onclick={() => forgeStore.setTabIndentEnabled(!tabIndentEnabled)}
           aria-pressed={tabIndentEnabled}
           class="h-7 px-2 rounded-md border border-[var(--border)] text-[11px] mono cursor-pointer {tabIndentEnabled
             ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
@@ -883,7 +751,7 @@
             : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)]'}"
       >
         <span>{forgeNotice.text}</span>
-        <button type="button" onclick={() => (forgeNotice = null)} aria-label="Dismiss notice" class="cursor-pointer">
+        <button type="button" onclick={() => forgeStore.clearNotice()} aria-label="Dismiss notice" class="cursor-pointer">
           <X class="w-3.5 h-3.5" />
         </button>
       </div>
@@ -893,26 +761,57 @@
       {#if loading}
         <div class="p-4 text-[13px] text-[var(--text-muted)]">Loading scoped file...</div>
       {:else if viewMode === 'diff'}
-        <div class="flex-1 overflow-auto p-4">
-          {#if diffText.trim()}
-            <div class="mono text-[12px] leading-relaxed">
-              {#each diffText.split('\n') as line}
-                <div
-                  class="px-2 whitespace-pre {line.startsWith('+') && !line.startsWith('+++')
-                    ? 'text-[var(--success)] bg-[var(--success)]/10'
-                    : line.startsWith('-') && !line.startsWith('---')
-                      ? 'text-[var(--error)] bg-[var(--error)]/10'
-                      : line.startsWith('@@')
-                        ? 'text-[var(--accent)] bg-[var(--accent-soft)]'
-                        : line.startsWith('diff ') || line.startsWith('index ')
-                          ? 'text-[var(--text)] font-semibold'
-                          : 'text-[var(--text-secondary)]'}"
-                >
-                  {line}
-                </div>
-              {/each}
+        <div class="flex-1 overflow-auto p-4 space-y-4">
+          {#if inMemoryDiff?.hasChanges}
+            <div class="space-y-1.5" data-testid="forge-in-memory-diff">
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent)]">
+                Unsaved In-Memory Draft Diff (+{inMemoryDiff.added} / -{inMemoryDiff.removed})
+              </div>
+              <div class="mono text-[12px] leading-relaxed">
+                {#each inMemoryDiff.unifiedText.split('\n') as line}
+                  <div
+                    class="px-2 whitespace-pre {line.startsWith('+') && !line.startsWith('+++')
+                      ? 'text-[var(--success)] bg-[var(--success)]/10'
+                      : line.startsWith('-') && !line.startsWith('---')
+                        ? 'text-[var(--error)] bg-[var(--error)]/10'
+                        : line.startsWith('@@')
+                          ? 'text-[var(--accent)] bg-[var(--accent-soft)]'
+                          : line.startsWith('--- ') || line.startsWith('+++ ')
+                            ? 'text-[var(--text)] font-semibold'
+                            : 'text-[var(--text-secondary)]'}"
+                  >
+                    {line}
+                  </div>
+                {/each}
+              </div>
             </div>
-          {:else}
+          {/if}
+          {#if diffText.trim()}
+            <div class="space-y-1.5">
+              {#if inMemoryDiff?.hasChanges}
+                <div class="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Saved Repository Git Diff
+                </div>
+              {/if}
+              <div class="mono text-[12px] leading-relaxed">
+                {#each diffText.split('\n') as line}
+                  <div
+                    class="px-2 whitespace-pre {line.startsWith('+') && !line.startsWith('+++')
+                      ? 'text-[var(--success)] bg-[var(--success)]/10'
+                      : line.startsWith('-') && !line.startsWith('---')
+                        ? 'text-[var(--error)] bg-[var(--error)]/10'
+                        : line.startsWith('@@')
+                          ? 'text-[var(--accent)] bg-[var(--accent-soft)]'
+                          : line.startsWith('diff ') || line.startsWith('index ')
+                            ? 'text-[var(--text)] font-semibold'
+                            : 'text-[var(--text-secondary)]'}"
+                  >
+                    {line}
+                  </div>
+                {/each}
+              </div>
+            </div>
+          {:else if !inMemoryDiff?.hasChanges}
             <div class="text-[13px] text-[var(--text-muted)]">
               No uncommitted Git diff for <span class="mono">{activeFile}</span>.
             </div>
