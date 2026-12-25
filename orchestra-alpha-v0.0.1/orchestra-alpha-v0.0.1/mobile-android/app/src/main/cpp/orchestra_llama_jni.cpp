@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <android/log.h>
 #include "llama.h"
+#include "orchestra_jni_helpers.hpp"
 
 #define LOG_TAG "OrchestraLlamaJNI"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -79,32 +80,39 @@ jstring utf8_bytes_to_jstring(JNIEnv* env, const std::string& bytes) {
     return result;
 }
 
-// Returns the byte length of the longest complete UTF-8 prefix in `buf`.
-size_t complete_utf8_prefix_len(const std::string& buf) {
-    size_t i = 0;
-    const size_t n = buf.size();
-    while (i < n) {
-        unsigned char c = static_cast<unsigned char>(buf[i]);
-        size_t need = 1;
-        if ((c & 0x80) == 0x00) {
-            need = 1;
-        } else if ((c & 0xE0) == 0xC0) {
-            need = 2;
-        } else if ((c & 0xF0) == 0xE0) {
-            need = 3;
-        } else if ((c & 0xF8) == 0xF0) {
-            need = 4;
-        } else {
-            // Invalid leading byte: advance 1 byte so replacement char handles it cleanly.
-            i += 1;
-            continue;
+// AND-02: Convert Java String to standard UTF-8 bytes via String.getBytes("UTF-8")
+// instead of Modified-UTF-8 GetStringUTFChars, preserving 4-byte emoji / supplementary code points.
+bool jstring_to_utf8_bytes(JNIEnv* env, jstring jstr, std::string& out) {
+    out.clear();
+    if (!jstr) return false;
+    jclass strClass = env->FindClass("java/lang/String");
+    jmethodID getBytes = strClass ? env->GetMethodID(strClass, "getBytes", "(Ljava/lang/String;)[B") : nullptr;
+    jstring charset = env->NewStringUTF("UTF-8");
+    bool ok = false;
+    if (strClass && getBytes && charset) {
+        jbyteArray arr = static_cast<jbyteArray>(env->CallObjectMethod(jstr, getBytes, charset));
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            arr = nullptr;
         }
-        if (i + need > n) {
-            break; // Incomplete multibyte sequence at tail; wait for next token.
+        if (arr) {
+            const jsize len = env->GetArrayLength(arr);
+            if (len > 0) {
+                out.resize(static_cast<size_t>(len));
+                env->GetByteArrayRegion(arr, 0, len, reinterpret_cast<jbyte*>(&out[0]));
+            }
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+                out.clear();
+            } else {
+                ok = true;
+            }
+            env->DeleteLocalRef(arr);
         }
-        i += need;
     }
-    return i;
+    if (charset) env->DeleteLocalRef(charset);
+    if (strClass) env->DeleteLocalRef(strClass);
+    return ok;
 }
 } // namespace
 
@@ -122,10 +130,8 @@ Java_dev_aiorchestra_mobile_data_LlamaNativeEngine_nativeLoadModel(
     g_cancel.store(true, std::memory_order_release);
     std::lock_guard<std::mutex> lock(g_mutex);
     ensure_backend();
-    const char* cpath = env->GetStringUTFChars(jpath, nullptr);
-    if (!cpath) return JNI_FALSE;
-    std::string path(cpath);
-    env->ReleaseStringUTFChars(jpath, cpath);
+    std::string path;
+    if (!jstring_to_utf8_bytes(env, jpath, path) || path.empty()) return JNI_FALSE;
 
     unload_locked();
 
@@ -202,10 +208,10 @@ Java_dev_aiorchestra_mobile_data_LlamaNativeEngine_nativeGenerateStream(
     }
     g_cancel.store(false, std::memory_order_release);
 
-    const char* cprompt = env->GetStringUTFChars(jprompt, nullptr);
-    if (!cprompt) return utf8_bytes_to_jstring(env, "");
-    std::string prompt(cprompt);
-    env->ReleaseStringUTFChars(jprompt, cprompt);
+    std::string prompt;
+    if (!jstring_to_utf8_bytes(env, jprompt, prompt)) {
+        return utf8_bytes_to_jstring(env, "");
+    }
 
     jclass cbClass = callback ? env->GetObjectClass(callback) : nullptr;
     jmethodID onToken = cbClass ? env->GetMethodID(cbClass, "onToken", "(Ljava/lang/String;)V") : nullptr;
@@ -231,18 +237,20 @@ Java_dev_aiorchestra_mobile_data_LlamaNativeEngine_nativeGenerateStream(
 
     // AND-03: Check context overflow & chunk prompt evaluation by n_batch with cancellation checks.
     const uint32_t n_ctx = llama_n_ctx(g_ctx);
-    if (static_cast<uint32_t>(n_tokens) >= n_ctx) {
-        LOGE("Prompt overflow: %d tokens >= n_ctx %u", n_tokens, n_ctx);
+    const int32_t n_batch = static_cast<int32_t>(llama_n_batch(g_ctx));
+    const auto batch_plan = orchestra_jni::plan_prompt_batches(n_tokens, n_ctx, n_batch);
+    if (!batch_plan.ok) {
+        LOGE("Prompt rejected: %s (tokens=%d, n_ctx=%u)", batch_plan.error.c_str(), n_tokens, n_ctx);
         if (cbClass) env->DeleteLocalRef(cbClass);
-        return utf8_bytes_to_jstring(env, "[error: prompt exceeds context length]");
+        return utf8_bytes_to_jstring(env, batch_plan.error);
     }
-    const int32_t n_batch = std::max<int32_t>(1, static_cast<int32_t>(llama_n_batch(g_ctx)));
-    for (int32_t offset = 0; offset < n_tokens; offset += n_batch) {
+    for (const auto& item : batch_plan.chunks) {
         if (g_cancel.load(std::memory_order_acquire)) {
             if (cbClass) env->DeleteLocalRef(cbClass);
             return utf8_bytes_to_jstring(env, "");
         }
-        int32_t chunk = std::min<int32_t>(n_batch, n_tokens - offset);
+        const int32_t offset = item.first;
+        const int32_t chunk = item.second;
         llama_batch batch = llama_batch_get_one(tokens.data() + offset, chunk);
         if (llama_decode(g_ctx, batch) != 0) {
             LOGE("Prompt decode failed at offset %d (chunk %d)", offset, chunk);
@@ -265,7 +273,7 @@ Java_dev_aiorchestra_mobile_data_LlamaNativeEngine_nativeGenerateStream(
         if (!piece.empty()) {
             out += piece;
             pending_utf8 += piece;
-            size_t valid_len = complete_utf8_prefix_len(pending_utf8);
+            size_t valid_len = orchestra_jni::complete_utf8_prefix_len(pending_utf8);
             if (valid_len > 0 && callback && onToken) {
                 std::string emit = pending_utf8.substr(0, valid_len);
                 pending_utf8.erase(0, valid_len);
