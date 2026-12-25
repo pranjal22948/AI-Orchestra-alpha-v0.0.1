@@ -2887,8 +2887,13 @@ async fn shield_emergency_stop(
             .chars()
             .take(240)
             .collect::<String>();
-        let out = core_command()
-            .args([
+        // Close concurrency window: invalidate cached tokens immediately before invoking
+        // core revocation, and again after cancellation completes.
+        if let Ok(mut guard) = approvals_arc.lock() {
+            guard.clear();
+        }
+        let shield_json = run_core_json(
+            [
                 "shield",
                 "emergency-stop",
                 "--store",
@@ -2899,23 +2904,13 @@ async fn shield_emergency_stop(
                 "operator",
                 "--reason",
                 &reason_text,
-            ])
-            .output()
-            .map_err(|e| format!("failed to run shield emergency-stop: {e}"))?;
-        if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            return Err(if stderr.is_empty() {
-                "shield emergency-stop failed".into()
-            } else {
-                stderr
-            });
-        }
-        let shield_json: serde_json::Value = serde_json::from_slice(&out.stdout)
-            .map_err(|e| format!("invalid shield emergency-stop JSON: {e}"))?;
+            ],
+            "shield emergency-stop",
+        )?;
+        let cancel_res = cancel_requests_in_map(&requests, None);
         if let Ok(mut guard) = approvals_arc.lock() {
             guard.clear();
         }
-        let cancel_res = cancel_requests_in_map(&requests, None);
         let _ = app.emit("shield-emergency-stop", &shield_json);
         Ok(serde_json::json!({
             "stopped": cancel_res["stopped"],

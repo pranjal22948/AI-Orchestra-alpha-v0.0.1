@@ -49,6 +49,7 @@ mod linux_at {
     use std::fs::File;
     use std::io::{Read, Write};
     use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
     use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd};
     use std::path::Path;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -225,6 +226,9 @@ mod linux_at {
             if !meta.is_file() {
                 return Err("target is not a regular file".into());
             }
+            if meta.nlink() > 1 {
+                return Err("hard-linked targets are forbidden in Forge write paths".into());
+            }
         } else {
             let err = std::io::Error::last_os_error();
             if err.raw_os_error() == Some(ELOOP) {
@@ -385,5 +389,26 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&ws);
         let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn sec03_openat_rejects_hard_linked_write_targets() {
+        #[cfg(unix)]
+        {
+            let ws = temp_ws("hl-ws");
+            let outside = temp_ws("hl-out");
+            let orig = outside.join("shared.txt");
+            std::fs::write(&orig, b"ORIGINAL").unwrap();
+            let linked = ws.join("linked.txt");
+            if std::fs::hard_link(&orig, &linked).is_ok() {
+                assert!(
+                    atomic_write_file_no_follow(&ws, "linked.txt", b"OVERWRITE").is_err(),
+                    "hard-linked write target must be rejected"
+                );
+                assert_eq!(std::fs::read(&orig).unwrap(), b"ORIGINAL");
+            }
+            let _ = std::fs::remove_dir_all(&ws);
+            let _ = std::fs::remove_dir_all(&outside);
+        }
     }
 }
