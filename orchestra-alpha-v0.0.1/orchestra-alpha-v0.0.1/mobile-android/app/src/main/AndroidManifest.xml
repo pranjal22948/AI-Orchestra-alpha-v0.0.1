@@ -71,5 +71,29 @@
             android:name=".VulkanProbeService"
             android:exported="false"
             android:process=":vkprobe" />
+
+        <!-- Native Android Home-Screen Widget (zero extra Glance dep). -->
+        <receiver
+            android:name=".OrchestraWidgetProvider"
+            android:exported="true"
+            android:label="AI Orchestra">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/orchestra_widget_info" />
+        </receiver>
+
+        <!-- Opt-in Local Notification Intelligence Listener (excludes OTP/bank keywords by default). -->
+        <service
+            android:name=".OrchestraNotificationListener"
+            android:exported="true"
+            android:label="AI Orchestra Notifications"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

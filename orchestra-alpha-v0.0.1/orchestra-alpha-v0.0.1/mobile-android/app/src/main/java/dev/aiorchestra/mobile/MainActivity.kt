@@ -141,7 +141,8 @@ private fun OrchestraApp(
     val cpuTopology = remember { AdaptiveCpuScheduler.discoverTopology() }
     val memoryDb = remember { LocalMemoryDb(ctx) }
     val voiceEngine = remember { VoiceEngine(ctx) }
-    DisposableEffect(Unit) { onDispose { voiceEngine.release() } }
+    val autoResidency = remember { AutoResidencyManager(scope) }
+    DisposableEffect(Unit) { onDispose { voiceEngine.release(); autoResidency.cancel() } }
     val voiceState by voiceEngine.state.collectAsState()
     val rmsLevel by voiceEngine.rmsLevel.collectAsState()
     val partialTranscript by voiceEngine.partialText.collectAsState()
@@ -1598,22 +1599,41 @@ private fun MoreScreen(
                             }.getOrDefault(false)
                         } else false
                     }
+                    val bioAvailable = remember { BiometricAuthHelper.canAuthenticate(ctx) }
+                    Text(
+                        "BiometricPrompt Ready: ${if (bioAvailable) "Yes (Strong/Credential)" else "Unavailable"}",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Text(
                         "Default Assistant Role: ${if (isDefaultAssistant) "Held" else "Not held (optional)"}",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    OutlinedButton(
-                        onClick = {
-                            runCatching {
-                                ctx.startActivity(
-                                    Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS)
-                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                )
-                            }
-                        },
-                        shape = RoundedCornerShape(10.dp)
-                    ) { Text("Default Assistant Settings", fontSize = 12.sp) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    ctx.startActivity(
+                                        Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS)
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp)
+                        ) { Text("Assistant Settings", fontSize = 11.5.sp) }
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    ctx.startActivity(
+                                        Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp)
+                        ) { Text("Notifications", fontSize = 11.5.sp) }
+                    }
                     if (guardian != null) {
                         Text(
                             "Swap: ${guardian.swapUsedMib} MiB · Btrfs errs: ${guardian.btrfsCorruptionErrs} · Warnings: ${guardian.warnings.size}",
