@@ -1,14 +1,19 @@
 package dev.aiorchestra.mobile
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -38,16 +43,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.aiorchestra.mobile.data.*
+import dev.aiorchestra.mobile.ui.JarvisVoiceScreen
 import dev.aiorchestra.mobile.ui.theme.OrchestraTheme
 import kotlinx.coroutines.launch
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 private enum class Tab(val label: String, val icon: ImageVector) {
-    Home("Home", Icons.Outlined.Home),
+    Home("Jarvis", Icons.Outlined.AutoAwesome),
     Chat("Chat", Icons.Outlined.ChatBubbleOutline),
     Missions("Missions", Icons.Outlined.Flag),
-    Knowledge("Knowledge", Icons.Outlined.Hub),
+    Knowledge("Compute", Icons.Outlined.Hub),
     More("More", Icons.Outlined.Tune)
 }
 
@@ -126,7 +132,49 @@ private fun OrchestraApp(
     var nanoConfig by remember { mutableStateOf(store.loadNanoConfig()) }
     val ctx = LocalContext.current
     val hwSnapshot = remember(activeTab, health.online) { HardwareProbe.probe(ctx) }
+    val cpuTopology = remember { AdaptiveCpuScheduler.discoverTopology() }
+    val memoryDb = remember { LocalMemoryDb(ctx) }
+    val voiceEngine = remember { VoiceEngine(ctx) }
+    DisposableEffect(Unit) { onDispose { voiceEngine.release() } }
+    val voiceState by voiceEngine.state.collectAsState()
+    val rmsLevel by voiceEngine.rmsLevel.collectAsState()
+    val partialTranscript by voiceEngine.partialText.collectAsState()
+    val ttsReady by voiceEngine.ttsReady.collectAsState()
+    var jarvisSettings by remember { mutableStateOf(JarvisSettings()) }
+    var lastJarvisReply by remember { mutableStateOf("") }
+    var recentMemories by remember { mutableStateOf(memoryDb.listRecent(10)) }
+    var memoryCount by remember { mutableStateOf(memoryDb.count()) }
+    val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            voiceEngine.startListening(
+                languageTag = jarvisSettings.speechLanguageTag,
+                preferOffline = true
+            ) { transcript ->
+                val tool = JarvisTools.tryExecute(ctx, transcript, hwSnapshot, memoryDb)
+                if (tool != null) {
+                    lastJarvisReply = tool.output
+                    recentMemories = memoryDb.listRecent(10)
+                    memoryCount = memoryDb.count()
+                    if (jarvisSettings.autoSpeakReplies) voiceEngine.speak(tool.output, jarvisSettings)
+                    else voiceEngine.setIdle()
+                } else {
+                    voiceEngine.setProcessing()
+                    scope.launch {
+                        val res = GeminiNanoProvider.generateStream(transcript) {}
+                        val reply = if (res.ok) res.text else (res.error ?: "Strict Offline: no local LLM ready.")
+                        lastJarvisReply = reply
+                        if (jarvisSettings.autoSpeakReplies) voiceEngine.speak(reply, jarvisSettings)
+                        else voiceEngine.setIdle()
+                    }
+                }
+            }
+        }
+    }
     var geminiProbe by remember { mutableStateOf<GeminiNanoProbeResult?>(null) }
+    var qwenHealth by remember { mutableStateOf(QwenLocalHealth(online = false, note = "Checking local llama-server…")) }
+    var scopedModels by remember { mutableStateOf<List<GgufInspection>>(emptyList()) }
+    var coopMode by remember { mutableStateOf(CooperationMode.PARALLEL) }
+    var lastPerfSummary by remember { mutableStateOf("No in-app run recorded yet.") }
     var messages by remember { mutableStateOf(store.loadMessages()) }
     var routingMode by remember { mutableStateOf("Auto") }
     var chatBusy by remember { mutableStateOf(false) }
@@ -134,6 +182,16 @@ private fun OrchestraApp(
 
     LaunchedEffect(Unit) {
         geminiProbe = GeminiNanoProvider.probe()
+        qwenHealth = QwenLocalProvider.checkHealth()
+        scopedModels = GgufInspector.scanScopedModels(ctx)
+    }
+
+    fun refreshLocalBackends() {
+        scope.launch {
+            geminiProbe = GeminiNanoProvider.probe()
+            qwenHealth = QwenLocalProvider.checkHealth()
+            scopedModels = GgufInspector.scanScopedModels(ctx)
+        }
     }
 
     fun refreshBridge() {
@@ -217,24 +275,67 @@ private fun OrchestraApp(
                 .imePadding()
         ) {
             when (activeTab) {
-                Tab.Home -> HomeScreen(
-                    health = health,
-                    guardian = guardian,
-                    missionCount = missions.size,
-                    messageCount = messages.size,
-                    onOpenChat = { activeTab = Tab.Chat },
-                    onOpenMissions = { activeTab = Tab.Missions },
-                    onOpenGuardian = { activeTab = Tab.More },
-                    onRefresh = { refreshBridge() }
+                Tab.Home -> JarvisVoiceScreen(
+                    voiceState = voiceState,
+                    rmsLevel = rmsLevel,
+                    partialTranscript = partialTranscript,
+                    lastReply = lastJarvisReply,
+                    ttsReady = ttsReady,
+                    settings = jarvisSettings,
+                    memoryCount = memoryCount,
+                    recentMemories = recentMemories,
+                    onStartListening = {
+                        val granted = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                        if (granted) {
+                            voiceEngine.startListening(jarvisSettings.speechLanguageTag, preferOffline = true) { transcript ->
+                                val tool = JarvisTools.tryExecute(ctx, transcript, hwSnapshot, memoryDb)
+                                if (tool != null) {
+                                    lastJarvisReply = tool.output
+                                    recentMemories = memoryDb.listRecent(10)
+                                    memoryCount = memoryDb.count()
+                                    if (jarvisSettings.autoSpeakReplies) voiceEngine.speak(tool.output, jarvisSettings)
+                                    else voiceEngine.setIdle()
+                                } else {
+                                    voiceEngine.setProcessing()
+                                    scope.launch {
+                                        val res = GeminiNanoProvider.generateStream(transcript) {}
+                                        val reply = if (res.ok) res.text else (res.error ?: "Strict Offline: no local LLM ready.")
+                                        lastJarvisReply = reply
+                                        if (jarvisSettings.autoSpeakReplies) voiceEngine.speak(reply, jarvisSettings)
+                                        else voiceEngine.setIdle()
+                                    }
+                                }
+                            }
+                        } else {
+                            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    },
+                    onStopAll = {
+                        voiceEngine.stopListening()
+                        voiceEngine.stopSpeaking()
+                    },
+                    onQuickTool = { q ->
+                        val tool = JarvisTools.tryExecute(ctx, q, hwSnapshot, memoryDb)
+                        if (tool != null) {
+                            lastJarvisReply = tool.output
+                            recentMemories = memoryDb.listRecent(10)
+                            memoryCount = memoryDb.count()
+                            if (jarvisSettings.autoSpeakReplies) voiceEngine.speak(tool.output, jarvisSettings)
+                        }
+                    },
+                    onUpdateSettings = { jarvisSettings = it }
                 )
 
                 Tab.Chat -> ChatScreen(
                     messages = messages,
                     initialDraft = initialSharedText,
                     routingMode = routingMode,
+                    coopMode = coopMode,
                     busy = chatBusy,
+                    qwenOnline = qwenHealth.online,
                     laptopOnline = health.online,
                     onChangeMode = { routingMode = it },
+                    onChangeCoopMode = { coopMode = it },
                     onStop = {
                         cancelFlag.set(true)
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -255,8 +356,9 @@ private fun OrchestraApp(
                         val currentCancel = AtomicBoolean(false)
                         cancelFlag = currentCancel
                         scope.launch {
-                            val local = if (routingMode != "Laptop") ReflexEngine.trySolve(clean) else null
+                            val local = if (routingMode == "Auto" || routingMode == "Reflex") ReflexEngine.trySolve(clean) else null
                             if (local != null) {
+                                lastPerfSummary = "Reflex · ${local.durationMs}ms · 0 tok"
                                 messages = messages + ChatEntry(
                                     id = UUID.randomUUID().toString(),
                                     role = "assistant",
@@ -274,6 +376,65 @@ private fun OrchestraApp(
                                     backend = "on_device_reflex",
                                     verification = "not performed"
                                 )
+                            } else if (routingMode == "Qwen") {
+                                val streamId = UUID.randomUUID().toString()
+                                messages = messages + ChatEntry(
+                                    id = streamId,
+                                    role = "assistant",
+                                    content = "…",
+                                    backend = "qwen2.5_0.5b_local_cpu",
+                                    verification = "streaming (ChatML · 127.0.0.1:8080)"
+                                )
+                                val res = QwenLocalProvider.streamChat(
+                                    prompt = clean,
+                                    maxTokens = 128,
+                                    cancelled = currentCancel,
+                                    onPartial = { partial ->
+                                        messages = messages.map { m ->
+                                            if (m.id == streamId) m.copy(content = partial) else m
+                                        }
+                                    }
+                                )
+                                val tg = String.format(java.util.Locale.US, "%.1f", res.genTokPerSec)
+                                val pp = String.format(java.util.Locale.US, "%.1f", res.promptTokPerSec)
+                                lastPerfSummary = if (res.ok) "Qwen · ttft=${res.ttftMs}ms · pp=${pp} t/s · tg=${tg} t/s" else "Qwen error: ${res.error}"
+                                messages = messages.map { m ->
+                                    if (m.id == streamId) m.copy(
+                                        content = if (res.ok) res.text else (res.error ?: "Local llama-server unavailable"),
+                                        backend = "qwen2.5_0.5b_local_cpu",
+                                        verification = if (res.ok) "completed · ttft=${res.ttftMs}ms · pp=${pp} t/s · tg=${tg} t/s" else "error",
+                                        tokensUsed = res.completionTokens,
+                                        durationMs = res.durationMs
+                                    ) else m
+                                }
+                            } else if (routingMode == "Coop") {
+                                val streamId = UUID.randomUUID().toString()
+                                messages = messages + ChatEntry(
+                                    id = streamId,
+                                    role = "assistant",
+                                    content = "Starting ${coopMode.label}…",
+                                    backend = "coop_${coopMode.name.lowercase()}",
+                                    verification = "running"
+                                )
+                                val res = CooperationEngine.run(
+                                    mode = coopMode,
+                                    prompt = clean,
+                                    onProgress = { status ->
+                                        messages = messages.map { m ->
+                                            if (m.id == streamId) m.copy(content = status) else m
+                                        }
+                                    }
+                                )
+                                lastPerfSummary = "Coop (${coopMode.label}) · wall=${res.wallMs}ms · qwen=${res.qwenMs}ms · nano=${res.nanoMs}ms"
+                                messages = messages.map { m ->
+                                    if (m.id == streamId) m.copy(
+                                        content = res.combinedText,
+                                        backend = "coop_${coopMode.name.lowercase()}",
+                                        verification = res.verificationNote,
+                                        tokensUsed = 0,
+                                        durationMs = res.wallMs
+                                    ) else m
+                                }
                             } else if (routingMode == "Nano") {
                                 val streamId = UUID.randomUUID().toString()
                                 messages = messages + ChatEntry(
@@ -291,6 +452,7 @@ private fun OrchestraApp(
                                         }
                                     }
                                 )
+                                lastPerfSummary = if (res.ok) "Nano · ttft=${res.ttftMs}ms · total=${res.durationMs}ms · ${res.chunkCount} chunks" else "Nano unavailable"
                                 messages = messages.map { m ->
                                     if (m.id == streamId) m.copy(
                                         content = if (res.ok) res.text else (res.error ?: "Gemini Nano unavailable"),
@@ -303,33 +465,84 @@ private fun OrchestraApp(
                                     ) else m
                                 }
                             } else {
-                                val streamId = UUID.randomUUID().toString()
-                                messages = messages + ChatEntry(
-                                    id = streamId,
-                                    role = "assistant",
-                                    content = "…",
-                                    backend = "laptop_ollama_stream:qwen2.5:0.5b",
-                                    verification = "streaming"
-                                )
-                                val res = OrchestraClient.streamLaptopChat(
-                                    token = pairingToken,
-                                    prompt = clean,
-                                    model = "qwen2.5:0.5b",
-                                    cancelled = currentCancel,
-                                    onToken = { partial ->
+                                val decision = if (routingMode == "Laptop") {
+                                    RoutingDecision("laptop_ollama_stream", "Pinned to laptop bridge.")
+                                } else {
+                                    NanoFusionEngine.decideRoute(
+                                        cfg = nanoConfig,
+                                        hw = hwSnapshot,
+                                        topology = cpuTopology,
+                                        qwenLocalOnline = qwenHealth.online,
+                                        geminiAvailable = geminiProbe?.statusLabel == "AVAILABLE",
+                                        laptopOnline = health.online,
+                                        isDeterministic = false
+                                    )
+                                }
+                                when (decision.selectedBackend) {
+                                    "qwen_local_cpu" -> {
+                                        val streamId = UUID.randomUUID().toString()
+                                        messages = messages + ChatEntry(streamId, "assistant", "…", "qwen2.5_0.5b_local_cpu", decision.reason)
+                                        val res = QwenLocalProvider.streamChat(clean, maxTokens = 128, cancelled = currentCancel) { partial ->
+                                            messages = messages.map { m -> if (m.id == streamId) m.copy(content = partial) else m }
+                                        }
+                                        val tg = String.format(java.util.Locale.US, "%.1f", res.genTokPerSec)
+                                        lastPerfSummary = "Auto→Qwen · ttft=${res.ttftMs}ms · tg=${tg} t/s"
                                         messages = messages.map { m ->
-                                            if (m.id == streamId) m.copy(content = partial) else m
+                                            if (m.id == streamId) m.copy(
+                                                content = if (res.ok) res.text else (res.error ?: "Qwen error"),
+                                                verification = "${decision.reason} · tg=${tg} t/s",
+                                                tokensUsed = res.completionTokens,
+                                                durationMs = res.durationMs
+                                            ) else m
                                         }
                                     }
-                                )
-                                messages = messages.map { m ->
-                                    if (m.id == streamId) m.copy(
-                                        content = res.answer,
-                                        backend = res.backend,
-                                        verification = "${res.status} · ${res.verification}",
-                                        tokensUsed = res.tokensUsed,
-                                        durationMs = res.durationMs
-                                    ) else m
+                                    "gemini_nano_aicore" -> {
+                                        val streamId = UUID.randomUUID().toString()
+                                        messages = messages + ChatEntry(streamId, "assistant", "…", "gemini_nano_aicore", decision.reason)
+                                        val res = GeminiNanoProvider.generateStream(clean) { partial ->
+                                            messages = messages.map { m -> if (m.id == streamId) m.copy(content = partial) else m }
+                                        }
+                                        lastPerfSummary = "Auto→Nano · ttft=${res.ttftMs}ms · total=${res.durationMs}ms"
+                                        messages = messages.map { m ->
+                                            if (m.id == streamId) m.copy(
+                                                content = if (res.ok) res.text else (res.error ?: "Gemini Nano unavailable"),
+                                                verification = "${decision.reason} · ttft=${res.ttftMs}ms",
+                                                tokensUsed = res.chunkCount.toLong(),
+                                                durationMs = res.durationMs
+                                            ) else m
+                                        }
+                                    }
+                                    "coop_parallel" -> {
+                                        val streamId = UUID.randomUUID().toString()
+                                        messages = messages + ChatEntry(streamId, "assistant", "Running parallel Qwen + Nano…", "coop_parallel", decision.reason)
+                                        val res = CooperationEngine.run(CooperationMode.PARALLEL, clean) {}
+                                        lastPerfSummary = "Auto→Parallel · wall=${res.wallMs}ms"
+                                        messages = messages.map { m ->
+                                            if (m.id == streamId) m.copy(content = res.combinedText, verification = res.verificationNote, durationMs = res.wallMs) else m
+                                        }
+                                    }
+                                    else -> {
+                                        val streamId = UUID.randomUUID().toString()
+                                        messages = messages + ChatEntry(streamId, "assistant", "…", "laptop_ollama_stream:qwen2.5:0.5b", "streaming")
+                                        val res = OrchestraClient.streamLaptopChat(
+                                            token = pairingToken,
+                                            prompt = clean,
+                                            model = "qwen2.5:0.5b",
+                                            cancelled = currentCancel,
+                                            onToken = { partial ->
+                                                messages = messages.map { m -> if (m.id == streamId) m.copy(content = partial) else m }
+                                            }
+                                        )
+                                        messages = messages.map { m ->
+                                            if (m.id == streamId) m.copy(
+                                                content = res.answer,
+                                                backend = res.backend,
+                                                verification = "${res.status} · ${res.verification}",
+                                                tokensUsed = res.tokensUsed,
+                                                durationMs = res.durationMs
+                                            ) else m
+                                        }
+                                    }
                                 }
                             }
                             store.saveMessages(messages)
@@ -355,13 +568,15 @@ private fun OrchestraApp(
 
                 Tab.Knowledge -> KnowledgeScreen(
                     hw = hwSnapshot,
+                    topology = cpuTopology,
                     geminiProbe = geminiProbe,
+                    qwenHealth = qwenHealth,
+                    scopedModels = scopedModels,
+                    lastPerfSummary = lastPerfSummary,
                     nanoConfig = nanoConfig,
                     nanoProfiles = nanoProfiles,
                     laptopOnline = health.online,
-                    onRefreshGemini = {
-                        scope.launch { geminiProbe = GeminiNanoProvider.probe() }
-                    },
+                    onRefreshGemini = { refreshLocalBackends() },
                     onUpdateConfig = { updated ->
                         nanoConfig = updated
                         store.saveNanoConfig(updated)
@@ -541,9 +756,12 @@ private fun ChatScreen(
     messages: List<ChatEntry>,
     initialDraft: String,
     routingMode: String,
+    coopMode: CooperationMode,
     busy: Boolean,
+    qwenOnline: Boolean,
     laptopOnline: Boolean,
     onChangeMode: (String) -> Unit,
+    onChangeCoopMode: (CooperationMode) -> Unit,
     onStop: () -> Unit,
     onClear: () -> Unit,
     onSend: (String) -> Unit
@@ -559,19 +777,43 @@ private fun ChatScreen(
         LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            items(listOf("Auto", "Nano", "Reflex", "Laptop")) { m ->
+            items(listOf("Auto", "Qwen", "Nano", "Coop", "Reflex", "Laptop")) { m ->
                 FilterChip(
                     selected = routingMode == m,
                     onClick = { onChangeMode(m) },
-                    label = { Text(if (m == "Laptop") (if (laptopOnline) "Laptop ●" else "Laptop ○") else m) }
+                    label = {
+                        Text(
+                            when (m) {
+                                "Qwen" -> if (qwenOnline) "Qwen ●" else "Qwen ○"
+                                "Laptop" -> if (laptopOnline) "Laptop ●" else "Laptop ○"
+                                else -> m
+                            }
+                        )
+                    }
                 )
             }
             item {
                 TextButton(onClick = onClear) { Text("Clear") }
+            }
+        }
+        if (routingMode == "Coop") {
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(CooperationMode.entries) { cm ->
+                    FilterChip(
+                        selected = coopMode == cm,
+                        onClick = { onChangeCoopMode(cm) },
+                        label = { Text(cm.label, fontSize = 11.sp) }
+                    )
+                }
             }
         }
 
@@ -752,15 +994,25 @@ private fun MissionsScreen(
 @Composable
 private fun KnowledgeScreen(
     hw: MobileHardwareSnapshot,
+    topology: CpuTopology,
     geminiProbe: GeminiNanoProbeResult?,
+    qwenHealth: QwenLocalHealth,
+    scopedModels: List<GgufInspection>,
+    lastPerfSummary: String,
     nanoConfig: NanoLabConfig,
     nanoProfiles: List<NanoCandidate>,
     laptopOnline: Boolean,
     onRefreshGemini: () -> Unit,
     onUpdateConfig: (NanoLabConfig) -> Unit
 ) {
-    val adapters = remember(hw, laptopOnline) {
-        NanoFusionEngine.buildAdapterMatrix(hw, laptopOnline)
+    val adapters = remember(hw, topology, qwenHealth.online, geminiProbe?.statusLabel, laptopOnline) {
+        NanoFusionEngine.buildAdapterMatrix(
+            hw = hw,
+            topology = topology,
+            qwenLocalOnline = qwenHealth.online,
+            geminiAvailable = geminiProbe?.statusLabel == "AVAILABLE",
+            laptopOnline = laptopOnline
+        )
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -774,17 +1026,23 @@ private fun KnowledgeScreen(
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("Nano Fusion — Live Hardware Probe", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    Text("Nano Fusion IV — Live Hardware Probe", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                     Text(
                         "${hw.deviceName} · ${hw.soc}",
                         fontSize = 12.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        "CPU ${hw.cpuCores} cores · ISA: ${hw.isaHighlights.joinToString(" ").ifEmpty { "arm64" }}",
+                        "Topology: ${topology.summary}",
                         fontSize = 11.5.sp,
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        "ISA: ${hw.isaHighlights.joinToString(" ").ifEmpty { "arm64" }}",
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
                         "Vulkan ${hw.vulkanVersion} (compute=${hw.vulkanCompute}) · ${hw.displayRefreshHz} Hz · AICore=${if (hw.aiCoreInstalled) "yes" else "no"}",
@@ -804,6 +1062,54 @@ private fun KnowledgeScreen(
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Text(
+                        "Last Run: $lastPerfSummary",
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+            }
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, (if (qwenHealth.online) Color(0xFF34D399) else MaterialTheme.colorScheme.outline).copy(alpha = 0.55f)),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Qwen2.5 0.5B Local (llama.cpp)", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp)
+                        Text(
+                            if (qwenHealth.online) "LIVE" else "OFFLINE",
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = if (qwenHealth.online) Color(0xFF34D399) else Color(0xFFFBBF24)
+                        )
+                    }
+                    Text(
+                        if (qwenHealth.online) "model=${qwenHealth.model} · ChatML SSE (127.0.0.1:8080)" else qwenHealth.note,
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (scopedModels.isEmpty()) {
+                        Text(
+                            "App-scoped models/ empty (import GGUF into Android/data/.../files/models/)",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        scopedModels.forEach { g ->
+                            Text(
+                                "GGUF: ${g.fileName} (${g.sizeBytes / (1024 * 1024)} MiB) · ${g.reason} · est=${g.estimatedRamMib} MiB",
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = if (g.validHeader) Color(0xFF34D399) else Color(0xFFF87171)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -855,7 +1161,8 @@ private fun KnowledgeScreen(
         items(adapters, key = { it.id }) { a ->
             val badgeColor = when (a.status) {
                 AdapterStatus.LIVE -> Color(0xFF34D399)
-                AdapterStatus.AICORE_PRESENT -> MaterialTheme.colorScheme.primary
+                AdapterStatus.AICORE_READY -> MaterialTheme.colorScheme.primary
+                AdapterStatus.UNBUILT -> Color(0xFFF97316)
                 AdapterStatus.PENDING_APPROVAL -> Color(0xFFFBBF24)
                 AdapterStatus.UNSUPPORTED -> MaterialTheme.colorScheme.onSurfaceVariant
             }
@@ -893,19 +1200,26 @@ private fun KnowledgeScreen(
                             )
                         }
                     }
-                    Text("CPU Threads (target future llama.cpp): ${nanoConfig.cpuThreads} / ${hw.cpuCores}", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                    Text("CPU Threads (auto=${topology.recommendedThreads}t): ${nanoConfig.cpuThreads} / ${hw.cpuCores}", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                     Slider(
                         value = nanoConfig.cpuThreads.toFloat(),
                         onValueChange = { onUpdateConfig(nanoConfig.copy(cpuThreads = it.toInt().coerceIn(1, hw.cpuCores.coerceAtLeast(1)))) },
                         valueRange = 1f..hw.cpuCores.coerceAtLeast(1).toFloat(),
                         steps = (hw.cpuCores - 2).coerceAtLeast(0)
                     )
+                    Text("GPU Layer Offload: 0 (disabled — Vulkan libggml-vulkan.so unbuilt)", fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Slider(
+                        value = 0f,
+                        onValueChange = {},
+                        enabled = false,
+                        valueRange = 0f..24f
+                    )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(1024, 2048, 4096).forEach { ctxLen ->
+                        listOf(512, 1024, 2048, 4096).forEach { ctxLen ->
                             FilterChip(
                                 selected = nanoConfig.contextLength == ctxLen,
                                 onClick = { onUpdateConfig(nanoConfig.copy(contextLength = ctxLen)) },
-                                label = { Text("${ctxLen / 1024}K ctx") }
+                                label = { Text(if (ctxLen < 1024) "$ctxLen" else "${ctxLen / 1024}K") }
                             )
                         }
                     }

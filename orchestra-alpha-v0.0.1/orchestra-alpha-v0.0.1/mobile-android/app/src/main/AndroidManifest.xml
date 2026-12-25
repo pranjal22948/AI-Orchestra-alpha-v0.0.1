@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Loopback ADB-reverse bridge only (enforced by network_security_config.xml). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Optional push-to-talk voice input (requested only when user taps the orb). -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Optional timer intent helper for typed JARVIS tools. -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
 
     <application
         android:allowBackup="false"
