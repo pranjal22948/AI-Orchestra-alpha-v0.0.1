@@ -2465,11 +2465,24 @@ fn main() -> Result<()> {
                 );
             }
             "approval-request" => {
-                let flag = |name: &str| {
-                    a.windows(2)
-                        .find(|w| w[0] == name)
-                        .map(|w| w[1].clone())
-                };
+                let parsed = parse_cli_flags(
+                    &a[2..],
+                    &[
+                        "--store",
+                        "--audit",
+                        "--action",
+                        "--resource",
+                        "--scope",
+                        "--requester",
+                        "--duration-secs",
+                        "--risk",
+                        "--reversible",
+                        "--content-sha256",
+                    ],
+                    &["--irreversible"],
+                )
+                .map_err(|e| err(&e))?;
+                let flag = |name: &str| parsed.get(name);
                 let cfg = storage::StorageConfig::load_or_default(None).map_err(|e| err(&e))?;
                 let store_path = flag("--store")
                     .map(PathBuf::from)
@@ -2492,7 +2505,7 @@ fn main() -> Result<()> {
                 let reversible = match flag("--reversible").as_deref() {
                     Some("false") => false,
                     Some("true") => true,
-                    _ => !a.iter().any(|x| x == "--irreversible"),
+                    _ => !parsed.has("--irreversible"),
                 };
                 let content_sha256 = flag("--content-sha256");
                 let rec = shield::request_scoped_approval(
@@ -2513,11 +2526,13 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&rec.to_json())?);
             }
             "approval-resolve" => {
-                let flag = |name: &str| {
-                    a.windows(2)
-                        .find(|w| w[0] == name)
-                        .map(|w| w[1].clone())
-                };
+                let parsed = parse_cli_flags(
+                    &a[2..],
+                    &["--store", "--audit", "--id", "--decision", "--approver", "--reason"],
+                    &[],
+                )
+                .map_err(|e| err(&e))?;
+                let flag = |name: &str| parsed.get(name);
                 let cfg = storage::StorageConfig::load_or_default(None).map_err(|e| err(&e))?;
                 let store_path = flag("--store")
                     .map(PathBuf::from)
@@ -2539,11 +2554,8 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&out)?);
             }
             "approval-list" => {
-                let flag = |name: &str| {
-                    a.windows(2)
-                        .find(|w| w[0] == name)
-                        .map(|w| w[1].clone())
-                };
+                let parsed = parse_cli_flags(&a[2..], &["--store"], &[]).map_err(|e| err(&e))?;
+                let flag = |name: &str| parsed.get(name);
                 let cfg = storage::StorageConfig::load_or_default(None).map_err(|e| err(&e))?;
                 let store_path = flag("--store")
                     .map(PathBuf::from)
@@ -2552,11 +2564,13 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&out)?);
             }
             "approval-revoke" => {
-                let flag = |name: &str| {
-                    a.windows(2)
-                        .find(|w| w[0] == name)
-                        .map(|w| w[1].clone())
-                };
+                let parsed = parse_cli_flags(
+                    &a[2..],
+                    &["--store", "--audit", "--id", "--actor", "--reason"],
+                    &[],
+                )
+                .map_err(|e| err(&e))?;
+                let flag = |name: &str| parsed.get(name);
                 let cfg = storage::StorageConfig::load_or_default(None).map_err(|e| err(&e))?;
                 let store_path = flag("--store")
                     .map(PathBuf::from)
