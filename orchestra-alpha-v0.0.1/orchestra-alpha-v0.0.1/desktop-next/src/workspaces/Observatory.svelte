@@ -6,169 +6,72 @@
   import { CanvasRenderer } from 'echarts/renderers';
   import { Activity, Download, Gauge, Pause, Play } from 'lucide-svelte';
   import { appStore } from '../lib/stores/app.svelte';
+  import { observatoryStore } from '../lib/stores/observatory.svelte';
   import { getHardware } from '../lib/services/backend';
+  import { measureWorkloadFrames } from '../lib/utils/frame-probe';
   import {
-    BoundedRingBuffer,
-    measureWorkloadFrames,
-    type WorkloadFrameReport
-  } from '../lib/utils/frame-probe';
+    createUnavailableProcessTelemetry,
+    normalizeProcessTelemetry,
+    OBSERVATORY_MAX_EXPORT_BYTES,
+    type ProcessTelemetryView
+  } from '../lib/utils/observatory-controller';
 
   echarts.use([LineChart, GridComponent, TooltipComponent, CanvasRenderer]);
 
-  interface ProcessChildTelemetry {
-    pid: number;
-    name: string;
-    rssMib: number | null;
-    pssMib: number | null;
-  }
-
-  interface ProcessTelemetryView {
-    available: boolean;
-    rootPid: number | null;
-    processCount: number | null;
-    rssMib: number | null;
-    pssMib: number | null;
-    children: ProcessChildTelemetry[];
-    note: string;
-  }
-
-  interface TelemetryPoint {
-    label: string;
-    cpu: number | null;
-    ram: number;
-    swap: number;
-  }
-
-  const RING_CAPACITY = 150;
-  const ring = new BoundedRingBuffer<TelemetryPoint>(RING_CAPACITY);
-
-  let paused = $state(false);
-  let tabHidden = $state(typeof document !== 'undefined' ? document.hidden : false);
-  let range = $state<'30s' | '1m' | '5m'>('1m');
   let cpuEl = $state<HTMLDivElement | null>(null);
   let ramEl = $state<HTMLDivElement | null>(null);
   let swapEl = $state<HTMLDivElement | null>(null);
   let cpuChart: echarts.ECharts | null = null;
   let ramChart: echarts.ECharts | null = null;
   let swapChart: echarts.ECharts | null = null;
-  let points = $state<TelemetryPoint[]>([]);
   let timer: ReturnType<typeof setInterval> | null = null;
-  let disposed = false;
-
-  let processTelemetry = $state<ProcessTelemetryView>({
-    available: false,
-    rootPid: null,
-    processCount: null,
-    rssMib: null,
-    pssMib: null,
-    children: [],
-    note: 'Checking process-tree telemetry...'
-  });
-
-  let workloadMode = $state<'idle' | 'interactive'>('interactive');
-  let probing = $state(false);
-  let probeTick = $state(0);
   let probeAbort: AbortController | null = null;
-  let frameReport = $state<WorkloadFrameReport | null>(null);
-  let probeMemorySnapshot = $state<{ rssMib: number | null; pssMib: number | null } | null>(null);
-
-  const maxPoints = $derived(range === '30s' ? 15 : range === '1m' ? 30 : 150);
-  const visiblePoints = $derived(points.slice(-maxPoints));
+  let disposed = false;
 
   const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
-  function toNullableNum(v: unknown): number | null {
-    return typeof v === 'number' && Number.isFinite(v) ? v : null;
-  }
-
-  function normalizeProcessTelemetry(raw: Record<string, unknown>): ProcessTelemetryView {
-    const rawChildren = Array.isArray(raw.children) ? raw.children : [];
-    const children: ProcessChildTelemetry[] = rawChildren
-      .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
-      .map((c) => ({
-        pid: typeof c.pid === 'number' ? c.pid : 0,
-        name: typeof c.name === 'string' && c.name.trim() ? c.name : 'unknown',
-        rssMib: toNullableNum(c.rssMib ?? c.rss_mib),
-        pssMib: toNullableNum(c.pssMib ?? c.pss_mib)
-      }));
-    return {
-      available: true,
-      rootPid: toNullableNum(raw.rootPid ?? raw.root_pid),
-      processCount: toNullableNum(raw.processCount ?? raw.process_count),
-      rssMib: toNullableNum(raw.rssMib ?? raw.rss_mib),
-      pssMib: toNullableNum(raw.pssMib ?? raw.pss_mib),
-      children,
-      note: 'Measured via /proc/<pid>/smaps_rollup & statm'
-    };
-  }
-
   async function fetchProcessTelemetry(): Promise<ProcessTelemetryView> {
     if (!isTauri()) {
-      return {
-        available: false,
-        rootPid: null,
-        processCount: null,
-        rssMib: null,
-        pssMib: null,
-        children: [],
-        note: 'Unavailable (browser preview mode — requires native Tauri IPC /proc telemetry)'
-      };
+      return createUnavailableProcessTelemetry(
+        'Unavailable (browser preview mode — requires native Tauri IPC /proc telemetry)'
+      );
     }
     try {
       const { invoke } = await import('@tauri-apps/api/core');
       const raw = await invoke<Record<string, unknown>>('get_process_telemetry');
       return normalizeProcessTelemetry(raw);
     } catch (e) {
-      return {
-        available: false,
-        rootPid: null,
-        processCount: null,
-        rssMib: null,
-        pssMib: null,
-        children: [],
-        note: `Unavailable (${e instanceof Error ? e.message : String(e)})`
-      };
+      return createUnavailableProcessTelemetry(
+        `Unavailable (${e instanceof Error ? e.message : String(e)})`
+      );
     }
   }
 
-  function findProcessMetric(keyword: string): ProcessChildTelemetry | null {
-    const lower = keyword.toLowerCase();
-    return (
-      processTelemetry.children.find((c) => c.name.toLowerCase().includes(lower)) ?? null
-    );
-  }
-
   async function runFrameProbe() {
-    if (probing) return;
-    probing = true;
-    probeTick = 0;
+    if (observatoryStore.probing) return;
+    observatoryStore.startProbe();
     probeAbort?.abort();
     probeAbort = new AbortController();
     try {
       const report = await measureWorkloadFrames(
-        workloadMode,
+        observatoryStore.workloadMode,
         2000,
         60,
         (idx) => {
-          probeTick = idx;
+          observatoryStore.setProbeTick(idx);
         },
         probeAbort.signal
       );
       if (disposed) return;
-      frameReport = report;
       const latestProc = await fetchProcessTelemetry();
       if (!disposed) {
-        processTelemetry = latestProc;
-        probeMemorySnapshot = {
-          rssMib: latestProc.rssMib,
-          pssMib: latestProc.pssMib
-        };
+        observatoryStore.completeProbe(report, latestProc);
       }
     } catch {
       // aborted or unmounted
     } finally {
       if (!disposed) {
-        probing = false;
+        observatoryStore.finishProbe();
       }
     }
   }
@@ -184,6 +87,7 @@
     const animate = appStore.motionMode !== 'reduced' && appStore.motionMode !== 'off';
     const dur = animate ? 200 : 0;
 
+    const visiblePoints = observatoryStore.visiblePoints;
     const labels = visiblePoints.map((p) => p.label);
     const cpuData = visiblePoints.map((p) => p.cpu);
     const ramData = visiblePoints.map((p) => p.ram);
@@ -213,7 +117,7 @@
       animation: animate,
       animationDuration: dur,
       backgroundColor: 'transparent',
-      tooltip: { trigger: 'axis', valueFormatter: (v: unknown) => `${v}%` },
+      tooltip: { trigger: 'axis', valueFormatter: (v: unknown) => (v == null ? 'Unavailable' : `${v}%`) },
       grid: { left: 46, right: 14, top: 28, bottom: 24 },
       xAxis: { type: 'category', data: labels, axisLabel: { color: axisColor, fontSize: 11 }, axisLine: { lineStyle: { color: lineBorder } } },
       yAxis: { type: 'value', min: 0, max: 100, name: '%', nameTextStyle: { color: axisColor }, axisLabel: { color: axisColor }, splitLine: { lineStyle: { color: gridColor } } },
@@ -233,7 +137,7 @@
       animation: animate,
       animationDuration: dur,
       backgroundColor: 'transparent',
-      tooltip: { trigger: 'axis', valueFormatter: (v: unknown) => `${v} GiB` },
+      tooltip: { trigger: 'axis', valueFormatter: (v: unknown) => (v == null ? 'Unavailable' : `${v} GiB`) },
       grid: { left: 50, right: 14, top: 28, bottom: 24 },
       xAxis: { type: 'category', data: labels, axisLabel: { color: axisColor, fontSize: 11 }, axisLine: { lineStyle: { color: lineBorder } } },
       yAxis: { type: 'value', min: 0, name: 'GiB', nameTextStyle: { color: axisColor }, axisLabel: { color: axisColor }, splitLine: { lineStyle: { color: gridColor } } },
@@ -254,37 +158,25 @@
   $effect(() => {
     void appStore.theme;
     void appStore.motionMode;
-    void range;
+    void observatoryStore.range;
     if (cpuChart || ramChart || swapChart) {
       renderCharts();
     }
   });
 
   async function sampleOnce() {
-    if (disposed || paused || tabHidden) return;
+    if (disposed || !observatoryStore.canPoll) return;
     const [hw, proc] = await Promise.all([getHardware(), fetchProcessTelemetry()]);
     if (disposed) return;
     appStore.hardware = hw;
-    processTelemetry = proc;
-
-    const ramPct = Number(
-      (((hw.totalRamMib - hw.availableRamMib) / Math.max(1, hw.totalRamMib)) * 100).toFixed(1)
-    );
-    const swapGib = Number((hw.swapUsedMib / 1024).toFixed(2));
-    ring.push({
-      label: new Date().toLocaleTimeString(),
-      cpu: hw.cpuUsagePct ?? null,
-      ram: ramPct,
-      swap: swapGib
-    });
-    points = ring.items();
+    observatoryStore.recordSample(hw, proc);
     renderCharts();
   }
 
   function startPolling() {
     if (timer) return;
     timer = setInterval(() => {
-      if (!paused && !tabHidden) void sampleOnce();
+      if (observatoryStore.canPoll) void sampleOnce();
     }, 2000);
   }
 
@@ -296,38 +188,21 @@
   }
 
   function togglePause() {
-    paused = !paused;
-    if (paused) {
+    const nextPaused = observatoryStore.togglePause();
+    if (nextPaused) {
       stopPolling();
-    } else if (!tabHidden) {
+    } else if (!observatoryStore.tabHidden) {
       void sampleOnce();
       startPolling();
     }
   }
 
   function exportTelemetry() {
-    const exported = visiblePoints;
-    const blob = new Blob(
-      [
-        JSON.stringify(
-          {
-            exportedAt: new Date().toISOString(),
-            measured: appStore.hardware.measured,
-            range,
-            ringCapacity: RING_CAPACITY,
-            labels: exported.map((p) => p.label),
-            cpuUsedPct: exported.map((p) => p.cpu),
-            ramUsedPct: exported.map((p) => p.ram),
-            swapUsedGib: exported.map((p) => p.swap),
-            processTelemetry,
-            frameProbe: frameReport
-          },
-          null,
-          2
-        )
-      ],
-      { type: 'application/json' }
+    const json = observatoryStore.serializeExport(
+      appStore.hardware.measured,
+      OBSERVATORY_MAX_EXPORT_BYTES
     );
+    const blob = new Blob([json], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = 'orchestra-observatory.json';
@@ -337,20 +212,22 @@
 
   onMount(() => {
     disposed = false;
+    observatoryStore.setTabHidden(typeof document !== 'undefined' ? document.hidden : false);
     if (cpuEl) cpuChart = echarts.init(cpuEl);
     if (ramEl) ramChart = echarts.init(ramEl);
     if (swapEl) swapChart = echarts.init(swapEl);
 
-    if (!paused && !tabHidden) {
+    if (observatoryStore.canPoll) {
       void sampleOnce();
       startPolling();
     }
 
     const onVisibility = () => {
-      tabHidden = document.hidden;
-      if (tabHidden) {
+      const hidden = document.hidden;
+      observatoryStore.setTabHidden(hidden);
+      if (hidden) {
         stopPolling();
-      } else if (!paused) {
+      } else if (!observatoryStore.paused) {
         void sampleOnce();
         startPolling();
       }
@@ -375,6 +252,7 @@
     stopPolling();
     probeAbort?.abort();
     probeAbort = null;
+    observatoryStore.finishProbe();
     cpuChart?.dispose();
     ramChart?.dispose();
     swapChart?.dispose();
@@ -383,9 +261,9 @@
     swapChart = null;
   });
 
-  const tauriProc = $derived(findProcessMetric('ai-orchestra-tauri'));
-  const webkitProc = $derived(findProcessMetric('WebKitWebProcess'));
-  const coreProc = $derived(findProcessMetric('orchestra-core'));
+  const tauriProc = $derived(observatoryStore.findProcessMetric('ai-orchestra-tauri'));
+  const webkitProc = $derived(observatoryStore.findProcessMetric('WebKitWebProcess'));
+  const coreProc = $derived(observatoryStore.findProcessMetric('orchestra-core'));
 </script>
 
 <div class="flex-1 overflow-y-auto p-6">
@@ -394,16 +272,16 @@
       <div>
         <h1 class="text-[22px] font-semibold">Observatory</h1>
         <p class="text-[13px] text-[var(--text-secondary)]">
-          Live telemetry (/proc/stat CPU, RAM, Swap, Disk, /proc PSS/RSS) · {appStore.hardware.measured ? 'Measured host samples' : 'Browser Preview (metrics unavailable without Tauri)'} · ring buffer {ring.length}/{RING_CAPACITY}
+          Live telemetry (/proc/stat CPU, RAM, Swap, Disk, /proc PSS/RSS) · {appStore.hardware.measured ? 'Measured host samples' : 'Browser Preview (metrics unavailable without Tauri)'} · ring buffer {observatoryStore.ringLength}/{observatoryStore.ringCapacity}
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
-        <select bind:value={range} aria-label="Time range" class="h-9 px-2.5 rounded-lg border border-[var(--border)] text-[12.5px]">
+        <select bind:value={observatoryStore.range} aria-label="Time range" class="h-9 px-2.5 rounded-lg border border-[var(--border)] text-[12.5px]">
           <option value="30s">30s window</option>
           <option value="1m">1m window</option>
           <option value="5m">5m window</option>
         </select>
-        <select bind:value={workloadMode} aria-label="Frame probe workload" class="h-9 px-2.5 rounded-lg border border-[var(--border)] text-[12.5px]">
+        <select bind:value={observatoryStore.workloadMode} aria-label="Frame probe workload" class="h-9 px-2.5 rounded-lg border border-[var(--border)] text-[12.5px]">
           <option value="interactive">Interactive Workload</option>
           <option value="idle">Idle Compositor</option>
         </select>
@@ -411,11 +289,11 @@
           type="button"
           data-testid="observatory-frame-probe"
           onclick={runFrameProbe}
-          disabled={probing}
+          disabled={observatoryStore.probing}
           class="h-9 px-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--hover)] disabled:opacity-50 text-[13px] flex items-center gap-1.5 cursor-pointer motion-control"
         >
           <Gauge class="w-3.5 h-3.5 text-[var(--accent)]" />
-          {probing ? 'Probing 2s...' : 'Frame Probe'}
+          {observatoryStore.probing ? 'Probing 2s...' : 'Frame Probe'}
         </button>
         <button type="button" onclick={exportTelemetry} class="h-9 px-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--hover)] text-[13px] flex items-center gap-1.5 cursor-pointer motion-control">
           <Download class="w-3.5 h-3.5" />
@@ -430,7 +308,7 @@
           onclick={togglePause}
           class="h-9 px-3 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] text-[13px] flex items-center gap-1.5 cursor-pointer motion-control"
         >
-          {#if paused}
+          {#if observatoryStore.paused}
             <Play class="w-3.5 h-3.5 text-[var(--success)]" />
             Resume
           {:else}
@@ -486,12 +364,12 @@
             <Activity class="w-4 h-4 text-[var(--accent)]" />
             Process-Tree Memory (PSS / RSS)
           </h2>
-          <p class="text-[12px] text-[var(--text-muted)]">{processTelemetry.note}</p>
+          <p class="text-[12px] text-[var(--text-muted)]">{observatoryStore.processTelemetry.note}</p>
         </div>
         <div class="flex flex-wrap items-center gap-3 mono text-[12px] text-[var(--text-secondary)]">
-          <span>procs: <strong class="text-[var(--text)]">{processTelemetry.processCount ?? 'Unavailable'}</strong></span>
-          <span>total RSS: <strong class="text-[var(--accent)]">{processTelemetry.rssMib != null ? `${processTelemetry.rssMib.toFixed(1)} MiB` : 'Unavailable'}</strong></span>
-          <span>total PSS: <strong class="text-[var(--success)]">{processTelemetry.pssMib != null ? `${processTelemetry.pssMib.toFixed(1)} MiB` : 'Unavailable'}</strong></span>
+          <span>procs: <strong class="text-[var(--text)]">{observatoryStore.processTelemetry.processCount ?? 'Unavailable'}</strong></span>
+          <span>total RSS: <strong class="text-[var(--accent)]">{observatoryStore.processTelemetry.rssMib != null ? `${observatoryStore.processTelemetry.rssMib.toFixed(1)} MiB` : 'Unavailable'}</strong></span>
+          <span>total PSS: <strong class="text-[var(--success)]">{observatoryStore.processTelemetry.pssMib != null ? `${observatoryStore.processTelemetry.pssMib.toFixed(1)} MiB` : 'Unavailable'}</strong></span>
         </div>
       </div>
 
@@ -499,7 +377,7 @@
         <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--elevated)]">
           <div class="text-[11.5px] font-medium mono text-[var(--text)]">ai-orchestra-tauri</div>
           <div class="text-[12px] mono text-[var(--text-secondary)] mt-1">
-            RSS: {tauriProc?.rssMib != null ? `${tauriProc.rssMib.toFixed(1)} MiB` : processTelemetry.available ? 'Unavailable' : 'Unavailable'} ·
+            RSS: {tauriProc?.rssMib != null ? `${tauriProc.rssMib.toFixed(1)} MiB` : 'Unavailable'} ·
             PSS: {tauriProc?.pssMib != null ? `${tauriProc.pssMib.toFixed(1)} MiB` : 'Unavailable'}
           </div>
         </div>
@@ -513,8 +391,8 @@
         <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--elevated)]">
           <div class="text-[11.5px] font-medium mono text-[var(--text)]">orchestra-core</div>
           <div class="text-[12px] mono text-[var(--text-secondary)] mt-1">
-            RSS: {coreProc?.rssMib != null ? `${coreProc.rssMib.toFixed(1)} MiB` : processTelemetry.available ? 'Idle / not active' : 'Unavailable'} ·
-            PSS: {coreProc?.pssMib != null ? `${coreProc.pssMib.toFixed(1)} MiB` : processTelemetry.available ? 'Idle' : 'Unavailable'}
+            RSS: {coreProc?.rssMib != null ? `${coreProc.rssMib.toFixed(1)} MiB` : observatoryStore.processTelemetry.available ? 'Idle / not active' : 'Unavailable'} ·
+            PSS: {coreProc?.pssMib != null ? `${coreProc.pssMib.toFixed(1)} MiB` : observatoryStore.processTelemetry.available ? 'Idle' : 'Unavailable'}
           </div>
         </div>
       </div>
@@ -537,40 +415,40 @@
     </div>
 
     <!-- Interactive Frame-Time Workload Probe -->
-    {#if probing && workloadMode === 'interactive'}
+    {#if observatoryStore.probing && observatoryStore.workloadMode === 'interactive'}
       <div class="p-3 rounded-xl border border-[var(--accent)]/50 bg-[var(--surface)] flex items-center justify-between gap-4">
         <span class="text-[12.5px] text-[var(--text-secondary)]">Running interactive workload frame probe...</span>
         <div class="flex items-center gap-1.5" aria-hidden="true">
           {#each Array.from({ length: 12 }, (_, idx) => idx) as barIdx}
             <span
               class="w-2 rounded-sm bg-[var(--accent)]"
-              style="height: {10 + ((probeTick + barIdx * 3) % 18)}px; opacity: {0.4 + ((probeTick + barIdx) % 6) * 0.1};"
+              style="height: {10 + ((observatoryStore.probeTick + barIdx * 3) % 18)}px; opacity: {0.4 + ((observatoryStore.probeTick + barIdx) % 6) * 0.1};"
             ></span>
           {/each}
         </div>
       </div>
     {/if}
 
-    {#if frameReport}
+    {#if observatoryStore.frameReport}
       <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] space-y-2 text-[12.5px]" data-testid="observatory-frame-report">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="font-medium text-[var(--text)]">
-            Live WebKit rAF Frame Probe ({frameReport.workload} · 2s · {frameReport.refreshHz}Hz budget)
+            Live WebKit rAF Frame Probe ({observatoryStore.frameReport.workload} · 2s · {observatoryStore.frameReport.refreshHz}Hz budget)
           </div>
           <div class="flex flex-wrap items-center gap-4 mono text-[12px]">
-            <span>samples: <strong class="text-[var(--text)]">{frameReport.samples.length}</strong></span>
-            <span>median: <strong class="text-[var(--success)]">{frameReport.median?.toFixed(2) ?? 'Unavailable'} ms</strong></span>
-            <span>P95: <strong class="text-[var(--accent)]">{frameReport.p95?.toFixed(2) ?? 'Unavailable'} ms</strong></span>
-            <span>P99: <strong class="text-[var(--warning)]">{frameReport.p99?.toFixed(2) ?? 'Unavailable'} ms</strong></span>
-            <span>est. missed: <strong class="text-[var(--text)]">{frameReport.estimatedMissed}</strong></span>
+            <span>samples: <strong class="text-[var(--text)]">{observatoryStore.frameReport.samples.length}</strong></span>
+            <span>median: <strong class="text-[var(--success)]">{observatoryStore.frameReport.median?.toFixed(2) ?? 'Unavailable'} ms</strong></span>
+            <span>P95: <strong class="text-[var(--accent)]">{observatoryStore.frameReport.p95?.toFixed(2) ?? 'Unavailable'} ms</strong></span>
+            <span>P99: <strong class="text-[var(--warning)]">{observatoryStore.frameReport.p99?.toFixed(2) ?? 'Unavailable'} ms</strong></span>
+            <span>est. missed: <strong class="text-[var(--text)]">{observatoryStore.frameReport.estimatedMissed}</strong></span>
           </div>
         </div>
         <div class="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[var(--text-muted)] pt-1 border-t border-[var(--border)]">
           <span>
-            Presentation mode: <strong class="text-[var(--text-secondary)]">{frameReport.environment.mode === 'software_proxy' ? 'Xvfb / Software GL Proxy' : 'Compositor rAF Proxy'}</strong> — {frameReport.environment.note}
+            Presentation mode: <strong class="text-[var(--text-secondary)]">{observatoryStore.frameReport.environment.mode === 'software_proxy' ? 'Xvfb / Software GL Proxy' : 'Compositor rAF Proxy'}</strong> — {observatoryStore.frameReport.environment.note}
           </span>
           <span class="mono">
-            RSS: {probeMemorySnapshot?.rssMib != null ? `${probeMemorySnapshot.rssMib.toFixed(1)} MiB` : 'Unavailable'} · PSS: {probeMemorySnapshot?.pssMib != null ? `${probeMemorySnapshot.pssMib.toFixed(1)} MiB` : 'Unavailable'}
+            RSS: {observatoryStore.probeMemorySnapshot?.rssMib != null ? `${observatoryStore.probeMemorySnapshot.rssMib.toFixed(1)} MiB` : 'Unavailable'} · PSS: {observatoryStore.probeMemorySnapshot?.pssMib != null ? `${observatoryStore.probeMemorySnapshot.pssMib.toFixed(1)} MiB` : 'Unavailable'}
           </span>
         </div>
       </div>
