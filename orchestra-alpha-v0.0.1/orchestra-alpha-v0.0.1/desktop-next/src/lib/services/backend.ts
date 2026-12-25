@@ -188,6 +188,42 @@ export async function forgeGitStatus(): Promise<ForgeGitStatus> {
   };
 }
 
+export interface VexExperience {
+  id: string;
+  task: string;
+  model: string;
+  outcome: string;
+  verifier: string;
+  createdAt: string;
+}
+
+export interface ChronicleSnapshot {
+  available: boolean;
+  decisions: string;
+  completed: string;
+}
+
+export async function forgeListFiles(): Promise<string[]> {
+  if (isTauri()) {
+    return tauriInvoke<string[]>('forge_list_files');
+  }
+  return [];
+}
+
+export async function getVexExperiences(): Promise<VexExperience[]> {
+  if (isTauri()) {
+    return tauriInvoke<VexExperience[]>('get_vex_experiences');
+  }
+  return [];
+}
+
+export async function getChronicle(): Promise<ChronicleSnapshot> {
+  if (isTauri()) {
+    return tauriInvoke<ChronicleSnapshot>('get_chronicle');
+  }
+  return { available: false, decisions: '', completed: '' };
+}
+
 export async function forgeGitDiff(relPath: string): Promise<string> {
   if (isTauri()) {
     return tauriInvoke<string>('forge_git_diff', { relPath });

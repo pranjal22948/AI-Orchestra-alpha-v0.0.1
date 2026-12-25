@@ -2,8 +2,20 @@
   import { onDestroy, onMount } from 'svelte';
   import Graph from 'graphology';
   import { Download, Maximize2, RefreshCw, Search } from 'lucide-svelte';
-  import { getAuditLog, listModels } from '../lib/services/backend';
+  import {
+    getAuditLog,
+    getChronicle,
+    getVexExperiences,
+    listModels,
+    type ChronicleSnapshot,
+    type VexExperience
+  } from '../lib/services/backend';
   import { appStore } from '../lib/stores/app.svelte';
+
+  let mode = $state<'graph' | 'chronicle'>('graph');
+  let vexList = $state<VexExperience[]>([]);
+  let chronicle = $state<ChronicleSnapshot>({ available: false, decisions: '', completed: '' });
+  let chronicleSearch = $state('');
 
   let canvasEl = $state<HTMLCanvasElement | null>(null);
   let graph: Graph | null = null;
@@ -385,8 +397,15 @@
     }
     draw();
 
-    // Merge real observed runtime records (installed Ollama models & Shield audit entries)
-    Promise.all([listModels().catch(() => []), getAuditLog().catch(() => [])]).then(([models, audits]) => {
+    // Merge real observed runtime records (installed Ollama models, Shield audit, VEX & Chronicle)
+    Promise.all([
+      listModels().catch(() => []),
+      getAuditLog().catch(() => []),
+      getVexExperiences().catch(() => []),
+      getChronicle().catch(() => ({ available: false, decisions: '', completed: '' }))
+    ]).then(([models, audits, vexRows, chron]) => {
+      vexList = vexRows;
+      chronicle = chron;
       if (!graph) return;
       let added = 0;
       models.slice(0, 4).forEach((m, idx) => {
@@ -446,8 +465,15 @@
     void selected;
     draw();
 
-    // Merge real observed runtime records (installed Ollama models & Shield audit entries)
-    Promise.all([listModels().catch(() => []), getAuditLog().catch(() => [])]).then(([models, audits]) => {
+    // Merge real observed runtime records (installed Ollama models, Shield audit, VEX & Chronicle)
+    Promise.all([
+      listModels().catch(() => []),
+      getAuditLog().catch(() => []),
+      getVexExperiences().catch(() => []),
+      getChronicle().catch(() => ({ available: false, decisions: '', completed: '' }))
+    ]).then(([models, audits, vexRows, chron]) => {
+      vexList = vexRows;
+      chronicle = chron;
       if (!graph) return;
       let added = 0;
       models.slice(0, 4).forEach((m, idx) => {
@@ -511,7 +537,24 @@
   <div class="flex-1 min-w-0 flex flex-col overflow-hidden">
     <div class="min-h-12 shrink-0 flex items-center justify-between px-4 py-2 border-b border-[var(--border)] bg-[var(--surface)] gap-2 flex-wrap">
       <div class="flex items-center gap-2">
-        <span class="text-[14px] font-semibold">Atlas Architecture Graph</span>
+        <span class="text-[14px] font-semibold">Atlas & Chronicle</span>
+        <div class="flex rounded-lg border border-[var(--border)] bg-[var(--bg)] p-0.5 text-[11.5px]">
+          <button
+            type="button"
+            onclick={() => (mode = 'graph')}
+            class="px-2.5 h-6 rounded-md cursor-pointer {mode === 'graph' ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--text-secondary)]'}"
+          >
+            Graph
+          </button>
+          <button
+            type="button"
+            data-testid="atlas-chronicle-tab"
+            onclick={() => (mode = 'chronicle')}
+            class="px-2.5 h-6 rounded-md cursor-pointer {mode === 'chronicle' ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--text-secondary)]'}"
+          >
+            VEX & Chronicle
+          </button>
+        </div>
         <span class="text-[11px] px-2 py-0.5 rounded bg-[var(--elevated)] border border-[var(--border)] text-[var(--text-muted)]">
           Graphology · Canvas2D{liveObservedCount > 0 ? ` · +${liveObservedCount} live` : ' (verified)'}
         </span>
@@ -580,17 +623,78 @@
       </div>
     </div>
 
-    <div class="flex-1 min-h-0 relative overflow-hidden">
-      <canvas
-        bind:this={canvasEl}
-        data-testid="atlas-canvas"
-        onpointerdown={onPointerDown}
-        onpointermove={onPointerMove}
-        onpointerup={onPointerUp}
-        onwheel={onWheel}
-        class="w-full h-full block cursor-grab active:cursor-grabbing"
-      ></canvas>
-    </div>
+    {#if mode === 'graph'}
+      <div class="flex-1 min-h-0 relative overflow-hidden">
+        <canvas
+          bind:this={canvasEl}
+          data-testid="atlas-canvas"
+          onpointerdown={onPointerDown}
+          onpointermove={onPointerMove}
+          onpointerup={onPointerUp}
+          onwheel={onWheel}
+          class="w-full h-full block cursor-grab active:cursor-grabbing"
+        ></canvas>
+      </div>
+    {:else}
+      <div class="flex-1 min-h-0 overflow-y-auto p-6 space-y-5 bg-[var(--bg)]">
+        <div class="flex items-center justify-between gap-3">
+          <div>
+            <h2 class="text-[17px] font-semibold">VEX Verified Experiences & Project Chronicle</h2>
+            <p class="text-[12.5px] text-[var(--text-secondary)]">
+              Read-only provenance view from local SQLite VEX and scoped <span class="mono">engineering/continuum/</span> records.
+            </p>
+          </div>
+          <input
+            bind:value={chronicleSearch}
+            placeholder="Filter chronicle lines..."
+            class="h-8 w-[200px] px-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[12px] focus:outline-none"
+          />
+        </div>
+
+        <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] space-y-2">
+          <div class="text-[13px] font-semibold">VEX Experiences ({vexList.length})</div>
+          {#if vexList.length === 0}
+            <div class="text-[12.5px] text-[var(--text-secondary)]">
+              No SQLite <span class="mono">vex.db</span> entries found in this data root yet. Verified execution records appear here automatically.
+            </div>
+          {:else}
+            <div class="space-y-1.5 text-[12px]">
+              {#each vexList as v}
+                <div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] flex items-center justify-between gap-2">
+                  <span class="text-[var(--text)] truncate">{v.task}</span>
+                  <span class="mono text-[11px] text-[var(--accent)] shrink-0">{v.model} · {v.outcome}</span>
+                </div>
+              {/each}
+            </div>
+          {/if}
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] space-y-2">
+            <div class="text-[13px] font-semibold">Architecture Decisions (Chronicle)</div>
+            {#if chronicle.available && chronicle.decisions}
+              <pre class="mono text-[11.5px] text-[var(--text-secondary)] whitespace-pre-wrap leading-relaxed">{chronicle.decisions
+                .split('\n')
+                .filter((l) => !chronicleSearch.trim() || l.toLowerCase().includes(chronicleSearch.trim().toLowerCase()))
+                .join('\n')}</pre>
+            {:else}
+              <div class="text-[12.5px] text-[var(--text-muted)]">Attach ORCHESTRA_WORKSPACE_ROOT to view Chronicle decisions.</div>
+            {/if}
+          </div>
+          <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] space-y-2">
+            <div class="text-[13px] font-semibold">Verified Checkpoints (Chronicle)</div>
+            {#if chronicle.available && chronicle.completed}
+              <pre class="mono text-[11.5px] text-[var(--text-secondary)] whitespace-pre-wrap leading-relaxed">{chronicle.completed
+                .split('\n')
+                .filter((l) => !chronicleSearch.trim() || l.toLowerCase().includes(chronicleSearch.trim().toLowerCase()))
+                .join('\n')}</pre>
+            {:else}
+              <div class="text-[12.5px] text-[var(--text-muted)]">Attach ORCHESTRA_WORKSPACE_ROOT to view verified checkpoints.</div>
+            {/if}
+          </div>
+        </div>
+      </div>
+    {/if}
   </div>
 
   <aside class="w-[290px] shrink-0 border-l border-[var(--border)] bg-[var(--sidebar)] p-4 overflow-y-auto">

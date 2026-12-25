@@ -16,64 +16,96 @@
 
   const nodeTypes = { orchestra: OrchestraNode };
 
-  let nodes = $state.raw<Node<WorkflowNodeData>[]>([
+  const STORAGE_KEY = 'orchestra.workflow.v21';
+
+  const DEFAULT_NODES: Node<WorkflowNodeData>[] = [
     {
       id: 'n1-trigger',
       type: 'orchestra',
       position: { x: 40, y: 140 },
-      data: {
-        label: 'Manual Trigger',
-        category: 'trigger',
-        nodeType: 'manual_trigger',
-        description: 'trigger · text',
-        status: 'idle'
-      }
+      data: { label: 'Manual Trigger', category: 'trigger', nodeType: 'manual_trigger', description: 'trigger · text', status: 'idle' }
     },
     {
       id: 'n2-upper',
       type: 'orchestra',
       position: { x: 310, y: 140 },
-      data: {
-        label: 'Uppercase Transform',
-        category: 'logic',
-        nodeType: 'transform_upper',
-        description: 'logic · text -> text',
-        status: 'idle'
-      }
+      data: { label: 'Uppercase Transform', category: 'logic', nodeType: 'transform_upper', description: 'logic · text -> text', status: 'idle' }
     },
     {
       id: 'n3-count',
       type: 'orchestra',
       position: { x: 580, y: 140 },
-      data: {
-        label: 'Char Count',
-        category: 'logic',
-        nodeType: 'transform_count_chars',
-        description: 'logic · text -> any',
-        status: 'idle'
-      }
+      data: { label: 'Char Count', category: 'logic', nodeType: 'transform_count_chars', description: 'logic · text -> any', status: 'idle' }
     },
     {
       id: 'n4-output',
       type: 'orchestra',
       position: { x: 850, y: 140 },
-      data: {
-        label: 'Result Preview',
-        category: 'output',
-        nodeType: 'save_result',
-        description: 'output · any',
-        status: 'idle'
-      }
+      data: { label: 'Result Preview', category: 'output', nodeType: 'save_result', description: 'output · any', status: 'idle' }
     }
-  ]);
+  ];
 
-  let edges = $state.raw<Edge[]>([
+  const DEFAULT_EDGES: Edge[] = [
     { id: 'e0', source: 'n1-trigger', target: 'n2-upper', animated: false },
     { id: 'e1', source: 'n2-upper', target: 'n3-count', animated: false },
     { id: 'e2', source: 'n3-count', target: 'n4-output', animated: false }
-  ]);
+  ];
 
-  let payload = $state('AI Orchestra 2.1');
+  function loadPersistedWorkflow(): { nodes: Node<WorkflowNodeData>[]; edges: Edge[]; payload: string } {
+    if (typeof localStorage !== 'undefined') {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = parseImportedWorkflow(raw);
+          if (parsed.ok && parsed.workflow.nodes.length > 0) {
+            const trig = parsed.workflow.nodes.find((n) => n.node_type === 'manual_trigger');
+            return {
+              nodes: parsed.workflow.nodes.map((n) => ({
+                id: n.id,
+                type: 'orchestra',
+                position: { x: n.x, y: n.y },
+                data: {
+                  label: n.label,
+                  category: (n.category as WorkflowNodeData['category']) || 'logic',
+                  nodeType: n.node_type,
+                  description: `${n.category} · ${n.input_port ?? 'none'} -> ${n.output_port ?? 'none'}`,
+                  status: 'idle'
+                }
+              })),
+              edges: parsed.workflow.edges.map((ed) => ({
+                id: ed.id,
+                source: ed.from_node,
+                target: ed.to_node,
+                animated: false
+              })),
+              payload: typeof trig?.config?.payload === 'string' ? trig.config.payload : 'AI Orchestra 2.1'
+            };
+          }
+        }
+      } catch {
+        // fallback cleanly to default graph
+      }
+    }
+    return { nodes: structuredClone(DEFAULT_NODES), edges: structuredClone(DEFAULT_EDGES), payload: 'AI Orchestra 2.1' };
+  }
+
+  const restored = loadPersistedWorkflow();
+  let nodes = $state.raw<Node<WorkflowNodeData>[]>(restored.nodes);
+  let edges = $state.raw<Edge[]>(restored.edges);
+  let payload = $state(restored.payload);
+
+  $effect(() => {
+    void nodes;
+    void edges;
+    void payload;
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(buildSchema()));
+      } catch {
+        // ignore quota errors
+      }
+    }
+  });
   let libQuery = $state('');
   let selectedId = $state<string | null>('n1-trigger');
   let selectedEdgeId = $state<string | null>(null);

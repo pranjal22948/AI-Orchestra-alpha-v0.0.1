@@ -4,12 +4,13 @@
   import {
     forgeGitDiff,
     forgeGitStatus,
+    forgeListFiles,
     forgeReadFile,
     type ForgeFilePreview,
     type ForgeGitStatus
   } from '../lib/services/backend';
 
-  const curatedFiles = [
+  const fallbackFiles = [
     'rust-core/src/governor.rs',
     'desktop-next/src-tauri/src/main.rs',
     'desktop-next/src/App.svelte',
@@ -19,9 +20,10 @@
     'engineering/continuum/MASTER-BACKLOG.md'
   ];
 
+  let allFiles = $state<string[]>(fallbackFiles);
   let fileQuery = $state('');
-  let openTabs = $state<string[]>([curatedFiles[0]]);
-  let activeFile = $state(curatedFiles[0]);
+  let openTabs = $state<string[]>([fallbackFiles[0]]);
+  let activeFile = $state(fallbackFiles[0]);
   let viewMode = $state<'code' | 'diff'>('code');
   let gitStatus = $state<ForgeGitStatus | null>(null);
   let preview = $state<ForgeFilePreview | null>(null);
@@ -31,7 +33,7 @@
   let copied = $state(false);
 
   const filteredFiles = $derived(
-    curatedFiles.filter((f) => f.toLowerCase().includes(fileQuery.trim().toLowerCase()))
+    allFiles.filter((f) => f.toLowerCase().includes(fileQuery.trim().toLowerCase())).slice(0, 60)
   );
 
   async function refreshGit() {
@@ -83,6 +85,11 @@
 
   onMount(() => {
     void refreshGit();
+    forgeListFiles()
+      .then((list) => {
+        if (list.length > 0) allFiles = list;
+      })
+      .catch(() => {});
     void openFile(activeFile);
   });
 </script>
@@ -236,7 +243,21 @@
         <div class="text-[13px] text-[var(--text-muted)]">Loading scoped file preview...</div>
       {:else if viewMode === 'diff'}
         {#if diffText.trim()}
-          <pre class="mono text-[12px] leading-relaxed text-[var(--text-secondary)] whitespace-pre">{diffText}</pre>
+          <div class="mono text-[12px] leading-relaxed">
+            {#each diffText.split('\n') as line}
+              <div
+                class="px-1.5 whitespace-pre {line.startsWith('+') && !line.startsWith('+++')
+                  ? 'text-[var(--success)] bg-[var(--success)]/10'
+                  : line.startsWith('-') && !line.startsWith('---')
+                    ? 'text-[var(--error)] bg-[var(--error)]/10'
+                    : line.startsWith('@@')
+                      ? 'text-[var(--accent)]'
+                      : 'text-[var(--text-secondary)]'}"
+              >
+                {line}
+              </div>
+            {/each}
+          </div>
         {:else}
           <div class="text-[13px] text-[var(--text-muted)]">
             No uncommitted Git diff for <span class="mono">{activeFile}</span>.

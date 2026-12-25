@@ -15,6 +15,7 @@ use std::sync::Mutex;
 use tauri::Emitter;
 
 struct ActiveChild(Mutex<Option<u32>>);
+struct CpuSample(Mutex<Option<(u64, u64)>>);
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,6 +23,9 @@ struct HardwareSummary {
     total_ram_mib: u64,
     available_ram_mib: u64,
     swap_used_mib: u64,
+    disk_free_gib: Option<f64>,
+    cpu_threads: Option<u64>,
+    cpu_usage_pct: Option<f64>,
     gpu_name: Option<String>,
     vram_free_mib: Option<u64>,
     temp_c: Option<u64>,
@@ -83,6 +87,52 @@ struct ForgeFilePreview {
     content: String,
     line_count: usize,
     truncated: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VexExperience {
+    id: String,
+    task: String,
+    model: String,
+    outcome: String,
+    verifier: String,
+    created_at: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ChronicleSnapshot {
+    available: bool,
+    decisions: String,
+    completed: String,
+}
+
+fn read_proc_cpu_totals() -> Option<(u64, u64)> {
+    let stat = std::fs::read_to_string("/proc/stat").ok()?;
+    let first = stat.lines().next()?;
+    let mut parts = first.split_whitespace();
+    if parts.next()? != "cpu" {
+        return None;
+    }
+    let vals: Vec<u64> = parts.filter_map(|p| p.parse::<u64>().ok()).collect();
+    if vals.len() < 4 {
+        return None;
+    }
+    let idle = vals[3].saturating_add(vals.get(4).copied().unwrap_or(0));
+    let total: u64 = vals.iter().copied().sum();
+    let active = total.saturating_sub(idle);
+    Some((active, total))
+}
+
+fn compute_cpu_pct(prev: Option<(u64, u64)>, curr: (u64, u64)) -> Option<f64> {
+    let (pa, pt) = prev?;
+    let da = curr.0.saturating_sub(pa);
+    let dt = curr.1.saturating_sub(pt);
+    if dt == 0 {
+        return None;
+    }
+    Some(((da as f64 / dt as f64) * 100.0).clamp(0.0, 100.0))
 }
 
 fn resolve_core_bin() -> PathBuf {
@@ -254,6 +304,82 @@ fn forge_git_status() -> ForgeGitStatus {
 }
 
 #[tauri::command]
+fn forge_list_files() -> Vec<String> {
+    let Some(root) = resolve_forge_workspace() else {
+        return Vec::new();
+    };
+    let out = Command::new("git")
+        .args(["-C", &root.to_string_lossy(), "ls-files"])
+        .output();
+    match out {
+        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .take(200)
+            .map(String::from)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+#[tauri::command]
+fn get_vex_experiences() -> Vec<VexExperience> {
+    let db = resolve_audit_path()
+        .parent()
+        .map(|p| p.join("vex.db"))
+        .unwrap_or_else(|| PathBuf::from("/tmp/vex.db"));
+    if !db.is_file() {
+        return Vec::new();
+    }
+    let Ok(out) = Command::new(resolve_core_bin())
+        .args(["vex", "list", &db.to_string_lossy(), "--limit", "25"])
+        .output()
+    else {
+        return Vec::new();
+    };
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or(serde_json::Value::Null);
+    v["experiences"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|e| VexExperience {
+            id: e["id"].as_str().or_else(|| e["id"].as_i64().map(|_| "")).unwrap_or("").to_string(),
+            task: e["task"].as_str().unwrap_or("").to_string(),
+            model: e["model"].as_str().unwrap_or("").to_string(),
+            outcome: e["outcome"].as_str().unwrap_or("").to_string(),
+            verifier: e["verifier"].as_str().unwrap_or("").to_string(),
+            created_at: e["created_at"].as_str().unwrap_or("").to_string(),
+        })
+        .collect()
+}
+
+#[tauri::command]
+fn get_chronicle() -> ChronicleSnapshot {
+    let Some(root) = resolve_forge_workspace() else {
+        return ChronicleSnapshot {
+            available: false,
+            decisions: String::new(),
+            completed: String::new(),
+        };
+    };
+    let read_capped = |rel: &str| -> String {
+        safe_resolve_scoped_file(&root, rel)
+            .ok()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .map(|s| s.chars().take(12_000).collect())
+            .unwrap_or_default()
+    };
+    let decisions = read_capped("engineering/continuum/DECISIONS.md");
+    let completed = read_capped("engineering/continuum/COMPLETED-TASKS.md");
+    ChronicleSnapshot {
+        available: !decisions.is_empty() || !completed.is_empty(),
+        decisions,
+        completed,
+    }
+}
+
+#[tauri::command]
 fn forge_git_diff(rel_path: String) -> Result<String, String> {
     let root = resolve_forge_workspace()
         .ok_or_else(|| "ORCHESTRA_WORKSPACE_ROOT is not configured".to_string())?;
@@ -296,7 +422,7 @@ fn forge_read_file(rel_path: String) -> Result<ForgeFilePreview, String> {
 }
 
 #[tauri::command]
-fn get_hardware() -> Result<HardwareSummary, String> {
+fn get_hardware(cpu_state: tauri::State<'_, CpuSample>) -> Result<HardwareSummary, String> {
     let out = Command::new(resolve_core_bin())
         .arg("hardware")
         .output()
@@ -313,6 +439,12 @@ fn get_hardware() -> Result<HardwareSummary, String> {
         };
         format!("{vendor} {dev} ({drv}, {kind})")
     });
+    let cpu_usage_pct = read_proc_cpu_totals().and_then(|curr| {
+        let mut guard = cpu_state.0.lock().ok()?;
+        let pct = compute_cpu_pct(*guard, curr);
+        *guard = Some(curr);
+        pct.map(|p| (p * 10.0).round() / 10.0)
+    });
     Ok(HardwareSummary {
         total_ram_mib: v["total"]
             .as_u64()
@@ -326,6 +458,9 @@ fn get_hardware() -> Result<HardwareSummary, String> {
             .as_u64()
             .or_else(|| v["swap_used"].as_u64())
             .unwrap_or(0),
+        disk_free_gib: v["disk_free_gib"].as_f64().map(|d| (d * 10.0).round() / 10.0),
+        cpu_threads: v["threads"].as_u64(),
+        cpu_usage_pct,
         gpu_name,
         vram_free_mib: v["vram_free"]
             .as_u64()
@@ -632,10 +767,14 @@ fn cancel_request(state: tauri::State<'_, ActiveChild>) -> serde_json::Value {
 fn main() {
     tauri::Builder::default()
         .manage(ActiveChild(Mutex::new(None)))
+        .manage(CpuSample(Mutex::new(read_proc_cpu_totals())))
         .invoke_handler(tauri::generate_handler![
             get_hardware,
             list_models,
             get_audit_log,
+            get_vex_experiences,
+            get_chronicle,
+            forge_list_files,
             forge_git_status,
             forge_git_diff,
             forge_read_file,
@@ -712,5 +851,13 @@ mod tests {
             let exited = child.wait().unwrap();
             assert!(!exited.success());
         }
+    }
+
+    #[test]
+    fn computes_cpu_delta_percentage_safely() {
+        assert_eq!(compute_cpu_pct(None, (100, 400)), None);
+        assert_eq!(compute_cpu_pct(Some((100, 400)), (100, 400)), None);
+        let pct = compute_cpu_pct(Some((100, 400)), (150, 600)).unwrap();
+        assert!((pct - 25.0).abs() < 0.01);
     }
 }

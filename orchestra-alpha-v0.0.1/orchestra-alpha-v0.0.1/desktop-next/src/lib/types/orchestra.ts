@@ -44,6 +44,9 @@ export interface HardwareSummary {
   totalRamMib: number;
   availableRamMib: number;
   swapUsedMib: number;
+  diskFreeGib?: number | null;
+  cpuThreads?: number | null;
+  cpuUsagePct?: number | null;
   gpuName: string | null;
   vramFreeMib: number | null;
   tempC: number | null;
