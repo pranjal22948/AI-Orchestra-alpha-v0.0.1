@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import {
     ArrowDown,
     Check,
@@ -15,7 +16,7 @@
     Trash2
   } from 'lucide-svelte';
   import { appStore } from '../lib/stores/app.svelte';
-  import { emergencyStop, submitChat } from '../lib/services/backend';
+  import { emergencyStop, listModels, submitChat, type DiscoveredModel } from '../lib/services/backend';
   import { renderSafeMarkdown } from '../lib/utils/sanitize';
   import type { RoutingMode } from '../lib/types/orchestra';
 
@@ -28,6 +29,18 @@
   let editingId = $state<string | null>(null);
   let editingTitle = $state('');
   let expandedDetails = $state<Record<string, boolean>>({});
+  let discoveredModels = $state<DiscoveredModel[]>([]);
+
+  onMount(() => {
+    listModels()
+      .then((models) => {
+        discoveredModels = models;
+        if (models.length > 0 && !models.some((m) => m.name === appStore.selectedModel)) {
+          appStore.selectedModel = models[0].name;
+        }
+      })
+      .catch(() => {});
+  });
 
   function startRename(id: string, currentTitle: string) {
     editingId = id;
@@ -462,8 +475,14 @@
               class="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)] text-[12px] text-[var(--text-secondary)] mono cursor-pointer"
               aria-label="Model"
             >
-              <option value="qwen2.5:0.5b">qwen2.5:0.5b (local)</option>
-              <option value="llama3.2:1b">llama3.2:1b (not pulled)</option>
+              {#if discoveredModels.length > 0}
+                {#each discoveredModels as m}
+                  <option value={m.name}>{m.name} (installed)</option>
+                {/each}
+              {:else}
+                <option value="qwen2.5:0.5b">qwen2.5:0.5b (local)</option>
+                <option value="llama3.2:1b">llama3.2:1b (not pulled)</option>
+              {/if}
             </select>
           </div>
           {#if appStore.busy}

@@ -132,9 +132,37 @@ export async function executeWorkflow(wf: OrchestraWorkflowV21): Promise<Workflo
   return { ok: true, ai_tokens_used: 0, records, errors: [] };
 }
 
-export async function emergencyStop(): Promise<{ stopped: boolean }> {
+export interface DiscoveredModel {
+  name: string;
+  sizeBytes: number;
+  available: boolean;
+}
+
+export interface AuditEntry {
+  ts: string;
+  action: string;
+  effect: string;
+  resource: string;
+  actor: string;
+}
+
+export async function listModels(): Promise<DiscoveredModel[]> {
   if (isTauri()) {
-    return tauriInvoke<{ stopped: boolean }>('cancel_request');
+    return tauriInvoke<DiscoveredModel[]>('list_models');
   }
-  return { stopped: true };
+  return [];
+}
+
+export async function getAuditLog(): Promise<AuditEntry[]> {
+  if (isTauri()) {
+    return tauriInvoke<AuditEntry[]>('get_audit_log');
+  }
+  return [];
+}
+
+export async function emergencyStop(): Promise<{ stopped: boolean; terminatedPid?: number | null }> {
+  if (isTauri()) {
+    return tauriInvoke<{ stopped: boolean; terminatedPid?: number | null }>('cancel_request');
+  }
+  return { stopped: true, terminatedPid: null };
 }

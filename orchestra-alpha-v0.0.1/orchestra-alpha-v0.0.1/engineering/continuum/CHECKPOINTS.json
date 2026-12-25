@@ -1,0 +1,18 @@
+{
+  "schema": "orchestra-continuum/1.0",
+  "branch": "orchestra-2.0-dev",
+  "appimage_sha256": "9784368bea735d25e09267ff5ccb9517e56c4a3bd9e198a869bcf641ac94727c",
+  "updated_at": "2026-12-25T05:38:00+05:30",
+  "tasks": [
+    {"id": "CONT-01", "priority": "P0", "status": "Verified", "description": "Durable engineering/continuum memory"},
+    {"id": "CONT-02", "priority": "P0", "status": "Verified", "description": "Harden Tauri IPC: real PID cancel, loopback Ollama URL, list_models, get_audit_log"},
+    {"id": "CONT-03", "priority": "P1", "status": "Verified", "description": "Live Qwen2.5 0.5B inference inside packaged Tauri AppImage + restart persistence + clean unload"},
+    {"id": "CONT-04", "priority": "P1", "status": "Verified", "description": "Live Shield Audit Log tab in Security and discovered Ollama models in Chat"},
+    {"id": "CONT-05", "priority": "P2", "status": "Verified", "description": "Security tests: Vitest 16/16 + Rust IPC 2/2 (loopback check, permissions_granted strip, bounds)"},
+    {"id": "CONT-06", "priority": "P2", "status": "Verified", "description": "Multi-resolution QA (1280x720, 1366x768 dark/light, 1920x1080) + 30fps MP4 recording"},
+    {"id": "CONT-07", "priority": "P3", "status": "Verified", "description": "Repacked 6.6 MiB AppImage + ORCHESTRA-CONTINUUM-VERIFICATION.zip"},
+    {"id": "CONT-08", "priority": "P4", "status": "Ready", "description": "Forge Developer workspace with lazy Monaco & Shield-gated Git status"},
+    {"id": "CONT-09", "priority": "P5", "status": "Deferred", "description": "Separate Playwright browser E2E suite"},
+    {"id": "CONT-10", "priority": "P6", "status": "Planned", "description": "Vault KeePassXC / OS keychain synthetic-credential integration"}
+  ]
+}

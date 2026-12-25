@@ -3,13 +3,17 @@
 //! Security invariants:
 //! - NO generic `execute_shell` command.
 //! - NO arbitrary filesystem read/write commands.
-//! - Frontend-supplied permission flags are never trusted; `orchestra-core` enforces Shield.
+//! - Frontend-supplied permission flags are never trusted; `permissions_granted` is forced false.
+//! - Local Ollama endpoints are strictly restricted to loopback addresses.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
+
+struct ActiveChild(Mutex<Option<u32>>);
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,6 +47,24 @@ struct WorkflowRunResult {
     errors: Vec<String>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DiscoveredModel {
+    name: String,
+    size_bytes: u64,
+    available: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AuditEntry {
+    ts: String,
+    action: String,
+    effect: String,
+    resource: String,
+    actor: String,
+}
+
 fn resolve_core_bin() -> PathBuf {
     if let Some(p) = std::env::var_os("ORCHESTRA_CORE_BIN") {
         let pb = PathBuf::from(p);
@@ -61,6 +83,73 @@ fn resolve_core_bin() -> PathBuf {
     PathBuf::from("orchestra-core")
 }
 
+fn sanitize_loopback_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return None;
+    }
+    let normalized = if trimmed.starts_with("http://") {
+        trimmed.to_string()
+    } else if !trimmed.contains("://") {
+        format!("http://{trimmed}")
+    } else {
+        return None;
+    };
+    let rest = normalized.strip_prefix("http://")?;
+    let host_port = rest.split('/').next()?;
+    let is_loopback = host_port.starts_with("127.0.0.1:")
+        || host_port == "127.0.0.1"
+        || host_port.starts_with("localhost:")
+        || host_port == "localhost"
+        || host_port.starts_with("[::1]:")
+        || host_port == "[::1]";
+    if is_loopback {
+        Some(format!("http://{host_port}"))
+    } else {
+        None
+    }
+}
+
+fn resolve_loopback_ollama_url() -> String {
+    for var in ["ORCHESTRA_OLLAMA_URL", "OLLAMA_HOST"] {
+        if let Ok(val) = std::env::var(var) {
+            if let Some(safe) = sanitize_loopback_url(&val) {
+                return safe;
+            }
+        }
+    }
+    "http://127.0.0.1:11434".to_string()
+}
+
+fn resolve_audit_path() -> PathBuf {
+    if let Some(root) = std::env::var_os("ORCHESTRA_DATA_ROOT") {
+        return PathBuf::from(root).join("shield-audit.jsonl");
+    }
+    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
+        return PathBuf::from(xdg)
+            .join("ai-orchestra")
+            .join("shield-audit.jsonl");
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home)
+            .join(".local/share/ai-orchestra/shield-audit.jsonl");
+    }
+    PathBuf::from("/tmp/ai-orchestra-shield-audit.jsonl")
+}
+
+fn strip_workflow_permissions(raw: &str) -> Result<String, String> {
+    if raw.len() > 2 * 1024 * 1024 {
+        return Err("workflow payload exceeds 2 MiB limit".into());
+    }
+    let mut val: serde_json::Value =
+        serde_json::from_str(raw).map_err(|e| format!("invalid workflow JSON: {e}"))?;
+    let obj = val
+        .as_object_mut()
+        .ok_or_else(|| "workflow JSON must be an object".to_string())?;
+    obj.insert("permissions_granted".into(), serde_json::Value::Bool(false));
+    serde_json::to_string(&val).map_err(|e| format!("failed to serialize workflow: {e}"))
+}
+
 #[tauri::command]
 fn get_hardware() -> Result<HardwareSummary, String> {
     let out = Command::new(resolve_core_bin())
@@ -69,54 +158,178 @@ fn get_hardware() -> Result<HardwareSummary, String> {
         .map_err(|e| format!("failed to invoke orchestra-core hardware: {e}"))?;
     let v: serde_json::Value =
         serde_json::from_slice(&out.stdout).map_err(|e| format!("invalid hardware JSON: {e}"))?;
-    let gpu_name = v["drm_gpu"]["vendor"]
-        .as_str()
-        .map(|vendor| {
-            let dev = v["drm_gpu"]["device_id"].as_str().unwrap_or("gpu");
-            let drv = v["drm_gpu"]["driver"].as_str().unwrap_or("unknown");
-            let kind = if v["drm_gpu"]["integrated"].as_bool().unwrap_or(false) {
-                "integrated"
-            } else {
-                "discrete"
-            };
-            format!("{vendor} {dev} ({drv}, {kind})")
-        });
+    let gpu_name = v["drm_gpu"]["vendor"].as_str().map(|vendor| {
+        let dev = v["drm_gpu"]["device_id"].as_str().unwrap_or("gpu");
+        let drv = v["drm_gpu"]["driver"].as_str().unwrap_or("unknown");
+        let kind = if v["drm_gpu"]["integrated"].as_bool().unwrap_or(false) {
+            "integrated"
+        } else {
+            "discrete"
+        };
+        format!("{vendor} {dev} ({drv}, {kind})")
+    });
     Ok(HardwareSummary {
-        total_ram_mib: v["total"].as_u64().or_else(|| v["total_ram_mib"].as_u64()).unwrap_or(0),
-        available_ram_mib: v["available"].as_u64().or_else(|| v["available_ram_mib"].as_u64()).unwrap_or(0),
-        swap_used_mib: v["swap_used_mib"].as_u64().or_else(|| v["swap_used"].as_u64()).unwrap_or(0),
+        total_ram_mib: v["total"]
+            .as_u64()
+            .or_else(|| v["total_ram_mib"].as_u64())
+            .unwrap_or(0),
+        available_ram_mib: v["available"]
+            .as_u64()
+            .or_else(|| v["available_ram_mib"].as_u64())
+            .unwrap_or(0),
+        swap_used_mib: v["swap_used_mib"]
+            .as_u64()
+            .or_else(|| v["swap_used"].as_u64())
+            .unwrap_or(0),
         gpu_name,
-        vram_free_mib: v["vram_free"].as_u64().or_else(|| v["gpu_free_vram_mib"].as_u64()),
-        temp_c: v["temperature"].as_u64().or_else(|| v["gpu_temp_c"].as_u64()),
+        vram_free_mib: v["vram_free"]
+            .as_u64()
+            .or_else(|| v["gpu_free_vram_mib"].as_u64()),
+        temp_c: v["temperature"]
+            .as_u64()
+            .or_else(|| v["gpu_temp_c"].as_u64()),
         measured: true,
     })
 }
 
 #[tauri::command]
+fn list_models() -> Result<Vec<DiscoveredModel>, String> {
+    let url = resolve_loopback_ollama_url();
+    let out = Command::new(resolve_core_bin())
+        .args(["ollama-models", "--url", &url])
+        .output()
+        .map_err(|e| format!("failed to invoke ollama-models: {e}"))?;
+    if !out.status.success() {
+        return Ok(Vec::new());
+    }
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or(serde_json::Value::Null);
+    let arr = v["models"]
+        .as_array()
+        .or_else(|| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let models = arr
+        .into_iter()
+        .filter_map(|m| {
+            let name = m["name"].as_str()?.to_string();
+            let size_bytes = m["size"].as_u64().unwrap_or(0);
+            Some(DiscoveredModel {
+                name,
+                size_bytes,
+                available: true,
+            })
+        })
+        .collect();
+    Ok(models)
+}
+
+#[tauri::command]
+fn get_audit_log() -> Result<Vec<AuditEntry>, String> {
+    let path = resolve_audit_path();
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return Ok(Vec::new());
+    };
+    if meta.len() > 2 * 1024 * 1024 {
+        return Err("audit log exceeds bounded read limit".into());
+    }
+    let content = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut entries = Vec::new();
+    for line in content.lines().rev().take(30) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
+            entries.push(AuditEntry {
+                ts: v["ts"]
+                    .as_str()
+                    .or_else(|| v["timestamp"].as_str())
+                    .map(String::from)
+                    .or_else(|| v["ts_unix"].as_u64().map(|u| format!("unix:{u}")))
+                    .unwrap_or_default(),
+                action: v["action"].as_str().unwrap_or("unknown").to_string(),
+                effect: v["effect"]
+                    .as_str()
+                    .or_else(|| v["decision"].as_str())
+                    .unwrap_or("unknown")
+                    .to_string(),
+                resource: v["resource"].as_str().unwrap_or("").to_string(),
+                actor: v["actor"].as_str().unwrap_or("desktop").to_string(),
+            });
+        }
+    }
+    Ok(entries)
+}
+
+#[tauri::command]
 fn submit_chat(
+    state: tauri::State<'_, ActiveChild>,
     prompt: String,
     routing_mode: String,
     model: String,
     profile: String,
 ) -> Result<ChatResponse, String> {
+    if prompt.len() > 32 * 1024 {
+        return Err("prompt exceeds 32 KiB safety bound".into());
+    }
     let started = std::time::Instant::now();
     let mut cmd = Command::new(resolve_core_bin());
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+
     if routing_mode == "local_only" || routing_mode == "local_first" {
+        let url = resolve_loopback_ollama_url();
+        let audit_path = resolve_audit_path();
+        if let Some(parent) = audit_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
         cmd.args([
             "ollama-chat",
             model.trim(),
             prompt.trim(),
+            "--url",
+            &url,
             "--num-ctx",
             "2048",
             "--num-predict",
             "256",
+            "--audit",
+            &audit_path.to_string_lossy(),
         ]);
     } else {
         cmd.args(["governor-run", prompt.trim(), "--profile", profile.trim()]);
     }
-    let out = cmd
-        .output()
-        .map_err(|e| format!("failed to invoke orchestra-core: {e}"))?;
+
+    let child = cmd
+        .spawn()
+        .map_err(|e| format!("failed to spawn orchestra-core: {e}"))?;
+    let pid = child.id();
+    if let Ok(mut guard) = state.0.lock() {
+        *guard = Some(pid);
+    }
+
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("failed to wait on orchestra-core: {e}"))?;
+
+    if let Ok(mut guard) = state.0.lock() {
+        if *guard == Some(pid) {
+            *guard = None;
+        }
+    }
+
+    if out.stdout.is_empty() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Ok(ChatResponse {
+            status: "error".into(),
+            answer: if stderr.is_empty() {
+                "Backend returned no output or was cancelled.".into()
+            } else {
+                stderr
+            },
+            backend: routing_mode,
+            duration_ms: started.elapsed().as_millis() as u64,
+            tokens_used: 0,
+            verification: "not performed".into(),
+            shield_effect: None,
+        });
+    }
+
     let v: serde_json::Value =
         serde_json::from_slice(&out.stdout).map_err(|e| format!("invalid core JSON: {e}"))?;
     let answer = v["answer"]
@@ -146,10 +359,11 @@ fn submit_chat(
 }
 
 #[tauri::command]
-fn execute_workflow(workflow_json: String) -> Result<WorkflowRunResult, String> {
-    if workflow_json.len() > 2 * 1024 * 1024 {
-        return Err("workflow payload exceeds 2 MiB limit".into());
-    }
+fn execute_workflow(
+    state: tauri::State<'_, ActiveChild>,
+    workflow_json: String,
+) -> Result<WorkflowRunResult, String> {
+    let sanitized = strip_workflow_permissions(&workflow_json)?;
     let mut child = Command::new(resolve_core_bin())
         .args(["workflow-run", "-"])
         .stdin(Stdio::piped())
@@ -157,30 +371,80 @@ fn execute_workflow(workflow_json: String) -> Result<WorkflowRunResult, String> 
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("failed to spawn workflow-run: {e}"))?;
+    let pid = child.id();
+    if let Ok(mut guard) = state.0.lock() {
+        *guard = Some(pid);
+    }
     if let Some(mut stdin) = child.stdin.take() {
         stdin
-            .write_all(workflow_json.as_bytes())
+            .write_all(sanitized.as_bytes())
             .map_err(|e| format!("failed to write workflow stdin: {e}"))?;
     }
     let out = child
         .wait_with_output()
         .map_err(|e| format!("workflow-run wait failed: {e}"))?;
+    if let Ok(mut guard) = state.0.lock() {
+        if *guard == Some(pid) {
+            *guard = None;
+        }
+    }
     serde_json::from_slice(&out.stdout).map_err(|e| format!("invalid workflow JSON: {e}"))
 }
 
 #[tauri::command]
-fn cancel_request() -> serde_json::Value {
-    serde_json::json!({ "stopped": true })
+fn cancel_request(state: tauri::State<'_, ActiveChild>) -> serde_json::Value {
+    let mut killed_pid: Option<u32> = None;
+    if let Ok(mut guard) = state.0.lock() {
+        if let Some(pid) = guard.take() {
+            #[cfg(unix)]
+            {
+                let _ = Command::new("kill").args(["-TERM", &pid.to_string()]).status();
+            }
+            killed_pid = Some(pid);
+        }
+    }
+    serde_json::json!({ "stopped": true, "terminatedPid": killed_pid })
 }
 
 fn main() {
     tauri::Builder::default()
+        .manage(ActiveChild(Mutex::new(None)))
         .invoke_handler(tauri::generate_handler![
             get_hardware,
+            list_models,
+            get_audit_log,
             submit_chat,
             execute_workflow,
             cancel_request
         ])
         .run(tauri::generate_context!())
         .expect("error while running AI Orchestra Tauri app");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_loopback_ollama_urls() {
+        assert_eq!(
+            sanitize_loopback_url("127.0.0.1:11435"),
+            Some("http://127.0.0.1:11435".into())
+        );
+        assert_eq!(
+            sanitize_loopback_url("http://localhost:11434/"),
+            Some("http://localhost:11434".into())
+        );
+        assert_eq!(sanitize_loopback_url("https://evil.example:11434"), None);
+        assert_eq!(sanitize_loopback_url("http://192.168.1.5:11434"), None);
+        assert_eq!(sanitize_loopback_url("http://127.0.0.1.evil.com:11434"), None);
+    }
+
+    #[test]
+    fn forces_workflow_permissions_false_on_ipc() {
+        let raw = r#"{"schema":"orchestra-workflow/2.1","permissions_granted":true,"nodes":[],"edges":[]}"#;
+        let out = strip_workflow_permissions(raw).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["permissions_granted"], serde_json::Value::Bool(false));
+    }
 }
