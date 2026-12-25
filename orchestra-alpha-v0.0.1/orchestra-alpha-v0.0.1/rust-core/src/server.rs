@@ -18,6 +18,7 @@ pub const MAX_HEADER_BYTES: usize = 8 * 1024;
 pub const MAX_BODY_BYTES: usize = 64 * 1024;
 pub const MAX_RETAINED_JOBS: usize = 256;
 pub const MAX_REPLAY_NONCES: usize = 512;
+pub const MAX_REQUEST_SKEW_SECS: u64 = 300;
 pub const MIN_AUTH_TOKEN_LEN: usize = 16;
 
 #[derive(Clone, Debug)]
@@ -78,7 +79,8 @@ struct ServiceState {
     auth_token: Option<String>,
     rate_limit_per_min: usize,
     request_timestamps: VecDeque<Instant>,
-    seen_nonces: VecDeque<String>,
+    seen_nonces: VecDeque<(String, u64)>,
+    active_stream_cancel: Option<Arc<AtomicBool>>,
     jobs: BTreeMap<String, JobRecord>,
     job_order: VecDeque<String>,
     next_job_seq: u64,
@@ -94,6 +96,7 @@ impl ServiceState {
             rate_limit_per_min: cfg.rate_limit_per_min.max(1),
             request_timestamps: VecDeque::new(),
             seen_nonces: VecDeque::new(),
+            active_stream_cancel: None,
             jobs: BTreeMap::new(),
             job_order: VecDeque::new(),
             next_job_seq: 1,
@@ -101,21 +104,41 @@ impl ServiceState {
         }
     }
 
-    /// Bounded replay protection for callers supplying `X-Orchestra-Nonce`.
-    /// Returns false if the nonce was already seen within the active window.
-    fn record_nonce_if_fresh(&mut self, nonce: &str) -> bool {
+    /// Freshness-bound + session-scoped replay protection (`X-Orchestra-Nonce` + optional
+    /// `X-Orchestra-Timestamp`). Stale timestamps are rejected even after FIFO eviction.
+    fn record_nonce_if_fresh(&mut self, session_key: &str, nonce: &str, ts_unix: Option<u64>) -> Result<(), &'static str> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        if let Some(ts) = ts_unix {
+            let diff = now.abs_diff(ts);
+            if diff > MAX_REQUEST_SKEW_SECS {
+                return Err("stale_request_timestamp");
+            }
+        }
+        // Evict entries older than the freshness window first.
+        let cutoff = now.saturating_sub(MAX_REQUEST_SKEW_SECS);
+        while let Some((_, seen_ts)) = self.seen_nonces.front() {
+            if *seen_ts < cutoff {
+                self.seen_nonces.pop_front();
+            } else {
+                break;
+            }
+        }
         let trimmed = nonce.trim();
         if trimmed.is_empty() {
-            return true;
+            return Ok(());
         }
-        if self.seen_nonces.iter().any(|n| n == trimmed) {
-            return false;
+        let scoped = format!("{session_key}:{trimmed}");
+        if self.seen_nonces.iter().any(|(n, _)| n == &scoped) {
+            return Err("replay_detected_or_invalid_nonce");
         }
         if self.seen_nonces.len() >= MAX_REPLAY_NONCES {
             self.seen_nonces.pop_front();
         }
-        self.seen_nonces.push_back(trimmed.to_string());
-        true
+        self.seen_nonces.push_back((scoped, now));
+        Ok(())
     }
 
     fn check_rate_limit(&mut self) -> bool {
@@ -341,13 +364,35 @@ fn handle_request(
         }
     }
 
+    let session_key = guard
+        .auth_token
+        .as_deref()
+        .map(|t| {
+            let mut h = t.len();
+            if let Some(b) = t.as_bytes().first() {
+                h = h.wrapping_add(*b as usize);
+            }
+            format!("s{h}")
+        })
+        .unwrap_or_else(|| "loopback".to_string());
+    let req_ts = req
+        .headers
+        .get("x-orchestra-timestamp")
+        .and_then(|s| s.parse::<u64>().ok());
     if let Some(nonce) = req.headers.get("x-orchestra-nonce") {
-        if nonce.len() > 128 || !guard.record_nonce_if_fresh(nonce) {
+        if nonce.len() > 128 {
             return (
                 409,
                 "Conflict",
                 json!({"error": "replay_detected_or_invalid_nonce"}),
             );
+        }
+        if let Err(code) = guard.record_nonce_if_fresh(&session_key, nonce, req_ts) {
+            return (409, "Conflict", json!({"error": code}));
+        }
+    } else if req_ts.is_some() {
+        if let Err(code) = guard.record_nonce_if_fresh(&session_key, "", req_ts) {
+            return (409, "Conflict", json!({"error": code}));
         }
     }
 
@@ -379,6 +424,31 @@ fn handle_request(
             drop(guard);
             let res = resource_provider();
             (200, "OK", res)
+        }
+        ("POST", "/api/cancel") => {
+            let mut cancelled_stream = false;
+            if let Some(flag) = guard.active_stream_cancel.take() {
+                flag.store(true, Ordering::SeqCst);
+                cancelled_stream = true;
+            }
+            let mut cancelled_jobs = 0usize;
+            for job in guard.jobs.values_mut() {
+                if job.status == "queued" || job.status == "running" {
+                    job.status = "cancelled".to_string();
+                    job.cancelled = true;
+                    job.updated_unix_ms = now_unix_ms();
+                    cancelled_jobs += 1;
+                }
+            }
+            (
+                200,
+                "OK",
+                json!({
+                    "stopped": true,
+                    "cancelled_stream": cancelled_stream,
+                    "cancelled_jobs": cancelled_jobs
+                }),
+            )
         }
         ("GET", "/api/guardian") => {
             drop(guard);
@@ -428,6 +498,28 @@ fn handle_request(
                 .join("missions.db");
             match mission::open_db(&db).and_then(|c| mission::transition_mission(&c, id, state_str, reason)) {
                 Ok(m) => (200, "OK", m),
+                Err(e) => (400, "Bad Request", json!({"error": e})),
+            }
+        }
+        ("POST", p) if p.starts_with("/api/missions/") && p.ends_with("/run-next") => {
+            drop(guard);
+            let id = &p["/api/missions/".len()..p.len() - "/run-next".len()];
+            let db = storage::StorageConfig::default_platform()
+                .data_root
+                .join("missions.db");
+            match mission::open_db(&db).and_then(|c| mission::run_next_ready_task(&c, id)) {
+                Ok(out) => (200, "OK", out),
+                Err(e) => (400, "Bad Request", json!({"error": e})),
+            }
+        }
+        ("GET", p) if p.starts_with("/api/missions/") && p.ends_with("/tasks") => {
+            drop(guard);
+            let id = &p["/api/missions/".len()..p.len() - "/tasks".len()];
+            let db = storage::StorageConfig::default_platform()
+                .data_root
+                .join("missions.db");
+            match mission::open_db(&db).and_then(|c| mission::list_tasks(&c, id)) {
+                Ok(tasks) => (200, "OK", json!({"mission_id": id, "tasks": tasks})),
                 Err(e) => (400, "Bad Request", json!({"error": e})),
             }
         }
@@ -810,12 +902,22 @@ where
                                             match client.and_then(|c| c.post(format!("{ollama_url}/api/generate")).json(&body).send()) {
                                                 Ok(resp) if resp.status().is_success() => {
                                                     use std::io::{BufRead, BufReader};
+                                                    let cancel_flag = Arc::new(AtomicBool::new(false));
+                                                    if let Ok(mut g) = state.lock() {
+                                                        g.active_stream_cancel = Some(cancel_flag.clone());
+                                                    }
                                                     let reader = BufReader::new(resp);
                                                     let mut eval_count = 0u64;
+                                                    let mut was_cancelled = false;
                                                     for line in reader.lines().map_while(Result::ok) {
+                                                        if cancel_flag.load(Ordering::SeqCst) {
+                                                            was_cancelled = true;
+                                                            break;
+                                                        }
                                                         if let Ok(v) = serde_json::from_str::<Value>(&line) {
                                                             if let Some(tok) = v.get("response").and_then(Value::as_str) {
                                                                 if !tok.is_empty() && !send_chunk(&mut stream, &json!({"event": "token", "text": tok})) {
+                                                                    was_cancelled = true;
                                                                     break;
                                                                 }
                                                             }
@@ -825,7 +927,10 @@ where
                                                             }
                                                         }
                                                     }
-                                                    let _ = send_chunk(&mut stream, &json!({"event": "done", "backend": format!("laptop_ollama_stream:{model}"), "tokens_used": eval_count, "verification": "unverified (local-llm-stream)"}));
+                                                    if let Ok(mut g) = state.lock() {
+                                                        g.active_stream_cancel = None;
+                                                    }
+                                                    let _ = send_chunk(&mut stream, &json!({"event": "done", "cancelled": was_cancelled, "backend": format!("laptop_ollama_stream:{model}"), "tokens_used": eval_count, "verification": if was_cancelled { "cancelled (server-side)" } else { "unverified (local-llm-stream)" }}));
                                                 }
                                                 _ => {
                                                     let _ = send_chunk(&mut stream, &json!({"event": "error", "error": "laptop ollama daemon offline"}));

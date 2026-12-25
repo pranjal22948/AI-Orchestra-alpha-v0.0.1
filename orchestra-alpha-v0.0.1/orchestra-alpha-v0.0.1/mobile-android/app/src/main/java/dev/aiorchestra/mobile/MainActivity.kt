@@ -1,7 +1,11 @@
 package dev.aiorchestra.mobile
 
+import android.content.Context
 import android.content.Intent
+import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -48,11 +52,13 @@ private enum class Tab(val label: String, val icon: ImageVector) {
 }
 
 class MainActivity : ComponentActivity() {
+    private var sharedTextState = mutableStateOf("")
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         OrchestraNotifications.ensureChannels(this)
-        val sharedText = extractSharedText(intent)
+        sharedTextState.value = extractSharedText(intent)
         setContent {
             val context = LocalContext.current
             val store = remember { KeystoreStore(context) }
@@ -64,7 +70,7 @@ class MainActivity : ComponentActivity() {
                     store = store,
                     darkMode = darkMode,
                     dynamicColor = dynamicColor,
-                    initialSharedText = sharedText,
+                    initialSharedText = sharedTextState.value,
                     onToggleDark = {
                         darkMode = it
                         store.saveDarkMode(it)
@@ -75,6 +81,14 @@ class MainActivity : ComponentActivity() {
                     }
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val shared = extractSharedText(intent)
+        if (shared.isNotEmpty()) {
+            sharedTextState.value = shared
         }
     }
 
@@ -210,6 +224,7 @@ private fun OrchestraApp(
                     onStop = {
                         cancelFlag.set(true)
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        scope.launch { OrchestraClient.cancelServerActive(pairingToken) }
                     },
                     onClear = {
                         messages = emptyList()
@@ -415,20 +430,33 @@ private fun HomeScreen(
         }
 
         item {
+            val ctx = LocalContext.current
+            val bm = remember { ctx.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager }
+            val pm = remember { ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager }
+            val battPct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+            val thermalLabel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                when (pm?.currentThermalStatus) {
+                    PowerManager.THERMAL_STATUS_NONE -> "Nominal"
+                    PowerManager.THERMAL_STATUS_LIGHT -> "Light"
+                    PowerManager.THERMAL_STATUS_MODERATE -> "Moderate"
+                    PowerManager.THERMAL_STATUS_SEVERE -> "Severe (throttle)"
+                    else -> "Normal"
+                }
+            } else "n/a"
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Device Target", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text("Device & Mobile Governor", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                     Text(
-                        "Pixel 10 (frankel) · Tensor G5 · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})",
+                        "Pixel 10 (${android.os.Build.DEVICE}) · Android ${android.os.Build.VERSION.RELEASE} · Battery ${if (battPct >= 0) "$battPct%" else "n/a"} · Thermal $thermalLabel",
                         fontSize = 12.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        "Orchestra Genesis Mobile v2.0.0-genesis.1 · Material You",
+                        "Orchestra Genesis v2.0.0-genesis.3 · R8 + Material You",
                         fontSize = 11.5.sp,
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.primary

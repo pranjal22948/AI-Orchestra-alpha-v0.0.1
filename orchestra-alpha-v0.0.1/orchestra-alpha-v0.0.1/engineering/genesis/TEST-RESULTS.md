@@ -1,29 +1,24 @@
-# Project Genesis Phase II — Verification & Benchmark Results
+# Project Genesis Phase III — Verification Results
 
 ## Rust Core (`orchestra-core`)
-- `cargo test --offline -- server::tests vault::tests mission::tests guardian::tests`: **7/7 PASS**
-  - Replay protection: `X-Orchestra-Nonce` first request `200 OK`, duplicate nonce **`409 Conflict`** (`replay_detected_or_invalid_nonce`) — verified in both unit test and live `curl` check.
-  - `vault::tests::vault_list_redacts_raw_nonces_gen_sec_01`: PASS
-  - `mission::tests::mission_lifecycle_transitions_and_checkpoint_recovery`: PASS
-  - `guardian::tests::guardian_snapshot_is_read_only_and_structured`: PASS
-- `cargo build --release --offline`: **PASS** (`21.08s`)
+- `cargo test --offline -- server::tests mission::tests vault::tests guardian::tests`: **8/8 PASS**
+  - `mission::tests::dag_scheduler_executes_tasks_in_dependency_order`: **PASS** (`t1: 546` -> `t2: guardian_check` -> `t3: checkpoint`)
+  - `server::tests::headless_service_end_to_end_jobs_cancel_auth_and_limits`: **PASS**
+  - `vault::tests::vault_list_redacts_raw_nonces_gen_sec_01`: **PASS**
+  - `guardian::tests::guardian_snapshot_is_read_only_and_structured`: **PASS**
+- `cargo build --release --offline`: **PASS** (`22.86s`)
 
-## Native Android — Debug vs R8 Release Comparison (Physical Pixel 10 `frankel`, Android 17 / API 37)
+## Live Security Probes (`127.0.0.1:8787`)
+- Fresh `X-Orchestra-Nonce` + `X-Orchestra-Timestamp`: **`HTTP 200`**
+- Duplicate nonce: **`HTTP 409`** (`replay_detected_or_invalid_nonce`)
+- Stale timestamp (`-600s` outside `±300s` skew window): **`HTTP 409`** (`stale_request_timestamp`)
+- Server-side `POST /api/cancel`: **`HTTP 200`** (`{"cancelled_jobs":0,"cancelled_stream":false,"stopped":true}`)
 
-| Metric | Debug APK (`v2.0.0-genesis.1`) | R8 Release APK (`v2.0.0-genesis.2`) | Change |
-|---|---|---|---|
-| **APK Size** | `51.95 MB` | **`1.99 MB`** | **`26.1×` smaller (`-96.2%`)** |
-| **Cold Launch** | `541 ms` | **`228 ms`** (`137 ms` via Share Intent) | **`2.37×` faster** |
-| **Steady-State PSS** | `133.8 MiB` (`136,995 kB`) | **`95.4 MiB` (`97,702 kB`)** | **`-28.7%` RAM** |
-| **`P50` Frame Time** | `6 ms` | **`6 ms`** | Consistent |
-| **`P95` Frame Time** | `26 ms` | **`8 ms`** | **`3.25×` smoother** |
-| **`P99` Frame Time** | `109 ms` | **`26 ms`** | **`4.19×` smoother** |
-| **Janky Frames** | `18 / 287 (6.27%)` | **`5 / 507 (0.99%)`** | **`6.3×` fewer janks** |
-
-## Live End-to-End Proofs on Physical Pixel 10
-- **Live NDJSON Streaming (`qwen2.5:0.5b` via laptop loopback bridge `127.0.0.1:8787`):**
-  - Prompt: `"Name the capital of France in one word."` (delivered via real Android `ACTION_SEND` Share Intent!)
-  - Response rendered live on Pixel 10: **`Paris.`** · `laptop_ollama_stream:qwen2.5:0.5b · 152ms · 3 tok` · `completed · unverified (local-llm-stream)`
-- **Live Replay Protection:** `first_nonce=200` -> `replayed_nonce=409`
-- **Native Integrations:** `OrchestraTileService` (Quick Settings tile), `OrchestraNotifications` (`orchestra_missions` + `orchestra_alerts` channels with `VISIBILITY_PRIVATE`), `ACTION_SEND` Share Intent, `enableOnBackInvokedCallback="true"`, `SecureRandom` `X-Orchestra-Nonce` per request.
-- **Note:** `androidx.biometric` and `androidx.glance` remain deferred (absent offline; zero unapproved downloads). No additional model weights transferred to Pixel 10.
+## Physical Pixel 10 (`58051FDCR00A4Z`, `frankel`, Android 17 / API 37, Tensor G5)
+- **APK:** `v2.0.0-genesis.3` R8-minified release test APK (`1.99 MB`, `SHA-256: db9f89f919f0d6a353eaecfd6c65daf8561dae6ddf6d3bed2e24e9d8fb3baf44`)
+- **Cold Launch:** **`166 ms`** (down from `541 ms` debug -> `228 ms` g2 -> **`166 ms` g3**)
+- **Total PSS:** **`89.6 MiB`** (`91,761 kB`, down from `133.8 MiB` debug -> `95.4 MiB` g2 -> **`89.6 MiB` g3**)
+- **Device Governor Readout (live on Home):** `Pixel 10 (frankel) · Android 17 · Battery 46% · Thermal Nominal` (battery temp `28.3°C`)
+- **Upgrade Persistence:** Local Chat **`History: 4`** and Android Keystore pairing token automatically survived upgrade from `v2.0.0-genesis.2` to `v2.0.0-genesis.3`.
+- **Note on `gfxinfo`:** Short 8-frame cold-launch sample measured `P50 14 ms`; steady-state scrolling benchmark from `v2.0.0-genesis.2` (`507` frames) remains `P50 6 ms / P95 8 ms / P99 26 ms / 0.99% jank`.
+- **Deferred (Offline / Approval-Gated):** Android NDK + `llama.cpp` Android on-device weights transfer (`NANO-RESEARCH.md`), Tailscale private-overlay wireless pairing (`WIRELESS-DESIGN.md`), `androidx.biometric`, and `androidx.glance`.

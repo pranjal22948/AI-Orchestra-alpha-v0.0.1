@@ -96,6 +96,21 @@ pub fn open_db(path: &Path) -> Result<Connection, String> {
             ts_unix INTEGER NOT NULL,
             FOREIGN KEY(mission_id) REFERENCES missions(id)
         );
+        CREATE TABLE IF NOT EXISTS mission_tasks (
+            id TEXT NOT NULL,
+            mission_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            command_kind TEXT NOT NULL,
+            payload TEXT NOT NULL DEFAULT '',
+            depends_on_json TEXT NOT NULL DEFAULT '[]',
+            assigned_agent TEXT NOT NULL DEFAULT 'reflex',
+            state TEXT NOT NULL DEFAULT 'pending',
+            output_preview TEXT NOT NULL DEFAULT '',
+            verified INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY(mission_id, id),
+            FOREIGN KEY(mission_id) REFERENCES missions(id)
+        );
         CREATE INDEX IF NOT EXISTS idx_mission_events_mid ON mission_events(mission_id);",
     )
     .map_err(|e| format!("cannot initialize mission schema: {e}"))?;
@@ -283,6 +298,157 @@ pub fn list_missions(conn: &Connection, limit: usize) -> Result<Vec<Value>, Stri
     Ok(out)
 }
 
+/// Add a bounded task node to a mission's dependency DAG.
+pub fn add_task(
+    conn: &Connection,
+    mission_id: &str,
+    task_id: &str,
+    title: &str,
+    command_kind: &str,
+    payload: &str,
+    depends_on: &[String],
+    assigned_agent: &str,
+) -> Result<Value, String> {
+    let tid = task_id.trim();
+    if tid.is_empty() || tid.len() > 64 {
+        return Err("invalid task id".into());
+    }
+    let count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM mission_tasks WHERE mission_id = ?1",
+            params![mission_id],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    if count as usize >= MAX_TASKS_PER_MISSION {
+        return Err(format!("task cap ({MAX_TASKS_PER_MISSION}) reached"));
+    }
+    let deps_json = serde_json::to_string(depends_on).unwrap_or_else(|_| "[]".into());
+    let now = now_unix() as i64;
+    conn.execute(
+        "INSERT INTO mission_tasks
+         (id, mission_id, title, command_kind, payload, depends_on_json, assigned_agent, state, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8)",
+        params![
+            tid,
+            mission_id,
+            title.trim(),
+            command_kind.trim(),
+            payload.trim(),
+            deps_json,
+            assigned_agent.trim(),
+            now
+        ],
+    )
+    .map_err(|e| format!("cannot insert mission task: {e}"))?;
+    Ok(json!({
+        "mission_id": mission_id,
+        "id": tid,
+        "state": "pending",
+        "depends_on": depends_on,
+    }))
+}
+
+pub fn list_tasks(conn: &Connection, mission_id: &str) -> Result<Vec<Value>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, title, command_kind, payload, depends_on_json, assigned_agent, state, output_preview, verified, updated_at
+             FROM mission_tasks WHERE mission_id = ?1 ORDER BY rowid ASC",
+        )
+        .map_err(|e| format!("prepare failed: {e}"))?;
+    let rows = stmt
+        .query_map(params![mission_id], |r| {
+            let deps_s: String = r.get(4)?;
+            let deps: Value = serde_json::from_str(&deps_s).unwrap_or(json!([]));
+            Ok(json!({
+                "id": r.get::<_, String>(0)?,
+                "title": r.get::<_, String>(1)?,
+                "command_kind": r.get::<_, String>(2)?,
+                "payload": r.get::<_, String>(3)?,
+                "depends_on": deps,
+                "assigned_agent": r.get::<_, String>(5)?,
+                "state": r.get::<_, String>(6)?,
+                "output_preview": r.get::<_, String>(7)?,
+                "verified": r.get::<_, i64>(8)? != 0,
+                "updated_at_unix": r.get::<_, i64>(9)?,
+            }))
+        })
+        .map_err(|e| format!("query failed: {e}"))?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r.map_err(|e| format!("row error: {e}"))?);
+    }
+    Ok(out)
+}
+
+/// Execute the next DAG-ready task whose dependencies are all `completed`.
+/// Uses bounded deterministic/read-only verification only — never executes raw shell.
+pub fn run_next_ready_task(conn: &Connection, mission_id: &str) -> Result<Value, String> {
+    let tasks = list_tasks(conn, mission_id)?;
+    let completed: std::collections::HashSet<String> = tasks
+        .iter()
+        .filter(|t| t["state"] == "completed")
+        .filter_map(|t| t["id"].as_str().map(String::from))
+        .collect();
+    let ready = tasks.iter().find(|t| {
+        if t["state"] != "pending" {
+            return false;
+        }
+        t["depends_on"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .all(|d| completed.contains(d))
+            })
+            .unwrap_or(true)
+    });
+    let Some(task) = ready else {
+        return Ok(json!({
+            "executed": false,
+            "mission_id": mission_id,
+            "reason": "no ready tasks (all completed or waiting on dependencies)"
+        }));
+    };
+    let tid = task["id"].as_str().unwrap_or("").to_string();
+    let kind = task["command_kind"].as_str().unwrap_or("noop");
+    let payload = task["payload"].as_str().unwrap_or("");
+    let (out_preview, verified) = match kind {
+        "deterministic" => match crate::cascade::predict_and_cascade(payload).deterministic_answer {
+            Some(ans) => (ans, true),
+            None => ("not deterministic".to_string(), false),
+        },
+        "guardian_check" => {
+            let snap = crate::guardian::collect_health_snapshot();
+            (
+                format!(
+                    "RAM avail={} MiB, btrfs_errs={}",
+                    snap["mem_available_mib"], snap["btrfs_corruption_errs"]
+                ),
+                true,
+            )
+        }
+        "checkpoint" => (format!("checkpoint: {payload}"), true),
+        _ => ("unsupported command_kind (safe deny)".to_string(), false),
+    };
+    let new_state = if verified { "completed" } else { "failed" };
+    let now = now_unix() as i64;
+    conn.execute(
+        "UPDATE mission_tasks SET state = ?1, output_preview = ?2, verified = ?3, updated_at = ?4
+         WHERE mission_id = ?5 AND id = ?6",
+        params![new_state, out_preview, if verified { 1i64 } else { 0i64 }, now, mission_id, tid],
+    )
+    .map_err(|e| format!("task update failed: {e}"))?;
+    Ok(json!({
+        "executed": true,
+        "mission_id": mission_id,
+        "task_id": tid,
+        "state": new_state,
+        "output_preview": out_preview,
+        "verified": verified
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -336,6 +502,45 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert_eq!(list[0]["id"], "gen-001");
         assert_eq!(list[0]["checkpoint_note"], "Gradle debug APK compiled");
+        let _ = std::fs::remove_dir_all(db.parent().unwrap());
+    }
+
+    #[test]
+    fn dag_scheduler_executes_tasks_in_dependency_order() {
+        let db = temp_db("dag");
+        let conn = open_db(&db).unwrap();
+        create_mission(
+            &conn,
+            "dag-1",
+            "owner",
+            "Bounded 3-task DAG",
+            "workspace",
+            "high",
+            10,
+            2048,
+            "observer",
+            &["all 3 tasks verified".into()],
+        )
+        .unwrap();
+        add_task(&conn, "dag-1", "t1", "Compute product", "deterministic", "Compute 42 * 13", &[], "reflex").unwrap();
+        add_task(&conn, "dag-1", "t2", "Guardian snapshot", "guardian_check", "", &["t1".into()], "guardian").unwrap();
+        add_task(&conn, "dag-1", "t3", "Final checkpoint", "checkpoint", "DAG verified", &["t2".into()], "core").unwrap();
+
+        let r1 = run_next_ready_task(&conn, "dag-1").unwrap();
+        assert_eq!(r1["task_id"], "t1");
+        assert_eq!(r1["output_preview"], "546");
+        assert_eq!(r1["verified"], true);
+
+        let r2 = run_next_ready_task(&conn, "dag-1").unwrap();
+        assert_eq!(r2["task_id"], "t2");
+        assert_eq!(r2["verified"], true);
+
+        let r3 = run_next_ready_task(&conn, "dag-1").unwrap();
+        assert_eq!(r3["task_id"], "t3");
+        assert_eq!(r3["state"], "completed");
+
+        let r4 = run_next_ready_task(&conn, "dag-1").unwrap();
+        assert_eq!(r4["executed"], false);
         let _ = std::fs::remove_dir_all(db.parent().unwrap());
     }
 }

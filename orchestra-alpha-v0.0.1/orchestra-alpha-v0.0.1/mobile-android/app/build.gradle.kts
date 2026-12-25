@@ -12,8 +12,8 @@ android {
         applicationId = "dev.aiorchestra.mobile"
         minSdk = 29
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.0.0-genesis.2"
+        versionCode = 3
+        versionName = "2.0.0-genesis.3"
     }
 
     buildTypes {

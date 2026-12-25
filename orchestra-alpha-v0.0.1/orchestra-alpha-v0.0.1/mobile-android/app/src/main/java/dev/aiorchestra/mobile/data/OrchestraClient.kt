@@ -86,6 +86,7 @@ object OrchestraClient {
             readTimeout = timeoutMs
             setRequestProperty("Accept", "application/json")
             setRequestProperty("X-Orchestra-Nonce", freshNonce())
+            setRequestProperty("X-Orchestra-Timestamp", (System.currentTimeMillis() / 1000L).toString())
             if (token.isNotBlank()) {
                 setRequestProperty("Authorization", "Bearer ${token.trim()}")
             }
@@ -211,6 +212,20 @@ object OrchestraClient {
         NanoCandidate("qwen3-1.7b", 1100, "requires_approval", "llama.cpp Android")
     )
 
+    suspend fun cancelServerActive(token: String): Boolean = try {
+        val (code, _) = request("POST", "/api/cancel", token)
+        code == 200
+    } catch (_: Exception) {
+        false
+    }
+
+    suspend fun runNextMissionTask(token: String, id: String): Boolean = try {
+        val (code, _) = request("POST", "/api/missions/$id/run-next", token)
+        code == 200
+    } catch (_: Exception) {
+        false
+    }
+
     suspend fun transitionMission(token: String, id: String, targetState: String, reason: String): Boolean = try {
         val body = JSONObject().put("state", targetState).put("reason", reason)
         val (code, _) = request("POST", "/api/missions/$id/transition", token, body)
@@ -244,6 +259,7 @@ object OrchestraClient {
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Accept", "application/x-ndjson")
                 setRequestProperty("X-Orchestra-Nonce", freshNonce())
+                setRequestProperty("X-Orchestra-Timestamp", (System.currentTimeMillis() / 1000L).toString())
                 if (token.isNotBlank()) {
                     setRequestProperty("Authorization", "Bearer ${token.trim()}")
                 }
