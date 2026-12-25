@@ -8,6 +8,8 @@ import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.SecureRandom
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class LaptopHealth(
     val online: Boolean,
@@ -59,6 +61,13 @@ data class RemoteChatResult(
  */
 object OrchestraClient {
     const val BASE_URL = "http://127.0.0.1:8787"
+    private val rng = SecureRandom()
+
+    private fun freshNonce(): String {
+        val bytes = ByteArray(12)
+        rng.nextBytes(bytes)
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
 
     private suspend fun request(
         method: String,
@@ -76,6 +85,7 @@ object OrchestraClient {
             connectTimeout = 2_500
             readTimeout = timeoutMs
             setRequestProperty("Accept", "application/json")
+            setRequestProperty("X-Orchestra-Nonce", freshNonce())
             if (token.isNotBlank()) {
                 setRequestProperty("Authorization", "Bearer ${token.trim()}")
             }
@@ -200,6 +210,95 @@ object OrchestraClient {
         NanoCandidate("llama-3.2-1b", 720, "requires_approval", "ExecuTorch / llama.cpp"),
         NanoCandidate("qwen3-1.7b", 1100, "requires_approval", "llama.cpp Android")
     )
+
+    suspend fun transitionMission(token: String, id: String, targetState: String, reason: String): Boolean = try {
+        val body = JSONObject().put("state", targetState).put("reason", reason)
+        val (code, _) = request("POST", "/api/missions/$id/transition", token, body)
+        code == 200
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * Real NDJSON token streaming from laptop `orchestra-core serve` (`POST /api/chat/stream`).
+     * Supports cooperative cancellation via [cancelled]; never falls back to fake text.
+     */
+    suspend fun streamLaptopChat(
+        token: String,
+        prompt: String,
+        model: String,
+        cancelled: AtomicBoolean,
+        onToken: suspend (String) -> Unit
+    ): RemoteChatResult = withContext(Dispatchers.IO) {
+        val t0 = System.nanoTime()
+        val acc = StringBuilder()
+        var conn: HttpURLConnection? = null
+        try {
+            val url = URL("$BASE_URL/api/chat/stream")
+            check(url.host == "127.0.0.1" || url.host == "localhost")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 3_000
+                readTimeout = 45_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Accept", "application/x-ndjson")
+                setRequestProperty("X-Orchestra-Nonce", freshNonce())
+                if (token.isNotBlank()) {
+                    setRequestProperty("Authorization", "Bearer ${token.trim()}")
+                }
+            }
+            val payload = JSONObject().put("prompt", prompt).put("model", model)
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { w ->
+                w.write(payload.toString())
+                w.flush()
+            }
+            val code = conn.responseCode
+            if (code != 200) {
+                val ms = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(1L)
+                return@withContext RemoteChatResult(false, "error", "Bridge HTTP $code", "laptop_stream", "error", 0, ms)
+            }
+            var backend = "laptop_ollama_stream:$model"
+            var verification = "unverified (local-llm-stream)"
+            var tokens = 0L
+            BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
+                while (!cancelled.get()) {
+                    val line = reader.readLine() ?: break
+                    if (line.isBlank()) continue
+                    val j = runCatching { JSONObject(line) }.getOrNull() ?: continue
+                    when (j.optString("event")) {
+                        "token" -> {
+                            val tok = j.optString("text")
+                            if (tok.isNotEmpty()) {
+                                acc.append(tok)
+                                withContext(Dispatchers.Main) { onToken(acc.toString()) }
+                            }
+                        }
+                        "done" -> {
+                            backend = j.optString("backend", backend)
+                            verification = j.optString("verification", verification)
+                            tokens = j.optLong("tokens_used", 0L)
+                            break
+                        }
+                        "error" -> {
+                            val ms = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(1L)
+                            return@withContext RemoteChatResult(false, "error", j.optString("error", "stream error"), backend, "error", 0, ms)
+                        }
+                    }
+                }
+            }
+            val ms = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(1L)
+            val status = if (cancelled.get()) "cancelled" else "completed"
+            RemoteChatResult(true, status, acc.toString().ifEmpty { "(cancelled)" }, backend, verification, tokens, ms)
+        } catch (e: Exception) {
+            val ms = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(1L)
+            val status = if (cancelled.get()) "cancelled" else "offline"
+            val text = acc.toString().ifEmpty { "Laptop bridge unreachable (${e.javaClass.simpleName})." }
+            RemoteChatResult(cancelled.get(), status, text, "laptop_stream", if (cancelled.get()) "cancelled" else "not performed", 0, ms)
+        } finally {
+            conn?.disconnect()
+        }
+    }
 
     suspend fun sendLaptopChat(token: String, prompt: String): RemoteChatResult {
         val t0 = System.nanoTime()

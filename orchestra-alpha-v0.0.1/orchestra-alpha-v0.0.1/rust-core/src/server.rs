@@ -17,6 +17,7 @@ pub const DEFAULT_BIND_ADDR: &str = "127.0.0.1:8787";
 pub const MAX_HEADER_BYTES: usize = 8 * 1024;
 pub const MAX_BODY_BYTES: usize = 64 * 1024;
 pub const MAX_RETAINED_JOBS: usize = 256;
+pub const MAX_REPLAY_NONCES: usize = 512;
 pub const MIN_AUTH_TOKEN_LEN: usize = 16;
 
 #[derive(Clone, Debug)]
@@ -77,6 +78,7 @@ struct ServiceState {
     auth_token: Option<String>,
     rate_limit_per_min: usize,
     request_timestamps: VecDeque<Instant>,
+    seen_nonces: VecDeque<String>,
     jobs: BTreeMap<String, JobRecord>,
     job_order: VecDeque<String>,
     next_job_seq: u64,
@@ -91,11 +93,29 @@ impl ServiceState {
             auth_token: cfg.auth_token.clone(),
             rate_limit_per_min: cfg.rate_limit_per_min.max(1),
             request_timestamps: VecDeque::new(),
+            seen_nonces: VecDeque::new(),
             jobs: BTreeMap::new(),
             job_order: VecDeque::new(),
             next_job_seq: 1,
             total_requests: 0,
         }
+    }
+
+    /// Bounded replay protection for callers supplying `X-Orchestra-Nonce`.
+    /// Returns false if the nonce was already seen within the active window.
+    fn record_nonce_if_fresh(&mut self, nonce: &str) -> bool {
+        let trimmed = nonce.trim();
+        if trimmed.is_empty() {
+            return true;
+        }
+        if self.seen_nonces.iter().any(|n| n == trimmed) {
+            return false;
+        }
+        if self.seen_nonces.len() >= MAX_REPLAY_NONCES {
+            self.seen_nonces.pop_front();
+        }
+        self.seen_nonces.push_back(trimmed.to_string());
+        true
     }
 
     fn check_rate_limit(&mut self) -> bool {
@@ -321,6 +341,16 @@ fn handle_request(
         }
     }
 
+    if let Some(nonce) = req.headers.get("x-orchestra-nonce") {
+        if nonce.len() > 128 || !guard.record_nonce_if_fresh(nonce) {
+            return (
+                409,
+                "Conflict",
+                json!({"error": "replay_detected_or_invalid_nonce"}),
+            );
+        }
+    }
+
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/health") => {
             let active_jobs = guard
@@ -382,6 +412,66 @@ fn handle_request(
             }) {
                 Ok(m) => (201, "Created", m),
                 Err(e) => (400, "Bad Request", json!({"error": e})),
+            }
+        }
+        ("POST", p) if p.starts_with("/api/missions/") && p.ends_with("/transition") => {
+            drop(guard);
+            let id = &p["/api/missions/".len()..p.len() - "/transition".len()];
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(e) => return (400, "Bad Request", json!({"error": format!("invalid JSON: {e}")})),
+            };
+            let state_str = parsed.get("state").and_then(Value::as_str).unwrap_or("");
+            let reason = parsed.get("reason").and_then(Value::as_str).unwrap_or("mobile transition");
+            let db = storage::StorageConfig::default_platform()
+                .data_root
+                .join("missions.db");
+            match mission::open_db(&db).and_then(|c| mission::transition_mission(&c, id, state_str, reason)) {
+                Ok(m) => (200, "OK", m),
+                Err(e) => (400, "Bad Request", json!({"error": e})),
+            }
+        }
+        ("POST", p) if p.starts_with("/api/missions/") && p.ends_with("/checkpoint") => {
+            drop(guard);
+            let id = &p["/api/missions/".len()..p.len() - "/checkpoint".len()];
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(e) => return (400, "Bad Request", json!({"error": format!("invalid JSON: {e}")})),
+            };
+            let note = parsed.get("note").and_then(Value::as_str).unwrap_or("");
+            let db = storage::StorageConfig::default_platform()
+                .data_root
+                .join("missions.db");
+            match mission::open_db(&db).and_then(|c| mission::checkpoint_mission(&c, id, note)) {
+                Ok(m) => (200, "OK", m),
+                Err(e) => (400, "Bad Request", json!({"error": e})),
+            }
+        }
+        ("GET", "/api/chat/models") => {
+            drop(guard);
+            let ollama_url = std::env::var("ORCHESTRA_OLLAMA_URL")
+                .unwrap_or_else(|_| "http://127.0.0.1:11435".into());
+            let is_loopback = ollama_url.starts_with("http://127.0.0.1")
+                || ollama_url.starts_with("http://localhost");
+            if !is_loopback {
+                return (403, "Forbidden", json!({"error": "non-loopback ollama URL rejected"}));
+            }
+            let client = reqwest::blocking::Client::builder()
+                .timeout(Duration::from_secs(3))
+                .build();
+            match client.and_then(|c| c.get(format!("{ollama_url}/api/tags")).send()) {
+                Ok(r) if r.status().is_success() => {
+                    let v: Value = r.json().unwrap_or(json!({"models": []}));
+                    let models: Vec<Value> = v["models"]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|m| json!({"name": m["name"], "size": m["size"]}))
+                        .collect();
+                    (200, "OK", json!({"online": true, "models": models}))
+                }
+                _ => (200, "OK", json!({"online": false, "models": []})),
             }
         }
         ("POST", "/api/chat") => {
@@ -656,9 +746,102 @@ where
                 let _ = stream.set_nonblocking(false);
                 match read_http_request(&mut stream) {
                     Ok(req) => {
-                        let (status, reason, body) =
-                            handle_request(&req, &state, resource_provider.as_ref());
-                        write_json_response(&mut stream, status, reason, &body);
+                        if req.method == "POST" && req.path == "/api/chat/stream" {
+                            // Authorize + replay check before opening stream
+                            let auth_err = {
+                                let mut g = state.lock().unwrap();
+                                g.total_requests = g.total_requests.saturating_add(1);
+                                if !g.check_rate_limit() {
+                                    Some((429, "Too Many Requests", json!({"error": "rate_limit_exceeded"})))
+                                } else if let Some(exp) = g.auth_token.as_deref() {
+                                    let prov = req
+                                        .headers
+                                        .get("authorization")
+                                        .and_then(|v| v.strip_prefix("Bearer "))
+                                        .unwrap_or("");
+                                    if !constant_time_eq(prov.as_bytes(), exp.as_bytes()) {
+                                        Some((401, "Unauthorized", json!({"error": "missing or invalid Bearer token"})))
+                                    } else {
+                                        None
+                                    }
+                                } else {
+                                    None
+                                }
+                            };
+                            if let Some((st, rsn, bdy)) = auth_err {
+                                write_json_response(&mut stream, st, rsn, &bdy);
+                            } else {
+                                let parsed: Value = serde_json::from_slice(&req.body).unwrap_or(json!({}));
+                                let prompt = parsed.get("prompt").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                                let model = parsed.get("model").and_then(Value::as_str).unwrap_or("qwen2.5:0.5b").to_string();
+                                if prompt.is_empty() || prompt.len() > 8192 {
+                                    write_json_response(&mut stream, 400, "Bad Request", &json!({"error": "prompt must be 1..=8192 bytes"}));
+                                } else {
+                                    let hdr = "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\nConnection: close\r\nX-Orchestra-Service: headless-v1\r\n\r\n";
+                                    let _ = stream.write_all(hdr.as_bytes());
+                                    let send_chunk = |s: &mut TcpStream, v: &Value| -> bool {
+                                        let line = format!("{}\n", v);
+                                        let bytes = line.as_bytes();
+                                        let frame = format!("{:x}\r\n", bytes.len());
+                                        s.write_all(frame.as_bytes()).is_ok()
+                                            && s.write_all(bytes).is_ok()
+                                            && s.write_all(b"\r\n").is_ok()
+                                            && s.flush().is_ok()
+                                    };
+                                    let cas = cascade::predict_and_cascade(&prompt);
+                                    if let Some(ans) = cas.deterministic_answer {
+                                        let _ = send_chunk(&mut stream, &json!({"event": "token", "text": ans}));
+                                        let _ = send_chunk(&mut stream, &json!({"event": "done", "backend": "deterministic_zero_llm", "tokens_used": 0, "verification": "verified (deterministic-recompute)"}));
+                                    } else {
+                                        let ollama_url = std::env::var("ORCHESTRA_OLLAMA_URL")
+                                            .unwrap_or_else(|_| "http://127.0.0.1:11435".into());
+                                        if !(ollama_url.starts_with("http://127.0.0.1") || ollama_url.starts_with("http://localhost")) {
+                                            let _ = send_chunk(&mut stream, &json!({"event": "error", "error": "non-loopback ollama URL rejected"}));
+                                        } else {
+                                            let client = reqwest::blocking::Client::builder()
+                                                .timeout(Duration::from_secs(60))
+                                                .build();
+                                            let body = json!({
+                                                "model": model,
+                                                "prompt": prompt,
+                                                "stream": true,
+                                                "options": { "num_predict": 160 }
+                                            });
+                                            match client.and_then(|c| c.post(format!("{ollama_url}/api/generate")).json(&body).send()) {
+                                                Ok(resp) if resp.status().is_success() => {
+                                                    use std::io::{BufRead, BufReader};
+                                                    let reader = BufReader::new(resp);
+                                                    let mut eval_count = 0u64;
+                                                    for line in reader.lines().map_while(Result::ok) {
+                                                        if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                                                            if let Some(tok) = v.get("response").and_then(Value::as_str) {
+                                                                if !tok.is_empty() && !send_chunk(&mut stream, &json!({"event": "token", "text": tok})) {
+                                                                    break;
+                                                                }
+                                                            }
+                                                            if v.get("done").and_then(Value::as_bool).unwrap_or(false) {
+                                                                eval_count = v.get("eval_count").and_then(Value::as_u64).unwrap_or(0);
+                                                                break;
+                                                            }
+                                                        }
+                                                    }
+                                                    let _ = send_chunk(&mut stream, &json!({"event": "done", "backend": format!("laptop_ollama_stream:{model}"), "tokens_used": eval_count, "verification": "unverified (local-llm-stream)"}));
+                                                }
+                                                _ => {
+                                                    let _ = send_chunk(&mut stream, &json!({"event": "error", "error": "laptop ollama daemon offline"}));
+                                                }
+                                            }
+                                        }
+                                    }
+                                    let _ = stream.write_all(b"0\r\n\r\n");
+                                    let _ = stream.flush();
+                                }
+                            }
+                        } else {
+                            let (status, reason, body) =
+                                handle_request(&req, &state, resource_provider.as_ref());
+                            write_json_response(&mut stream, status, reason, &body);
+                        }
                     }
                     Err(ParseError::PayloadTooLarge(msg)) => {
                         write_json_response(
@@ -772,8 +955,8 @@ mod tests {
         let cfg = ServerConfig {
             bind_addr: addr.to_string(),
             auth_token: Some("test-token-1234567890".into()),
-            rate_limit_per_min: 10,
-            max_requests: Some(9),
+            rate_limit_per_min: 15,
+            max_requests: Some(11),
         };
         let handle = std::thread::spawn(move || {
             run_server_with_listener(
@@ -858,8 +1041,16 @@ mod tests {
         );
         assert_eq!(st, 413);
 
+        // Replay protection on X-Orchestra-Nonce (GEN-P2-SEC)
+        let r1 = "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer test-token-1234567890\r\nX-Orchestra-Nonce: once-abc-123\r\n\r\n";
+        let (c1, _) = raw_http_call(addr, r1);
+        assert_eq!(c1, 200);
+        let (c2, v2) = raw_http_call(addr, r1);
+        assert_eq!(c2, 409);
+        assert_eq!(v2["error"], "replay_detected_or_invalid_nonce");
+
         shutdown.store(true, Ordering::SeqCst);
         let count = handle.join().unwrap();
-        assert_eq!(count, 9);
+        assert_eq!(count, 11);
     }
 }

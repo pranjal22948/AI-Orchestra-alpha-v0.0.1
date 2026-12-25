@@ -1,5 +1,6 @@
 package dev.aiorchestra.mobile
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -14,6 +15,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -35,6 +37,7 @@ import dev.aiorchestra.mobile.data.*
 import dev.aiorchestra.mobile.ui.theme.OrchestraTheme
 import kotlinx.coroutines.launch
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 private enum class Tab(val label: String, val icon: ImageVector) {
     Home("Home", Icons.Outlined.Home),
@@ -48,6 +51,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        OrchestraNotifications.ensureChannels(this)
+        val sharedText = extractSharedText(intent)
         setContent {
             val context = LocalContext.current
             val store = remember { KeystoreStore(context) }
@@ -59,6 +64,7 @@ class MainActivity : ComponentActivity() {
                     store = store,
                     darkMode = darkMode,
                     dynamicColor = dynamicColor,
+                    initialSharedText = sharedText,
                     onToggleDark = {
                         darkMode = it
                         store.saveDarkMode(it)
@@ -71,6 +77,11 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    private fun extractSharedText(intent: Intent?): String {
+        if (intent?.action != Intent.ACTION_SEND || intent.type != "text/plain") return ""
+        return intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()?.take(4096) ?: ""
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -79,13 +90,14 @@ private fun OrchestraApp(
     store: KeystoreStore,
     darkMode: Boolean,
     dynamicColor: Boolean,
+    initialSharedText: String,
     onToggleDark: (Boolean) -> Unit,
     onToggleDynamic: (Boolean) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
 
-    var activeTab by remember { mutableStateOf(Tab.Home) }
+    var activeTab by remember { mutableStateOf(if (initialSharedText.isNotEmpty()) Tab.Chat else Tab.Home) }
     var pairingToken by remember { mutableStateOf(store.loadPairingToken()) }
     var health by remember { mutableStateOf(LaptopHealth(online = false, note = "Checking bridge...")) }
     var guardian by remember { mutableStateOf<GuardianSnapshot?>(null) }
@@ -94,6 +106,7 @@ private fun OrchestraApp(
     var messages by remember { mutableStateOf(store.loadMessages()) }
     var routingMode by remember { mutableStateOf("Auto") }
     var chatBusy by remember { mutableStateOf(false) }
+    var cancelFlag by remember { mutableStateOf(AtomicBoolean(false)) }
 
     fun refreshBridge() {
         scope.launch {
@@ -189,10 +202,15 @@ private fun OrchestraApp(
 
                 Tab.Chat -> ChatScreen(
                     messages = messages,
+                    initialDraft = initialSharedText,
                     routingMode = routingMode,
                     busy = chatBusy,
                     laptopOnline = health.online,
                     onChangeMode = { routingMode = it },
+                    onStop = {
+                        cancelFlag.set(true)
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    },
                     onClear = {
                         messages = emptyList()
                         store.clearHistory()
@@ -205,10 +223,12 @@ private fun OrchestraApp(
                         messages = messages + userMsg
                         store.saveMessages(messages)
                         chatBusy = true
+                        val currentCancel = AtomicBoolean(false)
+                        cancelFlag = currentCancel
                         scope.launch {
                             val local = if (routingMode != "Laptop") ReflexEngine.trySolve(clean) else null
-                            val reply = if (local != null) {
-                                ChatEntry(
+                            if (local != null) {
+                                messages = messages + ChatEntry(
                                     id = UUID.randomUUID().toString(),
                                     role = "assistant",
                                     content = local.answer,
@@ -218,26 +238,43 @@ private fun OrchestraApp(
                                     durationMs = local.durationMs
                                 )
                             } else if (routingMode == "Reflex") {
-                                ChatEntry(
+                                messages = messages + ChatEntry(
                                     id = UUID.randomUUID().toString(),
                                     role = "assistant",
-                                    content = "Offline Reflex handles arithmetic, percentages, and unit conversions. Switch to Auto or Laptop for model inference.",
+                                    content = "Phone-Only Privacy mode: deterministic Reflex handles arithmetic, percentages, and unit conversions offline.",
                                     backend = "on_device_reflex",
                                     verification = "not performed"
                                 )
                             } else {
-                                val res = OrchestraClient.sendLaptopChat(pairingToken, clean)
-                                ChatEntry(
-                                    id = UUID.randomUUID().toString(),
+                                val streamId = UUID.randomUUID().toString()
+                                messages = messages + ChatEntry(
+                                    id = streamId,
                                     role = "assistant",
-                                    content = res.answer,
-                                    backend = res.backend,
-                                    verification = res.verification,
-                                    tokensUsed = res.tokensUsed,
-                                    durationMs = res.durationMs
+                                    content = "…",
+                                    backend = "laptop_ollama_stream:qwen2.5:0.5b",
+                                    verification = "streaming"
                                 )
+                                val res = OrchestraClient.streamLaptopChat(
+                                    token = pairingToken,
+                                    prompt = clean,
+                                    model = "qwen2.5:0.5b",
+                                    cancelled = currentCancel,
+                                    onToken = { partial ->
+                                        messages = messages.map { m ->
+                                            if (m.id == streamId) m.copy(content = partial) else m
+                                        }
+                                    }
+                                )
+                                messages = messages.map { m ->
+                                    if (m.id == streamId) m.copy(
+                                        content = res.answer,
+                                        backend = res.backend,
+                                        verification = "${res.status} · ${res.verification}",
+                                        tokensUsed = res.tokensUsed,
+                                        durationMs = res.durationMs
+                                    ) else m
+                                }
                             }
-                            messages = messages + reply
                             store.saveMessages(messages)
                             chatBusy = false
                         }
@@ -422,14 +459,16 @@ private fun MetricTile(title: String, value: String, subtitle: String, modifier:
 @Composable
 private fun ChatScreen(
     messages: List<ChatEntry>,
+    initialDraft: String,
     routingMode: String,
     busy: Boolean,
     laptopOnline: Boolean,
     onChangeMode: (String) -> Unit,
+    onStop: () -> Unit,
     onClear: () -> Unit,
     onSend: (String) -> Unit
 ) {
-    var draft by remember { mutableStateOf("") }
+    var draft by remember(initialDraft) { mutableStateOf(initialDraft) }
     val listState = rememberLazyListState()
 
     LaunchedEffect(messages.size) {
@@ -533,17 +572,21 @@ private fun ChatScreen(
                     shape = RoundedCornerShape(14.dp)
                 )
                 FilledIconButton(
-                    enabled = draft.isNotBlank() && !busy,
+                    enabled = busy || draft.isNotBlank(),
                     onClick = {
-                        val toSend = draft
-                        draft = ""
-                        onSend(toSend)
+                        if (busy) {
+                            onStop()
+                        } else {
+                            val toSend = draft
+                            draft = ""
+                            onSend(toSend)
+                        }
                     }
                 ) {
                     if (busy) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Icon(Icons.Outlined.Stop, contentDescription = "Stop")
                     } else {
-                        Icon(Icons.Outlined.Send, contentDescription = "Send")
+                        Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "Send")
                     }
                 }
             }
