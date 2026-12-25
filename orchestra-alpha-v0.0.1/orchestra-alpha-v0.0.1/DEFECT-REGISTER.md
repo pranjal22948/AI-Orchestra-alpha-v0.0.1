@@ -52,6 +52,8 @@
 
 | `ARCH-7B-01` | `INTEGRATION_TEST_VERIFIED` | Phase 7B.1 Tauri security & baseline: extracted `forge_fs.rs` (`openat`/`O_NOFOLLOW` TOCTOU fix), fixed `SEC-05` secret leak & env inheritance, fixed `RUN-06` cancellation reporting & Emergency Stop coordination, verified 9 live Rust Core CLI contracts (`20/20` Tauri tests PASS, `0` warnings) | `desktop-next/src-tauri/src/forge_fs.rs`, `desktop-next/src-tauri/src/main.rs` | `20/20` Tauri native + `238/238` Rust Core + `187/187` Vitest PASS | `37e05eb`, `9ea5b47`, `0fd4c75`, `9396386` |
 
+| `ARCH-7B-02` | `INTEGRATION_TEST_VERIFIED` | Phase 7B.2 Tauri decomposition & supervision: extracted `process_control.rs` (Linux `/proc/<pid>/stat` `starttime` PID-reuse guard) and `core_process.rs` (centralized `orchestra-core`/`git` env sanitization + deduplicated JSON CLI runner), rejected hard-linked Forge write targets (`nlink > 1`), hardened Emergency Stop token clearing (`main.rs`: `3,790` → `3,473` lines, `23/23` Tauri tests PASS, `0` warnings) | `desktop-next/src-tauri/src/{process_control,core_process,forge_fs,main}.rs` | `23/23` Tauri native + `238/238` Rust Core + `187/187` Vitest PASS | `e3e4e76`, `67badc2`, `e6aa380` |
+
 ## Deferred Physical / Remote Verification Gates
 - **Pixel 10 physical hardware (`DEFERRED`):** Native JNI inference, streaming, cancellation, airplane-mode privacy, thermal/battery, microphone/voice (device disconnected).
 - **Pixel 10 accelerators:** PowerVR Vulkan (`BLOCKED`: `createComputePipeline: ErrorUnknown`), Direct Tensor G5 TPU (`UNSUPPORTED`).
