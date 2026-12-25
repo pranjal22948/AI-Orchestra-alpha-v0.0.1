@@ -164,11 +164,24 @@ pub(crate) fn core_command() -> Command {
     cmd
 }
 
-/// Builds a `git -C <root>` `Command` with sensitive host secrets removed from
-/// the child environment.
+/// Builds a hardened `git -C <root>` `Command` with sensitive host secrets removed
+/// and repository-controlled hooks, fsmonitor, external diff helpers, and pagers
+/// neutralized so untrusted repositories cannot execute arbitrary commands.
 pub(crate) fn git_command(root: &Path) -> Command {
     let mut cmd = Command::new("git");
     cmd.env_remove(OPERATOR_APPROVAL_SECRET_ENV);
+    cmd.env("GIT_CONFIG_NOSYSTEM", "1");
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
+    cmd.args([
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "diff.external=",
+        "-c",
+        "core.pager=cat",
+    ]);
     cmd.arg("-C").arg(root);
     cmd
 }
@@ -339,6 +352,84 @@ mod tests {
             )
             .expect_err("timed-out child must fail");
             assert!(to_err.contains("timed out"));
+        }
+    }
+
+    #[test]
+    fn git_command_neutralizes_repo_hooks_and_external_helpers() {
+        let gcmd = git_command(Path::new("."));
+        let args: Vec<String> = gcmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.contains(&"core.hooksPath=/dev/null".to_string()));
+        assert!(args.contains(&"core.fsmonitor=false".to_string()));
+        assert!(args.contains(&"diff.external=".to_string()));
+        assert!(args.contains(&"core.pager=cat".to_string()));
+        assert!(gcmd
+            .get_envs()
+            .any(|(k, v)| k == OsStr::new("GIT_CONFIG_NOSYSTEM") && v == Some(OsStr::new("1"))));
+        assert!(gcmd
+            .get_envs()
+            .any(|(k, v)| k == OsStr::new("GIT_TERMINAL_PROMPT") && v == Some(OsStr::new("0"))));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let repo = std::env::temp_dir().join(format!(
+                "orch-git-hook-test-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            ));
+            std::fs::create_dir_all(&repo).expect("create disposable git repo");
+            let init_ok = Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&repo)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if init_ok {
+                let marker = repo.join("hook-ran.txt");
+                let hook_path = repo.join(".git/hooks/pre-commit");
+                std::fs::write(
+                    &hook_path,
+                    format!("#!/bin/sh\necho PWNED > \"{}\"\nexit 1\n", marker.display()),
+                )
+                .expect("write synthetic hook");
+                std::fs::set_permissions(&hook_path, std::fs::Permissions::from_mode(0o755))
+                    .expect("chmod hook");
+                std::fs::write(repo.join("sample.txt"), b"hello\n").expect("write sample");
+
+                assert!(git_command(&repo)
+                    .args(["add", "--", "sample.txt"])
+                    .status()
+                    .expect("git add")
+                    .success());
+                let commit_status = git_command(&repo)
+                    .args([
+                        "-c",
+                        "user.name=Test",
+                        "-c",
+                        "user.email=test@example.invalid",
+                        "commit",
+                        "-m",
+                        "test commit",
+                    ])
+                    .status()
+                    .expect("git commit");
+                assert!(
+                    commit_status.success(),
+                    "hardened git_command must bypass repo-controlled pre-commit hook"
+                );
+                assert!(
+                    !marker.exists(),
+                    "repo-controlled pre-commit hook must NOT execute"
+                );
+            }
+            let _ = std::fs::remove_dir_all(&repo);
         }
     }
 }

@@ -186,6 +186,9 @@ mod linux_at {
         if !meta.is_file() {
             return Err("target is not a regular file".into());
         }
+        if meta.nlink() > 1 {
+            return Err("hard-linked targets are forbidden in Forge read paths".into());
+        }
         let mut raw = Vec::with_capacity(16 * 1024);
         file.take(max_bytes + 1)
             .read_to_end(&mut raw)
@@ -392,7 +395,7 @@ mod tests {
     }
 
     #[test]
-    fn sec03_openat_rejects_hard_linked_write_targets() {
+    fn sec03_openat_rejects_hard_linked_read_and_write_targets() {
         #[cfg(unix)]
         {
             let ws = temp_ws("hl-ws");
@@ -401,6 +404,10 @@ mod tests {
             std::fs::write(&orig, b"ORIGINAL").unwrap();
             let linked = ws.join("linked.txt");
             if std::fs::hard_link(&orig, &linked).is_ok() {
+                assert!(
+                    read_file_bounded_no_follow(&ws, "linked.txt", 1024).is_err(),
+                    "hard-linked read target must be rejected"
+                );
                 assert!(
                     atomic_write_file_no_follow(&ws, "linked.txt", b"OVERWRITE").is_err(),
                     "hard-linked write target must be rejected"
