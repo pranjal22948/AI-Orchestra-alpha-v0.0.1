@@ -1097,3 +1097,32 @@ fn integrations_and_aie_plan_cli_reject_injection_and_unknown_flags() {
     assert!(!run_cli(&["lens", "capabilities", "--evil", "1"]).status.success());
     assert!(!run_cli(&["nexus", "status", "--evil", "1"]).status.success());
 }
+
+#[test]
+fn planning_and_benchmark_cli_reject_unknown_and_malformed_flags() {
+    // 1. engines rejects unknown flag & accepts valid simulation scenario
+    assert!(!run_cli(&["engines", "--evil", "1"]).status.success());
+    let eng_ok = run_cli(&["engines", "--scenario", "legion-32"]);
+    assert!(
+        eng_ok.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&eng_ok.stderr)
+    );
+
+    // 2. route rejects unknown flag & non-numeric --output, and isolates positional flag-like task
+    assert!(!run_cli(&["route", "Compute 2+2", "--evil", "1"]).status.success());
+    assert!(!run_cli(&["route", "Compute 2+2", "--output", "nan"]).status.success());
+    let route_ok = run_cli(&["route", "--supports-reasoning-budget"]);
+    assert!(route_ok.status.success());
+
+    // 3. intelligence-plan & kernel-plan reject unknown flags & non-numeric values
+    assert!(!run_cli(&["intelligence-plan", "2+2", "--output", "bad"]).status.success());
+    assert!(!run_cli(&["kernel-plan", "2+2", "--vram-mib", "bad"]).status.success());
+    assert!(!run_cli(&["kernel-plan", "2+2", "--evil", "1"]).status.success());
+
+    // 4. constrain-plan, optimize, tune, failure-memory reject unknown flags
+    assert!(!run_cli(&["constrain-plan", "--layers", "32", "--evil", "1"]).status.success());
+    assert!(!run_cli(&["optimize", "/tmp", "--evil", "1"]).status.success());
+    assert!(!run_cli(&["tune", "/tmp", "--evil", "1"]).status.success());
+    assert!(!run_cli(&["failure-memory", "/tmp", "--evil", "1"]).status.success());
+}

@@ -1588,16 +1588,15 @@ fn main() -> Result<()> {
             parse_supervise(&a)?
         }
         Some("recommend") if a.len() >= 2 => {
-            let scenario = a
-                .windows(2)
-                .find(|w| w[0] == "--scenario")
-                .map(|w| w[1].as_str());
-            let headless = a.iter().any(|s| s == "--headless");
+            let parsed =
+                parse_cli_flags(&a[2..], &["--scenario"], &["--headless"]).map_err(|e| err(&e))?;
+            let scenario = parsed.get("--scenario");
+            let headless = parsed.has("--headless");
             println!(
                 "{}",
                 serde_json::to_string_pretty(&advisor::recommend_from_root(
                     Path::new(&a[1]),
-                    scenario,
+                    scenario.as_deref(),
                     headless
                 )?)?
             );
@@ -1616,45 +1615,11 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&est.to_json())?);
         }
         Some("engines") => {
-            let scenario = a
-                .windows(2)
-                .find(|w| w[0] == "--scenario")
-                .map(|w| w[1].as_str());
-            let hw = match scenario {
-                Some(name) => resource::simulation_profile(name)
+            let parsed = parse_cli_flags(&a[1..], &["--scenario"], &[]).map_err(|e| err(&e))?;
+            let hw = match parsed.get("--scenario") {
+                Some(name) => resource::simulation_profile(&name)
                     .ok_or_else(|| err(&format!("unknown simulation profile: {name}")))?,
-                None => {
-                    let live = platform::hardware();
-                    resource::HardwareProfile {
-                        name: "live".into(),
-                        os: if live["wsl"].as_bool() == Some(true) {
-                            "wsl".into()
-                        } else {
-                            live["os"].as_str().unwrap_or("linux").into()
-                        },
-                        cpu: None,
-                        total_ram_mib: live["total"].as_u64(),
-                        available_ram_mib: live["available"].as_u64(),
-                        disk_free_gib: platform::disk_free_gib(Path::new(".")),
-                        gpu_name: live["native_nvml"]
-                            .as_array()
-                            .and_then(|arr| arr.first())
-                            .and_then(|g| g["name"].as_str())
-                            .map(str::to_string),
-                        gpu_total_vram_mib: live["native_nvml"]
-                            .as_array()
-                            .and_then(|arr| arr.first())
-                            .and_then(|g| g["memory"]["total_mib"].as_u64()),
-                        gpu_free_vram_mib: live["vram_free"].as_u64(),
-                        gpu_temp_c: live["temperature"].as_u64(),
-                        cpu_temp_c: None,
-                        psi_full: live["psi_full"].as_f64(),
-                        headless: false,
-                        host_available_mib: None,
-                        telemetry_age_secs: Some(0.0),
-                        simulated: false,
-                    }
-                }
+                None => hw_profile_from_telemetry(&platform::hardware()),
             };
             let basalt_ok = engine::command_available("basalt");
             let llama_ok = engine::command_available("llama-server");
@@ -1664,11 +1629,21 @@ fn main() -> Result<()> {
             );
         }
         Some("constrain-plan") if a.len() >= 2 && a[1].starts_with("--") => {
-            let flag = |name: &str| {
-                a.windows(2)
-                    .find(|w| w[0] == name)
-                    .map(|w| w[1].clone())
-            };
+            let parsed = parse_cli_flags(
+                &a[1..],
+                &[
+                    "--profile",
+                    "--topology",
+                    "--layers",
+                    "--per-layer",
+                    "--base",
+                    "--kv",
+                    "--actual-vram",
+                ],
+                &[],
+            )
+            .map_err(|e| err(&e))?;
+            let flag = |name: &str| parsed.get(name);
             let profile_name = flag("--profile").unwrap_or_else(|| "rtx5080-constrained".into());
             let target = resource::constrained_profile(&profile_name)
                 .ok_or_else(|| err(&format!("unknown constrained hardware profile: {profile_name}")))?;
@@ -1745,19 +1720,15 @@ fn main() -> Result<()> {
             );
         }
         Some("optimize") if a.len() >= 2 => {
+            let parsed = parse_cli_flags(&a[2..], &["--record", "--hardware-key"], &[])
+                .map_err(|e| err(&e))?;
             let db_path = Path::new(&a[1]).join("data/benchmarks.db");
-            if let Some(rec_path) = a
-                .windows(2)
-                .find(|w| w[0] == "--record")
-                .map(|w| w[1].as_str())
-            {
+            if let Some(rec_path) = parsed.get("--record") {
                 let v: Value = serde_json::from_str(&fs::read_to_string(rec_path)?)?;
                 optimizer::record_from_json(&db_path, &v)?;
             }
-            let hw_key = a
-                .windows(2)
-                .find(|w| w[0] == "--hardware-key")
-                .map(|w| w[1].clone())
+            let hw_key = parsed
+                .get("--hardware-key")
                 .unwrap_or_else(|| optimizer::hardware_key_from_live(&platform::hardware()));
             println!(
                 "{}",
@@ -1767,12 +1738,15 @@ fn main() -> Result<()> {
             );
         }
         Some("route") if a.len() >= 2 => {
-            let base_out: u64 = a
-                .windows(2)
-                .find(|w| w[0] == "--output")
-                .and_then(|w| w[1].parse().ok())
-                .unwrap_or(512);
-            let supports_rb = a.iter().any(|s| s == "--supports-reasoning-budget");
+            let parsed = parse_cli_flags(&a[2..], &["--output"], &["--supports-reasoning-budget"])
+                .map_err(|e| err(&e))?;
+            let base_out: u64 = match parsed.get("--output") {
+                Some(raw) => raw
+                    .parse()
+                    .map_err(|_| err("route --output must be an unsigned integer"))?,
+                None => 512,
+            };
+            let supports_rb = parsed.has("--supports-reasoning-budget");
             let plan = routing::classify_and_plan(&a[1], base_out, supports_rb);
             println!("{}", serde_json::to_string_pretty(&plan.to_json())?);
         }
@@ -1785,78 +1759,75 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&out)?);
         }
         Some("tune") if a.len() >= 2 => {
+            let parsed = parse_cli_flags(&a[2..], &["--profile", "--hardware-key"], &[])
+                .map_err(|e| err(&e))?;
             let db_path = Path::new(&a[1]).join("data/benchmarks.db");
-            let prof = a
-                .windows(2)
-                .find(|w| w[0] == "--profile")
-                .map(|w| w[1].as_str())
-                .unwrap_or("balanced");
-            let hw_key = a
-                .windows(2)
-                .find(|w| w[0] == "--hardware-key")
-                .map(|w| w[1].clone())
+            let prof = parsed.get("--profile").unwrap_or_else(|| "balanced".into());
+            let hw_key = parsed
+                .get("--hardware-key")
                 .unwrap_or_else(|| optimizer::hardware_key_from_live(&platform::hardware()));
             println!(
                 "{}",
                 serde_json::to_string_pretty(&optimizer::run_closed_loop_tune(
-                    &db_path, &hw_key, prof, 85, 512, 4096
+                    &db_path, &hw_key, &prof, 85, 512, 4096
                 )?)?
             );
         }
         Some("intelligence-plan") if a.len() >= 2 => {
+            let parsed = parse_cli_flags(
+                &a[2..],
+                &["--profile", "--output"],
+                &["--reasoning-supported"],
+            )
+            .map_err(|e| err(&e))?;
             let task_str = &a[1];
-            let prof = a
-                .windows(2)
-                .find(|w| w[0] == "--profile")
-                .map(|w| w[1].as_str())
-                .unwrap_or("balanced");
-            let base_out: u64 = a
-                .windows(2)
-                .find(|w| w[0] == "--output")
-                .and_then(|w| w[1].parse().ok())
-                .unwrap_or(512);
-            let supports_reasoning = a.iter().any(|s| s == "--reasoning-supported");
+            let prof = parsed.get("--profile").unwrap_or_else(|| "balanced".into());
+            let base_out: u64 = match parsed.get("--output") {
+                Some(raw) => raw
+                    .parse()
+                    .map_err(|_| err("intelligence-plan --output must be an unsigned integer"))?,
+                None => 512,
+            };
+            let supports_reasoning = parsed.has("--reasoning-supported");
             let plan = intelligence::plan_intelligence(
                 task_str,
                 base_out,
-                intelligence::EffortProfile::parse(prof),
+                intelligence::EffortProfile::parse(&prof),
                 supports_reasoning,
             );
             println!("{}", serde_json::to_string_pretty(&plan.to_json())?);
         }
         Some("kernel-plan") if a.len() >= 2 => {
+            let parsed = parse_cli_flags(
+                &a[2..],
+                &["--profile", "--loaded-model", "--vram-mib", "--learning-db"],
+                &["--reasoning-supported"],
+            )
+            .map_err(|e| err(&e))?;
             let task_str = &a[1];
-            let prof = a
-                .windows(2)
-                .find(|w| w[0] == "--profile")
-                .map(|w| w[1].as_str())
-                .unwrap_or("balanced");
-            let loaded = a
-                .windows(2)
-                .find(|w| w[0] == "--loaded-model")
-                .map(|w| w[1].as_str());
-            let vram: u64 = a
-                .windows(2)
-                .find(|w| w[0] == "--vram-mib")
-                .and_then(|w| w[1].parse().ok())
-                .unwrap_or(14336);
-            let db_opt = a
-                .windows(2)
-                .find(|w| w[0] == "--learning-db")
-                .map(|w| PathBuf::from(&w[1]));
+            let prof = parsed.get("--profile").unwrap_or_else(|| "balanced".into());
+            let loaded = parsed.get("--loaded-model");
+            let vram: u64 = match parsed.get("--vram-mib") {
+                Some(raw) => raw
+                    .parse()
+                    .map_err(|_| err("kernel-plan --vram-mib must be an unsigned integer"))?,
+                None => 14336,
+            };
+            let db_opt = parsed.get("--learning-db").map(PathBuf::from);
             let out = kernel::kernel_plan(
                 task_str,
-                kernel::EnergyProfile::parse(prof),
-                loaded,
+                kernel::EnergyProfile::parse(&prof),
+                loaded.as_deref(),
                 vram,
-                a.iter().any(|s| s == "--reasoning-supported"),
+                parsed.has("--reasoning-supported"),
                 db_opt.as_deref(),
             );
             println!("{}", serde_json::to_string_pretty(&out)?);
         }
         Some("failure-memory") if a.len() >= 2 => {
+            let parsed = parse_cli_flags(&a[2..], &[], &["--clear"]).map_err(|e| err(&e))?;
             let db_path = Path::new(&a[1]).join("data/failure-memory.db");
-            if a.iter().any(|s| s == "--clear") {
+            if parsed.has("--clear") {
                 let n = self_correct::clear_failure_memory(&db_path).map_err(|e| err(&e))?;
                 println!("{}", json!({"cleared_records": n}));
             } else {
