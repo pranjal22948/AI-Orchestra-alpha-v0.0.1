@@ -2602,6 +2602,7 @@ async fn forge_git_stage(
             nonce.as_deref(),
         )?;
         let mut cmd = Command::new("git");
+        cmd.env_remove("ORCHESTRA_OPERATOR_APPROVAL_SECRET");
         cmd.arg("-C").arg(&root).arg("add").arg("--");
         for p in &normalized {
             cmd.arg(p);
@@ -2656,6 +2657,7 @@ async fn forge_git_commit(
             nonce.as_deref(),
         )?;
         let out = Command::new("git")
+            .env_remove("ORCHESTRA_OPERATOR_APPROVAL_SECRET")
             .args(["-C", &root.to_string_lossy(), "commit", "-m", &msg])
             .output()
             .map_err(|e| format!("failed to run git commit: {e}"))?;
@@ -2726,7 +2728,7 @@ async fn request_shield_approval(
             args.push("--risk".into());
             args.push(r.to_string());
         }
-        let out = Command::new(resolve_core_bin())
+        let out = core_command()
             .args(&args)
             .output()
             .map_err(|e| format!("failed to run shield approval-request: {e}"))?;
@@ -2745,6 +2747,54 @@ async fn request_shield_approval(
     .map_err(|e| format!("request_shield_approval task failed: {e}"))?
 }
 
+fn core_command() -> Command {
+    let mut cmd = Command::new(resolve_core_bin());
+    // SEC-05: Never pass out-of-band operator approval secret to child processes.
+    cmd.env_remove("ORCHESTRA_OPERATOR_APPROVAL_SECRET");
+    cmd
+}
+
+/// SEC-05: Enforces the native approval resolution boundary for WebView IPC calls.
+/// Denial/revocation is permitted from WebView; approval fails closed unless an
+/// out-of-band host secret matches in constant time, and the secret is NEVER
+/// forwarded as `--reason` to `orchestra-core` or audit logs.
+fn authorize_webview_approval_resolution(
+    decision: &str,
+    reason: Option<&str>,
+    host_secret: &str,
+) -> Result<Option<String>, String> {
+    let norm_decision = decision.trim().to_ascii_lowercase();
+    if norm_decision == "deny" || norm_decision == "revoke" {
+        let cleaned = reason
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| {
+                if !host_secret.is_empty() && s.contains(host_secret) {
+                    "operator-action".to_string()
+                } else {
+                    s.to_string()
+                }
+            });
+        return Ok(cleaned);
+    }
+    let provided = reason.unwrap_or("").trim();
+    let authorized = !host_secret.is_empty()
+        && host_secret.len() == provided.len()
+        && host_secret
+            .as_bytes()
+            .iter()
+            .zip(provided.as_bytes())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0;
+    if !authorized {
+        return Err(
+            "SEC-05 containment: WebView self-approval is disabled; approve privileged actions via the native CLI (`orchestra-core shield approval-resolve`) until an OS-native confirmation dialog is integrated."
+                .into(),
+        );
+    }
+    Ok(Some("out-of-band-operator-approved".to_string()))
+}
+
 #[tauri::command]
 async fn resolve_shield_approval(
     tokens_state: tauri::State<'_, ApprovalTokens>,
@@ -2752,28 +2802,9 @@ async fn resolve_shield_approval(
     decision: String,
     reason: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    // SEC-05 containment: WebView JavaScript must NOT be able to self-approve privileged actions
-    // without an independent native operator confirmation boundary. Denial/revocation remains
-    // permitted from WebView; approval fails closed unless an out-of-band host secret is set.
-    let norm_decision = decision.trim().to_ascii_lowercase();
-    if norm_decision != "deny" && norm_decision != "revoke" {
-        let host_secret = std::env::var("ORCHESTRA_OPERATOR_APPROVAL_SECRET").unwrap_or_default();
-        let provided = reason.as_deref().unwrap_or("").trim();
-        let authorized = !host_secret.is_empty()
-            && host_secret.len() == provided.len()
-            && host_secret
-                .as_bytes()
-                .iter()
-                .zip(provided.as_bytes())
-                .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-                == 0;
-        if !authorized {
-            return Err(
-                "SEC-05 containment: WebView self-approval is disabled; approve privileged actions via the native CLI (`orchestra-core shield approval-resolve`) until an OS-native confirmation dialog is integrated."
-                    .into(),
-            );
-        }
-    }
+    let host_secret = std::env::var("ORCHESTRA_OPERATOR_APPROVAL_SECRET").unwrap_or_default();
+    let safe_reason =
+        authorize_webview_approval_resolution(&decision, reason.as_deref(), &host_secret)?;
     let tokens = Arc::clone(&tokens_state.0);
     tauri::async_runtime::spawn_blocking(move || {
         let store_path = resolve_shield_store_path();
@@ -2792,11 +2823,11 @@ async fn resolve_shield_approval(
             "--approver".to_string(),
             "operator".to_string(),
         ];
-        if let Some(r) = reason.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(r) = safe_reason.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             args.push("--reason".into());
             args.push(r.to_string());
         }
-        let out = Command::new(resolve_core_bin())
+        let out = core_command()
             .args(&args)
             .output()
             .map_err(|e| format!("failed to run shield approval-resolve: {e}"))?;
@@ -3559,5 +3590,32 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&sandbox);
         let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn sec05_approval_boundary_blocks_self_approval_and_never_forwards_secret() {
+        // 1. Default empty host secret: WebView self-approval MUST fail closed
+        assert!(authorize_webview_approval_resolution("approve", None, "").is_err());
+        assert!(authorize_webview_approval_resolution("approve", Some("anything"), "").is_err());
+
+        // 2. Wrong secret: rejected
+        assert!(authorize_webview_approval_resolution("approve", Some("wrong"), "host-sec").is_err());
+
+        // 3. Deny/revoke permitted from WebView; accidental secret substring redacted
+        assert_eq!(
+            authorize_webview_approval_resolution("deny", Some("user declined"), "host-sec"),
+            Ok(Some("user declined".to_string()))
+        );
+        assert_eq!(
+            authorize_webview_approval_resolution("revoke", Some("leaked host-sec"), "host-sec"),
+            Ok(Some("operator-action".to_string()))
+        );
+
+        // 4. Valid out-of-band secret succeeds AND NEVER forwards the secret as --reason
+        let safe_reason =
+            authorize_webview_approval_resolution("approve", Some("host-sec"), "host-sec")
+                .expect("matching out-of-band secret should authorize");
+        assert_eq!(safe_reason.as_deref(), Some("out-of-band-operator-approved"));
+        assert!(!safe_reason.unwrap().contains("host-sec"));
     }
 }
