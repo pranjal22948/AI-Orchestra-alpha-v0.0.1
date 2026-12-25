@@ -1565,4 +1565,21 @@ mod tests {
         let d = shield::evaluate(&p, "fs.read", r"\\?\C:\Users\someone\.aws\credentials").unwrap();
         assert_eq!(d.resource, "c:/Users/someone/.aws/credentials");
     }
+
+    #[test]
+    fn sec06_revoke_all_approvals_invalidates_sqlite_tokens() {
+        let dir = std::env::temp_dir().join(format!("orch-sec06-{}", random_hex(6)));
+        let db = dir.join("approvals.db");
+        let argv = vec!["git".to_string(), "status".to_string()];
+        let ah = argv_hash(&argv);
+        let pol = shield::Policy::default_policy().hash();
+        let (tok, _id, _exp) =
+            issue_approval(&db, "shell.exec", "git status", &ah, &pol, "human", 300).unwrap();
+        let revoked = revoke_all_approvals(&db, "operator").unwrap();
+        assert_eq!(revoked, 1);
+        // Token must now be rejected on consume
+        let chk = consume_approval(&db, &tok, "shell.exec", "git status", &ah, &pol, "agent").unwrap();
+        assert!(matches!(chk, ApprovalCheck::Invalid(_)));
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

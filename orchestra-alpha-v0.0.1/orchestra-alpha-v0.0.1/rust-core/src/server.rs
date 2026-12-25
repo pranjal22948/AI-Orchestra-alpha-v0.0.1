@@ -1332,6 +1332,49 @@ mod tests {
         shutdown.store(true, Ordering::SeqCst);
         let _ = handle.join().unwrap();
     }
+
+    #[test]
+    fn task7_independent_stream_cancellation_does_not_cancel_sibling() {
+        let cfg = ServerConfig {
+            bind_addr: "127.0.0.1:0".into(),
+            auth_token: Some("tok-123".into()),
+            max_requests: None,
+            rate_limit_per_min: 100,
+        };
+        let state = Arc::new(Mutex::new(ServiceState::new(&cfg, "127.0.0.1:0".into())));
+        let flag_a = Arc::new(AtomicBool::new(false));
+        let flag_b = Arc::new(AtomicBool::new(false));
+        {
+            let mut g = state.lock().unwrap();
+            g.active_streams.insert("stream-a".into(), Arc::clone(&flag_a));
+            g.active_streams.insert("stream-b".into(), Arc::clone(&flag_b));
+        }
+        let mut hdrs = BTreeMap::new();
+        hdrs.insert("authorization".into(), "Bearer tok-123".into());
+        let req_a = HttpRequest {
+            method: "POST".into(),
+            path: "/api/cancel".into(),
+            headers: hdrs.clone(),
+            body: br#"{"stream_id":"stream-a"}"#.to_vec(),
+        };
+        let (st, _, v) = handle_request(&req_a, &state, &|| json!({}));
+        assert_eq!(st, 200);
+        assert_eq!(v["cancelled_streams"], 1);
+        assert!(flag_a.load(Ordering::SeqCst));
+        assert!(!flag_b.load(Ordering::SeqCst), "sibling stream must remain uncancelled");
+
+        // Broadcast cancel without stream_id cancels remaining stream_b
+        let req_all = HttpRequest {
+            method: "POST".into(),
+            path: "/api/cancel".into(),
+            headers: hdrs,
+            body: Vec::new(),
+        };
+        let (st2, _, v2) = handle_request(&req_all, &state, &|| json!({}));
+        assert_eq!(st2, 200);
+        assert_eq!(v2["cancelled_streams"], 1);
+        assert!(flag_b.load(Ordering::SeqCst));
+    }
 }
 
 struct ActiveStreamGuard {

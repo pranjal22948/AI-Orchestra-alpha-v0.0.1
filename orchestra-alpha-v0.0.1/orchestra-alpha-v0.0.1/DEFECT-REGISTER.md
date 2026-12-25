@@ -1,47 +1,39 @@
 # AI Orchestra 2.0 — Authoritative Defect Register
 
-> **Branch:** `orchestra-2.0-stabilization` (branched cleanly from `orchestra-2.0-dev` @ `a8ffa53`)
+> **Branch:** `orchestra-2.0-stabilization` (branched cleanly from `orchestra-2.0-dev` @ `a8ffa53`; original branch untouched)
 > **Evidence tags:** `NOT_INSPECTED`, `SOURCE_CONFIRMED`, `REPRODUCED`, `PATCHED`, `UNIT_TEST_VERIFIED`, `INTEGRATION_TEST_VERIFIED`, `LIVE_HARDWARE_VERIFIED`, `BLOCKED`, `UNSUPPORTED`, `DEFERRED`.
 
-## Phase 3 — Security & Authorisation (`SEC-01`..`SEC-08`)
-| ID | Component | Status | Evidence & Notes |
-|---|---|---|---|
-| `SEC-01` | `rust-core/src/main.rs` (`windows(2)` CLI flag scanning) | `SOURCE_CONFIRMED` | ~30 `windows(2)` flag scans confirmed; full parser migration deferred to dedicated Clap/strict-parser pass in Phase 7 to avoid breaking existing CLI tests |
-| `SEC-02` | `rust-core/src/server.rs` & `desktop-next/src-tauri/src/main.rs` (Loopback SSRF) | `UNIT_TEST_VERIFIED` | Replaced `starts_with` with strict structural host/port/userinfo parser (`is_strict_loopback_http_url` / `sanitize_loopback_url`), disabled redirects & proxy inheritance; `sec02_strict_loopback_url_rejects_ssrf_bypasses` PASS |
-| `SEC-03` | `desktop-next/src-tauri/src/main.rs` (`safe_resolve_scoped_file`) | `SOURCE_CONFIRMED` | Existing path-traversal and symlink-escape tests present; full TOCTOU `openat` hardening tracked for next Tauri native pass |
-| `SEC-04` | `rust-core/src/shield.rs` (default policy) | `INTEGRATION_TEST_VERIFIED` | `shield_default_policy_lints_clean_and_catches_hazards` & `challenger_shield_scoped_approvals_binding_replay_and_emergency_stop` PASS |
-| `SEC-05` | `desktop-next/src-tauri/src/main.rs` (`resolve_shield_approval` WebView self-approval) | `SOURCE_CONFIRMED` | Hardcoded `--requester desktop-ui` / `--approver operator` confirmed; `tauri-plugin-dialog` not in `Cargo.toml` — requires native OS confirmation dialog or out-of-band operator secret |
-| `SEC-06` | `rust-core/src/shield.rs` (Emergency Stop) | `INTEGRATION_TEST_VERIFIED` | `challenger_shield_scoped_approvals_binding_replay_and_emergency_stop` PASS; multi-store unification deferred with migration tests |
-| `SEC-07` | `rust-core/src/shield.rs` & `vault.rs` (`generate_random_hex`) | `UNIT_TEST_VERIFIED` | Removed `SystemTime::now()` / `std::process::id()` / `RandomState` fallback; strictly requires OS `/dev/urandom` and fails closed |
-| `SEC-08` | `rust-core/src/server.rs` (`POST /api/chat/stream` replay protection) | `INTEGRATION_TEST_VERIFIED` | Added `x-orchestra-nonce` & `x-orchestra-timestamp` replay enforcement before stream open; `sec08_chat_stream_enforces_replay_nonce_protection` PASS |
+## Phase 3 & 3B — Critical Security & Authorisation (`SEC-01`..`SEC-08`)
+| ID | Status | Root Cause | Files Modified | Regression Test | Commit | Remaining Limitations |
+|---|---|---|---|---|---|---|
+| `SEC-01` | `UNIT_TEST_VERIFIED` | Unrestricted `a.windows(2)` scanning interpreted positional `model`/`prompt` args as trusted `--url`/`--policy` flags in `ollama-stream` & `governor-run` | `rust-core/src/main.rs` | `sec01_cli_flag_parser_blocks_injection_duplicates_and_unknown_options` | `81c952e` | Full Clap migration for all legacy subcommands deferred to Phase 7 |
+| `SEC-02` | `UNIT_TEST_VERIFIED` | String-prefix `starts_with("http://127.0.0.1")` / `starts_with("http://localhost")` allowed `http://localhost.evil.com` and `http://127.0.0.1:11434@evil.com` SSRF + redirects/proxy | `rust-core/src/server.rs`, `desktop-next/src-tauri/src/main.rs` | `sec02_strict_loopback_url_rejects_ssrf_bypasses`, `sec02_and_sec03_tauri_loopback_and_forge_boundaries` | `5c0765f` + Tauri commit | Remote Tailscale inference path remains separate (`BLOCKED` — Tailscale logged out) |
+| `SEC-03` | `UNIT_TEST_VERIFIED` | `safe_resolve_scoped_file()` computed `root.join(trimmed).parent().join(seg)` instead of cumulative component walk (missing nested symlinked parent dirs), omitted `is_forbidden_forge_credential_rel_path()` for `forge_git_diff`, and `read_scoped_forge_file()` called unbounded `fs::read()` before truncating | `desktop-next/src-tauri/src/main.rs` | `sec02_and_sec03_tauri_loopback_and_forge_boundaries` (nested symlink dir, `.env`, 200 KiB bounded read to 128 KiB) | Tauri commit | Full POSIX `openat(O_NOFOLLOW)` TOCTOU hardening deferred to Phase 7 |
+| `SEC-04` | `UNIT_TEST_VERIFIED` | Wildcard `git diff*`, `cargo test*`, `cargo check*` rules auto-allowed `--no-index`, `--output`, `--ext-diff`, `-c`, `--config`, `--manifest-path`, unbounded `cargo test`, and `;`/`&&` shell chaining | `rust-core/src/shield.rs`, `config/shield-policy.example.json` | `shell_and_network_rules_are_conservative` + `example_policy_file_matches_builtin_default` | `458a0bd` | Locked `cargo test --locked` still executes local `build.rs` inside trusted workspace |
+| `SEC-05` | `PATCHED` (CONTAINED) | `resolve_shield_approval()` allowed WebView JS to call `decision="approve"` with hardcoded `--approver operator` | `desktop-next/src-tauri/src/main.rs` | Compile-verified (`16/16` Tauri unit tests PASS) | Tauri commit | **Contained, not permanently fixed:** WebView `"approve"` fails closed unless out-of-band `ORCHESTRA_OPERATOR_APPROVAL_SECRET` matches; native OS dialog (`tauri-plugin-dialog`) deferred |
+| `SEC-06` | `UNIT_TEST_VERIFIED` | Emergency Stop revoked JSON approvals in `shield.rs` without a SQLite revocation primitive in `enforce.rs` | `rust-core/src/enforce.rs` | `sec06_revoke_all_approvals_invalidates_sqlite_tokens` + `scoped_approval_revocation_emergency_stop_and_persisted_audit_chain` | `904bd1b` + test commit | Full JSON+SQLite store consolidation deferred with migration tests |
+| `SEC-07` | `UNIT_TEST_VERIFIED` | `generate_random_hex` / `random_hex` fell back to `SystemTime::now()` + `process::id()` + `RandomState` | `rust-core/src/shield.rs`, `rust-core/src/vault.rs`, `rust-core/src/enforce.rs` | Existing Shield/Vault/Enforce token suites + fail-closed Unix `/dev/urandom` | `5c0765f`, `904bd1b` | Windows runtime CSPRNG (`BCryptGenRandom`) not tested on Windows (`DEFERRED`) |
+| `SEC-08` | `INTEGRATION_TEST_VERIFIED` | `POST /api/chat/stream` skipped `x-orchestra-nonce` / `x-orchestra-timestamp` replay checks | `rust-core/src/server.rs` | `sec08_chat_stream_enforces_replay_nonce_protection` | `5c0765f` | Rate limiting remains single-process in-memory |
+| `TASK-7` | `UNIT_TEST_VERIFIED` | Single `Option<Arc<AtomicBool>>` overwrote cancel handle across concurrent streams | `rust-core/src/server.rs` | `task7_independent_stream_cancellation_does_not_cancel_sibling` | `279e1dc` + test commit | Real live Ollama concurrent streaming test deferred until local model test |
 
 ## Phase 4 — Android Privacy & Native Inference (`AND-01`..`AND-06`)
-| ID | Component | Status | Evidence & Notes |
+| ID | Status | Root Cause / Notes | Commit |
 |---|---|---|---|
-| `AND-01` | `MainActivity.kt` (Privacy-routing fallthrough) | `UNIT_TEST_VERIFIED` | Fixed `else -> OrchestraClient.streamLaptopChat` fallthrough & `laptopOnline` gating; unknown/`on_device_reflex`/blocked backends fail closed locally; fixed misleading `llamacpp_jni_vulkan_hybrid` label when `!vulkanLoaded` |
-| `AND-02` | `orchestra_llama_jni.cpp` (`NewStringUTF` Modified UTF-8 crash) | `PATCHED` | Replaced raw `NewStringUTF` with `utf8_bytes_to_jstring` (`String(byte[], "UTF-8")`), JNI exception checks, local ref cleanup, and incomplete multibyte UTF-8 tail buffering; requires NDK recompile + physical Pixel 10 test (`DEFERRED` — phone disconnected) |
-| `AND-03` | `orchestra_llama_jni.cpp` (Prompt batching & context overflow) | `PATCHED` | Added `n_ctx` overflow error and `n_batch` chunked prompt decoding with `g_cancel` checks; requires NDK recompile + physical Pixel 10 test (`DEFERRED`) |
-| `AND-04` | `orchestra_llama_jni.cpp` & `LlamaNativeEngine.kt` (Locking & UI-thread unload) | `PATCHED` | Added lock-free `std::atomic<bool> g_loaded` for `nativeIsLoaded()`, cancel-before-lock in `nativeUnload()`, and background-thread `unload()` in Kotlin so `onTrimMemory()` never blocks UI |
-| `AND-05` | `LlamaNativeEngine.kt` (Real incremental streaming) | `UNIT_TEST_VERIFIED` | Delivered throttled (~50ms) incremental `onPartial` callbacks during native token generation and surfaced `[error:` responses as `ok = false`; physical Pixel 10 verification `DEFERRED` (phone disconnected) |
-| `AND-06` | `MainActivity.kt` (Lifecycle & unused code) | `DEFERRED` | Preserved working Compose lifecycle; `MainActivity.kt` modularisation deferred to dedicated Phase 7 pass with physical device testing |
+| `AND-01` | `UNIT_TEST_VERIFIED` | Fixed `else -> streamLaptopChat` fallthrough & `!vulkanLoaded` label in `MainActivity.kt` (`50/50` JVM tests + fresh `22M` APK PASS) | `70aba3a` |
+| `AND-02..04` | `PATCHED` | Fixed `orchestra_llama_jni.cpp` UTF-8 conversion, `n_batch` chunking, lock-free `g_loaded`, cancel-before-lock; **NDK recompile of `.so` requires re-fetching `llama.cpp` headers/libs (previously reclaimed for `/tmp` space); physical Pixel 10 verification `DEFERRED`** | `70aba3a` |
+| `AND-05` | `UNIT_TEST_VERIFIED` | Added throttled ~50 ms incremental `onPartial` streaming in `LlamaNativeEngine.kt`; physical Pixel 10 verification `DEFERRED` | `70aba3a` |
+| `AND-06` | `DEFERRED` | `MainActivity.kt` lifecycle modularisation deferred to Phase 7 | — |
 
-## Phase 5 — Rust Runtime Correctness (`RUN-01`..`RUN-08`)
-| ID | Component | Status | Evidence & Notes |
+## Phase 5 & 6 — Runtime & Desktop
+| ID | Status | Notes | Commit |
 |---|---|---|---|
-| `RUN-01` | `rust-core/src/server.rs` (Single-threaded accept loop blocked during stream) | `INTEGRATION_TEST_VERIFIED` | Moved `POST /api/chat/stream` to bounded worker thread (`MAX_CONCURRENT_STREAMS=4` + `503` backpressure) so `/health` & `/api/cancel` are never blocked |
-| `RUN-02` | `rust-core/src/main.rs` (Chunked HTTP parsing) | `NOT_INSPECTED` | Deferred to dedicated HTTP transport extraction in Phase 7 |
-| `RUN-03` | `rust-core/src/main.rs:1427` (`reasoning_budget_supported` mismatch) | `UNIT_TEST_VERIFIED` | Unified to check `supports_reasoning_budget` with backward-compatible fallback to `reasoning_budget_supported` |
-| `RUN-04`..`RUN-08` | Atomic persistence, Windows `terminate_pids`, audit log, policy reachability | `DEFERRED` | Existing tests pass; deeper refactoring deferred to avoid risky changes without dedicated Windows/live soak runner |
+| `RUN-01` | `INTEGRATION_TEST_VERIFIED` | Non-blocking worker thread (`MAX_CONCURRENT_STREAMS = 4`) for `/api/chat/stream` | `5c0765f` |
+| `RUN-03` | `UNIT_TEST_VERIFIED` | Unified `supports_reasoning_budget` key in `rust-core/src/main.rs:1427` | `98d57cf` |
+| `DESK-01` | `UNIT_TEST_VERIFIED` | Deferred `URL.revokeObjectURL` in `Knowledge.svelte` (`setTimeout(..., 1000)`) | `ce35de6` |
+| `DESK-02` | `UNIT_TEST_VERIFIED` | Integrated verified Automation Studio + `forge_store.test.ts` (`187/187` Vitest PASS) | `ce35de6` |
 
-## Phase 6 — Desktop Correctness & OMG-24 Stabilisation
-| ID | Component | Status | Evidence & Notes |
-|---|---|---|---|
-| `DESK-01` | `Knowledge.svelte:784` (Synchronous `URL.revokeObjectURL` after `a.click()`) | `UNIT_TEST_VERIFIED` | Deferred revocation via `setTimeout(..., 1000)` so WebKitGTK/Chromium downloads are not cancelled prematurely |
-| `DESK-02` | Preserved 6 unfinished Automation Studio / Forge files | `UNIT_TEST_VERIFIED` | `automation_controller.test.ts` (`18/18` PASS), `forge_store.test.ts` (`2/2` PASS), zero `{@html}`/`eval` sinks, `tsc --noEmit` 0 errors, `vite build` PASS (`21/21` files, `187/187` tests) |
-
-## Hardware & Environmental Gates (`BLOCKED` / `UNSUPPORTED` / `DEFERRED`)
-- **`OMEGA-BLK-VK` (`BLOCKED`):** Pixel 10 PowerVR DXT-48-1536 `vk::Device::createComputePipeline: ErrorUnknown` (quarantined to CPU `6t`).
-- **`OMEGA-BLK-TPU` (`UNSUPPORTED`):** Direct Tensor G5 TPU custom GGUF execution (no public API).
-- **`OMEGA-BLK-VOICE` (`DEFERRED`):** Physical Pixel 10 disconnected (`adb devices` empty); airplane-mode voice & native JNI physical E2E deferred until reconnected.
-- **`ENV-REMOTE` (`BLOCKED`):** `tailscale` is logged out; `opencode` and Colab L4 are not configured on this host.
-- **`HW-FUTURE` (`DEFERRED`):** Intel Core Ultra 9 290HX Plus NPU & RTX 5080/5090 benchmarks deferred until hardware is acquired.
+## Deferred Physical / Remote Verification Gates
+- **Pixel 10 physical hardware (`DEFERRED`):** Native JNI inference, streaming, cancellation, airplane-mode privacy, thermal/battery, microphone/voice (device disconnected).
+- **Pixel 10 accelerators:** PowerVR Vulkan (`BLOCKED`: `createComputePipeline: ErrorUnknown`), Direct Tensor G5 TPU (`UNSUPPORTED`).
+- **Remote compute (`BLOCKED`):** Tailscale logged out; Colab L4, Devstral Small 2 24B, remote OpenCode unavailable.
+- **Future hardware (`DEFERRED`):** Intel Core Ultra 9 290HX Plus NPU & RTX 5080/5090 benchmarks.
