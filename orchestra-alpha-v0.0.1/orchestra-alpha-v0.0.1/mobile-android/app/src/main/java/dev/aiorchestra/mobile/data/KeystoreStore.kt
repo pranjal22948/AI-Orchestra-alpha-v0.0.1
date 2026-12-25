@@ -132,6 +132,7 @@ class KeystoreStore(context: Context) {
         prefs.edit()
             .putString("nano_profile", cfg.profile)
             .putInt("nano_threads", cfg.cpuThreads)
+            .putInt("nano_gpu_layers", cfg.gpuLayers)
             .putInt("nano_ctx", cfg.contextLength)
             .putInt("nano_batt_floor", cfg.batteryFloorPct)
             .putBoolean("nano_thermal", cfg.thermalAutoThrottle)
@@ -143,6 +144,7 @@ class KeystoreStore(context: Context) {
     fun loadNanoConfig(): NanoLabConfig = NanoLabConfig(
         profile = prefs.getString("nano_profile", "Automatic") ?: "Automatic",
         cpuThreads = prefs.getInt("nano_threads", 4).coerceIn(1, 8),
+        gpuLayers = prefs.getInt("nano_gpu_layers", 0).coerceIn(0, 28),
         contextLength = prefs.getInt("nano_ctx", 2048),
         batteryFloorPct = prefs.getInt("nano_batt_floor", 20),
         thermalAutoThrottle = prefs.getBoolean("nano_thermal", true),

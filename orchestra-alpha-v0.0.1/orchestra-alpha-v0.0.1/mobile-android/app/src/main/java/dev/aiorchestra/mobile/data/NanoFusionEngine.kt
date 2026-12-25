@@ -81,20 +81,21 @@ object NanoFusionEngine {
         ),
         InferenceAdapterSpec(
             id = "llamacpp_cpu",
-            name = "llama.cpp CPU (ARMv9)",
+            name = "llama.cpp CPU (JNI ARM64)",
             hardwareClass = "CPU (${topology.summary})",
-            status = if (qwenLocalOnline) AdapterStatus.LIVE else AdapterStatus.PENDING_APPROVAL,
-            detail = if (qwenLocalOnline) "Loopback llama-server online (ChatML SSE streaming). Peak 6t: 225.6 pp / 65.9 tg t/s."
-            else "Start local llama-server (127.0.0.1:8080) or import GGUF to app files/models/. In-process JNI needs NDK r27c.",
+            status = if (LlamaNativeEngine.librariesLoaded || qwenLocalOnline) AdapterStatus.LIVE else AdapterStatus.PENDING_APPROVAL,
+            detail = if (LlamaNativeEngine.librariesLoaded) "Self-contained in-process libllama.so bundled (armv8.2+dotprod+fp16+i8mm). Zero ADB required."
+            else if (qwenLocalOnline) "Loopback llama-server online (ChatML SSE)." else "JNI libs missing.",
             supportsDirectControl = true
         ),
         InferenceAdapterSpec(
             id = "llamacpp_vulkan",
             name = "llama.cpp Vulkan GPU",
             hardwareClass = "GPU (Vulkan ${hw.vulkanVersion})",
-            status = if (hw.vulkanCompute) AdapterStatus.UNBUILT else AdapterStatus.UNSUPPORTED,
-            detail = "Official llama-b13712-bin-android-arm64 omits libggml-vulkan.so; requires Android NDK r27c (~2.0 GB extracted).",
-            supportsDirectControl = false
+            status = if (LlamaNativeEngine.librariesLoaded && hw.vulkanCompute) AdapterStatus.LIVE else AdapterStatus.UNBUILT,
+            detail = if (LlamaNativeEngine.librariesLoaded) "libggml-vulkan.so (8.8 MiB stripped) bundled in APK. Awaiting physical PowerVR DXT benchmark on return."
+            else "libggml-vulkan.so not bundled.",
+            supportsDirectControl = LlamaNativeEngine.librariesLoaded && hw.vulkanCompute
         ),
         InferenceAdapterSpec(
             id = "laptop_ollama",

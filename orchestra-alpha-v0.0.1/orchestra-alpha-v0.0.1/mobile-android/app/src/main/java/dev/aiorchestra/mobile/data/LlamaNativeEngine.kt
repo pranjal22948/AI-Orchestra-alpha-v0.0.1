@@ -1,0 +1,122 @@
+package dev.aiorchestra.mobile.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+fun interface LlamaTokenCallback {
+    fun onToken(piece: String)
+}
+
+data class LlamaNativeResult(
+    val ok: Boolean,
+    val text: String,
+    val ttftMs: Long,
+    val durationMs: Long,
+    val chunkCount: Int,
+    val error: String? = null
+)
+
+/**
+ * Self-contained in-process llama.cpp JNI engine (Project Omega Priority 2).
+ * Loads libggml-base / libggml-cpu / libggml-vulkan / libllama / liborchestra_llama_jni
+ * directly from the APK's nativeLibraryDir — zero ADB shell, zero /data/local/tmp.
+ */
+object LlamaNativeEngine {
+    val librariesLoaded: Boolean
+    val loadError: String?
+
+    init {
+        var ok = false
+        var err: String? = null
+        try {
+            // Load dependency chain cleanly
+            runCatching { System.loadLibrary("c++_shared") }
+            runCatching { System.loadLibrary("ggml-base") }
+            runCatching { System.loadLibrary("ggml-cpu") }
+            runCatching { System.loadLibrary("ggml-vulkan") }
+            System.loadLibrary("ggml")
+            System.loadLibrary("llama")
+            System.loadLibrary("orchestra_llama_jni")
+            ok = true
+        } catch (t: Throwable) {
+            err = "${t.javaClass.simpleName}: ${t.message}"
+        }
+        librariesLoaded = ok
+        loadError = err
+    }
+
+    private external fun nativeLoadModel(path: String, nCtx: Int, nThreads: Int, nGpuLayers: Int): Boolean
+    private external fun nativeUnload()
+    private external fun nativeCancel()
+    private external fun nativeIsLoaded(): Boolean
+    private external fun nativeSystemInfo(): String
+    private external fun nativeGenerateStream(prompt: String, maxTokens: Int, callback: LlamaTokenCallback): String
+
+    fun systemInfo(): String = if (librariesLoaded) {
+        runCatching { nativeSystemInfo() }.getOrDefault("unavailable")
+    } else "JNI unavailable: ${loadError ?: "not bundled"}"
+
+    fun isLoaded(): Boolean = librariesLoaded && runCatching { nativeIsLoaded() }.getOrDefault(false)
+
+    suspend fun loadModel(
+        path: String,
+        nCtx: Int = 2048,
+        nThreads: Int = 6,
+        nGpuLayers: Int = 0
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!librariesLoaded) return@withContext false
+        runCatching { nativeLoadModel(path, nCtx, nThreads, nGpuLayers) }.getOrDefault(false)
+    }
+
+    fun unload() {
+        if (librariesLoaded) runCatching { nativeUnload() }
+    }
+
+    fun cancel() {
+        if (librariesLoaded) runCatching { nativeCancel() }
+    }
+
+    /** Formats a user + system message using the official Qwen2.5 ChatML template. */
+    fun formatChatMl(systemPrompt: String, userPrompt: String): String =
+        "<|im_start|>system\n$systemPrompt<|im_end|>\n<|im_start|>user\n$userPrompt<|im_end|>\n<|im_start|>assistant\n"
+
+    suspend fun generateStream(
+        userPrompt: String,
+        systemPrompt: String = "You are AI Orchestra running locally on Pixel 10 Tensor G5. Be concise and accurate.",
+        maxTokens: Int = 128,
+        onPartial: suspend (String) -> Unit
+    ): LlamaNativeResult = withContext(Dispatchers.IO) {
+        if (!librariesLoaded || !isLoaded()) {
+            return@withContext LlamaNativeResult(
+                ok = false,
+                text = "",
+                ttftMs = -1L,
+                durationMs = 1L,
+                chunkCount = 0,
+                error = loadError ?: "No model loaded in native JNI engine."
+            )
+        }
+        val t0 = System.nanoTime()
+        var ttftMs = -1L
+        var chunks = 0
+        val acc = StringBuilder()
+        val formatted = formatChatMl(systemPrompt, userPrompt)
+        val result = runCatching {
+            nativeGenerateStream(formatted, maxTokens) { piece ->
+                if (ttftMs < 0L) {
+                    ttftMs = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(1L)
+                }
+                chunks++
+                acc.append(piece)
+            }
+        }
+        val ms = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(1L)
+        if (result.isFailure) {
+            LlamaNativeResult(false, acc.toString(), ttftMs, ms, chunks, result.exceptionOrNull()?.message)
+        } else {
+            val finalTxt = result.getOrDefault(acc.toString())
+            onPartial(finalTxt)
+            LlamaNativeResult(finalTxt.isNotEmpty(), finalTxt, ttftMs, ms, chunks)
+        }
+    }
+}

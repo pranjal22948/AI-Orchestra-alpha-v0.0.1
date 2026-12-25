@@ -459,34 +459,77 @@ private fun OrchestraApp(
                                 }
                             } else if (routingMode == "Qwen") {
                                 val streamId = UUID.randomUUID().toString()
-                                messages = messages + ChatEntry(
-                                    id = streamId,
-                                    role = "assistant",
-                                    content = "…",
-                                    backend = "qwen2.5_0.5b_local_cpu",
-                                    verification = "streaming (ChatML · 127.0.0.1:8080)"
-                                )
-                                val res = QwenLocalProvider.streamChat(
-                                    prompt = clean,
-                                    maxTokens = 128,
-                                    cancelled = currentCancel,
-                                    onPartial = { partial ->
+                                val modelFile = scopedModels.firstOrNull { it.validHeader }
+                                if (LlamaNativeEngine.librariesLoaded && modelFile != null) {
+                                    messages = messages + ChatEntry(
+                                        id = streamId,
+                                        role = "assistant",
+                                        content = "Loading ${modelFile.fileName} via in-process JNI…",
+                                        backend = "llamacpp_jni_arm64",
+                                        verification = "loading (gpuLayers=${nanoConfig.gpuLayers}, threads=${nanoConfig.cpuThreads})"
+                                    )
+                                    val loaded = if (LlamaNativeEngine.isLoaded()) true else {
+                                        LlamaNativeEngine.loadModel(
+                                            path = modelFile.absolutePath,
+                                            nCtx = nanoConfig.contextLength,
+                                            nThreads = nanoConfig.cpuThreads,
+                                            nGpuLayers = nanoConfig.gpuLayers
+                                        )
+                                    }
+                                    if (!loaded) {
                                         messages = messages.map { m ->
-                                            if (m.id == streamId) m.copy(content = partial) else m
+                                            if (m.id == streamId) m.copy(content = "Failed to load ${modelFile.fileName} in native JNI.", verification = "load error") else m
+                                        }
+                                    } else {
+                                        val res = LlamaNativeEngine.generateStream(
+                                            userPrompt = clean,
+                                            systemPrompt = jarvisSettings.buildSystemPrompt(),
+                                            maxTokens = 128,
+                                            onPartial = { partial ->
+                                                messages = messages.map { m -> if (m.id == streamId) m.copy(content = partial) else m }
+                                            }
+                                        )
+                                        lastPerfSummary = if (res.ok) "JNI Qwen · ttft=${res.ttftMs}ms · ${res.durationMs}ms · ${res.chunkCount} tok" else "JNI error: ${res.error}"
+                                        messages = messages.map { m ->
+                                            if (m.id == streamId) m.copy(
+                                                content = if (res.ok) res.text else (res.error ?: "JNI generation error"),
+                                                backend = if (nanoConfig.gpuLayers > 0) "llamacpp_jni_vulkan_hybrid" else "llamacpp_jni_cpu",
+                                                verification = if (res.ok) "in-process JNI · ttft=${res.ttftMs}ms · gpuLayers=${nanoConfig.gpuLayers} · ${nanoConfig.cpuThreads}t" else "error",
+                                                tokensUsed = res.chunkCount.toLong(),
+                                                durationMs = res.durationMs
+                                            ) else m
                                         }
                                     }
-                                )
-                                val tg = String.format(java.util.Locale.US, "%.1f", res.genTokPerSec)
-                                val pp = String.format(java.util.Locale.US, "%.1f", res.promptTokPerSec)
-                                lastPerfSummary = if (res.ok) "Qwen · ttft=${res.ttftMs}ms · pp=${pp} t/s · tg=${tg} t/s" else "Qwen error: ${res.error}"
-                                messages = messages.map { m ->
-                                    if (m.id == streamId) m.copy(
-                                        content = if (res.ok) res.text else (res.error ?: "Local llama-server unavailable"),
+                                } else {
+                                    messages = messages + ChatEntry(
+                                        id = streamId,
+                                        role = "assistant",
+                                        content = "…",
                                         backend = "qwen2.5_0.5b_local_cpu",
-                                        verification = if (res.ok) "completed · ttft=${res.ttftMs}ms · pp=${pp} t/s · tg=${tg} t/s" else "error",
-                                        tokensUsed = res.completionTokens,
-                                        durationMs = res.durationMs
-                                    ) else m
+                                        verification = "streaming (ChatML · 127.0.0.1:8080)"
+                                    )
+                                    val res = QwenLocalProvider.streamChat(
+                                        prompt = clean,
+                                        maxTokens = 128,
+                                        cancelled = currentCancel,
+                                        onPartial = { partial ->
+                                            messages = messages.map { m ->
+                                                if (m.id == streamId) m.copy(content = partial) else m
+                                            }
+                                        }
+                                    )
+                                    val tg = String.format(java.util.Locale.US, "%.1f", res.genTokPerSec)
+                                    val pp = String.format(java.util.Locale.US, "%.1f", res.promptTokPerSec)
+                                    lastPerfSummary = if (res.ok) "Qwen · ttft=${res.ttftMs}ms · pp=${pp} t/s · tg=${tg} t/s" else "Qwen error: ${res.error}"
+                                    messages = messages.map { m ->
+                                        if (m.id == streamId) m.copy(
+                                            content = if (res.ok) res.text else (res.error ?: "Local llama-server unavailable"),
+                                            backend = "qwen2.5_0.5b_local_cpu",
+                                            verification = if (res.ok) "completed · ttft=${res.ttftMs}ms · pp=${pp} t/s · tg=${tg} t/s" else "error",
+                                            tokensUsed = res.completionTokens,
+                                            durationMs = res.durationMs
+                                        ) else m
+                                    }
                                 }
                             } else if (routingMode == "Coop") {
                                 val streamId = UUID.randomUUID().toString()
@@ -1288,12 +1331,19 @@ private fun KnowledgeScreen(
                         valueRange = 1f..hw.cpuCores.coerceAtLeast(1).toFloat(),
                         steps = (hw.cpuCores - 2).coerceAtLeast(0)
                     )
-                    Text("GPU Layer Offload: 0 (disabled — Vulkan libggml-vulkan.so unbuilt)", fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val vkReady = LlamaNativeEngine.librariesLoaded && hw.vulkanCompute
+                    Text(
+                        if (vkReady) "GPU Layer Offload (Vulkan): ${nanoConfig.gpuLayers} / 28"
+                        else "GPU Layer Offload: 0 (disabled — Vulkan libggml-vulkan.so unbuilt)",
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = if (vkReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Slider(
-                        value = 0f,
-                        onValueChange = {},
-                        enabled = false,
-                        valueRange = 0f..24f
+                        value = nanoConfig.gpuLayers.toFloat(),
+                        onValueChange = { onUpdateConfig(nanoConfig.copy(gpuLayers = it.toInt().coerceIn(0, 28))) },
+                        enabled = vkReady,
+                        valueRange = 0f..28f
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(512, 1024, 2048, 4096).forEach { ctxLen ->
