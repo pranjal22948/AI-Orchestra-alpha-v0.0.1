@@ -1,6 +1,6 @@
 [package]
 name = "ai-orchestra-tauri"
-version = "2.0.0-alpha.1"
+version = "2.0.0-alpha.2"
 edition = "2021"
 license = "Apache-2.0"
 description = "Tauri 2 typed IPC bridge for AI Orchestra Next (no unrestricted shell bridge)"

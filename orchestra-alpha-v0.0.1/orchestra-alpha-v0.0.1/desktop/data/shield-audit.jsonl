@@ -1,0 +1,1 @@
+{"action":"net.request","actor":"desktop-ollama","effect":"allow","hash":"a0173e7bd9382a84b27f4a24f206e9c81f70ce67f64268aa6709de61a1dcfcaf","policy_version":1,"prev_hash":"0000000000000000000000000000000000000000000000000000000000000000","resource":"http://127.0.0.1:11435","rule_id":"allow-loopback-ipv4","seq":1,"ts_unix":1798152407}

@@ -11,11 +11,46 @@
 //! - Expert caching never alters model routing decisions or omits required experts.
 #![allow(dead_code)]
 
+use crate::gguf::GgufSummary;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 const MIB: f64 = 1024.0 * 1024.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Provenance {
+    Measured,
+    Estimated,
+    Simulated,
+}
+
+impl Provenance {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Measured => "measured",
+            Self::Estimated => "estimated",
+            Self::Simulated => "simulated",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HostMeasurement {
+    #[serde(alias = "totalRamBytes")]
+    pub total_ram_bytes: Option<u64>,
+    #[serde(alias = "availableRamBytes")]
+    pub available_ram_bytes: Option<u64>,
+    #[serde(alias = "measuredModel")]
+    pub measured_model: Option<String>,
+    #[serde(alias = "measuredEvalTokS")]
+    pub measured_eval_tok_s: Option<f64>,
+    #[serde(alias = "ggufBlobBytes")]
+    pub gguf_blob_bytes: Option<u64>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MemoryTier {
@@ -141,6 +176,29 @@ impl HardwareTarget {
             tdp_watts: 140.0,
             simulated: true,
         }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id.trim().to_ascii_lowercase().as_str() {
+            "intel-iris-xe-16g" => Some(Self::intel_iris_xe_16g()),
+            "rtx-5080-laptop-32g" => Some(Self::rtx_5080_laptop(32)),
+            "rtx-5080-laptop-64g" => Some(Self::rtx_5080_laptop(64)),
+            "rtx-5080-laptop-96g" => Some(Self::rtx_5080_laptop(96)),
+            "rtx-spark-64g" => Some(Self::rtx_spark_unified(64)),
+            "rtx-spark-128g" => Some(Self::rtx_spark_unified(128)),
+            _ => None,
+        }
+    }
+
+    pub fn all_presets() -> Vec<Self> {
+        vec![
+            Self::intel_iris_xe_16g(),
+            Self::rtx_5080_laptop(32),
+            Self::rtx_5080_laptop(64),
+            Self::rtx_5080_laptop(96),
+            Self::rtx_spark_unified(64),
+            Self::rtx_spark_unified(128),
+        ]
     }
 }
 
@@ -665,6 +723,22 @@ pub enum QuantFormat {
 }
 
 impl QuantFormat {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+            "bf16" | "f16" | "fp16" => Some(Self::Bf16),
+            "fp8" | "f8" => Some(Self::Fp8),
+            "q8_0" | "q8" => Some(Self::Q8_0),
+            "q4_k_m" | "q4km" | "q4_k_s" | "q4_0" | "q4_1" | "q4" => Some(Self::Q4KM),
+            "iq3_s" | "iq3s" | "iq3_xxs" | "q3_k_m" | "q3_k_s" => Some(Self::Iq3S),
+            "nvfp4" | "mxfp4" => Some(Self::Nvfp4),
+            _ => None,
+        }
+    }
+
+    pub fn from_gguf_file_type(ft: &str) -> Option<Self> {
+        Self::parse(ft)
+    }
+
     pub fn bytes_per_param(self) -> f64 {
         match self {
             Self::Bf16 => 2.0,
@@ -837,6 +911,552 @@ pub fn dense_profile_for_quant(
     ModelProfile::dense(name, weight_gib, layers, kv_heads, head_dim, runtime_gib)
 }
 
+/// Build an MoE model profile for `params_billions` at a given `QuantFormat`,
+/// separating attention/shared parameters from routed expert parameters.
+#[allow(clippy::too_many_arguments)]
+pub fn moe_profile_for_quant(
+    name: &str,
+    params_billions: f64,
+    quant: QuantFormat,
+    total_experts: usize,
+    active_experts: usize,
+    layers: u64,
+    kv_heads: u64,
+    head_dim: u64,
+    runtime_gib: f64,
+) -> ModelProfile {
+    let total_gib = (params_billions * 1e9 * quant.bytes_per_param()) / GIB;
+    // Shared attention, norms, embeddings, and router typically account for ~12% (bounded).
+    let shared_frac = (1.5 / (total_experts.max(2) as f64)).clamp(0.08, 0.25);
+    let shared_gib = total_gib * shared_frac;
+    let routed_gib = (total_gib - shared_gib).max(0.0);
+    ModelProfile::moe(
+        name,
+        shared_gib,
+        routed_gib,
+        total_experts,
+        active_experts,
+        layers,
+        kv_heads,
+        head_dim,
+        runtime_gib,
+    )
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GgufPlanHints {
+    pub architecture: Option<String>,
+    pub name: Option<String>,
+    #[serde(alias = "blockCount")]
+    pub block_count: Option<u64>,
+    #[serde(alias = "contextLength")]
+    pub context_length: Option<u64>,
+    #[serde(alias = "embeddingLength")]
+    pub embedding_length: Option<u64>,
+    #[serde(alias = "kvHeads")]
+    pub kv_heads: Option<u64>,
+    #[serde(alias = "headDim")]
+    pub head_dim: Option<u64>,
+    #[serde(alias = "expertCount")]
+    pub expert_count: Option<usize>,
+    #[serde(alias = "expertUsedCount")]
+    pub expert_used_count: Option<usize>,
+    #[serde(alias = "fileType")]
+    pub file_type: Option<String>,
+}
+
+impl From<&GgufSummary> for GgufPlanHints {
+    fn from(s: &GgufSummary) -> Self {
+        Self {
+            architecture: s.architecture.clone(),
+            name: s.name.clone(),
+            block_count: s.block_count,
+            context_length: s.context_length,
+            embedding_length: s.embedding_length,
+            kv_heads: s.kv_heads,
+            head_dim: s.head_dim,
+            expert_count: s.expert_count.and_then(|v| usize::try_from(v).ok()),
+            expert_used_count: s.expert_used_count.and_then(|v| usize::try_from(v).ok()),
+            file_type: s.file_type.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiePlanRequest {
+    #[serde(alias = "targetId")]
+    pub target: String,
+    #[serde(alias = "paramsB")]
+    pub params_b: f64,
+    pub quant: String,
+    #[serde(alias = "contextTokens")]
+    pub context: u64,
+    pub layers: Option<u64>,
+    #[serde(alias = "kvHeads")]
+    pub kv_heads: Option<u64>,
+    #[serde(alias = "headDim")]
+    pub head_dim: Option<u64>,
+    pub experts: Option<usize>,
+    #[serde(alias = "activeExperts")]
+    pub active_experts: Option<usize>,
+    #[serde(alias = "speculativeDraftB")]
+    pub speculative_draft_b: Option<f64>,
+    pub objective: Option<String>,
+    #[serde(alias = "onBattery")]
+    pub on_battery: bool,
+    #[serde(alias = "concurrentAgents")]
+    pub concurrent_agents: usize,
+    #[serde(alias = "modelName")]
+    pub model_name: Option<String>,
+    pub gguf: Option<GgufPlanHints>,
+    #[serde(alias = "hostMeasurement")]
+    pub host_measurement: Option<HostMeasurement>,
+}
+
+impl Default for AiePlanRequest {
+    fn default() -> Self {
+        Self {
+            target: "intel-iris-xe-16g".into(),
+            params_b: 0.5,
+            quant: "q4_k_m".into(),
+            context: 2048,
+            layers: None,
+            kv_heads: None,
+            head_dim: None,
+            experts: None,
+            active_experts: None,
+            speculative_draft_b: None,
+            objective: Some("balanced".into()),
+            on_battery: false,
+            concurrent_agents: 1,
+            model_name: None,
+            gguf: None,
+            host_measurement: None,
+        }
+    }
+}
+
+fn generate_skewed_moe_trace(
+    total_experts: usize,
+    active_experts: usize,
+    steps: usize,
+) -> Vec<usize> {
+    let mut trace = Vec::with_capacity(steps.saturating_mul(active_experts));
+    for step in 0..steps {
+        let mut chosen: Vec<usize> = Vec::with_capacity(active_experts);
+        for k in 0..active_experts {
+            // Zipf-like deterministic routing concentrating ~70% on hot subset while preserving distinct top-k.
+            let candidate = if (step + k) % 10 < 7 {
+                let hot_span = (total_experts / 4).max(active_experts).min(total_experts);
+                ((step * 3 + k * 7) % hot_span).min(total_experts - 1)
+            } else {
+                (step * 13 + k * 17 + 5) % total_experts
+            };
+            let mut exp = candidate;
+            while chosen.contains(&exp) {
+                exp = (exp + 1) % total_experts;
+            }
+            chosen.push(exp);
+            trace.push(exp);
+        }
+    }
+    trace
+}
+
+/// Full end-to-end AIE planning pipeline ready for CLI (`aie-plan`) and Tauri IPC (`compute_aie_plan`).
+pub fn compute_aie_plan(req: &AiePlanRequest) -> Result<Value, String> {
+    let mut target = HardwareTarget::from_id(&req.target).ok_or_else(|| {
+        format!(
+            "unknown target '{}' (expected intel-iris-xe-16g, rtx-5080-laptop-{{32,64,96}}g, rtx-spark-{{64,128}}g)",
+            req.target
+        )
+    })?;
+    if !req.params_b.is_finite() || req.params_b <= 0.0 || req.params_b > 2000.0 {
+        return Err(format!(
+            "invalid params_b {} (must be finite in (0, 2000])",
+            req.params_b
+        ));
+    }
+    if req.context == 0 || req.context > 2_097_152 {
+        return Err(format!(
+            "invalid context {} (must be in 1..=2097152)",
+            req.context
+        ));
+    }
+    if req.concurrent_agents == 0 || req.concurrent_agents > 64 {
+        return Err(format!(
+            "invalid concurrent_agents {} (must be in 1..=64)",
+            req.concurrent_agents
+        ));
+    }
+
+    let hints = req.gguf.as_ref();
+    let quant_str = if req.quant.trim().is_empty() {
+        hints
+            .and_then(|h| h.file_type.as_deref())
+            .unwrap_or("q4_k_m")
+    } else {
+        req.quant.as_str()
+    };
+    let quant = QuantFormat::parse(quant_str)
+        .ok_or_else(|| format!("unknown quant format '{quant_str}'"))?;
+
+    let layers = req
+        .layers
+        .or_else(|| hints.and_then(|h| h.block_count))
+        .unwrap_or(48);
+    if layers == 0 || layers > 512 {
+        return Err(format!("invalid layers {layers} (must be in 1..=512)"));
+    }
+
+    let kv_heads = req
+        .kv_heads
+        .or_else(|| hints.and_then(|h| h.kv_heads))
+        .unwrap_or(8);
+    if kv_heads == 0 || kv_heads > 512 {
+        return Err(format!("invalid kv_heads {kv_heads} (must be in 1..=512)"));
+    }
+
+    let head_dim = req
+        .head_dim
+        .or_else(|| hints.and_then(|h| h.head_dim))
+        .unwrap_or(128);
+    if head_dim == 0 || head_dim > 2048 {
+        return Err(format!("invalid head_dim {head_dim} (must be in 1..=2048)"));
+    }
+
+    let experts = req.experts.or_else(|| hints.and_then(|h| h.expert_count));
+    let active_experts = req
+        .active_experts
+        .or_else(|| hints.and_then(|h| h.expert_used_count));
+
+    if let Some(0) = experts {
+        return Err("experts must be >= 1 when specified".into());
+    }
+    if let Some(0) = active_experts {
+        return Err("active_experts must be >= 1 when specified".into());
+    }
+    if active_experts.is_some() && experts.is_none() {
+        return Err("active_experts requires experts to be specified".into());
+    }
+    if let (Some(tot), Some(act)) = (experts, active_experts) {
+        if act > tot {
+            return Err(format!(
+                "active_experts ({act}) cannot exceed total experts ({tot})"
+            ));
+        }
+    }
+
+    if let Some(draft_b) = req.speculative_draft_b {
+        if !draft_b.is_finite() || draft_b <= 0.0 || draft_b >= req.params_b {
+            return Err(format!(
+                "invalid speculative_draft_b {draft_b} (must be finite in (0, params_b={}))",
+                req.params_b
+            ));
+        }
+    }
+
+    let objective_raw = req.objective.as_deref().unwrap_or("balanced");
+    let objective = OptimizationObjective::parse(objective_raw)
+        .ok_or_else(|| format!("unknown objective '{objective_raw}'"))?;
+
+    let host_measured = if target.id == "intel-iris-xe-16g" {
+        if let Some(hm) = &req.host_measurement {
+            if let Some(tot) = hm.total_ram_bytes.filter(|&v| v > 0) {
+                target.system_ram_bytes = tot;
+                if let Some(avail) = hm.available_ram_bytes {
+                    target.os_reserve_bytes = tot.saturating_sub(avail).min(tot);
+                }
+            }
+            hm.total_ram_bytes.is_some() || hm.measured_eval_tok_s.is_some()
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+
+    let runtime_gib = if req.params_b <= 2.0 {
+        0.15
+    } else if req.params_b <= 16.0 {
+        0.9
+    } else {
+        1.3
+    };
+    let default_name = match (experts, active_experts) {
+        (Some(tot), Some(act)) if tot > 1 => {
+            format!("moe-{}b-e{tot}-a{act}-{}", req.params_b, quant.as_str())
+        }
+        _ => format!("dense-{}b-{}", req.params_b, quant.as_str()),
+    };
+    let model_name = req
+        .model_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| hints.and_then(|h| h.name.as_deref()))
+        .unwrap_or(&default_name);
+
+    let model = match experts {
+        Some(tot) if tot > 1 => {
+            let act = active_experts.unwrap_or_else(|| (tot / 8).clamp(1, 8).min(tot));
+            moe_profile_for_quant(
+                model_name,
+                req.params_b,
+                quant,
+                tot,
+                act,
+                layers,
+                kv_heads,
+                head_dim,
+                runtime_gib,
+            )
+        }
+        _ => dense_profile_for_quant(
+            model_name,
+            req.params_b,
+            quant,
+            layers,
+            kv_heads,
+            head_dim,
+            runtime_gib,
+        ),
+    };
+
+    let mut rec = recommend_config(
+        &target,
+        &model,
+        req.context,
+        req.concurrent_agents,
+        objective,
+        req.on_battery,
+    );
+    if quant.requires_blackwell_nvfp4() && !target.nvfp4_hardware {
+        rec.notes
+            .push("NVFP4 requested on target without Blackwell NVFP4 hardware kernels".into());
+    }
+    if let Some(ctx_max) = hints.and_then(|h| h.context_length) {
+        if req.context > ctx_max {
+            rec.notes.push(format!(
+                "Requested context ({}) exceeds GGUF header max context_length ({ctx_max})",
+                req.context
+            ));
+        }
+    }
+
+    let kv_for_layers = rec.selected_kv_quant.unwrap_or(KvQuant::Q8_0);
+    let layer_plan = plan_dense_layers(
+        &target,
+        &model,
+        req.context,
+        kv_for_layers,
+        req.concurrent_agents,
+    );
+
+    let expert_sim = if model.is_moe {
+        let per_expert_bytes =
+            (model.routed_expert_bytes / (model.total_experts_per_layer as u64).max(1)).max(1);
+        let kv_bytes = model.kv_cache_bytes(req.context, kv_for_layers);
+        let cache_slots = if target.unified_memory {
+            model
+                .total_experts_per_layer
+                .min(model.active_experts_per_token.saturating_mul(4).max(4))
+        } else {
+            let vram_left = target
+                .dedicated_vram_bytes
+                .saturating_sub(model.attention_and_shared_bytes)
+                .saturating_sub(kv_bytes)
+                .saturating_sub(model.runtime_buffer_bytes);
+            ((vram_left / per_expert_bytes) as usize).clamp(
+                model.active_experts_per_token,
+                model.total_experts_per_layer,
+            )
+        };
+        let trace = generate_skewed_moe_trace(
+            model.total_experts_per_layer,
+            model.active_experts_per_token,
+            96,
+        );
+        let bw = if target.pcie_bw_gbs > 0.0 {
+            target.pcie_bw_gbs
+        } else {
+            target.ram_bw_gbs
+        };
+        let static_sim = simulate_expert_cache(
+            &trace,
+            cache_slots,
+            per_expert_bytes,
+            bw,
+            ExpertCachePolicy::Static,
+        );
+        let lru_sim = simulate_expert_cache(
+            &trace,
+            cache_slots,
+            per_expert_bytes,
+            bw,
+            ExpertCachePolicy::Lru,
+        );
+        let pred_sim = simulate_expert_cache(
+            &trace,
+            cache_slots,
+            per_expert_bytes,
+            bw,
+            ExpertCachePolicy::PredictivePrefetch,
+        );
+        json!({
+            "active_experts_per_token": model.active_experts_per_token,
+            "total_experts_per_layer": model.total_experts_per_layer,
+            "cache_slots": lru_sim.cache_slots,
+            "policy": lru_sim.policy.as_str(),
+            "hit_rate": lru_sim.hit_rate,
+            "hits": lru_sim.hits,
+            "misses": lru_sim.misses,
+            "total_accesses": lru_sim.total_accesses,
+            "total_bytes_transferred_mib": lru_sim.total_bytes_transferred as f64 / MIB,
+            "est_pcie_transfer_ms": lru_sim.est_pcie_transfer_ms,
+            "routing_preserved": lru_sim.routing_preserved && static_sim.routing_preserved && pred_sim.routing_preserved,
+            "policies": [
+                static_sim.to_json(),
+                lru_sim.to_json(),
+                pred_sim.to_json(),
+            ],
+            "provenance": Provenance::Simulated.as_str(),
+            "measured": false,
+            "simulated": true,
+        })
+    } else {
+        Value::Null
+    };
+
+    let (speculative_enabled, speculative_estimate) = match req.speculative_draft_b {
+        Some(draft_b) => {
+            let active_frac = if model.is_moe {
+                (model.attention_and_shared_bytes + model.active_expert_bytes_per_token) as f64
+                    / model.total_weight_bytes.max(1) as f64
+            } else {
+                1.0
+            };
+            let active_b = (req.params_b * active_frac).max(0.1);
+            let draft_cost_ratio = (draft_b / active_b).clamp(0.03, 0.90);
+            let acceptance_rate =
+                (0.86 - 0.12 * (1.0 - (draft_b / req.params_b).min(1.0))).clamp(0.55, 0.88);
+            let is_moe_offloaded = model.is_moe
+                && rec
+                    .memory_plan
+                    .as_ref()
+                    .is_some_and(|p| p.placement_ram_bytes > 0);
+            let mut est = estimate_speculative_speedup(&SpeculativeConfig {
+                draft_tokens_k: 4,
+                acceptance_rate,
+                draft_cost_ratio,
+                is_moe_offloaded,
+            });
+            if req.on_battery {
+                est.recommended = false;
+                est.warning = Some(
+                    "Battery mode active: speculative decoding disabled to cap sustained power"
+                        .into(),
+                );
+            }
+            let enabled = rec.feasible && est.recommended && !req.on_battery;
+            (
+                enabled,
+                json!({
+                    "draft_params_b": draft_b,
+                    "draft_tokens_k": 4,
+                    "acceptance_rate_assumed": acceptance_rate,
+                    "expected_tokens_per_verify": est.expected_tokens_per_verify,
+                    "est_step_cost_ratio": est.est_step_cost_ratio,
+                    "net_speedup_est": est.net_speedup_est,
+                    "recommended": est.recommended,
+                    "warning": est.warning,
+                    "provenance": Provenance::Simulated.as_str(),
+                    "measured": est.measured,
+                    "simulated": est.simulated,
+                }),
+            )
+        }
+        None => (rec.speculative_enabled, Value::Null),
+    };
+
+    let target_provenance = if host_measured && target.id == "intel-iris-xe-16g" {
+        Provenance::Measured
+    } else {
+        Provenance::Simulated
+    };
+
+    Ok(json!({
+        "target": target.id,
+        "target_label": target.label,
+        "target_provenance": target_provenance.as_str(),
+        "model": model.name,
+        "quant": quant.as_str(),
+        "is_moe": model.is_moe,
+        "objective": rec.objective.as_str(),
+        "feasible": rec.feasible,
+        "selected_kv_quant": rec.selected_kv_quant.map(|q| q.as_str()),
+        "speculative_enabled": speculative_enabled,
+        "speculative_estimate": speculative_estimate,
+        "memory_plan": rec.memory_plan.as_ref().map(|p| p.to_json()),
+        "layer_plan": {
+            "total_layers": layer_plan.total_layers,
+            "vram_layers": layer_plan.vram_layers,
+            "ram_layers": layer_plan.ram_layers,
+            "ssd_layers": layer_plan.ssd_layers,
+            "async_prefetch_possible": layer_plan.async_prefetch_possible,
+            "all_layers_accounted": layer_plan.all_layers_accounted,
+            "provenance": Provenance::Estimated.as_str(),
+            "measured": layer_plan.measured,
+            "simulated": layer_plan.simulated,
+        },
+        "expert_sim": expert_sim,
+        "gguf_applied": hints.map(|h| json!({
+            "architecture": h.architecture,
+            "block_count": h.block_count,
+            "context_length": h.context_length,
+            "kv_heads": h.kv_heads,
+            "head_dim": h.head_dim,
+            "expert_count": h.expert_count,
+            "expert_used_count": h.expert_used_count,
+            "file_type": h.file_type,
+            "provenance": Provenance::Measured.as_str(),
+        })),
+        "host_telemetry": req.host_measurement.as_ref().map(|hm| json!({
+            "total_ram_bytes": hm.total_ram_bytes,
+            "available_ram_bytes": hm.available_ram_bytes,
+            "measured_model": hm.measured_model,
+            "measured_eval_tok_s": hm.measured_eval_tok_s,
+            "gguf_blob_bytes": hm.gguf_blob_bytes,
+            "provenance": Provenance::Measured.as_str(),
+            "measured": true,
+        })),
+        "rejected_candidates": rec.rejected_candidates,
+        "notes": rec.notes,
+        "provenance": Provenance::Simulated.as_str(),
+        "measured": false,
+        "simulated": true,
+    }))
+}
+
+pub fn validated_qwen05b_backend_config() -> Value {
+    json!({
+        "model": "qwen2.5:0.5b",
+        "backend": "ollama",
+        "loopback_only": true,
+        "shield_action": "net.request",
+        "validated_flags": {
+            "num_ctx": 2048,
+            "num_predict": 256,
+            "num_parallel": 1,
+            "max_loaded_models": 1,
+            "no_cloud": true
+        },
+        "provenance": "verified_config",
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OptimizationObjective {
     MaxDecodeSpeed,
@@ -847,6 +1467,17 @@ pub enum OptimizationObjective {
 }
 
 impl OptimizationObjective {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().replace('_', "-").as_str() {
+            "max-decode-speed" => Some(Self::MaxDecodeSpeed),
+            "min-memory" => Some(Self::MinMemory),
+            "max-context" => Some(Self::MaxContext),
+            "max-quality" => Some(Self::MaxQuality),
+            "balanced" => Some(Self::Balanced),
+            _ => None,
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::MaxDecodeSpeed => "max_decode_speed",
@@ -1217,5 +1848,133 @@ mod tests {
         assert!(!infeasible.feasible);
         assert!(infeasible.selected_kv_quant.is_none());
         assert!(!infeasible.rejected_candidates.is_empty());
+    }
+
+    #[test]
+    fn all_six_hardware_profiles_plan_honestly_without_equating_ram_to_vram() {
+        let presets = HardwareTarget::all_presets();
+        assert_eq!(presets.len(), 6);
+        let expected_ids = [
+            "intel-iris-xe-16g",
+            "rtx-5080-laptop-32g",
+            "rtx-5080-laptop-64g",
+            "rtx-5080-laptop-96g",
+            "rtx-spark-64g",
+            "rtx-spark-128g",
+        ];
+        for id in expected_ids {
+            let t = HardwareTarget::from_id(id).expect("preset must resolve");
+            let out = compute_aie_plan(&AiePlanRequest {
+                target: id.to_string(),
+                params_b: 0.5,
+                quant: "q4_k_m".into(),
+                context: 2048,
+                layers: Some(24),
+                kv_heads: Some(2),
+                head_dim: Some(64),
+                speculative_draft_b: Some(0.1),
+                ..Default::default()
+            })
+            .unwrap();
+            assert_eq!(out["target"], id);
+            assert_eq!(out["feasible"], true);
+            assert_eq!(out["measured"], false);
+            assert_eq!(out["simulated"], true);
+            assert_eq!(out["layer_plan"]["all_layers_accounted"], true);
+            if t.unified_memory {
+                assert_eq!(out["memory_plan"]["placement_vram_gib"], 0.0);
+                assert_eq!(out["layer_plan"]["vram_layers"], 0);
+            } else {
+                assert!(out["memory_plan"]["placement_vram_gib"].as_f64().unwrap() > 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn compute_aie_plan_wires_gguf_moe_routing_and_speculative_speedup() {
+        let out = compute_aie_plan(&AiePlanRequest {
+            target: "rtx-5080-laptop-64g".into(),
+            params_b: 30.0,
+            quant: "q4_k_m".into(),
+            context: 8192,
+            experts: Some(128),
+            active_experts: Some(8),
+            speculative_draft_b: Some(0.5),
+            objective: Some("max-decode-speed".into()),
+            gguf: Some(GgufPlanHints {
+                architecture: Some("qwen3moe".into()),
+                name: Some("Qwen3-30B-A3B".into()),
+                block_count: Some(48),
+                context_length: Some(32768),
+                embedding_length: Some(2048),
+                kv_heads: Some(4),
+                head_dim: Some(128),
+                expert_count: Some(128),
+                expert_used_count: Some(8),
+                file_type: Some("Q4_K_M".into()),
+            }),
+            ..Default::default()
+        })
+        .unwrap();
+
+        assert_eq!(out["feasible"], true);
+        assert_eq!(out["is_moe"], true);
+        assert_eq!(out["expert_sim"]["routing_preserved"], true);
+        assert_eq!(out["expert_sim"]["active_experts_per_token"], 8);
+        assert_eq!(out["expert_sim"]["total_experts_per_layer"], 128);
+        assert_eq!(out["expert_sim"]["simulated"], true);
+        assert_eq!(out["expert_sim"]["measured"], false);
+        assert_eq!(out["speculative_estimate"]["simulated"], true);
+        assert_eq!(out["speculative_estimate"]["measured"], false);
+        // MoE offloaded to RAM should penalize speculative decoding and keep it off.
+        assert_eq!(out["speculative_enabled"], false);
+        assert_eq!(out["gguf_applied"]["head_dim"], 128);
+        assert_eq!(out["gguf_applied"]["provenance"], "measured");
+    }
+
+    #[test]
+    fn compute_aie_plan_rejects_invalid_and_zero_configs() {
+        assert!(compute_aie_plan(&AiePlanRequest {
+            params_b: 0.0,
+            ..Default::default()
+        })
+        .is_err());
+        assert!(compute_aie_plan(&AiePlanRequest {
+            params_b: f64::NAN,
+            ..Default::default()
+        })
+        .is_err());
+        assert!(compute_aie_plan(&AiePlanRequest {
+            context: 0,
+            ..Default::default()
+        })
+        .is_err());
+        assert!(compute_aie_plan(&AiePlanRequest {
+            layers: Some(0),
+            ..Default::default()
+        })
+        .is_err());
+        assert!(compute_aie_plan(&AiePlanRequest {
+            experts: Some(8),
+            active_experts: Some(16),
+            ..Default::default()
+        })
+        .is_err());
+        assert!(compute_aie_plan(&AiePlanRequest {
+            params_b: 1.5,
+            speculative_draft_b: Some(2.0),
+            ..Default::default()
+        })
+        .is_err());
+        assert!(compute_aie_plan(&AiePlanRequest {
+            target: "unknown-gpu".into(),
+            ..Default::default()
+        })
+        .is_err());
+        assert!(compute_aie_plan(&AiePlanRequest {
+            quant: "invalid-q".into(),
+            ..Default::default()
+        })
+        .is_err());
     }
 }

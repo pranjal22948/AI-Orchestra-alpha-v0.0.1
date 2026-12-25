@@ -210,6 +210,17 @@ pub struct OpencodeBackend<'a> {
     pub actor: &'a str,
 }
 
+pub struct OllamaBackend<'a> {
+    pub base_url: &'a str,
+    pub model: &'a str,
+    pub num_ctx: Option<u32>,
+    pub num_predict: Option<u32>,
+    pub timeout_ms: u64,
+    pub policy: Option<&'a shield::Policy>,
+    pub audit_path: Option<&'a Path>,
+    pub actor: &'a str,
+}
+
 pub struct GovernorRunConfig<'a> {
     pub task: &'a str,
     pub hw: &'a HardwareProfile,
@@ -224,8 +235,8 @@ pub struct GovernorRunConfig<'a> {
     pub vex_db: Option<&'a Path>,
     pub verifier: Option<&'a str>,
     /// Optional explicit OpenCode backend for model-required tasks. When
-    /// `None`, model-required tasks fail closed with
-    /// `refused_runtime_unavailable`.
+    /// `None` (and no `OllamaBackend` is passed), model-required tasks fail
+    /// closed with `refused_runtime_unavailable`.
     pub opencode: Option<OpencodeBackend<'a>>,
 }
 
@@ -234,6 +245,17 @@ pub struct GovernorRunConfig<'a> {
 /// explicit `opencode` backend is supplied AND authorized by Shield policy
 /// (`net.request` must evaluate to `allow`).
 pub fn run_governor(cfg: &GovernorRunConfig<'_>) -> std::result::Result<Value, String> {
+    run_governor_with_ollama(cfg, None)
+}
+
+/// Execute the Governor plan with an optional loopback Ollama backend.
+/// Preserves the deterministic zero-LLM fast path (512 MiB OOM floor) and
+/// fail-closed admission (6144 MiB model reserve floor). Local Ollama execution
+/// validates loopback-only URLs and evaluates Shield `net.request` policy.
+pub fn run_governor_with_ollama(
+    cfg: &GovernorRunConfig<'_>,
+    local_ollama: Option<&OllamaBackend<'_>>,
+) -> std::result::Result<Value, String> {
     let plan = plan_governor(
         cfg.task,
         cfg.hw,
@@ -261,10 +283,85 @@ pub fn run_governor(cfg: &GovernorRunConfig<'_>) -> std::result::Result<Value, S
         return Ok(run);
     }
     if mode != "deterministic_zero_llm" {
+        if let Some(ol) = local_ollama {
+            let validated_url = ollama::validate_loopback_base(ol.base_url)?;
+            let default_pol;
+            let policy = match ol.policy {
+                Some(p) => p,
+                None => {
+                    default_pol = shield::Policy::default_policy();
+                    &default_pol
+                }
+            };
+            let decision = shield::evaluate(policy, "net.request", &validated_url)?;
+            if let Some(audit_path) = ol.audit_path {
+                let entry = shield::append_audit(audit_path, ol.actor, &decision)?;
+                run["shield_audit"] = entry.to_json();
+            }
+            run["shield_decision"] = decision.to_json();
+            if decision.effect != shield::Effect::Allow {
+                run["status"] = json!(match decision.effect {
+                    shield::Effect::Deny => "shield_denied",
+                    shield::Effect::Ask => "shield_approval_required",
+                    shield::Effect::Allow => unreachable!(),
+                });
+                run["reason"] = json!(format!(
+                    "Shield policy blocked net.request to {}: {}",
+                    validated_url, decision.reason
+                ));
+                return Ok(run);
+            }
+            let model_name = {
+                let m = ol.model.trim();
+                if !m.is_empty() {
+                    m.to_string()
+                } else if let Some(lm) = cfg.loaded_model.map(str::trim).filter(|s| !s.is_empty()) {
+                    lm.to_string()
+                } else {
+                    return Err(
+                        "local Ollama execution requires a non-empty model name (--model)".into(),
+                    );
+                }
+            };
+            let req = ollama::OllamaChatRequest {
+                base_url: validated_url.clone(),
+                model: model_name,
+                prompt: cfg.task.to_string(),
+                num_ctx: ol.num_ctx,
+                num_predict: ol.num_predict,
+                timeout_ms: ol.timeout_ms,
+            };
+            let res = ollama::chat_once(&req, None, None, ol.actor)?;
+            run["executed"] = json!(true);
+            run["status"] = json!(if res.completed {
+                "completed"
+            } else {
+                "partial"
+            });
+            run["answer"] = json!(res.content);
+            run["backend"] = json!({
+                "adapter": "ollama",
+                "loopback": true,
+                "base_url": validated_url,
+                "model": res.model,
+                "prompt_eval_count": res.prompt_eval_count,
+                "eval_count": res.eval_count,
+                "total_duration_ns": res.total_duration_ns,
+                "elapsed_ms": res.elapsed_ms,
+            });
+            run["verification"] = json!({
+                "performed": false,
+                "verified": false,
+                "method": "none",
+                "note": "Model output is unverified; do not record as verified_success in VEX without an independent verifier.",
+            });
+            return Ok(run);
+        }
+
         let Some(oc) = &cfg.opencode else {
             run["status"] = json!("refused_runtime_unavailable");
             run["reason"] = json!(
-                "model-backed execution is not configured; pass --opencode-url to opt in (fail closed)"
+                "model-backed execution is not configured; pass --local-ollama-url or --opencode-url to opt in (fail closed)"
             );
             return Ok(run);
         };
@@ -1300,10 +1397,189 @@ mod tests {
         .unwrap();
         assert_eq!(model["admission"]["status"], "blocked");
         let reasons = model["admission"]["block_reasons"].as_array().unwrap();
-        assert!(reasons.iter().any(|r| r == "memory-pressure-or-insufficient-available-ram"));
+        assert!(reasons
+            .iter()
+            .any(|r| r == "memory-pressure-or-insufficient-available-ram"));
 
         hw.available_ram_mib = Some(256);
         let oom_det = plan_governor("Compute 42 * 13", &hw, "balanced", 512, false, None).unwrap();
         assert_eq!(oom_det["admission"]["status"], "blocked");
+    }
+
+    #[test]
+    fn governor_run_executes_loopback_ollama_when_shield_allows_and_blocks_unsafe() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            if let Ok((mut s, _)) = listener.accept() {
+                let mut buf = [0u8; 4096];
+                let _ = s.read(&mut buf);
+                let body = serde_json::json!({
+                    "message": {"role": "assistant", "content": "KV cache stores attention keys/values."},
+                    "done": true,
+                    "prompt_eval_count": 12,
+                    "eval_count": 8,
+                    "total_duration": 500000u64
+                })
+                .to_string();
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = s.write_all(resp.as_bytes());
+                let _ = s.flush();
+            }
+        });
+
+        let dir = std::env::temp_dir().join(format!(
+            "orchestra-gov-ollama-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let audit_path = dir.join("audit.jsonl");
+
+        let hw = sim("legion-32");
+        let url = format!("http://127.0.0.1:{}", addr.port());
+        let out = run_governor_with_ollama(
+            &GovernorRunConfig {
+                task: "Explain KV cache quantization briefly",
+                hw: &hw,
+                profile: "balanced",
+                base_output_tokens: 256,
+                supports_reasoning_budget: false,
+                loaded_model: Some("qwen2.5:0.5b"),
+                simulated_hardware: true,
+                vex_db: None,
+                verifier: None,
+                opencode: None,
+            },
+            Some(&OllamaBackend {
+                base_url: &url,
+                model: "qwen2.5:0.5b",
+                num_ctx: Some(2048),
+                num_predict: Some(128),
+                timeout_ms: 2000,
+                policy: None,
+                audit_path: Some(&audit_path),
+                actor: "governor-test",
+            }),
+        )
+        .unwrap();
+        let _ = handle.join();
+
+        assert_eq!(out["status"], "completed");
+        assert_eq!(out["executed"], true);
+        assert_eq!(out["backend"]["adapter"], "ollama");
+        assert_eq!(out["backend"]["loopback"], true);
+        assert_eq!(out["backend"]["eval_count"], 8);
+        assert_eq!(out["verification"]["verified"], false);
+        assert_eq!(out["shield_decision"]["effect"], "allow");
+        assert!(audit_path.is_file());
+
+        // Non-loopback URL must fail closed before network/policy bypass.
+        let non_loop = run_governor_with_ollama(
+            &GovernorRunConfig {
+                task: "Explain KV cache quantization briefly",
+                hw: &hw,
+                profile: "balanced",
+                base_output_tokens: 256,
+                supports_reasoning_budget: false,
+                loaded_model: Some("qwen2.5:0.5b"),
+                simulated_hardware: true,
+                vex_db: None,
+                verifier: None,
+                opencode: None,
+            },
+            Some(&OllamaBackend {
+                base_url: "https://api.openai.com",
+                model: "qwen2.5:0.5b",
+                num_ctx: None,
+                num_predict: None,
+                timeout_ms: 2000,
+                policy: None,
+                audit_path: None,
+                actor: "governor-test",
+            }),
+        );
+        assert!(non_loop.is_err());
+
+        // Shield deny policy must block loopback Ollama execution.
+        let deny_pol = shield::Policy {
+            version: 1,
+            default_effect: shield::Effect::Deny,
+            rules: vec![shield::Rule {
+                id: "deny-net".into(),
+                action: "net.request".into(),
+                resource: "*".into(),
+                effect: shield::Effect::Deny,
+                reason: Some("blocked by test".into()),
+            }],
+        };
+        let denied = run_governor_with_ollama(
+            &GovernorRunConfig {
+                task: "Explain KV cache quantization briefly",
+                hw: &hw,
+                profile: "balanced",
+                base_output_tokens: 256,
+                supports_reasoning_budget: false,
+                loaded_model: Some("qwen2.5:0.5b"),
+                simulated_hardware: true,
+                vex_db: None,
+                verifier: None,
+                opencode: None,
+            },
+            Some(&OllamaBackend {
+                base_url: "http://127.0.0.1:11434",
+                model: "qwen2.5:0.5b",
+                num_ctx: None,
+                num_predict: None,
+                timeout_ms: 2000,
+                policy: Some(&deny_pol),
+                audit_path: None,
+                actor: "governor-test",
+            }),
+        )
+        .unwrap();
+        assert_eq!(denied["status"], "shield_denied");
+        assert_eq!(denied["executed"], false);
+
+        // Deterministic zero-LLM fast path must NOT touch Ollama even when configured.
+        let det = run_governor_with_ollama(
+            &GovernorRunConfig {
+                task: "Compute 42 * 13",
+                hw: &hw,
+                profile: "balanced",
+                base_output_tokens: 256,
+                supports_reasoning_budget: false,
+                loaded_model: None,
+                simulated_hardware: true,
+                vex_db: None,
+                verifier: None,
+                opencode: None,
+            },
+            Some(&OllamaBackend {
+                base_url: "http://127.0.0.1:1",
+                model: "qwen2.5:0.5b",
+                num_ctx: None,
+                num_predict: None,
+                timeout_ms: 500,
+                policy: None,
+                audit_path: None,
+                actor: "governor-test",
+            }),
+        )
+        .unwrap();
+        assert_eq!(det["status"], "completed");
+        assert_eq!(det["answer"], "546");
+        assert_eq!(det["verification"]["verified"], true);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

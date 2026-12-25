@@ -46,7 +46,11 @@ fn is_loopback_http(url: &str) -> Result<String, String> {
 pub fn openclaw_status(endpoint: Option<&str>, enabled: bool) -> Value {
     let url = endpoint.unwrap_or(OPENCLAW_DEFAULT_ENDPOINT);
     let loopback_ok = is_loopback_http(url).is_ok();
-    let reachable = if loopback_ok {
+    let token_configured = std::env::var("OPENCLAW_GATEWAY_TOKEN")
+        .ok()
+        .is_some_and(|s| !s.trim().is_empty());
+    let configured = enabled && loopback_ok && token_configured;
+    let reachable = if enabled && loopback_ok {
         let host_port = url
             .trim()
             .trim_start_matches("http://")
@@ -64,6 +68,9 @@ pub fn openclaw_status(endpoint: Option<&str>, enabled: bool) -> Value {
     json!({
         "adapter": "openclaw/2.0-optional",
         "enabled": enabled,
+        "disabled_by_default": true,
+        "configured": configured,
+        "token_configured": token_configured,
         "upstream_repo": "openclaw/openclaw",
         "license": "MIT",
         "endpoint": url,
@@ -77,12 +84,18 @@ pub fn openclaw_status(endpoint: Option<&str>, enabled: bool) -> Value {
             "disabled_by_default"
         } else if !loopback_ok {
             "blocked_non_loopback"
+        } else if !token_configured {
+            "not_configured_missing_token"
         } else if reachable {
             "reachable_unverified"
         } else {
             "gateway_not_running"
         }
     })
+}
+
+pub fn capabilities_json(endpoint: Option<&str>, enabled: bool) -> Value {
+    openclaw_status(endpoint, enabled)
 }
 
 /// Optional Shield-gated call to OpenClaw's documented OpenAI-compatible HTTP
@@ -167,9 +180,16 @@ mod tests {
 
         let st = openclaw_status(None, false);
         assert_eq!(st["status"], "disabled_by_default");
+        assert_eq!(st["disabled_by_default"], true);
+        assert_eq!(st["configured"], false);
+        assert_eq!(st["reachable"], false);
         assert_eq!(st["license"], "MIT");
         assert_eq!(st["skills_trusted_by_default"], false);
         assert_eq!(st["verified_end_to_end"], false);
+        assert_eq!(
+            capabilities_json(None, false)["status"],
+            "disabled_by_default"
+        );
 
         let err = openclaw_chat_gated(
             OPENCLAW_DEFAULT_ENDPOINT,
@@ -183,5 +203,18 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("disabled"));
+
+        let non_loopback_err = openclaw_chat_gated(
+            "http://example.com:18789",
+            true,
+            "default",
+            "hi",
+            None,
+            None,
+            "test",
+            1000,
+        )
+        .unwrap_err();
+        assert!(non_loopback_err.contains("non-loopback"));
     }
 }

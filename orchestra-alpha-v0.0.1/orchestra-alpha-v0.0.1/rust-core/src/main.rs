@@ -9,6 +9,7 @@ mod calibration;
 mod cascade;
 mod context;
 mod controller;
+mod echo;
 mod enforce;
 mod engine;
 mod fingerprints;
@@ -18,6 +19,7 @@ mod graph_studio;
 mod intelligence;
 mod kernel;
 mod kv_budget;
+mod lens;
 mod llamacpp;
 mod mcp;
 mod memory_fabric;
@@ -37,6 +39,7 @@ mod server;
 mod shield;
 mod state_machine;
 mod storage;
+mod vault;
 mod vex;
 
 use fs2::FileExt;
@@ -2359,6 +2362,171 @@ fn main() -> Result<()> {
                     )?
                 );
             }
+            "approval-request" => {
+                let flag = |name: &str| {
+                    a.windows(2)
+                        .find(|w| w[0] == name)
+                        .map(|w| w[1].clone())
+                };
+                let cfg = storage::StorageConfig::load_or_default(None).map_err(|e| err(&e))?;
+                let store_path = flag("--store")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| cfg.audit_dir.join("shield-approvals.json"));
+                let audit_path = flag("--audit").map(PathBuf::from);
+                let action = flag("--action").ok_or_else(|| err("approval-request requires --action"))?;
+                let resource = flag("--resource").ok_or_else(|| err("approval-request requires --resource"))?;
+                let scope = flag("--scope").unwrap_or_else(|| "workspace:default".into());
+                let requester_id = flag("--requester").unwrap_or_else(|| "desktop-ui".into());
+                let duration_secs = flag("--duration-secs")
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(120);
+                let risk = flag("--risk").unwrap_or_else(|| {
+                    if action.starts_with("shell.") {
+                        "high".into()
+                    } else {
+                        "medium".into()
+                    }
+                });
+                let reversible = match flag("--reversible").as_deref() {
+                    Some("false") => false,
+                    Some("true") => true,
+                    _ => !a.iter().any(|x| x == "--irreversible"),
+                };
+                let content_sha256 = flag("--content-sha256");
+                let rec = shield::request_scoped_approval(
+                    &store_path,
+                    audit_path.as_deref(),
+                    shield::ScopedApprovalRequest {
+                        action,
+                        resource,
+                        scope,
+                        requester_id,
+                        duration_secs,
+                        risk,
+                        reversible,
+                        content_sha256,
+                    },
+                )
+                .map_err(|e| err(&e))?;
+                println!("{}", serde_json::to_string_pretty(&rec.to_json())?);
+            }
+            "approval-resolve" => {
+                let flag = |name: &str| {
+                    a.windows(2)
+                        .find(|w| w[0] == name)
+                        .map(|w| w[1].clone())
+                };
+                let cfg = storage::StorageConfig::load_or_default(None).map_err(|e| err(&e))?;
+                let store_path = flag("--store")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| cfg.audit_dir.join("shield-approvals.json"));
+                let audit_path = flag("--audit").map(PathBuf::from);
+                let approval_id = flag("--id").ok_or_else(|| err("approval-resolve requires --id"))?;
+                let decision = flag("--decision").ok_or_else(|| err("approval-resolve requires --decision"))?;
+                let approver = flag("--approver").unwrap_or_else(|| "operator".into());
+                let reason = flag("--reason");
+                let out = shield::resolve_scoped_approval(
+                    &store_path,
+                    audit_path.as_deref(),
+                    &approval_id,
+                    &decision,
+                    &approver,
+                    reason.as_deref(),
+                )
+                .map_err(|e| err(&e))?;
+                println!("{}", serde_json::to_string_pretty(&out)?);
+            }
+            "approval-list" => {
+                let flag = |name: &str| {
+                    a.windows(2)
+                        .find(|w| w[0] == name)
+                        .map(|w| w[1].clone())
+                };
+                let cfg = storage::StorageConfig::load_or_default(None).map_err(|e| err(&e))?;
+                let store_path = flag("--store")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| cfg.audit_dir.join("shield-approvals.json"));
+                let out = shield::list_scoped_approvals(&store_path).map_err(|e| err(&e))?;
+                println!("{}", serde_json::to_string_pretty(&out)?);
+            }
+            "approval-revoke" => {
+                let flag = |name: &str| {
+                    a.windows(2)
+                        .find(|w| w[0] == name)
+                        .map(|w| w[1].clone())
+                };
+                let cfg = storage::StorageConfig::load_or_default(None).map_err(|e| err(&e))?;
+                let store_path = flag("--store")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| cfg.audit_dir.join("shield-approvals.json"));
+                let audit_path = flag("--audit").map(PathBuf::from);
+                let approval_id = flag("--id").ok_or_else(|| err("approval-revoke requires --id"))?;
+                let actor = flag("--actor").unwrap_or_else(|| "operator".into());
+                let reason = flag("--reason");
+                let rec = shield::revoke_scoped_approval(
+                    &store_path,
+                    audit_path.as_deref(),
+                    &approval_id,
+                    &actor,
+                    reason.as_deref(),
+                )
+                .map_err(|e| err(&e))?;
+                println!("{}", serde_json::to_string_pretty(&rec.to_json())?);
+            }
+            "approval-consume" => {
+                let flag = |name: &str| {
+                    a.windows(2)
+                        .find(|w| w[0] == name)
+                        .map(|w| w[1].clone())
+                };
+                let cfg = storage::StorageConfig::load_or_default(None).map_err(|e| err(&e))?;
+                let store_path = flag("--store")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| cfg.audit_dir.join("shield-approvals.json"));
+                let audit_path = flag("--audit").map(PathBuf::from);
+                let approval_id = flag("--id").ok_or_else(|| err("approval-consume requires --id"))?;
+                let token = flag("--token");
+                let action = flag("--action").ok_or_else(|| err("approval-consume requires --action"))?;
+                let resource = flag("--resource").ok_or_else(|| err("approval-consume requires --resource"))?;
+                let scope = flag("--scope").ok_or_else(|| err("approval-consume requires --scope"))?;
+                let content_sha256 = flag("--content-sha256");
+                let nonce = flag("--nonce").ok_or_else(|| err("approval-consume requires --nonce"))?;
+                let rec = shield::consume_scoped_approval(
+                    &store_path,
+                    audit_path.as_deref(),
+                    &approval_id,
+                    token.as_deref(),
+                    &action,
+                    &resource,
+                    &scope,
+                    content_sha256.as_deref(),
+                    &nonce,
+                )
+                .map_err(|e| err(&e))?;
+                println!("{}", serde_json::to_string_pretty(&rec.to_json())?);
+            }
+            "emergency-stop" => {
+                let flag = |name: &str| {
+                    a.windows(2)
+                        .find(|w| w[0] == name)
+                        .map(|w| w[1].clone())
+                };
+                let cfg = storage::StorageConfig::load_or_default(None).map_err(|e| err(&e))?;
+                let store_path = flag("--store")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| cfg.audit_dir.join("shield-approvals.json"));
+                let audit_path = flag("--audit").map(PathBuf::from);
+                let actor = flag("--actor").unwrap_or_else(|| "operator".into());
+                let reason = flag("--reason").unwrap_or_else(|| "manual emergency stop".into());
+                let out = shield::emergency_stop_store(
+                    &store_path,
+                    audit_path.as_deref(),
+                    &actor,
+                    &reason,
+                )
+                .map_err(|e| err(&e))?;
+                println!("{}", serde_json::to_string_pretty(&out)?);
+            }
             "approve" | "exec" => {
                 let idx = a.iter().position(|s| s == "--");
                 let (before, argv): (&[String], Vec<String>) = match idx {
@@ -2461,15 +2629,46 @@ fn main() -> Result<()> {
                         tokens: flag("--tokens").and_then(|s| s.parse().ok()),
                         latency_ms: flag("--latency-ms").and_then(|s| s.parse().ok()),
                     };
+                    let project_id = flag("--project");
+                    let supersedes_id = flag("--supersedes-id").and_then(|s| s.parse().ok());
+                    let source_uri = flag("--source-uri");
+                    let session_id = flag("--session-id");
+                    let actor = flag("--actor");
                     let conn = vex::open(db).map_err(|e| err(&e))?;
-                    let rec = vex::add_experience(&conn, &input).map_err(|e| err(&e))?;
+                    let rec = if project_id.is_some()
+                        || supersedes_id.is_some()
+                        || source_uri.is_some()
+                        || session_id.is_some()
+                        || actor.is_some()
+                    {
+                        vex::add_experience_with_provenance(
+                            &conn,
+                            &input,
+                            &vex::ExperienceProvenance {
+                                project_id,
+                                supersedes_id,
+                                source_uri,
+                                session_id,
+                                actor,
+                            },
+                        )
+                        .map_err(|e| err(&e))?
+                    } else {
+                        vex::add_experience(&conn, &input).map_err(|e| err(&e))?
+                    };
                     println!("{}", serde_json::to_string_pretty(&rec.to_json())?);
                 }
                 "list" => {
                     let limit = flag("--limit").and_then(|s| s.parse().ok()).unwrap_or(20);
-                    let outcome = flag("--outcome");
+                    let filter = vex::VexFilter {
+                        outcome: flag("--outcome"),
+                        model: flag("--model"),
+                        project_id: flag("--project"),
+                        status: flag("--status"),
+                        limit,
+                    };
                     let conn = vex::open(db).map_err(|e| err(&e))?;
-                    let rows = vex::list_experiences(&conn, limit, outcome.as_deref())
+                    let rows = vex::list_experiences_filtered(&conn, &filter)
                         .map_err(|e| err(&e))?;
                     println!(
                         "{}",
@@ -2480,8 +2679,15 @@ fn main() -> Result<()> {
                 }
                 "search" if a.len() >= 4 => {
                     let limit = flag("--limit").and_then(|s| s.parse().ok()).unwrap_or(20);
+                    let filter = vex::VexFilter {
+                        outcome: flag("--outcome"),
+                        model: flag("--model"),
+                        project_id: flag("--project"),
+                        status: flag("--status"),
+                        limit,
+                    };
                     let conn = vex::open(db).map_err(|e| err(&e))?;
-                    let rows = vex::search_experiences(&conn, &a[3], limit)
+                    let rows = vex::search_experiences_filtered(&conn, &a[3], &filter)
                         .map_err(|e| err(&e))?;
                     println!(
                         "{}",
@@ -2491,10 +2697,28 @@ fn main() -> Result<()> {
                     );
                 }
                 "verify" => {
+                    let audit = flag("--audit").map(PathBuf::from);
+                    let actor = flag("--actor").unwrap_or_else(|| "vex-cli".into());
                     let conn = vex::open(db).map_err(|e| err(&e))?;
                     println!(
                         "{}",
-                        serde_json::to_string_pretty(&vex::verify_chain(&conn).map_err(|e| err(&e))?)?
+                        serde_json::to_string_pretty(
+                            &vex::verify_chain_with_audit(&conn, audit.as_deref(), &actor)
+                                .map_err(|e| err(&e))?
+                        )?
+                    );
+                }
+                "history" if a.len() >= 4 => {
+                    let id: i64 = a[3]
+                        .parse()
+                        .map_err(|_| err("vex history requires a numeric experience id"))?;
+                    let conn = vex::open(db).map_err(|e| err(&e))?;
+                    let rows = vex::revision_history(&conn, id).map_err(|e| err(&e))?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(
+                            &json!({"count": rows.len(), "history": rows.iter().map(|r| r.to_json()).collect::<Vec<_>>()})
+                        )?
                     );
                 }
                 "stats" => {
@@ -2609,6 +2833,14 @@ fn main() -> Result<()> {
             let opencode_url = flag("--opencode-url");
             let opencode_provider = flag("--opencode-provider");
             let opencode_model = flag("--opencode-model");
+            let local_ollama_url = flag("--local-ollama-url");
+            let local_model = flag("--model");
+            let num_ctx = flag("--num-ctx")
+                .and_then(|s| s.parse::<u32>().ok())
+                .map(|v| v.clamp(256, 32768));
+            let num_predict = flag("--num-predict")
+                .and_then(|s| s.parse::<u32>().ok())
+                .map(|v| v.clamp(8, 2048));
             let wait_ms: u64 = flag("--wait-ms")
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(15_000);
@@ -2633,18 +2865,34 @@ fn main() -> Result<()> {
                     audit_path: audit_path.as_deref(),
                     actor: &actor,
                 });
-            let out = governor::run_governor(&governor::GovernorRunConfig {
-                task: &a[1],
-                hw: &hw,
-                profile: &profile,
-                base_output_tokens: base_output,
-                supports_reasoning_budget: a.iter().any(|s| s == "--reasoning-supported"),
-                loaded_model: loaded_model.as_deref(),
-                simulated_hardware: scenario.is_some(),
-                vex_db: vex_db.as_deref(),
-                verifier: verifier.as_deref(),
-                opencode,
-            })
+            let local_ollama_model = local_model.unwrap_or_else(|| "qwen2.5:0.5b".into());
+            let local_ollama = local_ollama_url
+                .as_deref()
+                .map(|base_url| governor::OllamaBackend {
+                    base_url,
+                    model: &local_ollama_model,
+                    num_ctx,
+                    num_predict,
+                    timeout_ms,
+                    policy: policy_loaded.as_ref(),
+                    audit_path: audit_path.as_deref(),
+                    actor: &actor,
+                });
+            let out = governor::run_governor_with_ollama(
+                &governor::GovernorRunConfig {
+                    task: &a[1],
+                    hw: &hw,
+                    profile: &profile,
+                    base_output_tokens: base_output,
+                    supports_reasoning_budget: a.iter().any(|s| s == "--reasoning-supported"),
+                    loaded_model: loaded_model.as_deref(),
+                    simulated_hardware: scenario.is_some(),
+                    vex_db: vex_db.as_deref(),
+                    verifier: verifier.as_deref(),
+                    opencode,
+                },
+                local_ollama.as_ref(),
+            )
             .map_err(|e| err(&e))?;
             let status = out["status"].as_str().unwrap_or("").to_string();
             println!("{}", serde_json::to_string_pretty(&out)?);
@@ -2793,6 +3041,22 @@ fn main() -> Result<()> {
             }
         }
         Some("memory-fabric") if a.len() >= 2 => {
+            let contains_personal_or_traversal_marker = |val: &str| -> bool {
+                let low = val.to_ascii_lowercase();
+                val.contains("..")
+                    || val.contains('\\')
+                    || low.contains("/.ssh")
+                    || low.starts_with(".ssh/")
+                    || low.contains("/.aws")
+                    || low.starts_with(".aws/")
+                    || low.contains("/.gnupg")
+                    || low.starts_with(".gnupg/")
+                    || low.contains("/.env")
+                    || low.starts_with(".env")
+                    || low.contains("/etc/passwd")
+                    || low.contains("id_rsa")
+                    || low.starts_with("~/")
+            };
             let flag = |name: &str| {
                 a.windows(2)
                     .find(|w| w[0] == name)
@@ -2829,9 +3093,17 @@ fn main() -> Result<()> {
                 }
                 "put" => {
                     let text = flag("--text").ok_or_else(|| err("memory-fabric put requires --text"))?;
+                    let raw_context = flag("--context").unwrap_or_else(|| text.clone());
+                    if contains_personal_or_traversal_marker(&raw_context)
+                        || memory_fabric::payload_contains_secret(raw_context.as_bytes()).is_some()
+                    {
+                        return Err(err(
+                            "memory-fabric put rejected --context containing personal path, traversal, or secret marker",
+                        ));
+                    }
                     let context_hash = {
                         let mut h = Sha256::new();
-                        h.update(flag("--context").unwrap_or_else(|| text.clone()).as_bytes());
+                        h.update(raw_context.as_bytes());
                         format!("{:x}", h.finalize())
                     };
                     let key = memory_fabric::CacheKey {
@@ -3251,97 +3523,120 @@ fn main() -> Result<()> {
                     .find(|w| w[0] == name)
                     .map(|w| w[1].clone())
             };
-            let target_id = flag("--target").unwrap_or_else(|| "intel-iris-xe-16g".into());
-            let target = match target_id.as_str() {
-                "intel-iris-xe-16g" => aie::HardwareTarget::intel_iris_xe_16g(),
-                "rtx-5080-laptop-32g" => aie::HardwareTarget::rtx_5080_laptop(32),
-                "rtx-5080-laptop-64g" => aie::HardwareTarget::rtx_5080_laptop(64),
-                "rtx-5080-laptop-96g" => aie::HardwareTarget::rtx_5080_laptop(96),
-                "rtx-spark-64g" => aie::HardwareTarget::rtx_spark_unified(64),
-                "rtx-spark-128g" => aie::HardwareTarget::rtx_spark_unified(128),
-                other => {
-                    return Err(err(&format!(
-                        "unknown --target '{other}' (expected intel-iris-xe-16g, rtx-5080-laptop-{{32,64,96}}g, rtx-spark-{{64,128}}g)"
-                    )))
+            let req = if a.get(1).map(String::as_str) == Some("-") {
+                use std::io::Read;
+                let mut buf = String::new();
+                std::io::stdin()
+                    .take((256 * 1024 + 1) as u64)
+                    .read_to_string(&mut buf)?;
+                serde_json::from_str::<aie::AiePlanRequest>(&buf)
+                    .map_err(|e| err(&format!("invalid aie-plan JSON on stdin: {e}")))?
+            } else if let Some(raw_json) = flag("--request-json") {
+                serde_json::from_str::<aie::AiePlanRequest>(&raw_json)
+                    .map_err(|e| err(&format!("invalid --request-json: {e}")))?
+            } else {
+                let target = flag("--target").unwrap_or_else(|| "intel-iris-xe-16g".into());
+                let params_b: f64 = flag("--params-b")
+                    .unwrap_or_else(|| "14".into())
+                    .parse()
+                    .map_err(|_| err("invalid --params-b number"))?;
+                let quant = flag("--quant").unwrap_or_else(|| "q4_k_m".into());
+                let context: u64 = flag("--context")
+                    .unwrap_or_else(|| "8192".into())
+                    .parse()
+                    .map_err(|_| err("invalid --context integer"))?;
+                let layers: Option<u64> = flag("--layers")
+                    .map(|s| s.parse::<u64>().map_err(|_| err("invalid --layers integer")))
+                    .transpose()?;
+                let kv_heads: Option<u64> = flag("--kv-heads")
+                    .map(|s| s.parse::<u64>().map_err(|_| err("invalid --kv-heads integer")))
+                    .transpose()?;
+                let head_dim: Option<u64> = flag("--head-dim")
+                    .map(|s| s.parse::<u64>().map_err(|_| err("invalid --head-dim integer")))
+                    .transpose()?;
+                let experts: Option<usize> = flag("--experts")
+                    .map(|s| s.parse::<usize>().map_err(|_| err("invalid --experts integer")))
+                    .transpose()?;
+                let active_experts: Option<usize> = flag("--active-experts")
+                    .map(|s| {
+                        s.parse::<usize>()
+                            .map_err(|_| err("invalid --active-experts integer"))
+                    })
+                    .transpose()?;
+                let speculative_draft_b: Option<f64> = flag("--speculative-draft-b")
+                    .map(|s| {
+                        s.parse::<f64>()
+                            .map_err(|_| err("invalid --speculative-draft-b number"))
+                    })
+                    .transpose()?;
+                let objective = flag("--objective");
+                let on_battery = a.iter().any(|s| s == "--battery");
+                let concurrent_agents = flag("--concurrent-agents")
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .unwrap_or(1);
+                let model_name = flag("--model-name");
+                aie::AiePlanRequest {
+                    target,
+                    params_b,
+                    quant,
+                    context,
+                    layers,
+                    kv_heads,
+                    head_dim,
+                    experts,
+                    active_experts,
+                    speculative_draft_b,
+                    objective,
+                    on_battery,
+                    concurrent_agents,
+                    model_name,
+                    gguf: None,
+                    host_measurement: None,
                 }
             };
-            let params_b: f64 = flag("--params-b")
-                .unwrap_or_else(|| "14".into())
-                .parse()
-                .map_err(|_| err("invalid --params-b number"))?;
-            let quant = match flag("--quant")
-                .unwrap_or_else(|| "q4_k_m".into())
-                .to_ascii_lowercase()
-                .as_str()
-            {
-                "bf16" => aie::QuantFormat::Bf16,
-                "fp8" => aie::QuantFormat::Fp8,
-                "q8_0" => aie::QuantFormat::Q8_0,
-                "q4_k_m" => aie::QuantFormat::Q4KM,
-                "iq3_s" => aie::QuantFormat::Iq3S,
-                "nvfp4" => aie::QuantFormat::Nvfp4,
-                other => return Err(err(&format!("unknown --quant '{other}'"))),
+            let out = aie::compute_aie_plan(&req).map_err(|e| err(&e))?;
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Some("relay-handoff") => {
+            let flag = |name: &str| {
+                a.windows(2)
+                    .find(|w| w[0] == name)
+                    .map(|w| w[1].clone())
             };
-            let context_tokens: u64 = flag("--context")
-                .unwrap_or_else(|| "8192".into())
-                .parse()
-                .map_err(|_| err("invalid --context integer"))?;
-            let layers: u64 = flag("--layers")
-                .unwrap_or_else(|| "48".into())
-                .parse()
-                .map_err(|_| err("invalid --layers integer"))?;
-            let objective = match flag("--objective")
-                .unwrap_or_else(|| "balanced".into())
-                .to_ascii_lowercase()
-                .as_str()
-            {
-                "max-decode-speed" => aie::OptimizationObjective::MaxDecodeSpeed,
-                "min-memory" => aie::OptimizationObjective::MinMemory,
-                "max-context" => aie::OptimizationObjective::MaxContext,
-                "max-quality" => aie::OptimizationObjective::MaxQuality,
-                "balanced" => aie::OptimizationObjective::Balanced,
-                other => return Err(err(&format!("unknown --objective '{other}'"))),
+            let multi_flag = |name: &str| -> Vec<String> {
+                a.windows(2)
+                    .filter(|w| w[0] == name)
+                    .map(|w| w[1].clone())
+                    .collect()
             };
-            let on_battery = a.iter().any(|s| s == "--battery");
-            let model = aie::dense_profile_for_quant(
-                &format!("dense-{params_b}b-{}", quant.as_str()),
-                params_b,
-                quant,
-                layers,
-                8,
-                128,
-                1.0,
-            );
-            let rec = aie::recommend_config(&target, &model, context_tokens, 1, objective, on_battery);
-            let layer_plan = aie::plan_dense_layers(
-                &target,
-                &model,
-                context_tokens,
-                rec.selected_kv_quant.unwrap_or(aie::KvQuant::Q8_0),
-                1,
-            );
-            let out = json!({
-                "target": target.id,
-                "model": model.name,
-                "quant": quant.as_str(),
-                "objective": rec.objective.as_str(),
-                "feasible": rec.feasible,
-                "selected_kv_quant": rec.selected_kv_quant.map(|q| q.as_str()),
-                "speculative_enabled": rec.speculative_enabled,
-                "memory_plan": rec.memory_plan.as_ref().map(|p| p.to_json()),
-                "layer_plan": {
-                    "total_layers": layer_plan.total_layers,
-                    "vram_layers": layer_plan.vram_layers,
-                    "ram_layers": layer_plan.ram_layers,
-                    "ssd_layers": layer_plan.ssd_layers,
-                    "async_prefetch_possible": layer_plan.async_prefetch_possible,
-                    "all_layers_accounted": layer_plan.all_layers_accounted,
-                },
-                "rejected_candidates": rec.rejected_candidates,
-                "notes": rec.notes,
-                "measured": false,
-                "simulated": true,
-            });
+            let packet = if a.get(1).map(String::as_str) == Some("-") {
+                use std::io::Read;
+                let mut buf = String::new();
+                std::io::stdin()
+                    .take((256 * 1024 + 1) as u64)
+                    .read_to_string(&mut buf)?;
+                serde_json::from_str::<relay::HandoffPacket>(&buf)
+                    .map_err(|e| err(&format!("invalid relay-handoff JSON on stdin: {e}")))?
+            } else if let Some(raw_json) = flag("--request-json") {
+                serde_json::from_str::<relay::HandoffPacket>(&raw_json)
+                    .map_err(|e| err(&format!("invalid --request-json: {e}")))?
+            } else {
+                relay::HandoffPacket {
+                    objective: flag("--objective")
+                        .ok_or_else(|| err("relay-handoff requires --objective"))?,
+                    task_state: flag("--state")
+                        .or_else(|| flag("--task-state"))
+                        .ok_or_else(|| err("relay-handoff requires --state"))?,
+                    git_commit: flag("--git-commit"),
+                    changed_files: multi_flag("--changed-file"),
+                    test_summary: flag("--test-summary").unwrap_or_default(),
+                    known_defects: multi_flag("--known-defect"),
+                    remaining_work: multi_flag("--remaining-work"),
+                    pending_approvals: multi_flag("--pending-approval"),
+                    remaining_request_budget: flag("--budget").and_then(|s| s.parse().ok()),
+                }
+            };
+            let out = relay::build_handoff_json(&packet).map_err(|e| err(&e))?;
             println!("{}", serde_json::to_string_pretty(&out)?);
         }
         Some("aie-gguf") if a.len() >= 2 => {
@@ -3540,6 +3835,11 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&report.to_json())?);
         }
         Some("workflow-run") if a.len() >= 2 => {
+            let flag = |name: &str| {
+                a.windows(2)
+                    .find(|w| w[0] == name)
+                    .map(|w| w[1].clone())
+            };
             let raw = if a[1] == "-" {
                 use std::io::Read;
                 let mut buf = String::new();
@@ -3550,12 +3850,234 @@ fn main() -> Result<()> {
             } else {
                 fs::read_to_string(&a[1])?
             };
+            let deadline_ms = flag("--deadline-ms").and_then(|s| s.parse::<u64>().ok());
+            let approval_token = flag("--approval-token");
+            let max_concurrency = flag("--max-concurrency")
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(graph_studio::MAX_CONCURRENCY);
+            static WF_CANCEL: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            WF_CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
+            let cancel_arc = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let cancel_for_ctrlc = std::sync::Arc::clone(&cancel_arc);
+            let _ = ctrlc::set_handler(move || {
+                WF_CANCEL.store(true, std::sync::atomic::Ordering::SeqCst);
+                cancel_for_ctrlc.store(true, std::sync::atomic::Ordering::SeqCst);
+            });
+            #[cfg(unix)]
+            {
+                extern "C" {
+                    fn signal(
+                        sig: std::ffi::c_int,
+                        handler: extern "C" fn(std::ffi::c_int),
+                    ) -> usize;
+                }
+                extern "C" fn handle_wf_sigterm(_sig: std::ffi::c_int) {
+                    WF_CANCEL.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                const SIGTERM: std::ffi::c_int = 15;
+                unsafe {
+                    signal(SIGTERM, handle_wf_sigterm);
+                }
+            }
+            let cancel_poll = std::sync::Arc::clone(&cancel_arc);
+            std::thread::spawn(move || {
+                while !cancel_poll.load(std::sync::atomic::Ordering::Relaxed) {
+                    if WF_CANCEL.load(std::sync::atomic::Ordering::SeqCst) {
+                        cancel_poll.store(true, std::sync::atomic::Ordering::SeqCst);
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+            });
             let wf = graph_studio::parse_workflow_json(&raw).map_err(|e| err(&e))?;
-            let report = graph_studio::execute_deterministic_workflow(&wf);
+            let opts = graph_studio::WorkflowExecOptions {
+                deadline_ms,
+                approval_token,
+                max_concurrency,
+                cancel: Some(std::sync::Arc::clone(&cancel_arc)),
+            };
+            let report = graph_studio::execute_workflow_with_options(&wf, &opts);
+            cancel_arc.store(true, std::sync::atomic::Ordering::Relaxed);
             println!("{}", serde_json::to_string_pretty(&report.to_json())?);
             if !report.valid || !report.ok {
                 std::process::exit(2);
             }
+        }
+        Some("vault") if a.len() >= 2 => {
+            let flag = |name: &str| {
+                a.windows(2)
+                    .find(|w| w[0] == name)
+                    .map(|w| w[1].clone())
+            };
+            let data_root = flag("--data-root").map(PathBuf::from);
+            let out = match a[1].as_str() {
+                "list" => vault::list_vault_state(data_root.as_deref()).map_err(|e| err(&e))?,
+                "register-synthetic" => {
+                    let label = flag("--label")
+                        .ok_or_else(|| err("vault register-synthetic requires --label"))?;
+                    let scope = flag("--scope")
+                        .ok_or_else(|| err("vault register-synthetic requires --scope"))?;
+                    let kind = flag("--kind").unwrap_or_else(|| "api_key".into());
+                    let handle = flag("--handle");
+                    vault::register_synthetic_handle(
+                        data_root.as_deref(),
+                        &label,
+                        &scope,
+                        &kind,
+                        handle.as_deref(),
+                    )
+                    .map_err(|e| err(&e))?
+                    .to_json()
+                }
+                "issue-lease" => {
+                    let handle = flag("--handle")
+                        .ok_or_else(|| err("vault issue-lease requires --handle"))?;
+                    let scope = flag("--scope")
+                        .ok_or_else(|| err("vault issue-lease requires --scope"))?;
+                    let session = flag("--session")
+                        .ok_or_else(|| err("vault issue-lease requires --session"))?;
+                    let op = flag("--op").ok_or_else(|| err("vault issue-lease requires --op"))?;
+                    let ttl_secs = flag("--ttl-secs")
+                        .and_then(|s| s.parse::<u64>().ok())
+                        .unwrap_or(60);
+                    vault::issue_lease(
+                        data_root.as_deref(),
+                        &handle,
+                        &scope,
+                        &session,
+                        &op,
+                        ttl_secs,
+                    )
+                    .map_err(|e| err(&e))?
+                    .to_json()
+                }
+                "verify-lease" => {
+                    let lease_id = flag("--lease-id")
+                        .ok_or_else(|| err("vault verify-lease requires --lease-id"))?;
+                    let scope = flag("--scope")
+                        .ok_or_else(|| err("vault verify-lease requires --scope"))?;
+                    let session = flag("--session")
+                        .ok_or_else(|| err("vault verify-lease requires --session"))?;
+                    let op = flag("--op").ok_or_else(|| err("vault verify-lease requires --op"))?;
+                    let nonce = flag("--nonce")
+                        .ok_or_else(|| err("vault verify-lease requires --nonce"))?;
+                    vault::verify_lease(
+                        data_root.as_deref(),
+                        &lease_id,
+                        &scope,
+                        &session,
+                        &op,
+                        &nonce,
+                    )
+                    .map_err(|e| err(&e))?
+                    .to_json()
+                }
+                "revoke-lease" => {
+                    let lease_id = flag("--lease-id")
+                        .ok_or_else(|| err("vault revoke-lease requires --lease-id"))?;
+                    vault::revoke_lease(data_root.as_deref(), &lease_id)
+                        .map_err(|e| err(&e))?
+                        .to_json()
+                }
+                other => {
+                    return Err(err(&format!(
+                        "unknown vault subcommand: {other} (expected list|register-synthetic|issue-lease|verify-lease|revoke-lease)"
+                    )))
+                }
+            };
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Some("sentinel") if a.len() >= 2 => {
+            let flag = |name: &str| {
+                a.windows(2)
+                    .find(|w| w[0] == name)
+                    .map(|w| w[1].clone())
+            };
+            match a[1].as_str() {
+                "diagnostics" => {
+                    let audit = flag("--audit").map(PathBuf::from);
+                    let out = sentinel::diagnostics_json_with_audit(audit.as_deref());
+                    println!("{}", serde_json::to_string_pretty(&out)?);
+                }
+                "eval-lease" => {
+                    let raw = if a.get(2).map(String::as_str) == Some("-") {
+                        use std::io::Read;
+                        let mut buf = String::new();
+                        std::io::stdin()
+                            .take((64 * 1024 + 1) as u64)
+                            .read_to_string(&mut buf)?;
+                        buf
+                    } else if let Some(j) = flag("--json") {
+                        j
+                    } else {
+                        return Err(err("sentinel eval-lease requires --json JSON or '-' stdin"));
+                    };
+                    let input: Value = serde_json::from_str(&raw)
+                        .map_err(|e| err(&format!("invalid eval-lease JSON: {e}")))?;
+                    let out = sentinel::eval_lease_json(&input).map_err(|e| err(&e))?;
+                    println!("{}", serde_json::to_string_pretty(&out)?);
+                }
+                other => {
+                    return Err(err(&format!(
+                        "unknown sentinel subcommand: {other} (expected diagnostics|eval-lease)"
+                    )))
+                }
+            }
+        }
+        Some("echo") if a.get(1).map(String::as_str) == Some("capabilities") => {
+            println!("{}", serde_json::to_string_pretty(&echo::capabilities_json())?);
+        }
+        Some("lens") if a.len() >= 2 => {
+            let flag = |name: &str| {
+                a.windows(2)
+                    .find(|w| w[0] == name)
+                    .map(|w| w[1].clone())
+            };
+            match a[1].as_str() {
+                "capabilities" => {
+                    println!("{}", serde_json::to_string_pretty(&lens::capabilities_json())?);
+                }
+                "inspect" => {
+                    let rel_path = flag("--path").ok_or_else(|| err("lens inspect requires --path"))?;
+                    let mime = flag("--mime").unwrap_or_else(|| "text/plain".into());
+                    let bytes: Vec<u8> = if let Some(txt) = flag("--text") {
+                        txt.into_bytes()
+                    } else if let Some(fp) = flag("--file") {
+                        use std::io::Read;
+                        let f = fs::File::open(&fp)?;
+                        let mut buf = Vec::new();
+                        f.take((lens::MAX_LENS_BYTES + 1) as u64).read_to_end(&mut buf)?;
+                        buf
+                    } else {
+                        return Err(err("lens inspect requires --text STR or --file PATH"));
+                    };
+                    let out = lens::inspect_untrusted_document(&rel_path, &mime, &bytes)
+                        .map_err(|e| err(&e))?;
+                    println!("{}", serde_json::to_string_pretty(&out)?);
+                }
+                other => {
+                    return Err(err(&format!(
+                        "unknown lens subcommand: {other} (expected capabilities|inspect)"
+                    )))
+                }
+            }
+        }
+        Some("nexus") if a.get(1).map(String::as_str) == Some("status") => {
+            let flag = |name: &str| {
+                a.windows(2)
+                    .find(|w| w[0] == name)
+                    .map(|w| w[1].clone())
+            };
+            let root = flag("--root").map(PathBuf::from);
+            let mut out = adapters::nexus_capabilities_json(root.as_deref());
+            if let Some(obj) = out.as_object_mut() {
+                obj.insert(
+                    "openclaw_capabilities".into(),
+                    openclaw::capabilities_json(None, false),
+                );
+            }
+            println!("{}", serde_json::to_string_pretty(&out)?);
         }
         Some("telemetry") => println!("{}", serde_json::to_string_pretty(&mem()?)?),
         Some("serve") => {

@@ -17,7 +17,7 @@
     Workflow,
     OctagonX
   } from 'lucide-svelte';
-  import { appStore } from './lib/stores/app.svelte';
+  import { appStore, applyThemeToDocument } from './lib/stores/app.svelte';
   import { emergencyStop, getHardware } from './lib/services/backend';
   import CommandPalette from './lib/components/shell/CommandPalette.svelte';
   import Home from './workspaces/Home.svelte';
@@ -53,8 +53,7 @@
   }
 
   onMount(() => {
-    document.documentElement.classList.toggle('dark', appStore.theme === 'dark');
-    document.documentElement.classList.toggle('light', appStore.theme === 'light');
+    applyThemeToDocument(appStore.theme);
     document.documentElement.dataset.motion = appStore.motionMode;
     getHardware().then((hw) => (appStore.hardware = hw)).catch(() => {});
 
@@ -62,8 +61,6 @@
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         appStore.paletteOpen = !appStore.paletteOpen;
-      } else if (e.key === 'Escape' && appStore.paletteOpen) {
-        appStore.paletteOpen = false;
       }
     };
     window.addEventListener('keydown', onKey);
@@ -80,44 +77,45 @@
 <div class="flex flex-col w-full h-full bg-[var(--bg)] text-[var(--text)] overflow-hidden">
   <!-- 48px Top Toolbar -->
   <header
-    class="h-12 shrink-0 flex items-center justify-between px-4 border-b border-[var(--border)] bg-[var(--sidebar)]"
+    class="h-12 shrink-0 flex items-center justify-between gap-2 px-4 border-b border-[var(--border)] bg-[var(--sidebar)]"
   >
-    <div class="flex items-center gap-2.5 min-w-0">
+    <div class="flex items-center gap-2.5 min-w-0 shrink-0">
       <div
-        class="w-6 h-6 rounded-md flex items-center justify-center border border-[var(--border)] bg-[var(--accent-soft)] text-[var(--accent)]"
+        class="w-6 h-6 rounded-md flex items-center justify-center border border-[var(--border)] bg-[var(--accent-soft)] text-[var(--accent)] shrink-0"
         aria-hidden="true"
       >
         <Network class="w-3.5 h-3.5" />
       </div>
-      <span class="font-semibold tracking-tight text-[14px]">AI Orchestra</span>
-      <span class="text-[11px] px-1.5 py-0.5 rounded bg-[var(--elevated)] border border-[var(--border)] text-[var(--text-muted)] mono">
+      <span class="font-semibold tracking-tight text-[14px] whitespace-nowrap">AI Orchestra</span>
+      <span class="text-[11px] px-1.5 py-0.5 rounded bg-[var(--elevated)] border border-[var(--border)] text-[var(--text-muted)] mono whitespace-nowrap">
         2.0 alpha
       </span>
     </div>
 
     <button
       type="button"
+      data-testid="toolbar-command-palette"
       onclick={() => (appStore.paletteOpen = true)}
-      class="flex items-center gap-2 h-8 w-[340px] max-w-[42vw] px-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--hover)] text-[var(--text-secondary)] text-[12.5px] transition-colors cursor-pointer"
+      class="flex items-center gap-2 h-8 w-[340px] max-w-[36vw] min-w-[180px] px-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--hover)] text-[var(--text-secondary)] text-[12.5px] motion-control cursor-pointer"
     >
-      <Search class="w-3.5 h-3.5 text-[var(--text-muted)]" />
+      <Search class="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
       <span class="flex-1 text-left truncate">Search workspaces, models, commands...</span>
-      <kbd class="mono text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--elevated)] border border-[var(--border)] text-[var(--text-muted)]">
+      <kbd class="mono text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--elevated)] border border-[var(--border)] text-[var(--text-muted)] shrink-0">
         Ctrl+K
       </kbd>
     </button>
 
-    <div class="flex items-center gap-2">
+    <div class="flex items-center gap-1.5 shrink-0">
       <div
         class="hidden md:flex items-center gap-1.5 px-2.5 h-7 rounded-md border border-[var(--border)] bg-[var(--surface)] text-[11.5px]"
       >
         <span
-          class="w-1.5 h-1.5 rounded-full"
+          class="w-1.5 h-1.5 rounded-full shrink-0"
           style="background: {appStore.busy ? 'var(--warning)' : 'var(--success)'}"
         ></span>
-        <span class="text-[var(--text-secondary)]">{appStore.statusText}</span>
+        <span class="text-[var(--text-secondary)] whitespace-nowrap">{appStore.statusText}</span>
         <span class="text-[var(--text-muted)]">·</span>
-        <span class="mono text-[var(--text-secondary)]">
+        <span class="mono text-[var(--text-secondary)] whitespace-nowrap">
           {(appStore.hardware.availableRamMib / 1024).toFixed(1)}G free
         </span>
       </div>
@@ -126,7 +124,7 @@
         <button
           type="button"
           onclick={handleEmergencyStop}
-          class="h-8 px-2.5 rounded-lg border border-[var(--error)] text-[var(--error)] hover:bg-[var(--elevated)] flex items-center gap-1 text-[12px] font-medium cursor-pointer"
+          class="h-8 px-2.5 rounded-lg border border-[var(--error)] text-[var(--error)] hover:bg-[var(--elevated)] flex items-center gap-1 text-[12px] font-medium motion-control cursor-pointer"
           title="Emergency stop"
         >
           <OctagonX class="w-3.5 h-3.5" />
@@ -137,7 +135,10 @@
       <button
         type="button"
         onclick={() => (appStore.bottomPanelOpen = !appStore.bottomPanelOpen)}
-        class="w-8 h-8 rounded-lg flex items-center justify-center border border-transparent hover:border-[var(--border)] hover:bg-[var(--hover)] text-[var(--text-secondary)] cursor-pointer"
+        aria-pressed={appStore.bottomPanelOpen}
+        class="w-8 h-8 rounded-lg flex items-center justify-center border motion-control cursor-pointer {appStore.bottomPanelOpen
+          ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent)]'
+          : 'border-transparent hover:border-[var(--border)] hover:bg-[var(--hover)] text-[var(--text-secondary)]'}"
         title="Toggle activity panel"
         aria-label="Toggle activity panel"
       >
@@ -147,7 +148,10 @@
       <button
         type="button"
         onclick={() => (appStore.inspectorOpen = !appStore.inspectorOpen)}
-        class="w-8 h-8 rounded-lg flex items-center justify-center border border-transparent hover:border-[var(--border)] hover:bg-[var(--hover)] text-[var(--text-secondary)] cursor-pointer"
+        aria-pressed={appStore.inspectorOpen}
+        class="w-8 h-8 rounded-lg flex items-center justify-center border motion-control cursor-pointer {appStore.inspectorOpen
+          ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent)]'
+          : 'border-transparent hover:border-[var(--border)] hover:bg-[var(--hover)] text-[var(--text-secondary)]'}"
         title="Toggle inspector"
         aria-label="Toggle inspector"
       >
@@ -156,10 +160,11 @@
 
       <button
         type="button"
+        data-testid="toolbar-theme-toggle"
         onclick={() => appStore.toggleTheme()}
-        class="w-8 h-8 rounded-lg flex items-center justify-center border border-transparent hover:border-[var(--border)] hover:bg-[var(--hover)] text-[var(--text-secondary)] cursor-pointer"
-        title="Toggle theme"
-        aria-label="Toggle theme"
+        class="w-8 h-8 rounded-lg flex items-center justify-center border border-transparent hover:border-[var(--border)] hover:bg-[var(--hover)] text-[var(--text-secondary)] motion-control cursor-pointer"
+        title={appStore.theme === 'dark' ? 'Switch to Light theme' : 'Switch to Dark theme'}
+        aria-label={appStore.theme === 'dark' ? 'Switch to Light theme' : 'Switch to Dark theme'}
       >
         {#if appStore.theme === 'dark'}
           <Sun class="w-4 h-4" />
@@ -173,7 +178,7 @@
   <!-- Main horizontal split: 60px icon rail + workspace + optional inspector -->
   <div class="flex flex-1 min-h-0 overflow-hidden">
     <nav
-      class="w-[60px] shrink-0 flex flex-col items-center py-2.5 gap-1 border-r border-[var(--border)] bg-[var(--sidebar)]"
+      class="w-[60px] shrink-0 flex flex-col items-center py-2.5 gap-1 border-r border-[var(--border)] bg-[var(--sidebar)] overflow-y-auto"
       aria-label="Primary workspaces"
     >
       {#each navItems as item}
@@ -181,10 +186,12 @@
         {@const active = isNavActive(item.id)}
         <button
           type="button"
+          data-testid={`nav-${item.id}`}
           onclick={() => (appStore.workspace = item.id)}
           title={item.label}
           aria-label={item.label}
-          class="relative w-10 h-10 rounded-lg flex items-center justify-center transition-colors cursor-pointer {active
+          aria-current={active ? 'page' : undefined}
+          class="relative w-10 h-10 shrink-0 rounded-lg flex items-center justify-center motion-control cursor-pointer {active
             ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
             : 'text-[var(--text-secondary)] hover:bg-[var(--hover)] hover:text-[var(--text)]'}"
         >
@@ -221,7 +228,7 @@
 
     {#if appStore.inspectorOpen}
       <aside
-        class="w-[320px] shrink-0 border-l border-[var(--border)] bg-[var(--sidebar)] p-4 overflow-y-auto motion-panel-right"
+        class="w-[280px] xl:w-[320px] shrink-0 border-l border-[var(--border)] bg-[var(--sidebar)] p-4 overflow-y-auto motion-panel-right"
         aria-label="Context inspector"
       >
         <div class="text-[12px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-3">
@@ -238,7 +245,11 @@
           </div>
           <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--surface)]">
             <div class="text-[var(--text-muted)] text-[11px] mb-1">Selected Model</div>
-            <div class="mono text-[12px]">{appStore.selectedModel}</div>
+            <div class="mono text-[12px] truncate">{appStore.selectedModel}</div>
+          </div>
+          <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--surface)]">
+            <div class="text-[var(--text-muted)] text-[11px] mb-1">Theme / Motion</div>
+            <div class="mono text-[12px]">{appStore.theme} · {appStore.motionMode}</div>
           </div>
           <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--surface)]">
             <div class="text-[var(--text-muted)] text-[11px] mb-1">Hardware Telemetry</div>

@@ -1219,6 +1219,734 @@ pub fn verify_audit(path: &Path) -> std::result::Result<Value, String> {
     }))
 }
 
+// ---------------------------------------------------------------------------
+// Backend-authoritative Scoped Approvals, Forge (rel_path, sha256) binding,
+// single-use nonce replay protection, and Emergency Stop.
+// ---------------------------------------------------------------------------
+
+const MAX_APPROVAL_RECORDS: usize = 256;
+const MAX_CONSUMED_NONCES: usize = 1024;
+const MIN_APPROVAL_TTL_SECS: u64 = 5;
+const MAX_APPROVAL_TTL_SECS: u64 = 3600;
+
+fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn generate_random_hex(n_bytes: usize) -> String {
+    use std::io::Read as _;
+    #[cfg(unix)]
+    {
+        if let Ok(mut f) = fs::File::open("/dev/urandom") {
+            let mut buf = vec![0u8; n_bytes];
+            if f.read_exact(&mut buf).is_ok() {
+                return buf.iter().map(|b| format!("{b:02x}")).collect();
+            }
+        }
+    }
+    use std::hash::{BuildHasher as _, Hasher as _};
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let pid = std::process::id() as u64;
+    let mut out = Vec::with_capacity(n_bytes);
+    let mut counter = 0u64;
+    while out.len() < n_bytes {
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u64(nanos);
+        h.write_u64(pid);
+        h.write_u64(counter);
+        out.extend_from_slice(&h.finish().to_le_bytes());
+        counter += 1;
+    }
+    out.truncate(n_bytes);
+    out.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn normalize_optional_sha256(raw: Option<&str>) -> std::result::Result<Option<String>, String> {
+    let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let hex = s.strip_prefix("sha256:").unwrap_or(s).to_ascii_lowercase();
+    if hex.len() != 64 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("content_sha256 must be a 64-character hex SHA-256 digest".into());
+    }
+    Ok(Some(hex))
+}
+
+#[derive(Clone, Debug)]
+pub struct ScopedApprovalRequest {
+    pub action: String,
+    pub resource: String,
+    pub scope: String,
+    pub requester_id: String,
+    pub duration_secs: u64,
+    pub risk: String,
+    pub reversible: bool,
+    pub content_sha256: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScopedApprovalRecord {
+    pub approval_id: String,
+    pub action: String,
+    pub resource: String,
+    pub scope: String,
+    pub requester_id: String,
+    pub approver_id: Option<String>,
+    pub risk: String,
+    pub reversible: bool,
+    pub content_sha256: Option<String>,
+    pub nonce: String,
+    pub token_hash: Option<String>,
+    pub created_at_unix: u64,
+    pub expires_at_unix: u64,
+    pub status: String,
+    pub reason: Option<String>,
+}
+
+impl ScopedApprovalRecord {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "approval_id": self.approval_id,
+            "action": self.action,
+            "resource": self.resource,
+            "scope": self.scope,
+            "requester_id": self.requester_id,
+            "approver_id": self.approver_id,
+            "risk": self.risk,
+            "reversible": self.reversible,
+            "content_sha256": self.content_sha256,
+            "nonce": self.nonce,
+            "created_at_unix": self.created_at_unix,
+            "expires_at_unix": self.expires_at_unix,
+            "status": self.status,
+            "reason": self.reason,
+        })
+    }
+
+    fn to_persisted_json(&self) -> Value {
+        let mut v = self.to_json();
+        if let Some(obj) = v.as_object_mut() {
+            obj.insert("token_hash".into(), json!(self.token_hash));
+        }
+        v
+    }
+
+    fn from_json(v: &Value) -> std::result::Result<Self, String> {
+        let get_str = |k: &str| -> std::result::Result<String, String> {
+            v.get(k)
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .ok_or_else(|| format!("approval record missing '{k}'"))
+        };
+        Ok(Self {
+            approval_id: get_str("approval_id")?,
+            action: get_str("action")?,
+            resource: get_str("resource")?,
+            scope: get_str("scope")?,
+            requester_id: get_str("requester_id")?,
+            approver_id: v
+                .get("approver_id")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            risk: get_str("risk")?,
+            reversible: v
+                .get("reversible")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            content_sha256: v
+                .get("content_sha256")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            nonce: get_str("nonce")?,
+            token_hash: v
+                .get("token_hash")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            created_at_unix: v
+                .get("created_at_unix")
+                .and_then(Value::as_u64)
+                .ok_or("approval record missing created_at_unix")?,
+            expires_at_unix: v
+                .get("expires_at_unix")
+                .and_then(Value::as_u64)
+                .ok_or("approval record missing expires_at_unix")?,
+            status: get_str("status")?,
+            reason: v.get("reason").and_then(Value::as_str).map(str::to_string),
+        })
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ApprovalStore {
+    pub emergency_stopped: bool,
+    pub emergency_reason: Option<String>,
+    pub emergency_updated_at_unix: u64,
+    pub records: Vec<ScopedApprovalRecord>,
+    pub consumed_nonces: Vec<String>,
+}
+
+impl ApprovalStore {
+    pub fn load(path: &Path) -> std::result::Result<Self, String> {
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        let raw = fs::read_to_string(path)
+            .map_err(|e| format!("cannot read approval store {}: {e}", path.display()))?;
+        let v: Value = serde_json::from_str(&raw)
+            .map_err(|e| format!("corrupt approval store JSON {}: {e}", path.display()))?;
+        let mut records = Vec::new();
+        if let Some(arr) = v.get("records").and_then(Value::as_array) {
+            for item in arr {
+                records.push(ScopedApprovalRecord::from_json(item)?);
+            }
+        }
+        let consumed_nonces = v
+            .get("consumed_nonces")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(Self {
+            emergency_stopped: v
+                .get("emergency_stopped")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            emergency_reason: v
+                .get("emergency_reason")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            emergency_updated_at_unix: v
+                .get("emergency_updated_at_unix")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+            records,
+            consumed_nonces,
+        })
+    }
+
+    pub fn save(&self, path: &Path) -> std::result::Result<(), String> {
+        let payload = json!({
+            "schema": "orchestra-shield-approvals/1.0",
+            "emergency_stopped": self.emergency_stopped,
+            "emergency_reason": self.emergency_reason,
+            "emergency_updated_at_unix": self.emergency_updated_at_unix,
+            "records": self.records.iter().map(ScopedApprovalRecord::to_persisted_json).collect::<Vec<_>>(),
+            "consumed_nonces": self.consumed_nonces,
+        });
+        let bytes = serde_json::to_vec_pretty(&payload)
+            .map_err(|e| format!("failed to serialize approval store: {e}"))?;
+        crate::storage::atomic_write_bytes(path, &bytes)
+    }
+
+    pub fn with_locked_store<T, F>(path: &Path, f: F) -> std::result::Result<T, String>
+    where
+        F: FnOnce(&mut ApprovalStore) -> std::result::Result<T, String>,
+    {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("cannot create approval store directory: {e}"))?;
+            }
+        }
+        let lock_path = path.with_extension("lock");
+        let lock_file = fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock_path)
+            .map_err(|e| format!("cannot open approval lock {}: {e}", lock_path.display()))?;
+        lock_file
+            .lock_exclusive()
+            .map_err(|e| format!("cannot lock approval store: {e}"))?;
+        let res = (|| {
+            let mut store = Self::load(path)?;
+            let out = f(&mut store)?;
+            store.save(path)?;
+            Ok(out)
+        })();
+        let _ = FileExt::unlock(&lock_file);
+        res
+    }
+
+    fn sweep_expired(&mut self, now_unix: u64) {
+        for rec in &mut self.records {
+            if matches!(rec.status.as_str(), "pending" | "approved")
+                && now_unix >= rec.expires_at_unix
+            {
+                rec.status = "expired".into();
+                if rec.reason.is_none() {
+                    rec.reason = Some("approval TTL expired".into());
+                }
+            }
+        }
+    }
+
+    fn push_consumed_nonce(&mut self, nonce: &str) {
+        if !self.consumed_nonces.iter().any(|n| n == nonce) {
+            if self.consumed_nonces.len() >= MAX_CONSUMED_NONCES {
+                let overflow = self.consumed_nonces.len() + 1 - MAX_CONSUMED_NONCES;
+                self.consumed_nonces.drain(0..overflow);
+            }
+            self.consumed_nonces.push(nonce.to_string());
+        }
+    }
+
+    pub fn request_approval(
+        &mut self,
+        req: ScopedApprovalRequest,
+        now_unix: u64,
+    ) -> std::result::Result<ScopedApprovalRecord, String> {
+        self.sweep_expired(now_unix);
+        if self.emergency_stopped {
+            return Err(
+                "Shield emergency stop is active; new approval requests are blocked".into(),
+            );
+        }
+        let action = normalize_action(&req.action)?;
+        let resource = normalize_resource(&action, &req.resource)?;
+        let scope = req.scope.trim();
+        if scope.is_empty() || scope.len() > 128 || scope.chars().any(|c| c.is_control()) {
+            return Err(
+                "approval scope must be non-empty and <= 128 chars without control chars".into(),
+            );
+        }
+        let requester = req.requester_id.trim();
+        if requester.is_empty()
+            || requester.len() > 128
+            || requester.chars().any(|c| c.is_control())
+        {
+            return Err("requester_id must be valid".into());
+        }
+        let risk = match req.risk.trim().to_ascii_lowercase().as_str() {
+            "low" | "medium" | "high" | "critical" => req.risk.trim().to_ascii_lowercase(),
+            _ => return Err("risk must be one of low, medium, high, critical".into()),
+        };
+        let content_sha256 = normalize_optional_sha256(req.content_sha256.as_deref())?;
+        let ttl = req
+            .duration_secs
+            .clamp(MIN_APPROVAL_TTL_SECS, MAX_APPROVAL_TTL_SECS);
+        let id = format!("appr-{}", &generate_random_hex(8));
+        let nonce = format!("n-{}", &generate_random_hex(16));
+        let rec = ScopedApprovalRecord {
+            approval_id: id,
+            action,
+            resource,
+            scope: scope.to_string(),
+            requester_id: requester.to_string(),
+            approver_id: None,
+            risk,
+            reversible: req.reversible,
+            content_sha256,
+            nonce,
+            token_hash: None,
+            created_at_unix: now_unix,
+            expires_at_unix: now_unix.saturating_add(ttl),
+            status: "pending".into(),
+            reason: None,
+        };
+        if self.records.len() >= MAX_APPROVAL_RECORDS {
+            let remove_n = self.records.len() + 1 - MAX_APPROVAL_RECORDS;
+            self.records.drain(0..remove_n);
+        }
+        self.records.push(rec.clone());
+        Ok(rec)
+    }
+
+    pub fn resolve_approval(
+        &mut self,
+        approval_id: &str,
+        approve: bool,
+        approver_id: &str,
+        reason: Option<&str>,
+        now_unix: u64,
+    ) -> std::result::Result<(ScopedApprovalRecord, Option<String>), String> {
+        self.sweep_expired(now_unix);
+        let approver = approver_id.trim();
+        if approver.is_empty() || approver.len() > 128 || approver.chars().any(|c| c.is_control()) {
+            return Err("approver_id must be valid".into());
+        }
+        if self.emergency_stopped && approve {
+            return Err("Shield emergency stop is active; cannot approve requests".into());
+        }
+        let rec = self
+            .records
+            .iter_mut()
+            .find(|r| r.approval_id == approval_id.trim())
+            .ok_or_else(|| format!("unknown approval_id '{approval_id}'"))?;
+        if rec.status != "pending" {
+            return Err(format!(
+                "approval '{approval_id}' cannot be resolved from status '{}'",
+                rec.status
+            ));
+        }
+        if approve && rec.requester_id.eq_ignore_ascii_case(approver) {
+            return Err("requester cannot self-approve an elevated/scoped request".into());
+        }
+        rec.approver_id = Some(approver.to_string());
+        if let Some(r) = reason.map(str::trim).filter(|s| !s.is_empty()) {
+            rec.reason = Some(bounded_redacted(r, 240));
+        }
+        if approve {
+            let raw_token = format!("shtok_{}", generate_random_hex(24));
+            rec.token_hash = Some(sha256_hex(&raw_token));
+            rec.status = "approved".into();
+            Ok((rec.clone(), Some(raw_token)))
+        } else {
+            rec.status = "denied".into();
+            Ok((rec.clone(), None))
+        }
+    }
+
+    pub fn revoke_approval(
+        &mut self,
+        approval_id: &str,
+        actor: &str,
+        reason: Option<&str>,
+        now_unix: u64,
+    ) -> std::result::Result<ScopedApprovalRecord, String> {
+        self.sweep_expired(now_unix);
+        let rec = self
+            .records
+            .iter_mut()
+            .find(|r| r.approval_id == approval_id.trim())
+            .ok_or_else(|| format!("unknown approval_id '{approval_id}'"))?;
+        if matches!(rec.status.as_str(), "consumed" | "denied" | "expired") {
+            return Err(format!(
+                "approval '{approval_id}' is already terminal ('{}')",
+                rec.status
+            ));
+        }
+        rec.status = "revoked".into();
+        rec.reason = Some(bounded_redacted(
+            reason.unwrap_or(&format!("revoked by {actor}")),
+            240,
+        ));
+        Ok(rec.clone())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn verify_and_consume(
+        &mut self,
+        approval_id: &str,
+        token: Option<&str>,
+        action: &str,
+        resource: &str,
+        scope: &str,
+        content_sha256: Option<&str>,
+        nonce: &str,
+        now_unix: u64,
+    ) -> std::result::Result<ScopedApprovalRecord, String> {
+        self.sweep_expired(now_unix);
+        if self.emergency_stopped {
+            return Err("Shield emergency stop is active; approval rejected".into());
+        }
+        let action_n = normalize_action(action)?;
+        let resource_n = normalize_resource(&action_n, resource)?;
+        let content_sha_n = normalize_optional_sha256(content_sha256)?;
+        let nonce_clean = nonce.trim();
+        if nonce_clean.is_empty() {
+            return Err("approval nonce is required".into());
+        }
+        if self.consumed_nonces.iter().any(|n| n == nonce_clean) {
+            return Err("approval nonce replay detected".into());
+        }
+        let idx = self
+            .records
+            .iter()
+            .position(|r| r.approval_id == approval_id.trim())
+            .ok_or_else(|| format!("unknown approval_id '{approval_id}'"))?;
+
+        let rec_snapshot = self.records[idx].clone();
+        if rec_snapshot.status != "approved" {
+            return Err(format!(
+                "approval '{}' is not active (status: '{}')",
+                rec_snapshot.approval_id, rec_snapshot.status
+            ));
+        }
+        if now_unix >= rec_snapshot.expires_at_unix {
+            self.records[idx].status = "expired".into();
+            return Err("approval has expired".into());
+        }
+        if let Some(expected_hash) = &rec_snapshot.token_hash {
+            let provided = token
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "approval token is required".to_string())?;
+            if sha256_hex(provided) != *expected_hash {
+                return Err("approval token mismatch".into());
+            }
+        }
+        if rec_snapshot.action != action_n {
+            return Err(format!(
+                "approval action mismatch: expected '{}', got '{}'",
+                rec_snapshot.action, action_n
+            ));
+        }
+        if rec_snapshot.resource != resource_n {
+            return Err(format!(
+                "approval resource mismatch: expected '{}', got '{}'",
+                rec_snapshot.resource, resource_n
+            ));
+        }
+        if rec_snapshot.scope != scope.trim() {
+            return Err(format!(
+                "approval scope mismatch: expected '{}', got '{}'",
+                rec_snapshot.scope,
+                scope.trim()
+            ));
+        }
+        if (rec_snapshot.content_sha256.is_some() || content_sha_n.is_some())
+            && rec_snapshot.content_sha256 != content_sha_n
+        {
+            return Err("approval content sha256 binding mismatch".into());
+        }
+        if rec_snapshot.nonce != nonce_clean {
+            return Err("approval nonce mismatch".into());
+        }
+        self.push_consumed_nonce(nonce_clean);
+        self.records[idx].status = "consumed".into();
+        Ok(self.records[idx].clone())
+    }
+
+    pub fn trigger_emergency_stop(&mut self, actor: &str, reason: &str, now_unix: u64) -> usize {
+        self.emergency_stopped = true;
+        self.emergency_reason = Some(bounded_redacted(reason, 240));
+        self.emergency_updated_at_unix = now_unix;
+        let mut revoked_count = 0usize;
+        for rec in &mut self.records {
+            if matches!(rec.status.as_str(), "pending" | "approved") {
+                rec.status = "revoked".into();
+                rec.reason = Some(bounded_redacted(
+                    &format!("emergency stop by {actor}: {reason}"),
+                    240,
+                ));
+                revoked_count += 1;
+            }
+        }
+        revoked_count
+    }
+
+    pub fn clear_emergency_stop(&mut self, _actor: &str, now_unix: u64) {
+        self.emergency_stopped = false;
+        self.emergency_reason = None;
+        self.emergency_updated_at_unix = now_unix;
+    }
+
+    pub fn list_records(&mut self, now_unix: u64) -> Vec<ScopedApprovalRecord> {
+        self.sweep_expired(now_unix);
+        self.records.clone()
+    }
+}
+
+// Audit entries legitimately carry actor/action/resource/effect/event/outcome/detail.
+#[allow(clippy::too_many_arguments)]
+fn append_approval_audit(
+    audit_path: Option<&Path>,
+    actor: &str,
+    action: &str,
+    resource: &str,
+    effect: Effect,
+    event: &str,
+    outcome: &str,
+    detail: Option<&str>,
+) {
+    let Some(path) = audit_path else {
+        return;
+    };
+    let dec = Decision {
+        action: action.to_string(),
+        resource: resource.to_string(),
+        effect,
+        rule_id: Some("shield-scoped-approval".into()),
+        reason: detail.unwrap_or(outcome).to_string(),
+        matched_rules: vec![("shield-scoped-approval".into(), effect)],
+        policy_version: POLICY_VERSION,
+    };
+    let _ = append_event(path, actor, &dec, event, outcome, detail);
+}
+
+pub fn request_scoped_approval(
+    store_path: &Path,
+    audit_path: Option<&Path>,
+    req: ScopedApprovalRequest,
+) -> std::result::Result<ScopedApprovalRecord, String> {
+    let now = now_unix_secs();
+    let rec =
+        ApprovalStore::with_locked_store(store_path, |store| store.request_approval(req, now))?;
+    append_approval_audit(
+        audit_path,
+        &rec.requester_id,
+        &rec.action,
+        &rec.resource,
+        Effect::Ask,
+        "approval-requested",
+        "pending",
+        Some(&format!("id={} scope={}", rec.approval_id, rec.scope)),
+    );
+    Ok(rec)
+}
+
+pub fn resolve_scoped_approval(
+    store_path: &Path,
+    audit_path: Option<&Path>,
+    approval_id: &str,
+    decision: &str,
+    approver_id: &str,
+    reason: Option<&str>,
+) -> std::result::Result<Value, String> {
+    let approve = match decision.trim().to_ascii_lowercase().as_str() {
+        "approve" | "approved" | "allow" => true,
+        "deny" | "denied" | "reject" => false,
+        _ => return Err("decision must be 'approve' or 'deny'".into()),
+    };
+    let now = now_unix_secs();
+    let (rec, token) = ApprovalStore::with_locked_store(store_path, |store| {
+        store.resolve_approval(approval_id, approve, approver_id, reason, now)
+    })?;
+    append_approval_audit(
+        audit_path,
+        approver_id,
+        &rec.action,
+        &rec.resource,
+        if approve { Effect::Allow } else { Effect::Deny },
+        "approval-resolved",
+        &rec.status,
+        Some(&format!("id={} scope={}", rec.approval_id, rec.scope)),
+    );
+    Ok(json!({
+        "record": rec.to_json(),
+        "approval_token": token,
+    }))
+}
+
+pub fn revoke_scoped_approval(
+    store_path: &Path,
+    audit_path: Option<&Path>,
+    approval_id: &str,
+    actor: &str,
+    reason: Option<&str>,
+) -> std::result::Result<ScopedApprovalRecord, String> {
+    let now = now_unix_secs();
+    let rec = ApprovalStore::with_locked_store(store_path, |store| {
+        store.revoke_approval(approval_id, actor, reason, now)
+    })?;
+    append_approval_audit(
+        audit_path,
+        actor,
+        &rec.action,
+        &rec.resource,
+        Effect::Deny,
+        "approval-revoked",
+        "revoked",
+        Some(&format!("id={}", rec.approval_id)),
+    );
+    Ok(rec)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn consume_scoped_approval(
+    store_path: &Path,
+    audit_path: Option<&Path>,
+    approval_id: &str,
+    token: Option<&str>,
+    action: &str,
+    resource: &str,
+    scope: &str,
+    content_sha256: Option<&str>,
+    nonce: &str,
+) -> std::result::Result<ScopedApprovalRecord, String> {
+    let now = now_unix_secs();
+    let res = ApprovalStore::with_locked_store(store_path, |store| {
+        store.verify_and_consume(
+            approval_id,
+            token,
+            action,
+            resource,
+            scope,
+            content_sha256,
+            nonce,
+            now,
+        )
+    });
+    match &res {
+        Ok(rec) => append_approval_audit(
+            audit_path,
+            rec.approver_id.as_deref().unwrap_or("shield"),
+            &rec.action,
+            &rec.resource,
+            Effect::Allow,
+            "approval-consumed",
+            "allowed",
+            Some(&format!("id={} scope={}", rec.approval_id, rec.scope)),
+        ),
+        Err(err_msg) => append_approval_audit(
+            audit_path,
+            "shield",
+            action,
+            resource,
+            Effect::Deny,
+            "approval-rejected",
+            "denied",
+            Some(&format!("id={approval_id} err={err_msg}")),
+        ),
+    }
+    res
+}
+
+pub fn emergency_stop_store(
+    store_path: &Path,
+    audit_path: Option<&Path>,
+    actor: &str,
+    reason: &str,
+) -> std::result::Result<Value, String> {
+    let now = now_unix_secs();
+    let revoked = ApprovalStore::with_locked_store(store_path, |store| {
+        Ok(store.trigger_emergency_stop(actor, reason, now))
+    })?;
+    append_approval_audit(
+        audit_path,
+        actor,
+        "shield.emergency_stop",
+        "all-active-approvals",
+        Effect::Deny,
+        "emergency-stop",
+        "stopped",
+        Some(&format!("revoked={revoked} reason={reason}")),
+    );
+    Ok(json!({
+        "emergency_stopped": true,
+        "revoked_count": revoked,
+        "updated_at_unix": now,
+    }))
+}
+
+pub fn list_scoped_approvals(store_path: &Path) -> std::result::Result<Value, String> {
+    let now = now_unix_secs();
+    ApprovalStore::with_locked_store(store_path, |store| {
+        let records = store
+            .list_records(now)
+            .into_iter()
+            .map(|r| r.to_json())
+            .collect::<Vec<_>>();
+        Ok(json!({
+            "emergency_stopped": store.emergency_stopped,
+            "emergency_reason": store.emergency_reason,
+            "records": records,
+        }))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1457,5 +2185,229 @@ mod tests {
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../config/shield-policy.example.json");
         let loaded = Policy::load(&p).expect("config/shield-policy.example.json must be valid");
         assert_eq!(loaded.hash(), Policy::default_policy().hash());
+    }
+
+    #[test]
+    fn scoped_approval_enforces_expiry_self_approval_sha256_binding_and_replay() {
+        let mut store = ApprovalStore::default();
+        let digest = sha256_hex("fn main() {}\n");
+        let req = ScopedApprovalRequest {
+            action: "fs.write".into(),
+            resource: "src/lib.rs".into(),
+            scope: "forge:write".into(),
+            requester_id: "agent-forge".into(),
+            duration_secs: 60,
+            risk: "medium".into(),
+            reversible: true,
+            content_sha256: Some(digest.clone()),
+        };
+        let rec = store.request_approval(req, 1000).unwrap();
+        assert_eq!(rec.status, "pending");
+
+        // Self-approval must fail.
+        assert!(store
+            .resolve_approval(&rec.approval_id, true, "agent-forge", None, 1001)
+            .is_err());
+
+        // Human approval issues raw token.
+        let (approved, token) = store
+            .resolve_approval(&rec.approval_id, true, "human-reviewer", Some("ok"), 1002)
+            .unwrap();
+        assert_eq!(approved.status, "approved");
+        let tok = token.expect("token");
+
+        // Mismatched content sha256 or path must fail without consuming.
+        let wrong_digest = sha256_hex("evil");
+        assert!(store
+            .verify_and_consume(
+                &rec.approval_id,
+                Some(&tok),
+                "fs.write",
+                "src/lib.rs",
+                "forge:write",
+                Some(&wrong_digest),
+                &rec.nonce,
+                1010,
+            )
+            .is_err());
+        assert!(store
+            .verify_and_consume(
+                &rec.approval_id,
+                Some(&tok),
+                "fs.write",
+                "src/other.rs",
+                "forge:write",
+                Some(&digest),
+                &rec.nonce,
+                1010,
+            )
+            .is_err());
+
+        // Exact match succeeds once.
+        let consumed = store
+            .verify_and_consume(
+                &rec.approval_id,
+                Some(&tok),
+                "fs.write",
+                "src/lib.rs",
+                "forge:write",
+                Some(&digest),
+                &rec.nonce,
+                1011,
+            )
+            .unwrap();
+        assert_eq!(consumed.status, "consumed");
+
+        // Replay must fail closed.
+        assert!(store
+            .verify_and_consume(
+                &rec.approval_id,
+                Some(&tok),
+                "fs.write",
+                "src/lib.rs",
+                "forge:write",
+                Some(&digest),
+                &rec.nonce,
+                1012,
+            )
+            .is_err());
+
+        // Expired request fails closed.
+        let req2 = ScopedApprovalRequest {
+            action: "net.request".into(),
+            resource: "https://example.com".into(),
+            scope: "net:outbound".into(),
+            requester_id: "agent-1".into(),
+            duration_secs: 10,
+            risk: "high".into(),
+            reversible: false,
+            content_sha256: None,
+        };
+        let rec2 = store.request_approval(req2, 2000).unwrap();
+        let (_, tok2) = store
+            .resolve_approval(&rec2.approval_id, true, "human", None, 2001)
+            .unwrap();
+        assert!(store
+            .verify_and_consume(
+                &rec2.approval_id,
+                tok2.as_deref(),
+                "net.request",
+                "https://example.com",
+                "net:outbound",
+                None,
+                &rec2.nonce,
+                2010,
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn scoped_approval_revocation_emergency_stop_and_persisted_audit_chain() {
+        let dir =
+            std::env::temp_dir().join(format!("orchestra-shield-scoped-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store_path = dir.join("approvals.json");
+        let audit_path = dir.join("shield-audit.jsonl");
+
+        let rec = request_scoped_approval(
+            &store_path,
+            Some(&audit_path),
+            ScopedApprovalRequest {
+                action: "fs.write".into(),
+                resource: "workspace/a.txt".into(),
+                scope: "forge:write".into(),
+                requester_id: "agent-a".into(),
+                duration_secs: 120,
+                risk: "low".into(),
+                reversible: true,
+                content_sha256: None,
+            },
+        )
+        .unwrap();
+        let resolved = resolve_scoped_approval(
+            &store_path,
+            Some(&audit_path),
+            &rec.approval_id,
+            "approve",
+            "human-a",
+            Some("looks safe"),
+        )
+        .unwrap();
+        let tok = resolved["approval_token"].as_str().unwrap().to_string();
+
+        // Revoke before consumption.
+        let revoked = revoke_scoped_approval(
+            &store_path,
+            Some(&audit_path),
+            &rec.approval_id,
+            "human-a",
+            Some("changed mind"),
+        )
+        .unwrap();
+        assert_eq!(revoked.status, "revoked");
+        assert!(consume_scoped_approval(
+            &store_path,
+            Some(&audit_path),
+            &rec.approval_id,
+            Some(&tok),
+            "fs.write",
+            "workspace/a.txt",
+            "forge:write",
+            None,
+            &rec.nonce,
+        )
+        .is_err());
+
+        // Emergency stop revokes active requests and blocks new requests.
+        let rec2 = request_scoped_approval(
+            &store_path,
+            Some(&audit_path),
+            ScopedApprovalRequest {
+                action: "shell.exec".into(),
+                resource: "ls".into(),
+                scope: "exec:bounded".into(),
+                requester_id: "agent-b".into(),
+                duration_secs: 60,
+                risk: "medium".into(),
+                reversible: true,
+                content_sha256: None,
+            },
+        )
+        .unwrap();
+        let stop = emergency_stop_store(&store_path, Some(&audit_path), "human-a", "halt").unwrap();
+        assert_eq!(stop["emergency_stopped"], true);
+        assert_eq!(stop["revoked_count"], 1);
+        assert!(request_scoped_approval(
+            &store_path,
+            Some(&audit_path),
+            ScopedApprovalRequest {
+                action: "fs.write".into(),
+                resource: "workspace/b.txt".into(),
+                scope: "forge:write".into(),
+                requester_id: "agent-b".into(),
+                duration_secs: 60,
+                risk: "low".into(),
+                reversible: true,
+                content_sha256: None,
+            },
+        )
+        .is_err());
+
+        // Audit chain must remain valid across all lifecycle events.
+        let listed = list_scoped_approvals(&store_path).unwrap();
+        assert_eq!(listed["emergency_stopped"], true);
+        assert_eq!(
+            listed["records"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["approval_id"] == rec2.approval_id)
+                .unwrap()["status"],
+            "revoked"
+        );
+        let audit_check = verify_audit(&audit_path).unwrap();
+        assert_eq!(audit_check["valid"], true);
+        assert!(audit_check["entries"].as_u64().unwrap() >= 5);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

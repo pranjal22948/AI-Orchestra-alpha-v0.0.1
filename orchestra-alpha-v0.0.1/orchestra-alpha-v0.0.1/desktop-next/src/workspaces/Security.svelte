@@ -1,60 +1,212 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { OctagonX, ShieldCheck, Lock, FileCheck2, AlertTriangle, RefreshCw, KeyRound, ShieldAlert } from 'lucide-svelte';
+  import {
+    OctagonX,
+    ShieldCheck,
+    Lock,
+    FileCheck2,
+    AlertTriangle,
+    RefreshCw,
+    KeyRound,
+    ShieldAlert,
+    CheckCircle2,
+    XCircle
+  } from 'lucide-svelte';
   import {
     emergencyStop,
     getAuditLog,
     getSentinelDiagnostics,
-    type AuditEntry,
-    type SentinelDiagnostics
+    type AuditEntry
   } from '../lib/services/backend';
-  import { SyntheticVaultBroker, type ScopedLease } from '../lib/utils/vault';
+  import {
+    BrowserVaultFallback,
+    buildIsolationMatrix,
+    isTauriRuntime,
+    listShieldApprovals,
+    requestShieldApproval,
+    resolveShieldApproval,
+    revokeShieldApproval,
+    triggerShieldEmergencyStop,
+    vaultIssueLease,
+    vaultListHandles,
+    vaultRevokeLease,
+    vaultVerifyLease,
+    type SentinelDiagnosticsExtended,
+    type ShieldApprovalItem,
+    type VaultHandleMeta,
+    type VaultLeaseRecord
+  } from '../lib/types/security';
   import { appStore } from '../lib/stores/app.svelte';
 
   let activeTab = $state<'overview' | 'sentinel' | 'vault' | 'policies' | 'audit' | 'approvals'>('overview');
   let auditEntries = $state<AuditEntry[]>([]);
-  let sentinel = $state<SentinelDiagnostics | null>(null);
+  let sentinel = $state<SentinelDiagnosticsExtended | null>(null);
   let loadingAudit = $state(false);
 
-  // Strictly synthetic credential broker (CONT-10 / CONT-26): never holds real user secrets.
-  const vaultBroker = new SyntheticVaultBroker();
-  const syntheticHandles = [
-    vaultBroker.registerSynthetic('Demo Ollama Loopback', 'ollama:loopback', 'api_key'),
-    vaultBroker.registerSynthetic('Demo Repo Read-Only', 'forge:read', 'ssh_key')
-  ];
-  let activeLeases = $state<ScopedLease[]>([]);
-  let vaultLog = $state<string>('No leases issued yet. All handles are synthetic references (cred://synthetic/...).');
+  // Synthetic Vault: uses trusted Rust Tauri IPC when available, with graceful browser-preview fallback.
+  const browserVault = new BrowserVaultFallback();
+  let vaultSource = $state<'tauri' | 'browser-preview'>('browser-preview');
+  let vaultHandles = $state<VaultHandleMeta[]>(browserVault.listHandles());
+  let activeLeases = $state<VaultLeaseRecord[]>([]);
+  let leaseSessionId = $state('ses-local-1');
+  let leaseOperation = $state('chat.infer');
+  let verifySessionId = $state('ses-local-1');
+  let verifyOperation = $state('chat.infer');
+  let vaultLog = $state<string>(
+    'No leases issued yet. All handles are synthetic references (cred://synthetic/...).'
+  );
 
-  function issueSyntheticLease(handle: string, scope: string) {
-    const lease = vaultBroker.issueLease(handle, scope, 60_000);
-    activeLeases = [lease, ...activeLeases.slice(0, 5)];
-    vaultLog = `Issued 60s scoped lease ${lease.leaseId} for ${handle} (nonce ${lease.nonce}).`;
+  // Interactive Shield Approval Preview Queue (default-deny).
+  let shieldApprovals = $state<ShieldApprovalItem[]>([]);
+  let emergencyStopped = $state(false);
+  let approvalError = $state<string | null>(null);
+
+  let isolationMatrix = $derived(sentinel ? buildIsolationMatrix(sentinel) : []);
+  let pendingCount = $derived(
+    shieldApprovals.filter((a) => a.status === 'pending').length +
+      appStore.approvals.filter((a) => a.status === 'pending').length
+  );
+
+  async function refreshVault() {
+    try {
+      const res = await vaultListHandles(browserVault);
+      vaultSource = res.source;
+      vaultHandles = res.handles;
+      activeLeases = res.leases.slice(0, 8);
+    } catch {
+      vaultSource = 'browser-preview';
+      vaultHandles = browserVault.listHandles();
+    }
   }
 
-  function testLeaseUse(lease: ScopedLease) {
-    const res = vaultBroker.authorizeUse(lease.leaseId, lease.actionScope, lease.nonce);
-    vaultLog = res.ok
-      ? `Authorized single-use nonce for ${lease.leaseId} (${lease.actionScope}). A second attempt will trigger replay protection.`
-      : `Rejected ${lease.leaseId}: ${res.reason}.`;
+  async function issueSyntheticLease(handle: string, scope: string) {
+    try {
+      const res = await vaultIssueLease(
+        browserVault,
+        handle,
+        scope,
+        leaseSessionId,
+        leaseOperation,
+        60
+      );
+      vaultSource = res.source;
+      activeLeases = [res.lease, ...activeLeases.filter((l) => l.lease_id !== res.lease.lease_id)].slice(0, 8);
+      verifySessionId = res.lease.session_id;
+      verifyOperation = res.lease.operation;
+      vaultLog = `Issued 60s scoped lease ${res.lease.lease_id} for ${handle} (session=${res.lease.session_id}, op=${res.lease.operation}, nonce=${res.lease.nonce}).`;
+    } catch (e) {
+      vaultLog = `Lease issuance rejected: ${e instanceof Error ? e.message : String(e)}`;
+    }
   }
 
-  function revokeSyntheticLease(leaseId: string) {
-    vaultBroker.revokeLease(leaseId);
-    activeLeases = activeLeases.map((l) => (l.leaseId === leaseId ? { ...l, revoked: true } : l));
-    vaultLog = `Revoked lease ${leaseId}. Subsequent use is denied.`;
+  async function testLeaseUse(lease: VaultLeaseRecord) {
+    const res = await vaultVerifyLease(
+      browserVault,
+      lease.lease_id,
+      lease.scope,
+      verifySessionId,
+      verifyOperation,
+      lease.nonce
+    );
+    if (res.ok) {
+      activeLeases = activeLeases.map((l) =>
+        l.lease_id === lease.lease_id ? { ...l, used: true } : l
+      );
+      vaultLog = `Authorized single-use nonce for ${lease.lease_id} (${lease.scope}, session=${verifySessionId}, op=${verifyOperation}). A second attempt will trigger replay protection.`;
+    } else {
+      vaultLog = `Rejected ${lease.lease_id}: ${res.reason}.`;
+    }
+  }
+
+  async function revokeSyntheticLease(leaseId: string) {
+    try {
+      await vaultRevokeLease(browserVault, leaseId);
+      activeLeases = activeLeases.map((l) => (l.lease_id === leaseId ? { ...l, revoked: true } : l));
+      vaultLog = `Revoked lease ${leaseId}. Subsequent use is denied.`;
+    } catch (e) {
+      vaultLog = `Revoke failed: ${e instanceof Error ? e.message : String(e)}`;
+    }
   }
 
   async function refreshSentinel() {
     try {
-      sentinel = await getSentinelDiagnostics();
+      sentinel = (await getSentinelDiagnostics()) as SentinelDiagnosticsExtended;
     } catch {
       sentinel = null;
     }
   }
 
+  async function refreshApprovals() {
+    approvalError = null;
+    try {
+      const res = await listShieldApprovals();
+      emergencyStopped = res.emergencyStopped;
+      if (isTauriRuntime() || res.records.length > 0) {
+        shieldApprovals = res.records;
+      }
+    } catch (e) {
+      approvalError = `Failed to load Shield approvals: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+
+  async function createPreviewApproval() {
+    approvalError = null;
+    try {
+      const item = await requestShieldApproval(
+        'fs.write',
+        'workspace/notes/summary.md',
+        'forge:write',
+        'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+        true
+      );
+      shieldApprovals = [item, ...shieldApprovals.filter((x) => x.approval_id !== item.approval_id)].slice(0, 12);
+    } catch (e) {
+      approvalError = `Approval request rejected: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+
+  async function decideApproval(id: string, decision: 'approve' | 'deny') {
+    approvalError = null;
+    try {
+      const res = await resolveShieldApproval(id, decision);
+      shieldApprovals = shieldApprovals.map((item) =>
+        item.approval_id === id
+          ? {
+              ...item,
+              status: res.status,
+              approver_id: 'human-operator',
+              reason: decision === 'approve' ? 'Explicitly approved by operator' : 'Denied by default-deny operator review'
+            }
+          : item
+      );
+    } catch (e) {
+      approvalError = `Approval resolution failed: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+
+  async function revokeApprovalItem(id: string) {
+    approvalError = null;
+    try {
+      await revokeShieldApproval(id, 'Revoked by operator');
+      shieldApprovals = shieldApprovals.map((item) =>
+        item.approval_id === id
+          ? { ...item, status: 'revoked', reason: 'Revoked by operator' }
+          : item
+      );
+    } catch (e) {
+      approvalError = `Approval revocation failed: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+
+  function decideStoreApproval(id: string, decision: 'approved' | 'denied') {
+    const rec = appStore.approvals.find((a) => a.id === id);
+    if (rec) rec.status = decision;
+  }
+
   const policies = [
     { id: 'pol-det', scope: 'deterministic_zero_llm', effect: 'allow', note: 'Bounded arithmetic; 512 MiB OOM floor' },
     { id: 'pol-local', scope: 'ollama:loopback', effect: 'allow', note: 'Loopback-only Ollama with Shield audit logging' },
+    { id: 'pol-forge', scope: 'fs.write (rel_path + sha256)', effect: 'ask', note: 'Requires single-use human approval bound to exact path and content digest' },
     { id: 'pol-wf', scope: 'workflow:import', effect: 'deny', note: 'Imported permissions always forced false' },
     { id: 'pol-shell', scope: 'ipc:execute_shell', effect: 'deny', note: 'Command does not exist (narrow typed IPC only)' },
     { id: 'pol-fs', scope: 'ipc:arbitrary_fs', effect: 'deny', note: 'No arbitrary filesystem commands exposed' }
@@ -74,12 +226,31 @@
   onMount(() => {
     void refreshAudit();
     void refreshSentinel();
+    void refreshVault();
+    void refreshApprovals();
   });
 
   async function triggerStop() {
-    await emergencyStop();
-    appStore.busy = false;
-    appStore.statusText = 'Emergency Stop';
+    approvalError = null;
+    try {
+      const stopRes = await triggerShieldEmergencyStop('user_emergency_stop');
+      emergencyStopped = Boolean(stopRes.emergency_stopped);
+      await emergencyStop();
+      if (isTauriRuntime()) {
+        await refreshApprovals();
+      } else {
+        shieldApprovals = shieldApprovals.map((a) =>
+          a.status === 'pending' || a.status === 'approved'
+            ? { ...a, status: 'revoked', reason: 'Emergency Stop activated' }
+            : a
+        );
+      }
+      appStore.busy = false;
+      appStore.statusText = 'Emergency Stop';
+      void refreshAudit();
+    } catch (e) {
+      approvalError = `Emergency Stop error: ${e instanceof Error ? e.message : String(e)}`;
+    }
   }
 </script>
 
@@ -89,7 +260,7 @@
       <div>
         <h1 class="text-[22px] font-semibold">Security & Trust Center</h1>
         <p class="text-[13.5px] text-[var(--text-secondary)]">
-          Shield authorization, enforced IPC boundaries, and live audit records.
+          Shield authorization, honest isolation boundaries, synthetic Vault leases, and live audit records.
         </p>
       </div>
       <button
@@ -103,6 +274,15 @@
       </button>
     </div>
 
+    {#if approvalError}
+      <div
+        data-testid="shield-error-banner"
+        class="p-3 rounded-xl border border-[var(--error)]/60 bg-[var(--surface)] text-[12.5px] text-[var(--error)] mono"
+      >
+        {approvalError}
+      </div>
+    {/if}
+
     <div class="flex flex-wrap gap-1 border-b border-[var(--border)]">
       {#each [['overview', 'Overview'], ['sentinel', 'Sentinel & Isolation'], ['vault', 'Synthetic Vault'], ['policies', 'Policy Rules'], ['audit', 'Audit Log'], ['approvals', 'Pending Approvals']] as [id, label]}
         <button
@@ -112,6 +292,8 @@
             activeTab = id as typeof activeTab;
             if (id === 'audit') void refreshAudit();
             if (id === 'sentinel') void refreshSentinel();
+            if (id === 'vault') void refreshVault();
+            if (id === 'approvals') void refreshApprovals();
           }}
           class="px-3.5 h-9 text-[13px] font-medium border-b-2 transition-colors cursor-pointer {activeTab === id
             ? 'border-[var(--accent)] text-[var(--text)]'
@@ -121,7 +303,7 @@
           {#if id === 'audit'}
             <span class="ml-1 mono text-[11px] text-[var(--text-muted)]">({auditEntries.length})</span>
           {:else if id === 'approvals'}
-            <span class="ml-1 mono text-[11px] text-[var(--text-muted)]">({appStore.approvals.filter((a) => a.status === 'pending').length})</span>
+            <span class="ml-1 mono text-[11px] text-[var(--text-muted)]">({pendingCount})</span>
           {/if}
         </button>
       {/each}
@@ -133,7 +315,7 @@
         <p class="text-[13px] text-[var(--text-secondary)] leading-relaxed">
           Shield is a process authorization mechanism, not a complete operating-system sandbox.
           Strict OS Sandbox Mode remains <strong class="text-[var(--text)]">disabled</strong> until full execution-path isolation is verified.
-          No raw secrets or credentials are exposed to frontend state or models.
+          No raw secrets or credentials are exposed to frontend state, Vault handles, or models.
         </p>
       </div>
 
@@ -144,7 +326,7 @@
             Default-Deny Policy
           </div>
           <div class="text-[12.5px] text-[var(--text-secondary)]">
-            Ordered allow / ask / deny rules enforced in Rust <span class="mono">orchestra-core</span>.
+            Ordered allow / ask / deny rules with single-use scoped approvals enforced in Rust <span class="mono">orchestra-core</span>.
           </div>
         </div>
         <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)]">
@@ -159,10 +341,10 @@
         <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)]">
           <div class="flex items-center gap-2 text-[13.5px] font-medium mb-1">
             <AlertTriangle class="w-4 h-4 text-[var(--warning)]" />
-            Vault & Isolation
+            Synthetic Vault & Isolation
           </div>
           <div class="text-[12.5px] text-[var(--text-secondary)]">
-            Synthetic lease broker ready for testing; real OS keychain / KeePassXC remains disabled until approved.
+            Opaque <span class="mono">cred://synthetic/...</span> leases bound to session & operation; real OS keychains stay untouched.
           </div>
         </div>
       </div>
@@ -172,7 +354,7 @@
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-2 text-[14px] font-semibold">
               <ShieldAlert class="w-4 h-4 text-[var(--accent)]" />
-              Sentinel Read-Only Diagnostics & Bubblewrap Probe
+              Sentinel Read-Only Diagnostics & Execution-Path Isolation Matrix
             </div>
             <button
               type="button"
@@ -197,7 +379,7 @@
                   {sentinel.bwrapInstalled ? `${sentinel.bwrapVersion ?? 'installed'} · ${sentinel.bwrapProbeOk ? 'probe PASS' : 'probe blocked'}` : 'not found'}
                 </div>
               </div>
-              <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--bg)]">
+              <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--bg)]" data-testid="sentinel-strict-mode">
                 <div class="text-[var(--text-muted)]">Strict OS Sandbox</div>
                 <div class="text-[var(--warning)] font-semibold mt-0.5">
                   {sentinel.strictSandboxMode ? 'ENABLED' : 'DISABLED (honest boundary)'}
@@ -209,12 +391,39 @@
               </div>
               <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--bg)]">
                 <div class="text-[var(--text-muted)]">Rootless Container</div>
-                <div class="text-[var(--text)] mt-0.5">podman: {sentinel.podmanInstalled ? 'detected' : 'absent'}</div>
+                <div class="text-[var(--text)] mt-0.5">podman: {sentinel.podmanInstalled ? 'detected (unused)' : 'absent'}</div>
               </div>
               <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--bg)]">
                 <div class="text-[var(--text-muted)]">Polkit / Audit Chain</div>
                 <div class="text-[var(--text)] mt-0.5">pkexec: {sentinel.polkitPresent ? 'present (unused)' : 'absent'} · audit: {sentinel.auditChainPresent ? 'active' : 'empty'}</div>
               </div>
+            </div>
+
+            <div class="rounded-lg border border-[var(--border)] overflow-hidden">
+              <table class="w-full text-[12px]" data-testid="sentinel-isolation-matrix">
+                <thead class="bg-[var(--elevated)] text-[var(--text-muted)] text-[11px] uppercase tracking-wider">
+                  <tr>
+                    <th class="text-left px-3 py-2">Layer</th>
+                    <th class="text-left px-3 py-2">State</th>
+                    <th class="text-left px-3 py-2">Enforcement</th>
+                    <th class="text-left px-3 py-2">Honest Boundary</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[var(--border)]">
+                  {#each isolationMatrix as row}
+                    <tr>
+                      <td class="px-3 py-2 font-medium text-[var(--text)]">{row.layer}</td>
+                      <td class="px-3 py-2 mono text-[11.5px] text-[var(--text-secondary)]">{row.state}</td>
+                      <td class="px-3 py-2 mono text-[11px]">
+                        <span class="px-2 py-0.5 rounded bg-[var(--elevated)] {row.enforced ? 'text-[var(--success)]' : 'text-[var(--warning)]'}">
+                          {row.enforced ? 'enforced' : 'not enforced'}
+                        </span>
+                      </td>
+                      <td class="px-3 py-2 text-[var(--text-secondary)]">{row.note}</td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
             </div>
             <p class="text-[12px] text-[var(--text-secondary)]">{sentinel.note}</p>
           {:else}
@@ -237,15 +446,42 @@
     {:else if activeTab === 'vault'}
       <div class="space-y-4">
         <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] space-y-3">
-          <div class="flex items-center gap-2 text-[14px] font-semibold">
-            <KeyRound class="w-4 h-4 text-[var(--accent)]" />
-            Synthetic Vault Lease Broker (Zero Raw Secrets)
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2 text-[14px] font-semibold">
+              <KeyRound class="w-4 h-4 text-[var(--accent)]" />
+              Synthetic Vault Lease Broker (Zero Raw Secrets)
+            </div>
+            <span class="mono text-[11px] px-2.5 py-0.5 rounded-full border border-[var(--border)] bg-[var(--bg)] text-[var(--text-secondary)]">
+              backend: {vaultSource === 'tauri' ? 'Rust Vault IPC ($ORCHESTRA_DATA_ROOT/Vault)' : 'Browser Preview Fallback'}
+            </span>
           </div>
           <p class="text-[12.5px] text-[var(--text-secondary)]">
-            Demonstrates opaque <span class="mono">cred://synthetic/...</span> handles, 60-second TTL leases, single-use nonce replay protection, and revocation. Real user credentials are never stored here.
+            Issues opaque <span class="mono">cred://synthetic/...</span> handles with TTL expiration, explicit revocation, <span class="mono">session_id</span> + <span class="mono">operation</span> binding, and single-use nonce replay rejection. Real user credentials and OS keychains are never touched.
           </p>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[12px]">
+            <label class="space-y-1">
+              <span class="text-[var(--text-muted)] mono text-[11px]">Issue Session Binding (session_id)</span>
+              <input
+                type="text"
+                bind:value={leaseSessionId}
+                data-testid="vault-session-input"
+                class="w-full h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] mono text-[12px] text-[var(--text)]"
+              />
+            </label>
+            <label class="space-y-1">
+              <span class="text-[var(--text-muted)] mono text-[11px]">Issue Operation Binding (operation)</span>
+              <input
+                type="text"
+                bind:value={leaseOperation}
+                data-testid="vault-operation-input"
+                class="w-full h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] mono text-[12px] text-[var(--text)]"
+              />
+            </label>
+          </div>
+
           <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            {#each syntheticHandles as h}
+            {#each vaultHandles as h}
               <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--bg)] flex items-center justify-between gap-2">
                 <div class="min-w-0">
                   <div class="text-[12.5px] font-medium truncate">{h.label}</div>
@@ -263,16 +499,38 @@
               </div>
             {/each}
           </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[12px]">
+            <label class="space-y-1">
+              <span class="text-[var(--text-muted)] mono text-[11px]">Verify Against Session</span>
+              <input
+                type="text"
+                bind:value={verifySessionId}
+                class="w-full h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] mono text-[12px] text-[var(--text)]"
+              />
+            </label>
+            <label class="space-y-1">
+              <span class="text-[var(--text-muted)] mono text-[11px]">Verify Against Operation</span>
+              <input
+                type="text"
+                bind:value={verifyOperation}
+                class="w-full h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] mono text-[12px] text-[var(--text)]"
+              />
+            </label>
+          </div>
+
           <div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] mono text-[11.5px] text-[var(--text-secondary)]" data-testid="vault-status-log">
             {vaultLog}
           </div>
           {#if activeLeases.length > 0}
             <div class="space-y-1.5">
               {#each activeLeases as l}
-                <div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] flex flex-wrap items-center justify-between gap-2 mono text-[11.5px]">
+                <div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] flex flex-wrap items-center justify-between gap-2 mono text-[11px]">
                   <div>
-                    <span class="text-[var(--text)]">{l.leaseId}</span>
-                    <span class="text-[var(--text-muted)]"> · {l.actionScope} · {l.revoked ? 'REVOKED' : 'active'}</span>
+                    <span class="text-[var(--text)]">{l.lease_id}</span>
+                    <span class="text-[var(--text-muted)]">
+                      · {l.scope} · ses={l.session_id} · op={l.operation} · {l.revoked ? 'REVOKED' : l.used ? 'CONSUMED' : 'active'}
+                    </span>
                   </div>
                   <div class="flex items-center gap-1.5">
                     <button
@@ -284,7 +542,7 @@
                     </button>
                     <button
                       type="button"
-                      onclick={() => revokeSyntheticLease(l.leaseId)}
+                      onclick={() => revokeSyntheticLease(l.lease_id)}
                       disabled={l.revoked}
                       class="h-7 px-2 rounded border border-[var(--error)]/60 text-[var(--error)] hover:bg-[var(--elevated)] text-[11px] cursor-pointer disabled:opacity-40"
                     >
@@ -372,11 +630,138 @@
         {/if}
       </div>
     {:else}
-      <div class="p-6 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-center space-y-1.5">
-        <div class="text-[14px] font-medium text-[var(--text)]">No pending approvals</div>
-        <p class="text-[12.5px] text-[var(--text-secondary)]">
-          Elevated or side-effecting operations appear here with exact scope, target, and risk before execution.
-        </p>
+      <div class="space-y-4">
+        <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div class="text-[14px] font-semibold">Shield Scoped Approval Preview Queue (Default-Deny)</div>
+            <p class="text-[12.5px] text-[var(--text-secondary)]">
+              Every side-effecting request displays exact action, target resource, scope, duration, risk, and reversibility before execution.
+              {emergencyStopped ? ' · EMERGENCY STOP ACTIVE' : ''}
+            </p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              onclick={refreshApprovals}
+              class="h-8 px-3 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] text-[12px] cursor-pointer"
+            >
+              Refresh
+            </button>
+            <button
+              type="button"
+              data-testid="shield-preview-approval-btn"
+              onclick={createPreviewApproval}
+              class="h-8 px-3 rounded-lg border border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] text-[12px] cursor-pointer"
+            >
+              Preview Sample Request
+            </button>
+          </div>
+        </div>
+
+        {#if shieldApprovals.length === 0 && appStore.approvals.length === 0}
+          <div class="p-6 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-center space-y-1.5">
+            <div class="text-[14px] font-medium text-[var(--text)]">No pending approvals (default-deny active)</div>
+            <p class="text-[12.5px] text-[var(--text-secondary)]">
+              Elevated or Forge write operations appear here with exact scope, SHA-256 digest binding, duration, risk, and reversibility.
+            </p>
+          </div>
+        {:else}
+          <div class="space-y-2.5" data-testid="shield-approval-queue">
+            {#each shieldApprovals as item}
+              <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 mono text-[12px]">
+                    <span class="font-semibold text-[var(--text)]">{item.action}</span>
+                    <span class="px-2 py-0.5 rounded bg-[var(--elevated)] text-[11px] {item.risk === 'high' || item.risk === 'critical' ? 'text-[var(--error)]' : item.risk === 'medium' ? 'text-[var(--warning)]' : 'text-[var(--success)]'}">
+                      risk: {item.risk}
+                    </span>
+                    <span class="px-2 py-0.5 rounded bg-[var(--elevated)] text-[11px] text-[var(--text-secondary)]">
+                      {item.reversible ? 'reversible' : 'irreversible (no rollback guarantee)'}
+                    </span>
+                    <span class="px-2 py-0.5 rounded bg-[var(--elevated)] text-[11px] text-[var(--accent)]">
+                      {item.status}
+                    </span>
+                  </div>
+                  {#if item.status === 'pending'}
+                    <div class="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onclick={() => decideApproval(item.approval_id, 'approve')}
+                        class="h-7 px-2.5 rounded border border-[var(--success)]/60 text-[var(--success)] hover:bg-[var(--elevated)] text-[11.5px] flex items-center gap-1 cursor-pointer"
+                      >
+                        <CheckCircle2 class="w-3.5 h-3.5" />
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        onclick={() => decideApproval(item.approval_id, 'deny')}
+                        class="h-7 px-2.5 rounded border border-[var(--error)]/60 text-[var(--error)] hover:bg-[var(--elevated)] text-[11.5px] flex items-center gap-1 cursor-pointer"
+                      >
+                        <XCircle class="w-3.5 h-3.5" />
+                        Deny
+                      </button>
+                    </div>
+                  {:else if item.status === 'approved'}
+                    <button
+                      type="button"
+                      onclick={() => revokeApprovalItem(item.approval_id)}
+                      class="h-7 px-2.5 rounded border border-[var(--error)]/60 text-[var(--error)] hover:bg-[var(--elevated)] text-[11.5px] cursor-pointer"
+                    >
+                      Revoke
+                    </button>
+                  {/if}
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-[11.5px] mono text-[var(--text-secondary)]">
+                  <div>resource: <span class="text-[var(--text)]">{item.resource}</span></div>
+                  <div>scope: <span class="text-[var(--text)]">{item.scope}</span></div>
+                  <div>duration: <span class="text-[var(--text)]">{Math.max(0, item.expires_at_unix - item.created_at_unix)}s</span></div>
+                  <div>id: <span class="text-[var(--text)]">{item.approval_id}</span></div>
+                </div>
+                {#if item.content_sha256}
+                  <div class="mono text-[11px] text-[var(--text-muted)] truncate">
+                    sha256 binding: {item.content_sha256}
+                  </div>
+                {/if}
+                {#if item.reason}
+                  <div class="text-[12px] text-[var(--text-secondary)]">note: {item.reason}</div>
+                {/if}
+              </div>
+            {/each}
+
+            {#each appStore.approvals as ap}
+              <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="mono text-[12px]">
+                    <span class="font-semibold text-[var(--text)]">{ap.action}</span>
+                    <span class="ml-2 text-[var(--warning)]">risk: {ap.risk}</span>
+                    <span class="ml-2 text-[var(--accent)]">[{ap.status}]</span>
+                  </div>
+                  {#if ap.status === 'pending'}
+                    <div class="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onclick={() => decideStoreApproval(ap.id, 'approved')}
+                        class="h-7 px-2.5 rounded border border-[var(--success)]/60 text-[var(--success)] text-[11.5px] cursor-pointer"
+                      >
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        onclick={() => decideStoreApproval(ap.id, 'denied')}
+                        class="h-7 px-2.5 rounded border border-[var(--error)]/60 text-[var(--error)] text-[11.5px] cursor-pointer"
+                      >
+                        Deny
+                      </button>
+                    </div>
+                  {/if}
+                </div>
+                <div class="mono text-[11.5px] text-[var(--text-secondary)]">
+                  target: {ap.target} · scope: {ap.scope} · duration: {ap.duration}
+                </div>
+              </div>
+            {/each}
+          </div>
+        {/if}
       </div>
     {/if}
   </div>

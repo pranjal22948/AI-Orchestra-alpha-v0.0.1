@@ -2,6 +2,7 @@
   import {
     Activity,
     ArrowUpRight,
+    Code2,
     Cpu,
     MessageSquare,
     Network,
@@ -20,13 +21,13 @@
     {
       id: 'chat',
       title: 'AI Chat',
-      desc: 'Full-height Claude-style conversation with deterministic routing and Shield-gated local models.',
+      desc: 'Project-grouped conversations, inline edit/resend, deterministic routing, and Shield-gated local models.',
       icon: MessageSquare
     },
     {
       id: 'automation',
       title: 'Automation Studio',
-      desc: 'Svelte Flow visual DAG editor executing orchestra-workflow/2.1 graphs.',
+      desc: 'Svelte Flow visual DAG editor executing typed orchestra-workflow/2.1 graphs.',
       icon: Workflow
     },
     {
@@ -38,14 +39,20 @@
     {
       id: 'compute',
       title: 'Compute & AIE',
-      desc: 'LM Studio-style model lab with ECharts VRAM / RAM / SSD allocation.',
+      desc: 'Model lab with GGUF header inspection, memory allocation, and inference planning.',
       icon: Cpu
     },
     {
       id: 'observatory',
       title: 'Observatory',
-      desc: 'Live ECharts time-series telemetry with crosshair tooltips and bounded ring buffers.',
+      desc: 'Live ECharts telemetry, per-process RSS/PSS memory breakdown, and frame-time profiling.',
       icon: Activity
+    },
+    {
+      id: 'developer',
+      title: 'Forge Workspace',
+      desc: 'Multi-tab code editor, colorized Git diff, and Shield-approved file write & commit.',
+      icon: Code2
     },
     {
       id: 'security',
@@ -67,21 +74,21 @@
           Local-first intelligence, deterministic workflows, and verified hardware-aware routing.
         </p>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         <button
           type="button"
           onclick={() => {
             appStore.createConversation();
             appStore.workspace = 'chat';
           }}
-          class="h-9 px-4 rounded-lg bg-[var(--accent)] text-[#0b0c0f] font-medium text-[13px] hover:opacity-90 transition-opacity cursor-pointer"
+          class="h-9 px-4 rounded-lg bg-[var(--accent)] text-[var(--on-accent)] font-medium text-[13px] hover:opacity-90 motion-control cursor-pointer"
         >
           New Conversation
         </button>
         <button
           type="button"
           onclick={() => (appStore.workspace = 'automation')}
-          class="h-9 px-4 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--hover)] text-[13px] font-medium cursor-pointer"
+          class="h-9 px-4 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--hover)] text-[13px] font-medium motion-control cursor-pointer"
         >
           Open Studio
         </button>
@@ -94,7 +101,7 @@
         <button
           type="button"
           onclick={() => (appStore.workspace = tile.id)}
-          class="group text-left p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--elevated)] hover:border-[var(--accent)]/60 transition-colors cursor-pointer"
+          class="group text-left p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--elevated)] hover:border-[var(--accent)]/60 motion-control cursor-pointer"
         >
           <div class="flex items-center justify-between mb-2.5">
             <div
@@ -125,11 +132,11 @@
             {(appStore.hardware.availableRamMib / 1024).toFixed(1)} GiB / {(appStore.hardware.totalRamMib / 1024).toFixed(1)} GiB
           </dd>
           <dt class="text-[var(--text-secondary)]">Accelerator</dt>
-          <dd class="mono text-right text-[var(--text)]">
+          <dd class="mono text-right text-[var(--text)] truncate">
             {appStore.hardware.gpuName ?? 'CPU-only / No discrete GPU'}
           </dd>
           <dt class="text-[var(--text-secondary)]">Active Model</dt>
-          <dd class="mono text-right text-[var(--accent)]">{appStore.selectedModel}</dd>
+          <dd class="mono text-right text-[var(--accent)] truncate">{appStore.selectedModel}</dd>
           <dt class="text-[var(--text-secondary)]">Pending Approvals</dt>
           <dd class="mono text-right text-[var(--text)]">
             {appStore.approvals.filter((a) => a.status === 'pending').length}
@@ -149,11 +156,16 @@
                 appStore.activeConversationId = conv.id;
                 appStore.workspace = 'chat';
               }}
-              class="w-full flex items-center justify-between px-3 py-2 rounded-lg hover:bg-[var(--hover)] text-[13px] transition-colors cursor-pointer"
+              class="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg hover:bg-[var(--hover)] text-[13px] motion-control cursor-pointer"
             >
               <span class="truncate text-[var(--text)]">{conv.title}</span>
-              <span class="mono text-[11px] text-[var(--text-muted)]">
-                {conv.messages.length} msg
+              <span class="flex items-center gap-2 shrink-0">
+                <span class="text-[11px] px-1.5 py-0.5 rounded bg-[var(--elevated)] border border-[var(--border)] text-[var(--text-muted)]">
+                  {appStore.getConversationFolder(conv.id)}
+                </span>
+                <span class="mono text-[11px] text-[var(--text-muted)]">
+                  {conv.messages.length} msg
+                </span>
               </span>
             </button>
           {/each}

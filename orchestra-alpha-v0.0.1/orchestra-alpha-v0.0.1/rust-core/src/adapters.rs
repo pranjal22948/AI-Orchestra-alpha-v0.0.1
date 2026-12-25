@@ -836,12 +836,71 @@ pub fn status(root: Option<&Path>, probe: bool, opencode_url: &str) -> Value {
         "tools": tools,
         "colab_mcp": colab_mcp,
         "endpoints": endpoints,
+        "opencode_adapter": opencode_adapter_status(opencode_url, false, false),
+        "openclaw_adapter": crate::openclaw::openclaw_status(None, false),
         "summary": {
             "detected_tools": detected_tools,
             "reachable_local_endpoints": reachable_endpoints,
             "verified_end_to_end": false,
+            "external_adapters_disabled_by_default": true,
         },
         "note": "Discovery uses documented CLI/HTTP/config interfaces only. Detection or reachability is not end-to-end verification.",
+    })
+}
+
+/// Honest OpenCode adapter status: disabled by default until explicitly enabled,
+/// loopback-only, and never claims end-to-end verification from mere probing.
+pub fn opencode_adapter_status(base_url: &str, enabled: bool, probe: bool) -> Value {
+    let loopback_res = loopback_base(base_url);
+    let loopback_ok = loopback_res.is_ok();
+    let auth_configured = opencode_auth_header().is_some();
+    let probe_info = if enabled && probe && loopback_ok {
+        probe_opencode_api(base_url, opencode_auth_header().as_deref(), 1500)
+    } else {
+        json!({
+            "reachable": false,
+            "verified": false,
+            "auth_required": false,
+        })
+    };
+    let configured = enabled && loopback_ok && auth_configured;
+    let status = if !enabled {
+        "disabled_by_default"
+    } else if !loopback_ok {
+        "blocked_non_loopback"
+    } else if !auth_configured {
+        "not_configured_missing_auth"
+    } else if probe_info["verified"] == true {
+        "reachable_unverified"
+    } else {
+        "configured_unreachable"
+    };
+    json!({
+        "adapter": OPENCODE_ADAPTER_ID,
+        "enabled": enabled,
+        "disabled_by_default": true,
+        "configured": configured,
+        "auth_configured": auth_configured,
+        "endpoint": base_url.trim(),
+        "loopback_only": loopback_ok,
+        "reachable": probe_info["reachable"],
+        "verified_end_to_end": false,
+        "status": status,
+        "error": loopback_res.err(),
+    })
+}
+
+/// Bounded Nexus specialist coordination & external adapter status (First Ideology:
+/// single shared local model, max 2 active slots, external adapters disabled by default).
+pub fn nexus_capabilities_json(_root: Option<&Path>) -> Value {
+    json!({
+        "nexus": "orchestra-nexus/2.0",
+        "first_ideology": true,
+        "shared_local_model_only": true,
+        "max_concurrent_slots": 2,
+        "opencode": opencode_adapter_status("http://127.0.0.1:4099", false, false),
+        "openclaw": crate::openclaw::openclaw_status(None, false),
+        "verified_end_to_end": false,
     })
 }
 
@@ -1520,5 +1579,26 @@ mod tests {
         assert_eq!(seen[0]["text"], "Hi ");
         assert_eq!(seen[1]["text"], "there!");
         assert_eq!(seen[2]["kind"], "completed");
+    }
+
+    #[test]
+    fn opencode_and_nexus_stay_disabled_by_default_and_loopback_only() {
+        let off = opencode_adapter_status("http://127.0.0.1:4099", false, true);
+        assert_eq!(off["enabled"], false);
+        assert_eq!(off["disabled_by_default"], true);
+        assert_eq!(off["configured"], false);
+        assert_eq!(off["reachable"], false);
+        assert_eq!(off["status"], "disabled_by_default");
+        assert_eq!(off["verified_end_to_end"], false);
+
+        let remote = opencode_adapter_status("https://evil.example:4099", true, true);
+        assert_eq!(remote["loopback_only"], false);
+        assert_eq!(remote["status"], "blocked_non_loopback");
+
+        let nexus = nexus_capabilities_json(None);
+        assert_eq!(nexus["max_concurrent_slots"], 2);
+        assert_eq!(nexus["first_ideology"], true);
+        assert_eq!(nexus["opencode"]["status"], "disabled_by_default");
+        assert_eq!(nexus["openclaw"]["status"], "disabled_by_default");
     }
 }

@@ -14,10 +14,12 @@
 #![allow(dead_code)]
 
 use super::*;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection, OptionalExtension};
 use std::collections::{HashMap, HashSet};
 
 pub const OUTCOMES: [&str; 3] = ["verified_success", "failed", "unverified"];
+pub const LIFECYCLE_STATUSES: [&str; 4] = ["active", "expired", "quarantined", "superseded"];
+pub const VEX_BUSY_TIMEOUT_MS: i64 = 5000;
 const MAX_TASK_CHARS: usize = 8192;
 const MAX_FIELD_CHARS: usize = 4096;
 const SELF_CLAIM_VERIFIERS: [&str; 14] = [
@@ -53,6 +55,24 @@ pub struct NewExperience {
     pub latency_ms: Option<u64>,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct ExperienceProvenance {
+    pub project_id: Option<String>,
+    pub supersedes_id: Option<i64>,
+    pub source_uri: Option<String>,
+    pub session_id: Option<String>,
+    pub actor: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct VexFilter {
+    pub outcome: Option<String>,
+    pub model: Option<String>,
+    pub project_id: Option<String>,
+    pub status: Option<String>,
+    pub limit: usize,
+}
+
 #[derive(Clone, Debug)]
 pub struct ExperienceRecord {
     pub id: i64,
@@ -68,10 +88,16 @@ pub struct ExperienceRecord {
     pub latency_ms: Option<u64>,
     pub prev_hash: String,
     pub entry_hash: String,
-    /// Lifecycle state: `active`, `expired` or `quarantined`. Metadata only;
-    /// not part of the hash chain (so lifecycle changes never forge content).
+    /// Lifecycle state: `active`, `expired`, `quarantined`, or `superseded`.
+    /// Metadata only; not part of the hash chain (so lifecycle changes never forge content).
     pub status: String,
     pub status_reason: String,
+    pub project_id: String,
+    pub supersedes_id: Option<i64>,
+    pub revision: u64,
+    pub source_uri: String,
+    pub session_id: String,
+    pub actor: String,
 }
 
 impl ExperienceRecord {
@@ -92,6 +118,9 @@ impl ExperienceRecord {
             "entry_hash": self.entry_hash,
             "status": self.status,
             "status_reason": self.status_reason,
+            "project_id": if self.project_id.is_empty() { Value::Null } else { json!(self.project_id) },
+            "supersedes_id": self.supersedes_id,
+            "revision": self.revision,
             "provenance": {
                 "source": "vex",
                 "record_id": self.id,
@@ -100,6 +129,12 @@ impl ExperienceRecord {
                 "model": self.model,
                 "strategy": self.strategy,
                 "verifier": self.verifier,
+                "project_id": if self.project_id.is_empty() { Value::Null } else { json!(self.project_id) },
+                "supersedes_id": self.supersedes_id,
+                "revision": self.revision,
+                "source_uri": if self.source_uri.is_empty() { Value::Null } else { json!(self.source_uri) },
+                "session_id": if self.session_id.is_empty() { Value::Null } else { json!(self.session_id) },
+                "actor": if self.actor.is_empty() { Value::Null } else { json!(self.actor) },
             },
         })
     }
@@ -147,6 +182,83 @@ fn entry_hash(
     sha256_hex(&payload.to_string())
 }
 
+// Hash inputs mirror the VEX provenance column set.
+#[allow(clippy::too_many_arguments)]
+fn entry_hash_with_provenance(
+    prev_hash: &str,
+    created_at_unix: u64,
+    task_hash: &str,
+    fields: &NewExperience,
+    project_id: &str,
+    supersedes_id: Option<i64>,
+    revision: u64,
+    source_uri: &str,
+    session_id: &str,
+    actor: &str,
+) -> String {
+    if project_id.is_empty()
+        && supersedes_id.is_none()
+        && revision <= 1
+        && source_uri.is_empty()
+        && session_id.is_empty()
+        && actor.is_empty()
+    {
+        return entry_hash(prev_hash, created_at_unix, task_hash, fields);
+    }
+    let mut payload = json!({
+        "prev_hash": prev_hash,
+        "created_at_unix": created_at_unix,
+        "task_hash": task_hash,
+        "model": fields.model,
+        "strategy": fields.strategy,
+        "outcome": fields.outcome,
+        "verifier": fields.verifier,
+        "evidence": fields.evidence,
+        "tokens": fields.tokens,
+        "latency_ms": fields.latency_ms,
+    });
+    if let Some(obj) = payload.as_object_mut() {
+        if !project_id.is_empty() {
+            obj.insert("project_id".into(), json!(project_id));
+        }
+        if let Some(sid) = supersedes_id {
+            obj.insert("supersedes_id".into(), json!(sid));
+        }
+        if revision > 1 {
+            obj.insert("revision".into(), json!(revision));
+        }
+        if !source_uri.is_empty() {
+            obj.insert("source_uri".into(), json!(source_uri));
+        }
+        if !session_id.is_empty() {
+            obj.insert("session_id".into(), json!(session_id));
+        }
+        if !actor.is_empty() {
+            obj.insert("actor".into(), json!(actor));
+        }
+    }
+    sha256_hex(&payload.to_string())
+}
+
+fn ensure_column(
+    conn: &Connection,
+    col_name: &str,
+    alter_sql: &str,
+) -> std::result::Result<(), String> {
+    let exists: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('experiences') WHERE name = ?1",
+            params![col_name],
+            |r| r.get(0),
+        )
+        .map_err(|e| format!("cannot inspect experience schema ({col_name}): {e}"))?;
+    if exists == 0 {
+        conn.execute_batch(alter_sql)
+            .map_err(|e| format!("cannot migrate experience schema ({col_name}): {e}"))?;
+    }
+    Ok(())
+}
+
 pub fn open(path: &Path) -> std::result::Result<Connection, String> {
     if path.as_os_str().is_empty() {
         return Err("database path must not be empty".into());
@@ -160,6 +272,14 @@ pub fn open(path: &Path) -> std::result::Result<Connection, String> {
     }
     let conn =
         Connection::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    conn.execute_batch(&format!(
+        "PRAGMA busy_timeout = {VEX_BUSY_TIMEOUT_MS};
+         PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA foreign_keys = ON;"
+    ))
+    .map_err(|e| format!("cannot configure SQLite pragmas: {e}"))?;
+
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS experiences (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -176,28 +296,64 @@ pub fn open(path: &Path) -> std::result::Result<Connection, String> {
             prev_hash TEXT NOT NULL,
             entry_hash TEXT NOT NULL,
             status TEXT NOT NULL DEFAULT 'active',
-            status_reason TEXT NOT NULL DEFAULT ''
+            status_reason TEXT NOT NULL DEFAULT '',
+            project_id TEXT NOT NULL DEFAULT '',
+            supersedes_id INTEGER,
+            revision INTEGER NOT NULL DEFAULT 1,
+            source_uri TEXT NOT NULL DEFAULT '',
+            session_id TEXT NOT NULL DEFAULT '',
+            actor TEXT NOT NULL DEFAULT ''
         );
         CREATE INDEX IF NOT EXISTS idx_experiences_task_hash ON experiences(task_hash);
         CREATE INDEX IF NOT EXISTS idx_experiences_outcome ON experiences(outcome);",
     )
     .map_err(|e| format!("cannot initialize experience schema: {e}"))?;
-    // Backward-compatible migration for databases created before lifecycle
-    // states existed. Existing rows default to `active`.
-    let existing_cols: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM pragma_table_info('experiences') WHERE name = 'status'",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(|e| format!("cannot inspect experience schema: {e}"))?;
-    if existing_cols == 0 {
-        conn.execute_batch(
-            "ALTER TABLE experiences ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
-             ALTER TABLE experiences ADD COLUMN status_reason TEXT NOT NULL DEFAULT '';",
-        )
-        .map_err(|e| format!("cannot migrate experience schema: {e}"))?;
-    }
+
+    // Backward-compatible migrations for databases created before lifecycle or provenance columns existed.
+    ensure_column(
+        &conn,
+        "status",
+        "ALTER TABLE experiences ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
+         ALTER TABLE experiences ADD COLUMN status_reason TEXT NOT NULL DEFAULT '';",
+    )?;
+    ensure_column(
+        &conn,
+        "project_id",
+        "ALTER TABLE experiences ADD COLUMN project_id TEXT NOT NULL DEFAULT '';",
+    )?;
+    ensure_column(
+        &conn,
+        "supersedes_id",
+        "ALTER TABLE experiences ADD COLUMN supersedes_id INTEGER;",
+    )?;
+    ensure_column(
+        &conn,
+        "revision",
+        "ALTER TABLE experiences ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;",
+    )?;
+    ensure_column(
+        &conn,
+        "source_uri",
+        "ALTER TABLE experiences ADD COLUMN source_uri TEXT NOT NULL DEFAULT '';",
+    )?;
+    ensure_column(
+        &conn,
+        "session_id",
+        "ALTER TABLE experiences ADD COLUMN session_id TEXT NOT NULL DEFAULT '';",
+    )?;
+    ensure_column(
+        &conn,
+        "actor",
+        "ALTER TABLE experiences ADD COLUMN actor TEXT NOT NULL DEFAULT '';",
+    )?;
+
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_experiences_project ON experiences(project_id, outcome, status);
+         CREATE INDEX IF NOT EXISTS idx_experiences_model ON experiences(model, outcome);
+         CREATE INDEX IF NOT EXISTS idx_experiences_supersedes ON experiences(supersedes_id);",
+    )
+    .map_err(|e| format!("cannot create VEX indexes: {e}"))?;
+
     // SQLite FTS5 full-text index synchronized via triggers (CONT-18).
     let fts_existed: i64 = conn
         .query_row(
@@ -230,8 +386,11 @@ pub fn open(path: &Path) -> std::result::Result<Connection, String> {
     )
     .map_err(|e| format!("cannot initialize VEX FTS5 index: {e}"))?;
     if fts_existed == 0 {
-        conn.execute("INSERT INTO experiences_fts(experiences_fts) VALUES('rebuild')", [])
-            .map_err(|e| format!("cannot rebuild VEX FTS5 index: {e}"))?;
+        conn.execute(
+            "INSERT INTO experiences_fts(experiences_fts) VALUES('rebuild')",
+            [],
+        )
+        .map_err(|e| format!("cannot rebuild VEX FTS5 index: {e}"))?;
     }
     Ok(conn)
 }
@@ -250,6 +409,14 @@ fn clean_field(name: &str, raw: &str, max_chars: usize) -> std::result::Result<S
 pub fn add_experience(
     conn: &Connection,
     input: &NewExperience,
+) -> std::result::Result<ExperienceRecord, String> {
+    add_experience_with_provenance(conn, input, &ExperienceProvenance::default())
+}
+
+pub fn add_experience_with_provenance(
+    conn: &Connection,
+    input: &NewExperience,
+    provenance: &ExperienceProvenance,
 ) -> std::result::Result<ExperienceRecord, String> {
     let task = clean_field("task", &input.task, MAX_TASK_CHARS)?;
     if task.is_empty() {
@@ -296,8 +463,46 @@ pub fn add_experience(
             return Err("verified_success requires non-empty --evidence".into());
         }
     }
+
+    let project_id = clean_field(
+        "project_id",
+        provenance.project_id.as_deref().unwrap_or(""),
+        128,
+    )?;
+    let source_uri = clean_field(
+        "source_uri",
+        &crate::shield::redact_sensitive(provenance.source_uri.as_deref().unwrap_or("")),
+        512,
+    )?;
+    let session_id = clean_field(
+        "session_id",
+        provenance.session_id.as_deref().unwrap_or(""),
+        128,
+    )?;
+    let actor = clean_field("actor", provenance.actor.as_deref().unwrap_or(""), 128)?;
+
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| format!("cannot begin insert transaction: {e}"))?;
+
+    let mut revision: u64 = 1;
+    if let Some(old_id) = provenance.supersedes_id {
+        let old_rev: Option<i64> = tx
+            .query_row(
+                "SELECT revision FROM experiences WHERE id = ?1",
+                params![old_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("cannot look up superseded experience {old_id}: {e}"))?;
+        let Some(old_rev) = old_rev else {
+            return Err(format!("supersedes_id {old_id} not found"));
+        };
+        revision = (old_rev.max(1) as u64).saturating_add(1);
+    }
+
     let task_hash_s = task_hash(&task);
-    let prev_hash: String = conn
+    let prev_hash: String = tx
         .query_row(
             "SELECT entry_hash FROM experiences ORDER BY id DESC LIMIT 1",
             [],
@@ -317,11 +522,22 @@ pub fn add_experience(
         tokens: input.tokens,
         latency_ms: input.latency_ms,
     };
-    let entry_hash_s = entry_hash(&prev_hash, created_at_unix, &task_hash_s, &normalized);
-    conn.execute(
+    let entry_hash_s = entry_hash_with_provenance(
+        &prev_hash,
+        created_at_unix,
+        &task_hash_s,
+        &normalized,
+        &project_id,
+        provenance.supersedes_id,
+        revision,
+        &source_uri,
+        &session_id,
+        &actor,
+    );
+    tx.execute(
         "INSERT INTO experiences
-         (created_at_unix, task, task_hash, model, strategy, outcome, verifier, evidence, tokens, latency_ms, prev_hash, entry_hash)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+         (created_at_unix, task, task_hash, model, strategy, outcome, verifier, evidence, tokens, latency_ms, prev_hash, entry_hash, project_id, supersedes_id, revision, source_uri, session_id, actor)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         params![
             created_at_unix as i64,
             task,
@@ -334,11 +550,29 @@ pub fn add_experience(
             input.tokens.map(|t| t as i64),
             input.latency_ms.map(|l| l as i64),
             prev_hash,
-            entry_hash_s
+            entry_hash_s,
+            project_id,
+            provenance.supersedes_id,
+            revision as i64,
+            source_uri,
+            session_id,
+            actor,
         ],
     )
     .map_err(|e| format!("cannot insert experience: {e}"))?;
-    let id = conn.last_insert_rowid();
+    let id = tx.last_insert_rowid();
+
+    if let Some(old_id) = provenance.supersedes_id {
+        tx.execute(
+            "UPDATE experiences SET status = 'superseded', status_reason = ?1 WHERE id = ?2",
+            params![format!("superseded by #{id}"), old_id],
+        )
+        .map_err(|e| format!("cannot mark experience {old_id} superseded: {e}"))?;
+    }
+
+    tx.commit()
+        .map_err(|e| format!("cannot commit experience insert: {e}"))?;
+
     Ok(ExperienceRecord {
         id,
         created_at_unix,
@@ -355,13 +589,30 @@ pub fn add_experience(
         entry_hash: entry_hash_s,
         status: "active".into(),
         status_reason: String::new(),
+        project_id,
+        supersedes_id: provenance.supersedes_id,
+        revision,
+        source_uri,
+        session_id,
+        actor,
     })
+}
+
+pub fn supersede_experience(
+    conn: &Connection,
+    old_id: i64,
+    input: &NewExperience,
+    mut provenance: ExperienceProvenance,
+) -> std::result::Result<ExperienceRecord, String> {
+    provenance.supersedes_id = Some(old_id);
+    add_experience_with_provenance(conn, input, &provenance)
 }
 
 fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<ExperienceRecord> {
     let created: i64 = row.get(1)?;
     let tokens: Option<i64> = row.get(9)?;
     let latency: Option<i64> = row.get(10)?;
+    let revision: i64 = row.get(17)?;
     Ok(ExperienceRecord {
         id: row.get(0)?,
         created_at_unix: created.max(0) as u64,
@@ -378,44 +629,104 @@ fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<ExperienceRecord> 
         entry_hash: row.get(12)?,
         status: row.get(13)?,
         status_reason: row.get(14)?,
+        project_id: row.get(15)?,
+        supersedes_id: row.get(16)?,
+        revision: revision.max(1) as u64,
+        source_uri: row.get(18)?,
+        session_id: row.get(19)?,
+        actor: row.get(20)?,
     })
 }
 
-const SELECT_COLS: &str = "id, created_at_unix, task, task_hash, model, strategy, outcome, verifier, evidence, tokens, latency_ms, prev_hash, entry_hash, status, status_reason";
+const SELECT_COLS: &str = "id, created_at_unix, task, task_hash, model, strategy, outcome, verifier, evidence, tokens, latency_ms, prev_hash, entry_hash, status, status_reason, project_id, supersedes_id, revision, source_uri, session_id, actor";
+const SELECT_COLS_E: &str = "e.id, e.created_at_unix, e.task, e.task_hash, e.model, e.strategy, e.outcome, e.verifier, e.evidence, e.tokens, e.latency_ms, e.prev_hash, e.entry_hash, e.status, e.status_reason, e.project_id, e.supersedes_id, e.revision, e.source_uri, e.session_id, e.actor";
+
+fn build_filter_clauses(
+    alias: &str,
+    filter: &VexFilter,
+    clauses: &mut Vec<String>,
+    bind_values: &mut Vec<SqlValue>,
+) -> std::result::Result<(), String> {
+    if let Some(ref outcome) = filter.outcome {
+        let norm = outcome.trim().to_ascii_lowercase();
+        if !norm.is_empty() && norm != "all" {
+            if !OUTCOMES.contains(&norm.as_str()) {
+                return Err(format!("unknown outcome filter '{norm}'"));
+            }
+            clauses.push(format!("{alias}outcome = ?"));
+            bind_values.push(SqlValue::Text(norm));
+        }
+    }
+    if let Some(ref model) = filter.model {
+        let norm = model.trim();
+        if !norm.is_empty() && norm != "all" {
+            clauses.push(format!("{alias}model = ?"));
+            bind_values.push(SqlValue::Text(norm.to_string()));
+        }
+    }
+    if let Some(ref project_id) = filter.project_id {
+        let norm = project_id.trim();
+        if !norm.is_empty() && norm != "all" {
+            clauses.push(format!("{alias}project_id = ?"));
+            bind_values.push(SqlValue::Text(norm.to_string()));
+        }
+    }
+    if let Some(ref status) = filter.status {
+        let norm = status.trim().to_ascii_lowercase();
+        if !norm.is_empty() && norm != "all" {
+            if !LIFECYCLE_STATUSES.contains(&norm.as_str()) {
+                return Err(format!("unknown status filter '{norm}'"));
+            }
+            clauses.push(format!("{alias}status = ?"));
+            bind_values.push(SqlValue::Text(norm));
+        }
+    }
+    Ok(())
+}
+
+pub fn list_experiences_filtered(
+    conn: &Connection,
+    filter: &VexFilter,
+) -> std::result::Result<Vec<ExperienceRecord>, String> {
+    let limit = if filter.limit == 0 {
+        25
+    } else {
+        filter.limit.clamp(1, 500)
+    } as i64;
+    let mut clauses = Vec::new();
+    let mut bind_values: Vec<SqlValue> = Vec::new();
+    build_filter_clauses("", filter, &mut clauses, &mut bind_values)?;
+    let where_sql = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", clauses.join(" AND "))
+    };
+    bind_values.push(SqlValue::Integer(limit));
+    let sql = format!("SELECT {SELECT_COLS} FROM experiences {where_sql} ORDER BY id DESC LIMIT ?");
+    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params_from_iter(bind_values.iter()), row_to_record)
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r.map_err(|e| e.to_string())?);
+    }
+    Ok(out)
+}
 
 pub fn list_experiences(
     conn: &Connection,
     limit: usize,
     outcome_filter: Option<&str>,
 ) -> std::result::Result<Vec<ExperienceRecord>, String> {
-    let limit = limit.clamp(1, 500) as i64;
-    let mut out = Vec::new();
-    if let Some(filter) = outcome_filter {
-        let filter = filter.trim().to_ascii_lowercase();
-        if !OUTCOMES.contains(&filter.as_str()) {
-            return Err(format!("unknown outcome filter '{filter}'"));
-        }
-        let sql = format!(
-            "SELECT {SELECT_COLS} FROM experiences WHERE outcome = ?1 ORDER BY id DESC LIMIT ?2"
-        );
-        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map(params![filter, limit], row_to_record)
-            .map_err(|e| e.to_string())?;
-        for r in rows {
-            out.push(r.map_err(|e| e.to_string())?);
-        }
-    } else {
-        let sql = format!("SELECT {SELECT_COLS} FROM experiences ORDER BY id DESC LIMIT ?1");
-        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map(params![limit], row_to_record)
-            .map_err(|e| e.to_string())?;
-        for r in rows {
-            out.push(r.map_err(|e| e.to_string())?);
-        }
-    }
-    Ok(out)
+    list_experiences_filtered(
+        conn,
+        &VexFilter {
+            outcome: outcome_filter.map(str::to_string),
+            limit,
+            ..Default::default()
+        },
+    )
 }
 
 /// Sanitize a free-text query into safe quoted FTS5 prefix tokens so special
@@ -440,29 +751,113 @@ pub fn search_experiences(
     query: &str,
     limit: usize,
 ) -> std::result::Result<Vec<ExperienceRecord>, String> {
-    let limit = limit.clamp(1, 200) as i64;
+    search_experiences_filtered(
+        conn,
+        query,
+        &VexFilter {
+            limit,
+            ..Default::default()
+        },
+    )
+}
+
+/// Full-text FTS5 (`bm25` ranked) search combined with structured filters.
+pub fn search_experiences_filtered(
+    conn: &Connection,
+    query: &str,
+    filter: &VexFilter,
+) -> std::result::Result<Vec<ExperienceRecord>, String> {
+    let limit = if filter.limit == 0 {
+        25
+    } else {
+        filter.limit.clamp(1, 200)
+    } as i64;
     let Some(fts_query) = build_fts5_query(query) else {
-        return list_experiences(conn, limit as usize, None);
+        return list_experiences_filtered(conn, filter);
     };
+    let mut clauses = vec!["experiences_fts MATCH ?".to_string()];
+    let mut bind_values: Vec<SqlValue> = vec![SqlValue::Text(fts_query)];
+    build_filter_clauses("e.", filter, &mut clauses, &mut bind_values)?;
+    bind_values.push(SqlValue::Integer(limit));
     let sql = format!(
-        "SELECT e.id, e.created_at_unix, e.task, e.task_hash, e.model, e.strategy,
-                e.outcome, e.verifier, e.evidence, e.tokens, e.latency_ms,
-                e.prev_hash, e.entry_hash, e.status, e.status_reason
+        "SELECT {SELECT_COLS_E}
          FROM experiences_fts f
          JOIN experiences e ON e.id = f.rowid
-         WHERE experiences_fts MATCH ?1
+         WHERE {}
          ORDER BY bm25(experiences_fts), e.id DESC
-         LIMIT ?2"
+         LIMIT ?",
+        clauses.join(" AND ")
     );
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map(params![fts_query, limit], row_to_record)
+        .query_map(params_from_iter(bind_values.iter()), row_to_record)
         .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     for r in rows {
         out.push(r.map_err(|e| e.to_string())?);
     }
     Ok(out)
+}
+
+/// Return full revision/supersede lineage for a record in chronological order.
+pub fn revision_history(
+    conn: &Connection,
+    id: i64,
+) -> std::result::Result<Vec<ExperienceRecord>, String> {
+    let mut visited = HashSet::new();
+    let mut current_id = id;
+    for _ in 0..100 {
+        if !visited.insert(current_id) {
+            break;
+        }
+        let parent: Option<i64> = conn
+            .query_row(
+                "SELECT supersedes_id FROM experiences WHERE id = ?1",
+                params![current_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .flatten();
+        match parent {
+            Some(pid) => current_id = pid,
+            None => break,
+        }
+    }
+
+    let mut chain = Vec::new();
+    let mut seen_forward = HashSet::new();
+    let mut cursor = Some(current_id);
+    for _ in 0..100 {
+        let Some(cid) = cursor else { break };
+        if !seen_forward.insert(cid) {
+            break;
+        }
+        let rec: Option<ExperienceRecord> = conn
+            .query_row(
+                &format!("SELECT {SELECT_COLS} FROM experiences WHERE id = ?1"),
+                params![cid],
+                row_to_record,
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let Some(rec) = rec else {
+            break;
+        };
+        chain.push(rec);
+        cursor = conn
+            .query_row(
+                "SELECT id FROM experiences WHERE supersedes_id = ?1 ORDER BY id ASC LIMIT 1",
+                params![cid],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+    }
+    if chain.is_empty() {
+        return Err(format!("experience id {id} not found"));
+    }
+    Ok(chain)
 }
 
 /// Recompute the full hash chain and report the first inconsistency.
@@ -486,7 +881,18 @@ pub fn verify_chain(conn: &Connection) -> std::result::Result<Value, String> {
             tokens: rec.tokens,
             latency_ms: rec.latency_ms,
         };
-        let recomputed = entry_hash(&rec.prev_hash, rec.created_at_unix, &rec.task_hash, &fields);
+        let recomputed = entry_hash_with_provenance(
+            &rec.prev_hash,
+            rec.created_at_unix,
+            &rec.task_hash,
+            &fields,
+            &rec.project_id,
+            rec.supersedes_id,
+            rec.revision,
+            &rec.source_uri,
+            &rec.session_id,
+            &rec.actor,
+        );
         if rec.prev_hash != prev_hash {
             return Ok(json!({
                 "valid": false,
@@ -521,6 +927,54 @@ pub fn verify_chain(conn: &Connection) -> std::result::Result<Value, String> {
     }))
 }
 
+/// Verify hash chain integrity and optionally log the verification decision to Shield's audit chain.
+pub fn verify_chain_with_audit(
+    conn: &Connection,
+    audit_log: Option<&Path>,
+    actor: &str,
+) -> std::result::Result<Value, String> {
+    let mut chain = verify_chain(conn)?;
+    let journal_mode: String = conn
+        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+        .unwrap_or_else(|_| "unknown".into());
+    let busy_timeout_ms: i64 = conn
+        .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
+        .unwrap_or(0);
+    if let Some(obj) = chain.as_object_mut() {
+        obj.insert("journal_mode".into(), json!(journal_mode));
+        obj.insert("busy_timeout_ms".into(), json!(busy_timeout_ms));
+    }
+    if let Some(log_path) = audit_log {
+        let valid = chain["valid"].as_bool().unwrap_or(false);
+        let decision = crate::shield::Decision {
+            action: "vex.verify".into(),
+            resource: "vex.sqlite".into(),
+            effect: if valid {
+                crate::shield::Effect::Allow
+            } else {
+                crate::shield::Effect::Deny
+            },
+            rule_id: Some("vex-hash-chain".into()),
+            reason: if valid {
+                format!("VEX chain verified ({} entries)", chain["entries"])
+            } else {
+                chain["error"]
+                    .as_str()
+                    .unwrap_or("VEX chain verification failed")
+                    .to_string()
+            },
+            matched_rules: Vec::new(),
+            policy_version: 1,
+        };
+        let entry = crate::shield::append_audit(log_path, actor, &decision)?;
+        if let Some(obj) = chain.as_object_mut() {
+            obj.insert("audit_logged".into(), json!(true));
+            obj.insert("audit_entry".into(), entry.to_json());
+        }
+    }
+    Ok(chain)
+}
+
 fn task_tokens(task: &str) -> HashSet<String> {
     task.split(|c: char| !c.is_alphanumeric())
         .map(|w| w.to_lowercase())
@@ -538,7 +992,7 @@ fn jaccard(a: &HashSet<String>, b: &HashSet<String>) -> f64 {
 }
 
 /// Return verified experiences whose task is the same or sufficiently similar
-/// (token Jaccard >= 0.5). Failed/unverified records are never recommended.
+/// (token Jaccard >= 0.5). Failed/unverified/superseded/quarantined records are never recommended.
 pub fn recommend(
     conn: &Connection,
     task: &str,
@@ -611,6 +1065,9 @@ pub fn recommend(
                 "tokens": rec.tokens,
                 "latency_ms": rec.latency_ms,
                 "created_at_unix": rec.created_at_unix,
+                "project_id": if rec.project_id.is_empty() { Value::Null } else { json!(rec.project_id) },
+                "supersedes_id": rec.supersedes_id,
+                "revision": rec.revision,
                 "provenance": {
                     "source": "vex",
                     "record_id": rec.id,
@@ -619,6 +1076,8 @@ pub fn recommend(
                     "model": rec.model,
                     "verifier": rec.verifier,
                     "created_at_unix": rec.created_at_unix,
+                    "revision": rec.revision,
+                    "supersedes_id": rec.supersedes_id,
                 },
             })
         })
@@ -699,7 +1158,18 @@ pub fn delete_experience(conn: &Connection, id: i64) -> std::result::Result<Valu
             tokens: rec.tokens,
             latency_ms: rec.latency_ms,
         };
-        let new_hash = entry_hash(&prev, rec.created_at_unix, &rec.task_hash, &fields);
+        let new_hash = entry_hash_with_provenance(
+            &prev,
+            rec.created_at_unix,
+            &rec.task_hash,
+            &fields,
+            &rec.project_id,
+            rec.supersedes_id,
+            rec.revision,
+            &rec.source_uri,
+            &rec.session_id,
+            &rec.actor,
+        );
         tx.execute(
             "UPDATE experiences SET prev_hash = ?1, entry_hash = ?2 WHERE id = ?3",
             params![prev, new_hash, rec.id],
@@ -764,6 +1234,35 @@ pub fn stats(conn: &Connection) -> std::result::Result<Value, String> {
             counts.insert(outcome, count.max(0) as u64);
         }
     }
+    let mut status_counts: HashMap<String, u64> = HashMap::new();
+    {
+        let mut stmt = conn
+            .prepare("SELECT status, COUNT(*) FROM experiences GROUP BY status")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })
+            .map_err(|e| e.to_string())?;
+        for r in rows {
+            let (status, count) = r.map_err(|e| e.to_string())?;
+            status_counts.insert(status, count.max(0) as u64);
+        }
+    }
+    let project_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(DISTINCT project_id) FROM experiences WHERE project_id != ''",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    let journal_mode: String = conn
+        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+        .unwrap_or_else(|_| "unknown".into());
+    let busy_timeout_ms: i64 = conn
+        .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
+        .unwrap_or(0);
+
     let total: u64 = counts.values().sum();
     let verified = counts.get("verified_success").copied().unwrap_or(0);
     let failed = counts.get("failed").copied().unwrap_or(0);
@@ -775,6 +1274,15 @@ pub fn stats(conn: &Connection) -> std::result::Result<Value, String> {
         "failed": failed,
         "unverified": unverified,
         "verified_success_rate": if total == 0 { 0.0 } else { ((verified as f64 / total as f64) * 1000.0).round() / 1000.0 },
+        "by_status": {
+            "active": status_counts.get("active").copied().unwrap_or(0),
+            "superseded": status_counts.get("superseded").copied().unwrap_or(0),
+            "quarantined": status_counts.get("quarantined").copied().unwrap_or(0),
+            "expired": status_counts.get("expired").copied().unwrap_or(0),
+        },
+        "distinct_projects": project_count.max(0),
+        "journal_mode": journal_mode,
+        "busy_timeout_ms": busy_timeout_ms,
         "chain": chain,
     }))
 }
@@ -862,7 +1370,6 @@ mod tests {
         )
         .is_err());
         assert!(add_experience(&conn, &sample("   ", "unverified", "", "", None)).is_err());
-        // Failed and unverified outcomes do not need an independent verifier.
         let rec = add_experience(
             &conn,
             &sample(
@@ -984,7 +1491,6 @@ mod tests {
         assert_eq!(report["valid"], false);
         assert_eq!(report["first_invalid_id"], 2);
 
-        // Recompute the row hash without fixing the next link: still detected.
         conn.execute("DELETE FROM experiences WHERE id = 2", [])
             .unwrap();
         assert_eq!(verify_chain(&conn).unwrap()["valid"], true);
@@ -1020,7 +1526,6 @@ mod tests {
         .unwrap();
         let c = add_experience(&conn, &sample(task, "failed", "", "boom", Some(30))).unwrap();
 
-        // Quarantined records are excluded from recommendations.
         quarantine_experience(&conn, a.id, "suspected bad advice").unwrap();
         let rec = recommend(&conn, task, 5).unwrap();
         let matches = rec["matches"].as_array().unwrap();
@@ -1032,10 +1537,8 @@ mod tests {
         assert_eq!(rec["policy_authority"], "shield");
         assert_eq!(verify_chain(&conn).unwrap()["valid"], true);
 
-        // Expire old unverified/failed rows, keeping verified successes.
         conn.execute("UPDATE experiences SET created_at_unix = 1", [])
             .unwrap();
-        // Rehash is required because created_at is part of the hash.
         let rows = list_experiences(&conn, 10, None).unwrap();
         let mut prev = "0".repeat(64);
         for rec in rows.iter().rev() {
@@ -1063,7 +1566,6 @@ mod tests {
         let stats_after = stats(&conn).unwrap();
         assert_eq!(stats_after["chain"]["valid"], true);
 
-        // Deleting a row rebuilds the chain over remaining rows.
         delete_experience(&conn, b.id).unwrap();
         assert_eq!(
             verify_chain(&conn).unwrap()["valid"],
@@ -1074,7 +1576,6 @@ mod tests {
         assert!(remaining.iter().all(|r| r.id != b.id));
         assert!(remaining.iter().any(|r| r.id == c.id));
 
-        // Deleting a nonexistent id fails cleanly.
         assert!(delete_experience(&conn, 999_999).is_err());
         let _ = fs::remove_dir_all(db.parent().unwrap());
     }
@@ -1083,7 +1584,6 @@ mod tests {
     fn malicious_records_tampering_and_secret_redaction() {
         let db = temp_db("malicious");
         let conn = open(&db).unwrap();
-        // Self-claim variants are rejected for verified_success.
         for verifier in [
             " Self ",
             "SELF-CLAIM",
@@ -1101,7 +1601,6 @@ mod tests {
                 "verifier {verifier} should be rejected"
             );
         }
-        // Secrets in evidence and task are redacted before persistence.
         let rec = add_experience(
             &conn,
             &sample(
@@ -1118,14 +1617,10 @@ mod tests {
         assert!(!rec.evidence.contains("abcdef1234567890xyz"));
         assert!(rec.evidence.contains("[REDACTED]"));
 
-        // A retrieved record cannot override policy: recommendation is
-        // advisory-only metadata; a tampered store yields no recommendation.
         let ok = recommend(&conn, "task with token in text", 3).unwrap();
         assert_eq!(ok["reuse_recommended"], true);
         assert_eq!(ok["policy_authority"], "shield");
 
-        // Tamper with the stored outcome of a failed row to verified_success
-        // without fixing the chain; recommend must refuse to use the store.
         let failed = add_experience(
             &conn,
             &sample("task with token in text", "failed", "", "bad", None),
@@ -1173,17 +1668,134 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].id, a.id);
 
-        // Special FTS5 characters must never trigger syntax errors.
         let safe = search_experiences(&conn, "Qwen2.5: (***) --", 10).unwrap();
         assert_eq!(safe.len(), 1);
         assert!(safe[0].task.contains("GGUF"));
         let op_safe = search_experiences(&conn, "\"OR\" NOT NEAR/3 (***)", 10).unwrap();
         assert!(op_safe.is_empty());
 
-        // Deleting a row removes it cleanly from the FTS5 index via trigger.
         delete_experience(&conn, a.id).unwrap();
         let after_del = search_experiences(&conn, "multiplication", 10).unwrap();
         assert!(after_del.is_empty());
+        let _ = fs::remove_dir_all(db.parent().unwrap());
+    }
+
+    #[test]
+    fn filtered_search_supersede_history_wal_and_audit_verify() {
+        let db = temp_db("m3-filtered");
+        let conn = open(&db).unwrap();
+        let audit_log = db.parent().unwrap().join("vex-audit.jsonl");
+
+        let mut s1 = sample(
+            "Optimize SQLite FTS5 indexing for Continuum",
+            "verified_success",
+            "cargo-test",
+            "initial benchmark 18ms",
+            Some(120),
+        );
+        s1.model = "qwen2.5:0.5b".into();
+        let r1 = add_experience_with_provenance(
+            &conn,
+            &s1,
+            &ExperienceProvenance {
+                project_id: Some("continuum-alpha".into()),
+                source_uri: Some("rust-core/src/vex.rs".into()),
+                session_id: Some("sess-1".into()),
+                actor: Some("team-b".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(r1.revision, 1);
+
+        let mut s2 = sample(
+            "Optimize SQLite FTS5 indexing with WAL and busy_timeout",
+            "verified_success",
+            "cargo-test",
+            "WAL benchmark 4ms",
+            Some(95),
+        );
+        s2.model = "qwen2.5:7b".into();
+        let r2 = supersede_experience(
+            &conn,
+            r1.id,
+            &s2,
+            ExperienceProvenance {
+                project_id: Some("continuum-alpha".into()),
+                source_uri: Some("rust-core/src/vex.rs".into()),
+                session_id: Some("sess-2".into()),
+                actor: Some("team-b".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(r2.revision, 2);
+        assert_eq!(r2.supersedes_id, Some(r1.id));
+
+        let mut s3 = sample(
+            "Optimize SQLite FTS5 indexing in other project",
+            "failed",
+            "",
+            "timeout",
+            Some(40),
+        );
+        s3.model = "qwen2.5:0.5b".into();
+        let _r3 = add_experience_with_provenance(
+            &conn,
+            &s3,
+            &ExperienceProvenance {
+                project_id: Some("other-proj".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        // Revision history tracks v1 -> v2 and v1 is marked superseded.
+        let history = revision_history(&conn, r2.id).unwrap();
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].id, r1.id);
+        assert_eq!(history[0].status, "superseded");
+        assert_eq!(history[1].id, r2.id);
+        assert_eq!(history[1].status, "active");
+
+        // Recommend excludes superseded records and returns only active v2.
+        let rec = recommend(
+            &conn,
+            "Optimize SQLite FTS5 indexing with WAL and busy_timeout",
+            5,
+        )
+        .unwrap();
+        let matches = rec["matches"].as_array().unwrap();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0]["id"], r2.id);
+
+        // Structured filter narrows by outcome, model, project_id.
+        let filtered = search_experiences_filtered(
+            &conn,
+            "SQLite FTS5",
+            &VexFilter {
+                outcome: Some("verified_success".into()),
+                model: Some("qwen2.5:7b".into()),
+                project_id: Some("continuum-alpha".into()),
+                status: Some("active".into()),
+                limit: 10,
+            },
+        )
+        .unwrap();
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].id, r2.id);
+
+        let stats_v = stats(&conn).unwrap();
+        assert_eq!(stats_v["journal_mode"], "wal");
+        assert_eq!(stats_v["busy_timeout_ms"], VEX_BUSY_TIMEOUT_MS);
+        assert_eq!(stats_v["by_status"]["superseded"], 1);
+        assert_eq!(stats_v["distinct_projects"], 2);
+
+        let verified = verify_chain_with_audit(&conn, Some(&audit_log), "vex-test").unwrap();
+        assert_eq!(verified["valid"], true);
+        assert_eq!(verified["audit_logged"], true);
+        assert!(audit_log.is_file());
+
         let _ = fs::remove_dir_all(db.parent().unwrap());
     }
 }

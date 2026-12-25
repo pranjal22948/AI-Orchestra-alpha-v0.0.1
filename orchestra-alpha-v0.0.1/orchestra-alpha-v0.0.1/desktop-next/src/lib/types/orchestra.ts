@@ -98,3 +98,30 @@ export interface ApprovalRecord {
   risk: 'low' | 'medium' | 'high';
   status: 'pending' | 'approved' | 'denied';
 }
+
+export interface ProcessChildTelemetry {
+  pid: number;
+  name: string;
+  rssMib: number | null;
+  pssMib: number | null;
+}
+
+export interface ProcessTelemetry {
+  rootPid: number | null;
+  processCount: number | null;
+  rssMib: number | null;
+  pssMib: number | null;
+  children: ProcessChildTelemetry[];
+}
+
+export interface RelayHandoffRequest {
+  objective: string;
+  task_state: string;
+  git_commit?: string | null;
+  changed_files?: string[];
+  test_summary?: string;
+  known_defects?: string[];
+  remaining_work?: string[];
+  pending_approvals?: string[];
+  remaining_request_budget?: number | null;
+}

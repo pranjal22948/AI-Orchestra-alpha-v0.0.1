@@ -1,6 +1,8 @@
 import type {
   HardwareSummary,
   OrchestraWorkflowV21,
+  ProcessTelemetry,
+  RelayHandoffRequest,
   RoutingMode
 } from '../types/orchestra';
 
@@ -48,6 +50,10 @@ export interface WorkflowRunResult {
     error: string | null;
   }>;
   errors: string[];
+  valid?: boolean;
+  cancelled?: boolean;
+  timed_out?: boolean;
+  workflow_id?: string;
 }
 
 export async function getHardware(): Promise<HardwareSummary> {
@@ -110,12 +116,14 @@ export async function submitChat(
 
 export async function executeWorkflow(
   wf: OrchestraWorkflowV21,
-  options?: { requestId?: string }
+  options?: { requestId?: string; deadlineMs?: number; approvalToken?: string }
 ): Promise<WorkflowRunResult> {
   if (isTauri()) {
     return tauriInvoke<WorkflowRunResult>('execute_workflow', {
       workflowJson: JSON.stringify(wf),
-      ...(options?.requestId ? { requestId: options.requestId } : {})
+      ...(options?.requestId ? { requestId: options.requestId } : {}),
+      ...(options?.deadlineMs !== undefined ? { deadlineMs: options.deadlineMs } : {}),
+      ...(options?.approvalToken ? { approvalToken: options.approvalToken } : {})
     });
   }
   // Browser-preview DAG evaluator for zero-LLM transform nodes (never fakes model/external calls).
@@ -217,6 +225,17 @@ export interface VexExperience {
   outcome: string;
   verifier: string;
   createdAt: string;
+  strategy?: string;
+  evidence?: string;
+  tokens?: number | null;
+  latencyMs?: number | null;
+  prevHash?: string;
+  entryHash?: string;
+  status?: string;
+  statusReason?: string;
+  projectId?: string | null;
+  supersedesId?: number | string | null;
+  revision?: number;
 }
 
 export interface ChronicleSnapshot {
@@ -251,9 +270,12 @@ export interface GgufMetadata {
   contextLength: number | null;
   embeddingLength: number | null;
   kvHeads: number | null;
+  headDim?: number | null;
   expertCount: number | null;
   expertUsedCount: number | null;
   tokenizerModel: string | null;
+  fileTypeId?: number | null;
+  fileType?: string | null;
   blobBytes: number;
 }
 
@@ -267,6 +289,13 @@ export interface SentinelDiagnostics {
   podmanInstalled: boolean;
   polkitPresent: boolean;
   auditChainPresent: boolean;
+  matrix?: Array<{
+    id: string;
+    layer: string;
+    state: string;
+    enforced: boolean;
+    note: string;
+  }>;
   note: string;
 }
 
@@ -277,11 +306,217 @@ export async function getVexExperiences(): Promise<VexExperience[]> {
   return [];
 }
 
-export async function searchVexExperiences(query: string): Promise<VexExperience[]> {
+export async function searchVexExperiences(
+  query: string,
+  options?: { outcome?: string; model?: string; projectId?: string; limit?: number }
+): Promise<VexExperience[]> {
   if (isTauri()) {
-    return tauriInvoke<VexExperience[]>('search_vex_experiences', { query });
+    return tauriInvoke<VexExperience[]>('search_vex_experiences', {
+      query,
+      ...(options?.outcome && options.outcome !== 'all' ? { outcome: options.outcome } : {}),
+      ...(options?.model && options.model !== 'all' ? { model: options.model } : {}),
+      ...(options?.projectId && options.projectId !== 'all' ? { projectId: options.projectId } : {}),
+      ...(options?.limit ? { limit: options.limit } : {})
+    });
   }
   return [];
+}
+
+export async function getVexStats(): Promise<Record<string, unknown>> {
+  if (isTauri()) {
+    return tauriInvoke<Record<string, unknown>>('get_vex_stats');
+  }
+  return { available: false, total: 0 };
+}
+
+export async function evictMemoryFabric(): Promise<Record<string, unknown>> {
+  if (isTauri()) {
+    return tauriInvoke<Record<string, unknown>>('evict_memory_fabric');
+  }
+  return { available: false, evicted: 0, remaining_entries: 0, total_bytes: 0, budget_bytes: 0 };
+}
+
+export async function verifyMemoryFabric(): Promise<Record<string, unknown>> {
+  if (isTauri()) {
+    return tauriInvoke<Record<string, unknown>>('verify_memory_fabric');
+  }
+  return { available: false, valid_entries: 0, invalid_entries: [], all_valid: true };
+}
+
+export async function computeAiePlan(req: Record<string, unknown>): Promise<Record<string, unknown>> {
+  if (isTauri()) {
+    return tauriInvoke<Record<string, unknown>>('compute_aie_plan', { req });
+  }
+  throw new Error('compute_aie_plan requires native Tauri IPC');
+}
+
+export async function buildRelayHandoff(req: RelayHandoffRequest): Promise<Record<string, unknown>> {
+  if (isTauri()) {
+    return tauriInvoke<Record<string, unknown>>('build_relay_handoff', { req });
+  }
+  throw new Error('build_relay_handoff requires native Tauri IPC');
+}
+
+export async function getProcessTelemetry(): Promise<ProcessTelemetry> {
+  if (isTauri()) {
+    return tauriInvoke<ProcessTelemetry>('get_process_telemetry');
+  }
+  return { rootPid: null, processCount: null, rssMib: null, pssMib: null, children: [] };
+}
+
+export async function forgeWriteFile(
+  relPath: string,
+  content: string,
+  approvalId: string,
+  nonce?: string
+): Promise<{ written: boolean; path: string; bytes: number; sha256: string }> {
+  if (isTauri()) {
+    return tauriInvoke('forge_write_file', {
+      relPath,
+      content,
+      approvalId,
+      ...(nonce ? { nonce } : {})
+    });
+  }
+  throw new Error('Shield-gated Forge write requires native Tauri IPC');
+}
+
+export async function forgeGitStage(
+  relPaths: string[],
+  approvalId: string,
+  nonce?: string
+): Promise<{ staged: boolean; paths: string[] }> {
+  if (isTauri()) {
+    return tauriInvoke('forge_git_stage', {
+      relPaths,
+      approvalId,
+      ...(nonce ? { nonce } : {})
+    });
+  }
+  throw new Error('Shield-gated git stage requires native Tauri IPC');
+}
+
+export async function forgeGitCommit(
+  message: string,
+  approvalId: string,
+  nonce?: string
+): Promise<{ committed: boolean; message: string }> {
+  if (isTauri()) {
+    return tauriInvoke('forge_git_commit', {
+      message,
+      approvalId,
+      ...(nonce ? { nonce } : {})
+    });
+  }
+  throw new Error('Shield-gated git commit requires native Tauri IPC');
+}
+
+export async function requestShieldApproval(
+  action: string,
+  resource: string,
+  scope: string,
+  contentSha256: string | null,
+  reversible: boolean
+): Promise<Record<string, unknown>> {
+  if (isTauri()) {
+    return tauriInvoke('request_shield_approval', {
+      action,
+      resource,
+      scope,
+      contentSha256,
+      reversible
+    });
+  }
+  throw new Error('Shield approval requests require native Tauri IPC');
+}
+
+export async function resolveShieldApproval(
+  approvalId: string,
+  decision: 'approve' | 'deny',
+  reason?: string
+): Promise<Record<string, unknown>> {
+  if (isTauri()) {
+    return tauriInvoke('resolve_shield_approval', {
+      approvalId,
+      decision,
+      ...(reason ? { reason } : {})
+    });
+  }
+  throw new Error('Shield approval resolution requires native Tauri IPC');
+}
+
+export async function listShieldApprovals(): Promise<Record<string, unknown>> {
+  if (isTauri()) {
+    return tauriInvoke('list_shield_approvals');
+  }
+  return { emergency_stopped: false, records: [] };
+}
+
+export async function revokeShieldApproval(
+  approvalId: string,
+  reason?: string
+): Promise<Record<string, unknown>> {
+  if (isTauri()) {
+    return tauriInvoke('revoke_shield_approval', {
+      approvalId,
+      ...(reason ? { reason } : {})
+    });
+  }
+  throw new Error('Shield approval revocation requires native Tauri IPC');
+}
+
+export async function vaultListHandles(): Promise<Record<string, unknown>> {
+  if (isTauri()) {
+    return tauriInvoke('vault_list_handles');
+  }
+  return { handles: [], leases: [] };
+}
+
+export async function vaultIssueLease(
+  handle: string,
+  scope: string,
+  sessionId: string,
+  operation: string,
+  ttlSecs = 60
+): Promise<Record<string, unknown>> {
+  if (isTauri()) {
+    return tauriInvoke('vault_issue_lease', { handle, scope, sessionId, operation, ttlSecs });
+  }
+  throw new Error('Vault IPC requires native Tauri runtime');
+}
+
+export async function vaultVerifyLease(
+  leaseId: string,
+  scope: string,
+  sessionId: string,
+  operation: string,
+  nonce: string
+): Promise<Record<string, unknown>> {
+  if (isTauri()) {
+    return tauriInvoke('vault_verify_lease', { leaseId, scope, sessionId, operation, nonce });
+  }
+  throw new Error('Vault IPC requires native Tauri runtime');
+}
+
+export async function vaultRevokeLease(leaseId: string): Promise<Record<string, unknown>> {
+  if (isTauri()) {
+    return tauriInvoke('vault_revoke_lease', { leaseId });
+  }
+  throw new Error('Vault IPC requires native Tauri runtime');
+}
+
+export async function getNexusStatus(): Promise<Record<string, unknown>> {
+  if (isTauri()) {
+    return tauriInvoke('get_nexus_status');
+  }
+  return { nexus: 'orchestra-nexus/2.0', verified_end_to_end: false };
+}
+
+export async function getEchoLensCapabilities(): Promise<Record<string, unknown>> {
+  if (isTauri()) {
+    return tauriInvoke('get_echo_lens_capabilities');
+  }
+  return { echo: { enabled: false }, lens: { enabled: false } };
 }
 
 export async function getMemoryFabricSummary(): Promise<MemoryTierStatus[]> {
@@ -350,4 +585,21 @@ export async function emergencyStop(requestId?: string): Promise<CancelRequestRe
     );
   }
   return { stopped: true, terminatedPid: null, terminatedPids: [], remainingActive: 0 };
+}
+
+export async function triggerShieldEmergencyStop(reason?: string): Promise<{
+  stopped: boolean;
+  terminatedPids?: number[];
+  remainingActive?: number;
+  shield?: Record<string, unknown>;
+}> {
+  if (isTauri()) {
+    return tauriInvoke('shield_emergency_stop', reason ? { reason } : {});
+  }
+  return {
+    stopped: true,
+    terminatedPids: [],
+    remainingActive: 0,
+    shield: { emergency_stopped: true, revoked_count: 0 }
+  };
 }

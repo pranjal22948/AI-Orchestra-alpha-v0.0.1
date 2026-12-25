@@ -20,6 +20,7 @@
         <Search class="w-3.5 h-3.5 text-[var(--text-muted)]" />
         <input
           bind:value={query}
+          aria-label="Search settings"
           placeholder="Search settings..."
           class="w-[170px] bg-transparent text-[13px] focus:outline-none"
         />
@@ -27,18 +28,18 @@
     </div>
 
     {#if show('theme appearance dark light color')}
-      <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] flex items-center justify-between gap-4">
+      <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-4">
         <div>
           <div class="text-[14px] font-medium">Theme</div>
           <div class="text-[12.5px] text-[var(--text-secondary)]">
-            Graphite dark or high-contrast light theme (persisted locally).
+            Graphite dark or high-contrast light theme (active: <span class="mono text-[var(--text)]" data-testid="settings-active-theme">{appStore.theme}</span>, persisted locally).
           </div>
         </div>
         <button
           type="button"
           data-testid="settings-theme-toggle"
           onclick={() => appStore.toggleTheme()}
-          class="h-9 px-3.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] flex items-center gap-2 text-[13px] cursor-pointer"
+          class="h-9 px-3.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] flex items-center gap-2 text-[13px] motion-control cursor-pointer"
         >
           {#if appStore.theme === 'dark'}
             <Sun class="w-4 h-4" />
@@ -52,9 +53,9 @@
     {/if}
 
     {#if show('motion animation reduced spring transitions speed accessibility')}
-      <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] flex items-center justify-between gap-4">
+      <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-4">
         <div>
-          <div class="text-[14px] font-medium">Motion & Transitions</div>
+          <div class="text-[14px] font-medium">Motion &amp; Transitions</div>
           <div class="text-[12.5px] text-[var(--text-secondary)]">
             Controls CSS and chart animations. OS reduced-motion preference is always respected.
           </div>
@@ -74,7 +75,7 @@
     {/if}
 
     {#if show('routing profile governor budget intelligence eco balanced performance deep')}
-      <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] flex items-center justify-between gap-4">
+      <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-4">
         <div>
           <div class="text-[14px] font-medium">Default Routing Profile</div>
           <div class="text-[12.5px] text-[var(--text-secondary)]">
@@ -116,7 +117,7 @@
       <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] space-y-1.5 text-[13px]">
         <div class="font-medium text-[14px]">About AI Orchestra Next</div>
         <div class="text-[12.5px] text-[var(--text-secondary)] mono">
-          version: 2.0.0-alpha.1 · shell: Tauri 2 + Svelte 5 · ipc: narrow typed (no shell bridge)
+          version: 2.0.0-alpha.2 · shell: Tauri 2 + Svelte 5 · ipc: narrow typed (no shell bridge)
         </div>
         <div class="text-[12.5px] text-[var(--text-secondary)]">
           Fallback egui desktop application remains preserved separately.

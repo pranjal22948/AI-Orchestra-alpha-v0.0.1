@@ -6,6 +6,33 @@ import type {
   ThemeMode,
   WorkspaceId
 } from '../types/orchestra';
+import {
+  DEFAULT_PROJECT_FOLDER,
+  OPERATIONAL_ROUTING_MODES,
+  applyThemeToDocument,
+  coerceOperationalRoutingMode,
+  editUserMessageInList,
+  filterConversations,
+  groupConversationsByFolder,
+  isOperationalRoutingMode,
+  prepareRegenerateInList,
+  sanitizeFolderName,
+  type ThemeDomTarget
+} from '../utils/sanitize';
+
+export {
+  OPERATIONAL_ROUTING_MODES,
+  applyThemeToDocument,
+  filterConversations,
+  groupConversationsByFolder,
+  isOperationalRoutingMode,
+  sanitizeFolderName
+};
+
+const DEFAULT_FOLDERS = [DEFAULT_PROJECT_FOLDER, 'Engineering', 'Research'];
+const FOLDERS_STORAGE_KEY = 'orchestra.projectFolders';
+const CONV_FOLDERS_STORAGE_KEY = 'orchestra.conversationFolders';
+const CONVERSATIONS_STORAGE_KEY = 'orchestra.conversations';
 
 const DEFAULT_CONVERSATIONS: Conversation[] = [
   {
@@ -40,7 +67,7 @@ function loadInitialTheme(): ThemeMode {
 function loadConversations(): Conversation[] {
   if (typeof localStorage !== 'undefined') {
     try {
-      const raw = localStorage.getItem('orchestra.conversations');
+      const raw = localStorage.getItem(CONVERSATIONS_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Conversation[];
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
@@ -52,9 +79,67 @@ function loadConversations(): Conversation[] {
   return structuredClone(DEFAULT_CONVERSATIONS);
 }
 
+function loadConversationFolders(convs: readonly Conversation[]): Record<string, string> {
+  const map: Record<string, string> = {};
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(CONV_FOLDERS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        if (parsed && typeof parsed === 'object') {
+          for (const [k, v] of Object.entries(parsed)) {
+            if (typeof v === 'string' && v.trim()) {
+              map[k] = sanitizeFolderName(v);
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore corrupted folder metadata
+    }
+  }
+  for (const c of convs) {
+    if (!map[c.id]) {
+      const maybeLegacy = (c as Conversation & { projectFolder?: unknown }).projectFolder;
+      map[c.id] = typeof maybeLegacy === 'string' && maybeLegacy.trim()
+        ? sanitizeFolderName(maybeLegacy)
+        : DEFAULT_PROJECT_FOLDER;
+    }
+  }
+  return map;
+}
+
+function loadProjectFolders(folderMap: Readonly<Record<string, string>>): string[] {
+  const set = new Set<string>(DEFAULT_FOLDERS);
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(FOLDERS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as unknown;
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) {
+            if (typeof item === 'string' && item.trim()) {
+              set.add(sanitizeFolderName(item));
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+  for (const folder of Object.values(folderMap)) {
+    if (folder.trim()) set.add(sanitizeFolderName(folder));
+  }
+  return Array.from(set);
+}
+
 export function createAppStore() {
+  const initialTheme = loadInitialTheme();
+  applyThemeToDocument(initialTheme);
+
   let workspace = $state<WorkspaceId>('home');
-  let theme = $state<ThemeMode>(loadInitialTheme());
+  let theme = $state<ThemeMode>(initialTheme);
   let motionMode = $state<MotionMode>(loadInitialMotion());
   let paletteOpen = $state(false);
   let inspectorOpen = $state(false);
@@ -62,7 +147,12 @@ export function createAppStore() {
   let sidebarOpen = $state(true);
 
   const initialConversations = loadConversations();
+  const initialFolderMap = loadConversationFolders(initialConversations);
+  const initialFolders = loadProjectFolders(initialFolderMap);
+
   let conversations = $state<Conversation[]>(initialConversations);
+  let conversationFolders = $state<Record<string, string>>(initialFolderMap);
+  let projectFolders = $state<string[]>(initialFolders);
   let activeConversationId = $state(initialConversations[0]?.id ?? 'default');
   let routingMode = $state<RoutingMode>('automatic');
   let selectedModel = $state('qwen2.5:0.5b');
@@ -85,7 +175,18 @@ export function createAppStore() {
   function persistConversations() {
     if (typeof localStorage !== 'undefined') {
       try {
-        localStorage.setItem('orchestra.conversations', JSON.stringify(conversations));
+        localStorage.setItem(CONVERSATIONS_STORAGE_KEY, JSON.stringify(conversations));
+      } catch {
+        // ignore quota errors
+      }
+    }
+  }
+
+  function persistFolders() {
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem(CONV_FOLDERS_STORAGE_KEY, JSON.stringify(conversationFolders));
+        localStorage.setItem(FOLDERS_STORAGE_KEY, JSON.stringify(projectFolders));
       } catch {
         // ignore quota errors
       }
@@ -102,22 +203,27 @@ export function createAppStore() {
     get theme() {
       return theme;
     },
-    toggleTheme() {
-      const apply = () => {
-        theme = theme === 'dark' ? 'light' : 'dark';
-        if (typeof document !== 'undefined') {
-          document.documentElement.classList.toggle('dark', theme === 'dark');
-          document.documentElement.classList.toggle('light', theme === 'light');
-        }
-        if (typeof localStorage !== 'undefined') {
+    setTheme(next: ThemeMode, root?: ThemeDomTarget | null) {
+      theme = next;
+      applyThemeToDocument(theme, root);
+      if (typeof localStorage !== 'undefined') {
+        try {
           localStorage.setItem('orchestra.theme', theme);
+        } catch {
+          // ignore
         }
-      };
-      const doc = typeof document !== 'undefined' ? (document as Document & { startViewTransition?: (cb: () => void) => unknown }) : null;
-      if (doc?.startViewTransition && motionMode !== 'reduced' && motionMode !== 'off') {
-        doc.startViewTransition(apply);
-      } else {
-        apply();
+      }
+    },
+    toggleTheme(root?: ThemeDomTarget | null) {
+      const next: ThemeMode = theme === 'dark' ? 'light' : 'dark';
+      theme = next;
+      applyThemeToDocument(theme, root);
+      if (typeof localStorage !== 'undefined') {
+        try {
+          localStorage.setItem('orchestra.theme', theme);
+        } catch {
+          // ignore
+        }
       }
     },
     get motionMode() {
@@ -159,6 +265,31 @@ export function createAppStore() {
     get conversations() {
       return conversations;
     },
+    get conversationFolders() {
+      return conversationFolders;
+    },
+    get projectFolders() {
+      return projectFolders;
+    },
+    getConversationFolder(id: string): string {
+      return conversationFolders[id] ?? DEFAULT_PROJECT_FOLDER;
+    },
+    setConversationFolder(id: string, folder: string) {
+      const clean = sanitizeFolderName(folder);
+      if (!projectFolders.includes(clean)) {
+        projectFolders = [...projectFolders, clean];
+      }
+      conversationFolders = { ...conversationFolders, [id]: clean };
+      persistFolders();
+    },
+    createProjectFolder(name: string): string {
+      const clean = sanitizeFolderName(name);
+      if (!projectFolders.includes(clean)) {
+        projectFolders = [...projectFolders, clean];
+        persistFolders();
+      }
+      return clean;
+    },
     get activeConversationId() {
       return activeConversationId;
     },
@@ -170,8 +301,12 @@ export function createAppStore() {
         conversations.find((c) => c.id === activeConversationId) ?? conversations[0]
       );
     },
-    createConversation(title?: string) {
-      const id = `chat-${Date.now().toString(36)}`;
+    createConversation(title?: string, projectFolder?: string) {
+      const id = `chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+      const folder = sanitizeFolderName(projectFolder ?? DEFAULT_PROJECT_FOLDER);
+      if (!projectFolders.includes(folder)) {
+        projectFolders = [...projectFolders, folder];
+      }
       conversations = [
         {
           id,
@@ -181,8 +316,10 @@ export function createAppStore() {
         },
         ...conversations
       ];
+      conversationFolders = { ...conversationFolders, [id]: folder };
       activeConversationId = id;
       persistConversations();
+      persistFolders();
     },
     renameConversation(id: string, title: string) {
       const c = conversations.find((x) => x.id === id);
@@ -207,10 +344,14 @@ export function createAppStore() {
         return;
       }
       conversations = conversations.filter((c) => c.id !== id);
+      const nextFolders = { ...conversationFolders };
+      delete nextFolders[id];
+      conversationFolders = nextFolders;
       if (activeConversationId === id) {
         activeConversationId = conversations[0].id;
       }
       persistConversations();
+      persistFolders();
     },
     pushMessage(convId: string, msg: Conversation['messages'][number]) {
       const c = conversations.find((x) => x.id === convId);
@@ -222,11 +363,31 @@ export function createAppStore() {
       }
       persistConversations();
     },
+    editUserMessageForResend(convId: string, msgId: string, newContent: string): boolean {
+      const c = conversations.find((x) => x.id === convId);
+      if (!c) return false;
+      const updated = editUserMessageInList(c.messages, msgId, newContent);
+      if (!updated) return false;
+      c.messages = updated;
+      c.updatedAt = new Date().toISOString();
+      persistConversations();
+      return true;
+    },
+    prepareRegenerateAssistant(convId: string, assistantMsgId: string): string | null {
+      const c = conversations.find((x) => x.id === convId);
+      if (!c) return null;
+      const res = prepareRegenerateInList(c.messages, assistantMsgId);
+      if (!res) return null;
+      c.messages = res.truncatedMessages;
+      c.updatedAt = new Date().toISOString();
+      persistConversations();
+      return res.prompt;
+    },
     get routingMode() {
       return routingMode;
     },
     set routingMode(v: RoutingMode) {
-      routingMode = v;
+      routingMode = coerceOperationalRoutingMode(v);
     },
     get selectedModel() {
       return selectedModel;
