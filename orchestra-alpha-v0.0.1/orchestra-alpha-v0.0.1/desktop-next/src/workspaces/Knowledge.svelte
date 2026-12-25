@@ -777,11 +777,12 @@
   function exportGraph() {
     if (!graph) return;
     const blob = new Blob([JSON.stringify(graph.export(), null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
+    a.href = url;
     a.download = 'orchestra-atlas-graph.json';
     a.click();
-    URL.revokeObjectURL(a.href);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   function handleVisibilityChange() {
