@@ -5,6 +5,7 @@
   import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
   import { CanvasRenderer } from 'echarts/renderers';
   import { appStore } from '../lib/stores/app.svelte';
+  import QuadBackendPanel from '../lib/components/compute/QuadBackendPanel.svelte';
   import {
     inspectOllamaGguf,
     listModels,
@@ -869,5 +870,7 @@
         {/each}
       </div>
     </div>
+
+    <QuadBackendPanel />
   </div>
 </div>
