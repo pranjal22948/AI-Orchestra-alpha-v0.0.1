@@ -64,6 +64,12 @@ class MainActivity : ComponentActivity() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         lastTrimLevel.value = level
+        // Automatically release native model weights under severe OS memory pressure.
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+            level == android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+        ) {
+            LlamaNativeEngine.unload()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -1205,49 +1211,92 @@ private fun KnowledgeScreen(
         }
 
         item {
+            val jniReady = LlamaNativeEngine.librariesLoaded
+            var resident by remember(lastPerfSummary) { mutableStateOf(LlamaNativeEngine.isLoaded()) }
+            var loadBusy by remember { mutableStateOf(false) }
+            val scope = rememberCoroutineScope()
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, (if (qwenHealth.online) Color(0xFF34D399) else MaterialTheme.colorScheme.outline).copy(alpha = 0.55f)),
+                border = BorderStroke(1.dp, (if (resident || jniReady || qwenHealth.online) Color(0xFF34D399) else MaterialTheme.colorScheme.outline).copy(alpha = 0.55f)),
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Qwen2.5 0.5B Local (llama.cpp)", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp)
                         Text(
-                            if (qwenHealth.online) "LIVE" else "OFFLINE",
+                            when {
+                                resident -> "LOADED (JNI)"
+                                jniReady -> "JNI READY"
+                                qwenHealth.online -> "LIVE (LOOPBACK)"
+                                else -> "OFFLINE"
+                            },
                             fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace,
-                            color = if (qwenHealth.online) Color(0xFF34D399) else Color(0xFFFBBF24)
+                            color = if (resident || jniReady || qwenHealth.online) Color(0xFF34D399) else Color(0xFFFBBF24)
                         )
                     }
                     Text(
-                        if (qwenHealth.online) "model=${qwenHealth.model} · ChatML SSE (127.0.0.1:8080)" else qwenHealth.note,
+                        when {
+                            resident -> "In-process ARM64 JNI active (auto ${topology.recommendedThreads}t, Vulkan quarantined)"
+                            jniReady -> "Self-contained ARM64 JNI bundled — zero ADB or llama-server required"
+                            qwenHealth.online -> "model=${qwenHealth.model} · ChatML SSE (127.0.0.1:8080)"
+                            else -> qwenHealth.note
+                        },
                         fontSize = 11.5.sp,
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (LlamaNativeEngine.librariesLoaded) {
-                        var resident by remember(lastPerfSummary) { mutableStateOf(LlamaNativeEngine.isLoaded()) }
+                    if (jniReady) {
+                        val modelFile = scopedModels.firstOrNull { it.validHeader }
                         Row(
                             Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                "JNI Residency: ${if (resident) "LOADED" else "UNLOADED"}",
+                                "Residency: ${if (loadBusy) "LOADING…" else if (resident) "LOADED" else "UNLOADED"}",
                                 fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace,
                                 color = if (resident) Color(0xFF34D399) else MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            OutlinedButton(
-                                enabled = resident,
-                                onClick = {
-                                    LlamaNativeEngine.unload()
-                                    resident = LlamaNativeEngine.isLoaded()
-                                },
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
-                            ) { Text("Unload", fontSize = 11.sp) }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(
+                                    enabled = !resident && !loadBusy && modelFile != null,
+                                    onClick = {
+                                        if (modelFile != null) {
+                                            loadBusy = true
+                                            scope.launch {
+                                                val ok = LlamaNativeEngine.loadModel(
+                                                    path = modelFile.absolutePath,
+                                                    nCtx = nanoConfig.contextLength,
+                                                    nThreads = AdaptiveCpuScheduler.selectThreads(
+                                                        topology = topology,
+                                                        manualOverride = nanoConfig.cpuThreads,
+                                                        thermalStatus = hw.thermalStatus,
+                                                        batteryPct = hw.batteryPct,
+                                                        isCharging = hw.isCharging,
+                                                        profile = nanoConfig.profile
+                                                    ),
+                                                    nGpuLayers = 0
+                                                )
+                                                resident = ok && LlamaNativeEngine.isLoaded()
+                                                loadBusy = false
+                                            }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                                ) { Text("Load", fontSize = 11.sp) }
+                                OutlinedButton(
+                                    enabled = resident && !loadBusy,
+                                    onClick = {
+                                        LlamaNativeEngine.unload()
+                                        resident = LlamaNativeEngine.isLoaded()
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                                ) { Text("Unload", fontSize = 11.sp) }
+                            }
                         }
                     }
                     if (scopedModels.isEmpty()) {

@@ -43,6 +43,9 @@ class VoiceEngine(private val context: Context) {
     private val _ttsReady = MutableStateFlow(false)
     val ttsReady: StateFlow<Boolean> = _ttsReady
 
+    private val _ttsOfflineVerified = MutableStateFlow(false)
+    val ttsOfflineVerified: StateFlow<Boolean> = _ttsOfflineVerified
+
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError
 
@@ -78,6 +81,9 @@ class VoiceEngine(private val context: Context) {
                         }
                     })
                     _ttsReady.value = true
+                    _ttsOfflineVerified.value = runCatching {
+                        tts?.voices?.any { v -> !v.isNetworkConnectionRequired } == true
+                    }.getOrDefault(false)
                 } else {
                     _ttsReady.value = false
                     _lastError.value = "TTS init failed (status=$status)"

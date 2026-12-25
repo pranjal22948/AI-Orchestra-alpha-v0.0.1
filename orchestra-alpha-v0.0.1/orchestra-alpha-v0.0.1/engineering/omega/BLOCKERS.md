@@ -1,11 +1,10 @@
 # Project Omega — Active Blockers & Required Approvals
 
-1. **Android NDK `r27c` Storage Blocker (`OMEGA-BLK-01`):**
-   - **Required for:** In-process JNI `libllama.so` (removing `/data/local/tmp` `llama-server`) and Vulkan `libggml-vulkan.so` (`PowerVR DXT-48-1536`).
-   - **Measured footprint:** `~640 MiB` compressed (`.zip`) + `~2.1 GiB` extracted + build intermediates.
-   - **Current laptop `/tmp`:** `1.8 GiB` free (`78%` used) — **unsafe** to extract here.
-   - **Current `/dev/nvme0n1p2` Btrfs:** `corruption_errs=1817` — **not written** without explicit owner authorization of a healthy build path.
-2. **Direct Tensor G5 TPU Execution (`OMEGA-BLK-02`):**
+1. **PowerVR DXT-48-1536 Vulkan Driver Compatibility (`OMEGA-BLK-VK`):**
+   - Official NDK `r27c` **is now downloaded and resolved** — `libggml-vulkan.so` (`8.79 MiB` stripped) is built and bundled inside `v2.0.0-omega.3`+.
+   - On live Pixel 10 hardware, PowerVR DXT-48-1536 threw **`vk::UnknownError: vk::Device::createComputePipeline: ErrorUnknown`**.
+   - **Mitigation active:** Quarantined via `GGML_VK_VISIBLE_DEVICES=-1` (pure ARM64 CPU `6t` active) + crash-isolated `:vkprobe` service (`VulkanProbeService.kt`).
+2. **Direct Tensor G5 TPU Execution (`OMEGA-BLK-TPU`):**
    - No public API supports executing arbitrary custom GGUF weights directly on the Tensor G5 TPU.
-3. **Offline Airplane-Mode Voice E2E (`OMEGA-BLK-03`):**
-   - Requires physical owner voice/microphone test with airplane mode enabled to independently verify zero-network ASR + TTS end-to-end.
+3. **Human Airplane-Mode Microphone Voice E2E (`OMEGA-BLK-VOICE`):**
+   - Requires physical owner speech/microphone test with airplane mode enabled to independently verify zero-network ASR + TTS end-to-end.

@@ -1,12 +1,22 @@
 {
   "branch": "orchestra-2.0-dev",
-  "mission": "Project Omega",
+  "mission": "Project Omega — Singularity & Awakening",
   "status": "PARTIAL_VERIFIED",
-  "head_before_omega_commit": "928dc51",
+  "latest_version": "2.0.0-omega.7",
   "target_device": "Google Pixel 10 (frankel_beta, Tensor G5, DEV/DP21.261204.009, sdk=37, preview_sdk=3802)",
-  "blockers": [
-    "OMEGA-BLK-01: Android NDK r27c (~640 MiB zip / ~2.1 GiB extracted > /tmp 1.8 GiB free)",
-    "OMEGA-BLK-02: Direct Tensor G5 TPU GGUF execution unsupported via public Android APIs",
-    "OMEGA-BLK-03: Human airplane-mode microphone voice E2E verification pending"
+  "preserved_apks": {
+    "omega6_sha256": "7a47f446db68648998853cb1b9004b865e6e5a2d95a90a2ccbfce421bffc3fc8",
+    "omega5_sha256": "3722a405ff0cb5c381dc8be18d9fb42cf913edb1e09b56b798a0ea912d4ba48c",
+    "omega3_sha256": "514a13b3e9f69d455f4086d41da0a0fa0f1a9e6cce6db258ff78d3fed035d98a",
+    "omega2_sha256": "9859f3888a0357ec6783065ff62a3b1fd24e6867abc4248cb8a368e78872b3a9",
+    "omega1_sha256": "16e9cfe601c2504592ac779453388d16d04c36a36ea80799d81fe69b02a2570d"
+  },
+  "resolved_blockers": [
+    "Android NDK r27c storage blocker RESOLVED via Option A; libllama.so + libggml-vulkan.so compiled from source"
+  ],
+  "active_blockers": [
+    "OMEGA-BLK-VK: PowerVR DXT-48-1536 vk::Device::createComputePipeline: ErrorUnknown (isolated via GGML_VK_VISIBLE_DEVICES=-1 & :vkprobe)",
+    "OMEGA-BLK-TPU: Direct Tensor G5 TPU GGUF execution unsupported via public Android APIs",
+    "OMEGA-BLK-VOICE: Human airplane-mode microphone voice E2E verification pending"
   ]
 }
