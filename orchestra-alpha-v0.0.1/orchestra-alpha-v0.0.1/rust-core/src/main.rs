@@ -49,6 +49,7 @@ mod shield;
 mod state_machine;
 mod storage;
 mod vault;
+mod vault_cli;
 mod vex;
 
 use fs2::FileExt;
@@ -3542,87 +3543,7 @@ fn main() -> Result<()> {
             }
         }
         Some("vault") if a.len() >= 2 => {
-            let flag = |name: &str| {
-                a.windows(2)
-                    .find(|w| w[0] == name)
-                    .map(|w| w[1].clone())
-            };
-            let data_root = flag("--data-root").map(PathBuf::from);
-            let out = match a[1].as_str() {
-                "list" => vault::list_vault_state(data_root.as_deref()).map_err(|e| err(&e))?,
-                "register-synthetic" => {
-                    let label = flag("--label")
-                        .ok_or_else(|| err("vault register-synthetic requires --label"))?;
-                    let scope = flag("--scope")
-                        .ok_or_else(|| err("vault register-synthetic requires --scope"))?;
-                    let kind = flag("--kind").unwrap_or_else(|| "api_key".into());
-                    let handle = flag("--handle");
-                    vault::register_synthetic_handle(
-                        data_root.as_deref(),
-                        &label,
-                        &scope,
-                        &kind,
-                        handle.as_deref(),
-                    )
-                    .map_err(|e| err(&e))?
-                    .to_json()
-                }
-                "issue-lease" => {
-                    let handle = flag("--handle")
-                        .ok_or_else(|| err("vault issue-lease requires --handle"))?;
-                    let scope = flag("--scope")
-                        .ok_or_else(|| err("vault issue-lease requires --scope"))?;
-                    let session = flag("--session")
-                        .ok_or_else(|| err("vault issue-lease requires --session"))?;
-                    let op = flag("--op").ok_or_else(|| err("vault issue-lease requires --op"))?;
-                    let ttl_secs = flag("--ttl-secs")
-                        .and_then(|s| s.parse::<u64>().ok())
-                        .unwrap_or(60);
-                    vault::issue_lease(
-                        data_root.as_deref(),
-                        &handle,
-                        &scope,
-                        &session,
-                        &op,
-                        ttl_secs,
-                    )
-                    .map_err(|e| err(&e))?
-                    .to_json()
-                }
-                "verify-lease" => {
-                    let lease_id = flag("--lease-id")
-                        .ok_or_else(|| err("vault verify-lease requires --lease-id"))?;
-                    let scope = flag("--scope")
-                        .ok_or_else(|| err("vault verify-lease requires --scope"))?;
-                    let session = flag("--session")
-                        .ok_or_else(|| err("vault verify-lease requires --session"))?;
-                    let op = flag("--op").ok_or_else(|| err("vault verify-lease requires --op"))?;
-                    let nonce = flag("--nonce")
-                        .ok_or_else(|| err("vault verify-lease requires --nonce"))?;
-                    vault::verify_lease(
-                        data_root.as_deref(),
-                        &lease_id,
-                        &scope,
-                        &session,
-                        &op,
-                        &nonce,
-                    )
-                    .map_err(|e| err(&e))?
-                    .to_json()
-                }
-                "revoke-lease" => {
-                    let lease_id = flag("--lease-id")
-                        .ok_or_else(|| err("vault revoke-lease requires --lease-id"))?;
-                    vault::revoke_lease(data_root.as_deref(), &lease_id)
-                        .map_err(|e| err(&e))?
-                        .to_json()
-                }
-                other => {
-                    return Err(err(&format!(
-                        "unknown vault subcommand: {other} (expected list|register-synthetic|issue-lease|verify-lease|revoke-lease)"
-                    )))
-                }
-            };
+            let out = vault_cli::run_vault_cli(&a).map_err(|e| err(&e))?;
             println!("{}", serde_json::to_string_pretty(&out)?);
         }
         Some("sentinel") if a.len() >= 2 => {
