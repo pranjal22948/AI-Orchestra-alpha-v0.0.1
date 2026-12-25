@@ -13,5 +13,8 @@
 | OMG-09 | 14 | `CooperationEngine` (Parallel / Qwen→Nano / Classify→Nano) | **Built (UI verified)** | Wired into Chat `Coop` chip |
 | OMG-12 | 13 | 16 Singularity Slash Commands (`SlashCommandParser.kt`) | **Built (`omega.8`)** | `/goal`, `/plan`, `/teamwork`, `/learn`, `/review`, `/test`, `/debug`, `/research`, `/build`, `/benchmark`, `/resume`, `/checkpoint`, `/rollback`, `/audit`, `/optimize`, `/stop` |
 | OMG-13 | 29 | Compute `JNI READY` + `Load`/`Unload` + `onTrimMemory` + offline TTS check | **Verified (`omega.7`)** | `p10-omega7-compute-jni-ready.png` (`2244/11544 MiB`, `Batt 54%+`) |
-| OMG-10 | 10–11 | Wake word, CameraX/OCR, `BiometricPrompt`, Glance widgets | **Planned** | Next unblocked Android vertical slices |
-| OMG-11 | 16–24 | Complete Desktop Forge, Mission Engine, Observatory, Automation Studio | **Planned** | Existing `desktop-next/` AppImage (`7.2M`) preserved |
+| OMG-10 | 10–11 | Wake word, CameraX/OCR, `BiometricPrompt`, Glance widgets | **Partial (`omega.9`)** | Widget, `BiometricPrompt`, `AutoResidencyManager`, opt-in NotificationListener done |
+| OMG-11 | 16–24 | Complete Desktop Forge, Mission Engine, Observatory, Automation Studio | **Partial (`OMG-16`)** | `mission.ts` + 16 slash commands + `CommandPalette.svelte` verified (`fb5ae6d`) |
+| OMG-14 | 30 | Offline JVM Kotlin unit tests (data/parser/Gguf/scheduler/Web) | **Verified (`76c938e`)** | `29/29` JUnit tests pass offline |
+| OMG-15 | 31 | Offline JVM Kotlin unit tests (policy/Dream/Jarvis/Llama) | **Verified (`24f7b86`)** | `50/50` total JUnit tests pass offline |
+| OMG-17 | 32 | Intel NPU & Quad-Backend Intelligence (`CPU + NPU + iGPU + RTX`, OpenVINO contract) | **Contract & tests done** | `desktop-next/src/lib/types/quadBackend.ts` + `QUAD-BACKEND-NPU.md`; hardware benchmarks deferred until Core Ultra 9 + RTX laptop |
