@@ -3,6 +3,12 @@
   import { Search, ArrowRight } from 'lucide-svelte';
   import { appStore } from '../../stores/app.svelte';
   import type { WorkspaceId } from '../../types/orchestra';
+  import {
+    evaluateSlashCommand,
+    filterSlashCommands,
+    isSlashCommandInput,
+    parseSlashCommand
+  } from '../../utils/slash-commands';
 
   let query = $state('');
   let activeIdx = $state(0);
@@ -27,12 +33,35 @@
     { id: 'act-toggle-activity', label: 'Toggle Activity Panel', group: 'Action', run: () => (appStore.bottomPanelOpen = !appStore.bottomPanelOpen) }
   ];
 
+  const slashMode = $derived(isSlashCommandInput(query));
+
+  const parsedSlash = $derived(slashMode ? parseSlashCommand(query) : null);
+
+  const slashEval = $derived(
+    parsedSlash?.ok
+      ? evaluateSlashCommand(parsedSlash, { online: false, isDesktop: false, approvalGranted: false })
+      : null
+  );
+
   const filtered = $derived(
-    actions.filter((a) => {
-      const q = query.trim().toLowerCase();
-      if (!q) return true;
-      return a.label.toLowerCase().includes(q) || a.group.toLowerCase().includes(q);
-    })
+    slashMode
+      ? filterSlashCommands(query).map((cmd) => ({
+          id: `slash-${cmd.name}`,
+          label: `${cmd.command} ${cmd.argPlaceholder}`.trim(),
+          group: cmd.scopes.includes('confirmation_required')
+            ? 'approval required'
+            : cmd.scopes.join(', '),
+          run: () => {
+            query = `${cmd.command} `;
+            appStore.paletteOpen = true;
+            void tick().then(() => inputEl?.focus());
+          }
+        }))
+      : actions.filter((a) => {
+          const q = query.trim().toLowerCase();
+          if (!q) return true;
+          return a.label.toLowerCase().includes(q) || a.group.toLowerCase().includes(q);
+        })
   );
 
   function clearFocusTimers() {
@@ -138,6 +167,20 @@
           Esc
         </kbd>
       </div>
+      {#if slashMode && slashEval}
+        <div
+          data-testid="command-palette-slash-status"
+          class="px-4 py-2 text-[11.5px] border-b border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)]"
+        >
+          {#if slashEval.allowed}
+            <span class="text-[var(--text)] font-medium">{slashEval.command.command}</span>
+            — ready ({slashEval.scopes.join(', ')})
+          {:else}
+            <span class="text-[var(--text)] font-medium">{slashEval.command.command}</span>
+            — fail-closed: {slashEval.reason}
+          {/if}
+        </div>
+      {/if}
       <div class="max-h-[320px] overflow-y-auto p-1.5" role="listbox" aria-label="Commands">
         {#each filtered as item, idx (item.id)}
           <button
