@@ -3704,4 +3704,87 @@ mod tests {
             assert!(second.terminated.is_empty());
         }
     }
+
+    #[test]
+    fn tauri_cli_contracts_match_hardened_orchestra_core() {
+        let core = resolve_core_bin();
+        if !core.is_file() {
+            // Skip live subprocess invocation only when orchestra-core binary is absent in test env
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "orch-tauri-core-contract-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = dir.join("shield-approvals.json");
+        let audit = dir.join("shield-audit.jsonl");
+        let vex_db = dir.join("vex.db");
+
+        let cases: Vec<Vec<String>> = vec![
+            vec!["shield".into(), "default-policy".into()],
+            vec![
+                "shield".into(),
+                "emergency-stop".into(),
+                "--store".into(),
+                store.to_string_lossy().into_owned(),
+                "--audit".into(),
+                audit.to_string_lossy().into_owned(),
+                "--actor".into(),
+                "operator".into(),
+                "--reason".into(),
+                "contract-test".into(),
+            ],
+            vec![
+                "vault".into(),
+                "list".into(),
+                "--data-root".into(),
+                dir.to_string_lossy().into_owned(),
+            ],
+            vec![
+                "vex".into(),
+                "list".into(),
+                vex_db.to_string_lossy().into_owned(),
+                "--limit".into(),
+                "25".into(),
+            ],
+            vec!["storage".into(), "status".into()],
+            vec![
+                "memory-fabric".into(),
+                "status".into(),
+                "--root".into(),
+                dir.to_string_lossy().into_owned(),
+            ],
+            vec!["sentinel".into(), "diagnostics".into()],
+            vec!["lens".into(), "capabilities".into()],
+            vec!["nexus".into(), "status".into()],
+        ];
+
+        for args in &cases {
+            let out = core_command()
+                .args(args)
+                .output()
+                .unwrap_or_else(|e| panic!("failed to spawn {:?}: {e}", args));
+            assert!(
+                out.status.success(),
+                "core contract {:?} failed: stderr={}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let parsed: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+                panic!(
+                    "core contract {:?} returned invalid JSON: {e}\nstdout={}",
+                    args,
+                    String::from_utf8_lossy(&out.stdout)
+                )
+            });
+            assert!(parsed.is_object(), "core contract {:?} must return JSON object", args);
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
