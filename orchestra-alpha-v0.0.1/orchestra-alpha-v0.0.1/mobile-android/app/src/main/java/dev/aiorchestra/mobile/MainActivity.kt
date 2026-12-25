@@ -323,6 +323,28 @@ private fun OrchestraApp(
                             if (jarvisSettings.autoSpeakReplies) voiceEngine.speak(tool.output, jarvisSettings)
                         }
                     },
+                    onAddMemory = { note ->
+                        memoryDb.addMemory("note", note, "user_statement")
+                        recentMemories = memoryDb.listRecent(10)
+                        memoryCount = memoryDb.count()
+                    },
+                    onSearchMemory = { q ->
+                        recentMemories = if (q.isBlank()) memoryDb.listRecent(10) else memoryDb.search(q, 10)
+                    },
+                    onDeleteMemory = { id ->
+                        memoryDb.deleteMemory(id)
+                        recentMemories = memoryDb.listRecent(10)
+                        memoryCount = memoryDb.count()
+                    },
+                    onExportMemory = {
+                        val json = memoryDb.exportJson()
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/json"
+                            putExtra(Intent.EXTRA_TEXT, json)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        runCatching { ctx.startActivity(Intent.createChooser(sendIntent, "Export Local Memory (JSON)")) }
+                    },
                     onUpdateSettings = {
                         jarvisSettings = it
                         store.saveJarvisSettings(it)
@@ -400,19 +422,36 @@ private fun OrchestraApp(
                                         verification = "fetching"
                                     )
                                     val web = WebSearchProvider.search(clean)
+                                    val sourcesBlock = if (web.ok) {
+                                        web.snippets.joinToString("\n") { s -> "• [${s.provider}] ${s.sourceUrl}" }
+                                    } else ""
+                                    val synth = if (web.ok && geminiProbe?.statusLabel == "AVAILABLE") {
+                                        val synthPrompt = WebSearchProvider.buildUntrustedSynthesisPrompt(clean, web)
+                                        val n = GeminiNanoProvider.generateStream(synthPrompt) {}
+                                        if (n.ok && n.text.isNotBlank()) n.text.trim() else null
+                                    } else null
                                     val formatted = if (web.ok) {
-                                        web.snippets.joinToString("\n\n") { s ->
-                                            "${s.title}\n${s.summary}\nSource (${s.provider}): ${s.sourceUrl}"
+                                        val body = if (synth != null) {
+                                            "$synth\n\nSources (${web.retrievedAt}):\n$sourcesBlock"
+                                        } else {
+                                            web.snippets.joinToString("\n\n") { s ->
+                                                "${s.title}\n${s.summary}\nSource (${s.provider}): ${s.sourceUrl}"
+                                            }
                                         }
+                                        body
                                     } else {
                                         web.error ?: "No web results found."
                                     }
-                                    lastPerfSummary = if (web.ok) "Web (${web.snippets.size} sources) · ${web.durationMs}ms" else "Web miss · ${web.durationMs}ms"
+                                    val label = if (synth != null) "web+gemini_nano_synthesis" else "web_search_https"
+                                    lastPerfSummary = if (web.ok) "$label (${web.snippets.size} src) · ${web.durationMs}ms" else "Web miss · ${web.durationMs}ms"
                                     messages = messages.map { m ->
                                         if (m.id == streamId) m.copy(
                                             content = formatted,
-                                            backend = "web_search_https",
-                                            verification = if (web.ok) "live web · ${web.snippets.size} source(s) · allowlisted HTTPS" else "no match",
+                                            backend = label,
+                                            verification = if (web.ok) {
+                                                if (synth != null) "cited synthesis · untrusted evidence isolated · ${web.retrievedAt}"
+                                                else "live web · ${web.snippets.size} source(s) · ${web.retrievedAt}"
+                                            } else "no match",
                                             tokensUsed = 0,
                                             durationMs = web.durationMs
                                         ) else m
@@ -1388,6 +1427,31 @@ private fun MoreScreen(
                     Text("Cleartext Network: Loopback-only (127.0.0.1)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("Backup Allowed: false", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("Bridge Status: ${if (health.online) "Online" else "Offline"}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val ctx = LocalContext.current
+                    val isDefaultAssistant = remember {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            runCatching {
+                                val rm = ctx.getSystemService(android.app.role.RoleManager::class.java)
+                                rm?.isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT) == true
+                            }.getOrDefault(false)
+                        } else false
+                    }
+                    Text(
+                        "Default Assistant Role: ${if (isDefaultAssistant) "Held" else "Not held (optional)"}",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                ctx.startActivity(
+                                    Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp)
+                    ) { Text("Default Assistant Settings", fontSize = 12.sp) }
                     if (guardian != null) {
                         Text(
                             "Swap: ${guardian.swapUsedMib} MiB · Btrfs errs: ${guardian.btrfsCorruptionErrs} · Warnings: ${guardian.warnings.size}",

@@ -10,10 +10,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,8 +51,14 @@ fun JarvisVoiceScreen(
     onStartListening: () -> Unit,
     onStopAll: () -> Unit,
     onQuickTool: (String) -> Unit,
+    onAddMemory: (String) -> Unit,
+    onSearchMemory: (String) -> Unit,
+    onDeleteMemory: (Long) -> Unit,
+    onExportMemory: () -> Unit,
     onUpdateSettings: (JarvisSettings) -> Unit
 ) {
+    var newMemoryText by remember { mutableStateOf("") }
+    var memoryQuery by remember { mutableStateOf("") }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -240,25 +251,66 @@ fun JarvisVoiceScreen(
             }
         }
 
-        if (recentMemories.isNotEmpty()) {
-            item {
-                Text(
-                    "Local Personal Memory (SQLite FTS5 · ${recentMemories.size} shown)",
-                    modifier = Modifier.fillMaxWidth(),
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.5.sp
-                )
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Local Memory (SQLite FTS5 · $memoryCount)", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                        TextButton(onClick = onExportMemory) { Text("Export", fontSize = 11.5.sp) }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = newMemoryText,
+                            onValueChange = { newMemoryText = it },
+                            modifier = Modifier.weight(1f),
+                            placeholder = { Text("Save local note or fact...", fontSize = 12.sp) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                        Button(
+                            enabled = newMemoryText.isNotBlank(),
+                            onClick = {
+                                onAddMemory(newMemoryText.trim())
+                                newMemoryText = ""
+                            },
+                            shape = RoundedCornerShape(10.dp)
+                        ) { Text("Save", fontSize = 12.sp) }
+                    }
+                    OutlinedTextField(
+                        value = memoryQuery,
+                        onValueChange = {
+                            memoryQuery = it
+                            onSearchMemory(it)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Search local memory (FTS5)...", fontSize = 12.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                }
             }
-            items(recentMemories.take(5), key = { it.id }) { m ->
+        }
+        if (recentMemories.isNotEmpty()) {
+            items(recentMemories.take(8), key = { it.id }) { m ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("${m.kind} · ${m.provenance}", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.primary)
-                        Text(m.content, fontSize = 12.5.sp)
+                    Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("${m.kind} · ${m.provenance}", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.primary)
+                            Text(m.content, fontSize = 12.5.sp)
+                        }
+                        IconButton(onClick = { onDeleteMemory(m.id) }) {
+                            Icon(Icons.Outlined.Delete, contentDescription = "Delete memory", modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
             }

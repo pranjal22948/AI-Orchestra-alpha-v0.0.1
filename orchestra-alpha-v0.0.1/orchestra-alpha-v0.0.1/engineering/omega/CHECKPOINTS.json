@@ -1,0 +1,12 @@
+{
+  "branch": "orchestra-2.0-dev",
+  "mission": "Project Omega",
+  "status": "PARTIAL_VERIFIED",
+  "head_before_omega_commit": "928dc51",
+  "target_device": "Google Pixel 10 (frankel_beta, Tensor G5, DEV/DP21.261204.009, sdk=37, preview_sdk=3802)",
+  "blockers": [
+    "OMEGA-BLK-01: Android NDK r27c (~640 MiB zip / ~2.1 GiB extracted > /tmp 1.8 GiB free)",
+    "OMEGA-BLK-02: Direct Tensor G5 TPU GGUF execution unsupported via public Android APIs",
+    "OMEGA-BLK-03: Human airplane-mode microphone voice E2E verification pending"
+  ]
+}

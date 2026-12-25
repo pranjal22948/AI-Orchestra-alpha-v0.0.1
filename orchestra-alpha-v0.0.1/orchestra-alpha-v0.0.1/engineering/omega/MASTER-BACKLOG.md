@@ -1,0 +1,15 @@
+# Project Omega — Master Backlog (Verified Status)
+
+| ID | Wave | Task | Status | Evidence / Notes |
+|---|---|---|---|---|
+| OMG-01 | 1–2 | Offline `VoiceEngine` (`TTS` + `SpeechRecognizer`) + `JarvisOrb` | **Built (UI verified)** | `p10-jarvis1-orb.png`; airplane-mode human speech E2E pending |
+| OMG-02 | 3 | In-app Qwen2.5 0.5B ChatML loopback (`127.0.0.1:8080`) | **Verified (Loopback)** | `p10-jarvis3-qwen-clean.png` (`697ms`, `37.0 t/s`, no `null` prefix) |
+| OMG-03 | 3–4 | Self-contained JNI `libllama.so` + Vulkan `libggml-vulkan.so` | **Blocked (`OMEGA-BLK-01`)** | Needs NDK `r27c` (`~2.1 GiB` extracted > `/tmp` `1.8G` free) |
+| OMG-04 | 5 | `AdaptiveCpuScheduler` (`1P+5M+2E -> 6t`) + 11-mode Governor | **Verified** | `p10-jarvis1-compute-lab.png`; unsupported GPU slider disabled |
+| OMG-05 | 7 | `RoleManager.ROLE_ASSISTANT` check + Settings launcher | **Built (`omega.1`)** | Zero silent default-assistant replacement |
+| OMG-06 | 8 | Interactive SQLite FTS5 Memory Manager (Add/Search/Delete/Export) | **Built (`omega.1`)** | Provenance-tagged, JSON `ACTION_SEND` export |
+| OMG-07 | 9 | Typed `JarvisTools` + Expanded `ReflexEngine` | **Verified** | Clock, batt/RAM/storage/thermal, timer, word count, reverse, sort, date math |
+| OMG-08 | 12 | `WebSearchProvider` + `Web->Nano` cited synthesis + `<untrusted_web_evidence>` guard | **Verified** | `p10-jarvis3-web-real.png` (`21.5°C` Open-Meteo); honest comment corrected |
+| OMG-09 | 14 | `CooperationEngine` (Parallel / Qwen→Nano / Classify→Nano) | **Built (UI verified)** | Wired into Chat `Coop` chip |
+| OMG-10 | 10–11 | Wake word, CameraX/OCR, `BiometricPrompt`, Glance widgets | **Planned** | Next unblocked Android vertical slices |
+| OMG-11 | 16–24 | Complete Desktop Forge, Mission Engine, Observatory, Automation Studio | **Planned** | Existing `desktop-next/` AppImage (`7.2M`) preserved |
