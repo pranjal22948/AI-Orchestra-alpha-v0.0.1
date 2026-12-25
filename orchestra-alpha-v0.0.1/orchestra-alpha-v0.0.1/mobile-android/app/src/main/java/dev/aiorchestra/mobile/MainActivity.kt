@@ -468,12 +468,20 @@ private fun OrchestraApp(
                                         backend = "llamacpp_jni_arm64",
                                         verification = "loading (gpuLayers=${nanoConfig.gpuLayers}, threads=${nanoConfig.cpuThreads})"
                                     )
+                                    val effectiveThreads = AdaptiveCpuScheduler.selectThreads(
+                                        topology = cpuTopology,
+                                        manualOverride = nanoConfig.cpuThreads,
+                                        thermalStatus = hwSnapshot.thermalStatus,
+                                        batteryPct = hwSnapshot.batteryPct,
+                                        isCharging = hwSnapshot.isCharging,
+                                        profile = nanoConfig.profile
+                                    )
                                     val loaded = if (LlamaNativeEngine.isLoaded()) true else {
                                         LlamaNativeEngine.loadModel(
                                             path = modelFile.absolutePath,
                                             nCtx = nanoConfig.contextLength,
-                                            nThreads = nanoConfig.cpuThreads,
-                                            nGpuLayers = nanoConfig.gpuLayers
+                                            nThreads = effectiveThreads,
+                                            nGpuLayers = if (LlamaNativeEngine.vulkanLoaded) nanoConfig.gpuLayers else 0
                                         )
                                     }
                                     if (!loaded) {
@@ -494,7 +502,7 @@ private fun OrchestraApp(
                                             if (m.id == streamId) m.copy(
                                                 content = if (res.ok) res.text else (res.error ?: "JNI generation error"),
                                                 backend = if (nanoConfig.gpuLayers > 0) "llamacpp_jni_vulkan_hybrid" else "llamacpp_jni_cpu",
-                                                verification = if (res.ok) "in-process JNI · ttft=${res.ttftMs}ms · gpuLayers=${nanoConfig.gpuLayers} · ${nanoConfig.cpuThreads}t" else "error",
+                                                verification = if (res.ok) "in-process JNI · ttft=${res.ttftMs}ms · gpuLayers=${if (LlamaNativeEngine.vulkanLoaded) nanoConfig.gpuLayers else 0} · ${effectiveThreads}t" else "error",
                                                 tokensUsed = res.chunkCount.toLong(),
                                                 durationMs = res.durationMs
                                             ) else m
@@ -1331,10 +1339,10 @@ private fun KnowledgeScreen(
                         valueRange = 1f..hw.cpuCores.coerceAtLeast(1).toFloat(),
                         steps = (hw.cpuCores - 2).coerceAtLeast(0)
                     )
-                    val vkReady = LlamaNativeEngine.librariesLoaded && hw.vulkanCompute
+                    val vkReady = LlamaNativeEngine.vulkanLoaded && hw.vulkanCompute
                     Text(
                         if (vkReady) "GPU Layer Offload (Vulkan): ${nanoConfig.gpuLayers} / 28"
-                        else "GPU Layer Offload: 0 (disabled — Vulkan libggml-vulkan.so unbuilt)",
+                        else "GPU Layer Offload: 0 (PowerVR createComputePipeline ErrorUnknown — CPU fallback)",
                         fontSize = 11.5.sp,
                         fontFamily = FontFamily.Monospace,
                         color = if (vkReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant

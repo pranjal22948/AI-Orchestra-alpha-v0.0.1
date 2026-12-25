@@ -12,8 +12,8 @@ android {
         applicationId = "dev.aiorchestra.mobile"
         minSdk = 29
         targetSdk = 35
-        versionCode = 13
-        versionName = "2.0.0-omega.3"
+        versionCode = 15
+        versionName = "2.0.0-omega.5"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }

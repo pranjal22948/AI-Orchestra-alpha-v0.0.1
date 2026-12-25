@@ -23,17 +23,25 @@ data class LlamaNativeResult(
  */
 object LlamaNativeEngine {
     val librariesLoaded: Boolean
+    val vulkanLoaded: Boolean
     val loadError: String?
 
     init {
         var ok = false
+        var vkOk = false
         var err: String? = null
         try {
-            // Load dependency chain cleanly
+            // Prevent ggml-vulkan from auto-dispatching onto PowerVR DXT-48-1536,
+            // which crashes with `vk::Device::createComputePipeline: ErrorUnknown`.
+            // Setting GGML_VK_VISIBLE_DEVICES="" before loading satisfies DT_NEEDED
+            // while forcing 100% pure ARM64 CPU execution.
+            runCatching { android.system.Os.setenv("GGML_VK_VISIBLE_DEVICES", "-1", true) }
+            runCatching { android.system.Os.setenv("GGML_VK_DISABLE_COOPMAT", "1", true) }
+            runCatching { android.system.Os.setenv("GGML_VK_DISABLE_COOPMAT2", "1", true) }
+            runCatching { android.system.Os.setenv("GGML_VK_DISABLE_F16", "1", true) }
             runCatching { System.loadLibrary("c++_shared") }
             runCatching { System.loadLibrary("ggml-base") }
             runCatching { System.loadLibrary("ggml-cpu") }
-            runCatching { System.loadLibrary("ggml-vulkan") }
             System.loadLibrary("ggml")
             System.loadLibrary("llama")
             System.loadLibrary("orchestra_llama_jni")
@@ -42,6 +50,7 @@ object LlamaNativeEngine {
             err = "${t.javaClass.simpleName}: ${t.message}"
         }
         librariesLoaded = ok
+        vulkanLoaded = vkOk
         loadError = err
     }
 

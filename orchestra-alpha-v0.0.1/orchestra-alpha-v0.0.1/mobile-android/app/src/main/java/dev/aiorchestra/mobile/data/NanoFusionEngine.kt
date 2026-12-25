@@ -92,10 +92,10 @@ object NanoFusionEngine {
             id = "llamacpp_vulkan",
             name = "llama.cpp Vulkan GPU",
             hardwareClass = "GPU (Vulkan ${hw.vulkanVersion})",
-            status = if (LlamaNativeEngine.librariesLoaded && hw.vulkanCompute) AdapterStatus.LIVE else AdapterStatus.UNBUILT,
-            detail = if (LlamaNativeEngine.librariesLoaded) "libggml-vulkan.so (8.8 MiB stripped) bundled in APK. Awaiting physical PowerVR DXT benchmark on return."
-            else "libggml-vulkan.so not bundled.",
-            supportsDirectControl = LlamaNativeEngine.librariesLoaded && hw.vulkanCompute
+            status = if (LlamaNativeEngine.vulkanLoaded && hw.vulkanCompute) AdapterStatus.LIVE else AdapterStatus.UNSUPPORTED,
+            detail = if (LlamaNativeEngine.vulkanLoaded) "PowerVR Vulkan active."
+            else "Disabled for stability: PowerVR DXT-48-1536 threw vk::Device::createComputePipeline: ErrorUnknown on live omega.3 test. CPU fallback active.",
+            supportsDirectControl = LlamaNativeEngine.vulkanLoaded && hw.vulkanCompute
         ),
         InferenceAdapterSpec(
             id = "laptop_ollama",
