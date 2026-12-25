@@ -8,22 +8,25 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod forge_fs;
+mod process_control;
 
+use process_control::{
+    cancel_requests_in_map, normalize_request_id, ActiveRequestGuard, ActiveRequests,
+};
+#[cfg(test)]
+use process_control::terminate_pids;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::Emitter;
 
-struct ActiveRequests(Arc<Mutex<HashMap<String, u32>>>);
 struct CpuSample(Arc<Mutex<Option<(u64, u64)>>>);
 struct ApprovalTokens(Arc<Mutex<HashMap<String, (String, String)>>>);
 
-static NEXT_REQUEST_SEQ: AtomicU64 = AtomicU64::new(1);
 static CHAT_HISTORY_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 #[derive(Serialize)]
@@ -1746,56 +1749,6 @@ fn persist_chat_response_if_settled(
     let _ = append_chat_history_jsonl(&resolve_data_dir(), &rec);
 }
 
-fn normalize_request_id(request_id: Option<String>, prefix: &str) -> String {
-    match request_id {
-        Some(id) if !id.trim().is_empty() => id.trim().chars().take(128).collect(),
-        _ => {
-            let seq = NEXT_REQUEST_SEQ.fetch_add(1, Ordering::Relaxed);
-            format!("{prefix}-{seq}")
-        }
-    }
-}
-
-struct ActiveRequestGuard<'a> {
-    requests: &'a Mutex<HashMap<String, u32>>,
-    request_id: String,
-    active: bool,
-}
-
-impl<'a> ActiveRequestGuard<'a> {
-    fn register(requests: &'a Mutex<HashMap<String, u32>>, request_id: String, pid: u32) -> Self {
-        if let Ok(mut guard) = requests.lock() {
-            guard.insert(request_id.clone(), pid);
-        }
-        Self {
-            requests,
-            request_id,
-            active: true,
-        }
-    }
-
-    /// Removes the request from the active map and returns `true` if it was still registered
-    /// (i.e. not already claimed by `cancel_request`).
-    fn disarm(mut self) -> bool {
-        self.active = false;
-        if let Ok(mut guard) = self.requests.lock() {
-            guard.remove(&self.request_id).is_some()
-        } else {
-            true
-        }
-    }
-}
-
-impl Drop for ActiveRequestGuard<'_> {
-    fn drop(&mut self) {
-        if self.active {
-            if let Ok(mut guard) = self.requests.lock() {
-                guard.remove(&self.request_id);
-            }
-        }
-    }
-}
-
 fn drain_bounded_stderr<R: Read>(mut stderr: R, cap_bytes: usize) -> String {
     let mut collected = Vec::new();
     let mut buf = [0u8; 4096];
@@ -1813,148 +1766,6 @@ fn drain_bounded_stderr<R: Read>(mut stderr: R, cap_bytes: usize) -> String {
         }
     }
     String::from_utf8_lossy(&collected).trim().to_string()
-}
-
-fn is_pid_alive_non_zombie(pid: u32) -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        let stat_path = format!("/proc/{pid}/stat");
-        let Ok(stat) = std::fs::read_to_string(&stat_path) else {
-            return false;
-        };
-        if let Some(rparen) = stat.rfind(')') {
-            let after = stat[rparen + 1..].trim_start();
-            if let Some(state_ch) = after.chars().next() {
-                return !matches!(state_ch, 'Z' | 'X');
-            }
-        }
-        false
-    }
-    #[cfg(all(unix, not(target_os = "linux")))]
-    {
-        Command::new("kill")
-            .args(["-0", &pid.to_string()])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = pid;
-        false
-    }
-}
-
-#[derive(Debug, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TerminationSummary {
-    supported: bool,
-    stopped: bool,
-    terminated: Vec<u32>,
-    already_exited: Vec<u32>,
-    failed: Vec<u32>,
-    unsupported: Vec<u32>,
-}
-
-/// RUN-06: Terminates tracked PIDs and reports honest per-PID outcomes.
-/// Never reports `stopped = true` on unsupported platforms when PIDs remain un-terminated.
-fn terminate_pids(pids: &[u32]) -> TerminationSummary {
-    #[cfg(unix)]
-    {
-        let mut summary = TerminationSummary {
-            supported: true,
-            stopped: true,
-            ..Default::default()
-        };
-        if pids.is_empty() {
-            return summary;
-        }
-        let mut live = Vec::new();
-        for &pid in pids {
-            if is_pid_alive_non_zombie(pid) {
-                live.push(pid);
-            } else {
-                summary.already_exited.push(pid);
-            }
-        }
-        for &pid in &live {
-            let _ = Command::new("kill")
-                .args(["-TERM", &pid.to_string()])
-                .status();
-        }
-        let deadline = Instant::now() + Duration::from_millis(350);
-        while Instant::now() < deadline {
-            if !live.iter().any(|&p| is_pid_alive_non_zombie(p)) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        let mut needed_kill = false;
-        for &pid in &live {
-            if is_pid_alive_non_zombie(pid) {
-                needed_kill = true;
-                let _ = Command::new("kill")
-                    .args(["-KILL", &pid.to_string()])
-                    .status();
-            }
-        }
-        if needed_kill {
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        for &pid in &live {
-            if is_pid_alive_non_zombie(pid) {
-                summary.failed.push(pid);
-            } else {
-                summary.terminated.push(pid);
-            }
-        }
-        summary.stopped = summary.failed.is_empty() && summary.unsupported.is_empty();
-        summary
-    }
-    #[cfg(not(unix))]
-    {
-        TerminationSummary {
-            supported: false,
-            stopped: pids.is_empty(),
-            terminated: Vec::new(),
-            already_exited: Vec::new(),
-            failed: Vec::new(),
-            unsupported: pids.to_vec(),
-        }
-    }
-}
-
-fn cancel_requests_in_map(
-    requests: &Mutex<HashMap<String, u32>>,
-    request_id: Option<&str>,
-) -> serde_json::Value {
-    let target_id = request_id.map(str::trim).filter(|s| !s.is_empty());
-    let (pids, remaining_active) = if let Ok(mut guard) = requests.lock() {
-        let mut removed = Vec::new();
-        if let Some(id) = target_id {
-            if let Some(pid) = guard.remove(id) {
-                removed.push(pid);
-            }
-        } else {
-            for (_, pid) in guard.drain() {
-                removed.push(pid);
-            }
-        }
-        (removed, guard.len())
-    } else {
-        (Vec::new(), 0)
-    };
-
-    let summary = terminate_pids(&pids);
-
-    serde_json::json!({
-        "stopped": summary.stopped,
-        "supported": summary.supported,
-        "terminatedPid": summary.terminated.first().copied().or_else(|| pids.first().copied()),
-        "terminatedPids": pids,
-        "termination": summary,
-        "remainingActive": remaining_active
-    })
 }
 
 #[tauri::command]
@@ -2493,7 +2304,7 @@ async fn get_process_telemetry(
     tauri::async_runtime::spawn_blocking(move || {
         let extra_pids: Vec<u32> = requests
             .lock()
-            .map(|g| g.values().copied().collect())
+            .map(|g| g.values().map(|tp| tp.pid).collect())
             .unwrap_or_default();
         Ok(collect_process_telemetry_for_root(
             std::process::id(),
@@ -3256,7 +3067,7 @@ async fn cancel_request(
 
 fn main() {
     tauri::Builder::default()
-        .manage(ActiveRequests(Arc::new(Mutex::new(HashMap::new()))))
+        .manage(ActiveRequests::new())
         .manage(CpuSample(Arc::new(Mutex::new(read_proc_cpu_totals()))))
         .manage(ApprovalTokens(Arc::new(Mutex::new(HashMap::new()))))
         .invoke_handler(tauri::generate_handler![
