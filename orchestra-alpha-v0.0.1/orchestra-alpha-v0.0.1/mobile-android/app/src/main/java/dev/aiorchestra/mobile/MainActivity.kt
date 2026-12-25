@@ -117,6 +117,9 @@ private fun OrchestraApp(
     var guardian by remember { mutableStateOf<GuardianSnapshot?>(null) }
     var missions by remember { mutableStateOf<List<MissionItem>>(emptyList()) }
     var nanoProfiles by remember { mutableStateOf(OrchestraClient.defaultNanoProfiles()) }
+    var nanoConfig by remember { mutableStateOf(store.loadNanoConfig()) }
+    val ctx = LocalContext.current
+    val hwSnapshot = remember(activeTab, health.online) { HardwareProbe.probe(ctx) }
     var messages by remember { mutableStateOf(store.loadMessages()) }
     var routingMode by remember { mutableStateOf("Auto") }
     var chatBusy by remember { mutableStateOf(false) }
@@ -312,8 +315,14 @@ private fun OrchestraApp(
                 )
 
                 Tab.Knowledge -> KnowledgeScreen(
+                    hw = hwSnapshot,
+                    nanoConfig = nanoConfig,
                     nanoProfiles = nanoProfiles,
-                    laptopOnline = health.online
+                    laptopOnline = health.online,
+                    onUpdateConfig = { updated ->
+                        nanoConfig = updated
+                        store.saveNanoConfig(updated)
+                    }
                 )
 
                 Tab.More -> MoreScreen(
@@ -698,20 +707,129 @@ private fun MissionsScreen(
 }
 
 @Composable
-private fun KnowledgeScreen(nanoProfiles: List<NanoCandidate>, laptopOnline: Boolean) {
+private fun KnowledgeScreen(
+    hw: MobileHardwareSnapshot,
+    nanoConfig: NanoLabConfig,
+    nanoProfiles: List<NanoCandidate>,
+    laptopOnline: Boolean,
+    onUpdateConfig: (NanoLabConfig) -> Unit
+) {
+    val adapters = remember(hw, laptopOnline) {
+        NanoFusionEngine.buildAdapterMatrix(hw, laptopOnline)
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Text("Orchestra Nano — Mobile Candidates", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-            Text(
-                if (laptopOnline) "Live matrix from laptop bridge. No models are bundled or downloaded without approval."
-                else "Offline reference matrix. No models are bundled or downloaded without approval.",
-                fontSize = 12.5.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("Nano Fusion — Live Hardware Probe", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    Text(
+                        "${hw.deviceName} · ${hw.soc}",
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        "CPU ${hw.cpuCores} cores · ISA: ${hw.isaHighlights.joinToString(" ").ifEmpty { "arm64" }}",
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        "Vulkan ${hw.vulkanVersion} (compute=${hw.vulkanCompute}) · ${hw.displayRefreshHz} Hz · AICore=${if (hw.aiCoreInstalled) "yes" else "no"}",
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        "RAM ${hw.memAvailableMib}/${hw.memTotalMib} MiB · Free ${hw.storageFreeGib} GiB · Batt ${hw.batteryPct}%${if (hw.isCharging) "+" else ""} · ${hw.thermalStatus}",
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        item {
+            Text("Inference Backend Capability Matrix (7 Adapters)", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+        }
+        items(adapters, key = { it.id }) { a ->
+            val badgeColor = when (a.status) {
+                AdapterStatus.LIVE -> Color(0xFF34D399)
+                AdapterStatus.AICORE_PRESENT -> MaterialTheme.colorScheme.primary
+                AdapterStatus.PENDING_APPROVAL -> Color(0xFFFBBF24)
+                AdapterStatus.UNSUPPORTED -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(a.name, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                        Text(a.status.label, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = badgeColor)
+                    }
+                    Text("${a.hardwareClass} · direct=${a.supportsDirectControl}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(a.detail, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Customizable Compute Laboratory", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    Text("Execution Profile (${nanoConfig.profile})", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(NanoFusionEngine.executionProfiles) { p ->
+                            FilterChip(
+                                selected = nanoConfig.profile == p,
+                                onClick = { onUpdateConfig(nanoConfig.copy(profile = p)) },
+                                label = { Text(p, fontSize = 11.5.sp) }
+                            )
+                        }
+                    }
+                    Text("CPU Threads (target future llama.cpp): ${nanoConfig.cpuThreads} / ${hw.cpuCores}", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                    Slider(
+                        value = nanoConfig.cpuThreads.toFloat(),
+                        onValueChange = { onUpdateConfig(nanoConfig.copy(cpuThreads = it.toInt().coerceIn(1, hw.cpuCores.coerceAtLeast(1)))) },
+                        valueRange = 1f..hw.cpuCores.coerceAtLeast(1).toFloat(),
+                        steps = (hw.cpuCores - 2).coerceAtLeast(0)
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(1024, 2048, 4096).forEach { ctxLen ->
+                            FilterChip(
+                                selected = nanoConfig.contextLength == ctxLen,
+                                onClick = { onUpdateConfig(nanoConfig.copy(contextLength = ctxLen)) },
+                                label = { Text("${ctxLen / 1024}K ctx") }
+                            )
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Thermal Auto-Throttle", fontSize = 13.sp)
+                        Switch(
+                            checked = nanoConfig.thermalAutoThrottle,
+                            onCheckedChange = { onUpdateConfig(nanoConfig.copy(thermalAutoThrottle = it)) }
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Text("Mobile Model Library (Not Bundled)", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
         }
         items(nanoProfiles, key = { it.id }) { c ->
             Card(

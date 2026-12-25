@@ -127,4 +127,26 @@ class KeystoreStore(context: Context) {
     fun clearHistory() {
         prefs.edit().remove("offline_messages").apply()
     }
+
+    fun saveNanoConfig(cfg: NanoLabConfig) {
+        prefs.edit()
+            .putString("nano_profile", cfg.profile)
+            .putInt("nano_threads", cfg.cpuThreads)
+            .putInt("nano_ctx", cfg.contextLength)
+            .putInt("nano_batt_floor", cfg.batteryFloorPct)
+            .putBoolean("nano_thermal", cfg.thermalAutoThrottle)
+            .putBoolean("nano_gpu", cfg.gpuEnabled)
+            .putBoolean("nano_gemini", cfg.geminiNanoEnabled)
+            .apply()
+    }
+
+    fun loadNanoConfig(): NanoLabConfig = NanoLabConfig(
+        profile = prefs.getString("nano_profile", "Automatic") ?: "Automatic",
+        cpuThreads = prefs.getInt("nano_threads", 4).coerceIn(1, 8),
+        contextLength = prefs.getInt("nano_ctx", 2048),
+        batteryFloorPct = prefs.getInt("nano_batt_floor", 20),
+        thermalAutoThrottle = prefs.getBoolean("nano_thermal", true),
+        gpuEnabled = prefs.getBoolean("nano_gpu", true),
+        geminiNanoEnabled = prefs.getBoolean("nano_gemini", true)
+    )
 }
