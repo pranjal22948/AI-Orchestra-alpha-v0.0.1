@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 package dev.aiorchestra.mobile.data
 
+import kotlinx.coroutines.CancellationException
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Narrow runtime backend boundary used by [ChatInferenceCoordinator] so every
@@ -141,23 +143,30 @@ interface ChatMessageSink {
 }
 
 /**
- * Coordinates Chat inference dispatch, privacy-policy enforcement, streaming
- * updates, and cancellation outside [dev.aiorchestra.mobile.MainActivity].
+ * Coordinates Chat inference dispatch, request-scoped cancellation, privacy-policy
+ * enforcement, and streaming updates outside [dev.aiorchestra.mobile.MainActivity].
  */
 class ChatInferenceCoordinator(
     private val backends: ChatBackends = LiveChatBackends,
     private val idGenerator: () -> String = { UUID.randomUUID().toString() }
 ) {
+    private val activeRequestSeq = AtomicLong(0L)
+    @Volatile
+    private var activeCancelFlag: AtomicBoolean? = null
+
     /**
-     * Cancels active local generation immediately and only signals remote
-     * Laptop Bridge cancellation when permitted by [privacyMode].
+     * Invalidates the active request generation immediately so late callbacks cannot
+     * mutate conversation state, signals local native cancellation, and only contacts
+     * the Laptop Bridge when permitted by [privacyMode]. Repeated calls are safe.
      */
     suspend fun stopActive(
         cancelFlag: AtomicBoolean,
         privacyMode: OperatingPrivacyMode,
         pairingToken: String
     ) {
+        activeRequestSeq.incrementAndGet()
         cancelFlag.set(true)
+        activeCancelFlag?.set(true)
         backends.cancelJni()
         if (privacyMode.allowLaptop) {
             backends.cancelLaptop(pairingToken)
@@ -168,28 +177,65 @@ class ChatInferenceCoordinator(
         val clean = req.prompt.trim()
         if (clean.isEmpty()) return
 
-        val local = if (req.routingMode == "Auto" || req.routingMode == "Reflex") {
-            ReflexEngine.trySolve(clean)
-        } else null
-        if (local != null) {
-            sink.onPerfSummary("Reflex · ${local.durationMs}ms · 0 tok")
-            sink.append(
-                ChatEntry(
-                    id = idGenerator(),
-                    role = "assistant",
-                    content = local.answer,
-                    backend = "on_device_reflex",
-                    verification = local.method,
-                    tokensUsed = 0,
-                    durationMs = local.durationMs
-                )
-            )
-            return
+        val requestSeq = activeRequestSeq.incrementAndGet()
+        activeCancelFlag = req.cancelFlag
+
+        fun isSuperseded(): Boolean = activeRequestSeq.get() != requestSeq
+        fun isCancelled(): Boolean = req.cancelFlag.get()
+
+        val guardedSink = object : ChatMessageSink {
+            override fun append(entry: ChatEntry) {
+                if (!isSuperseded() && !isCancelled()) sink.append(entry)
+            }
+
+            override fun update(id: String, transform: (ChatEntry) -> ChatEntry) {
+                if (!isSuperseded() && !isCancelled()) sink.update(id, transform)
+            }
+
+            override fun onPerfSummary(summary: String) {
+                if (!isSuperseded() && !isCancelled()) sink.onPerfSummary(summary)
+            }
         }
 
-        when (req.routingMode) {
-            "Reflex" -> {
-                sink.append(
+        val streamId = idGenerator()
+        var appendedStreamEntry = false
+        val trackingSink = object : ChatMessageSink {
+            override fun append(entry: ChatEntry) {
+                if (entry.id == streamId) appendedStreamEntry = true
+                guardedSink.append(entry)
+            }
+
+            override fun update(id: String, transform: (ChatEntry) -> ChatEntry) {
+                guardedSink.update(id, transform)
+            }
+
+            override fun onPerfSummary(summary: String) {
+                guardedSink.onPerfSummary(summary)
+            }
+        }
+
+        try {
+            val local = if (req.routingMode == "Auto" || req.routingMode == "Reflex") {
+                ReflexEngine.trySolve(clean)
+            } else null
+            if (local != null) {
+                trackingSink.onPerfSummary("Reflex · ${local.durationMs}ms · 0 tok")
+                trackingSink.append(
+                    ChatEntry(
+                        id = idGenerator(),
+                        role = "assistant",
+                        content = local.answer,
+                        backend = "on_device_reflex",
+                        verification = local.method,
+                        tokensUsed = 0,
+                        durationMs = local.durationMs
+                    )
+                )
+                return
+            }
+
+            when (req.routingMode) {
+                "Reflex" -> trackingSink.append(
                     ChatEntry(
                         id = idGenerator(),
                         role = "assistant",
@@ -198,17 +244,58 @@ class ChatInferenceCoordinator(
                         verification = "not performed"
                     )
                 )
+                "Web" -> dispatchWeb(streamId, clean, req, trackingSink)
+                "Qwen" -> dispatchQwen(streamId, clean, req, trackingSink)
+                "Coop" -> dispatchCoop(streamId, clean, req, trackingSink)
+                "Nano" -> dispatchNano(streamId, clean, trackingSink)
+                else -> dispatchAutoOrLaptop(streamId, clean, req, trackingSink)
             }
 
-            "Web" -> dispatchWeb(clean, req, sink)
-            "Qwen" -> dispatchQwen(clean, req, sink)
-            "Coop" -> dispatchCoop(clean, req, sink)
-            "Nano" -> dispatchNano(clean, sink)
-            else -> dispatchAutoOrLaptop(clean, req, sink)
+            // If cancelled while running, finalize the entry honestly as cancelled while preserving partial text.
+            if (isCancelled() && appendedStreamEntry) {
+                sink.update(streamId) { m ->
+                    val preserved = if (m.content == "…" || m.content.startsWith("Loading ") || m.content.startsWith("Searching ")) {
+                        "Generation cancelled."
+                    } else m.content
+                    m.copy(content = preserved, verification = "cancelled")
+                }
+            }
+        } catch (ce: CancellationException) {
+            if (appendedStreamEntry) {
+                sink.update(streamId) { m ->
+                    val preserved = if (m.content == "…") "Generation cancelled." else m.content
+                    m.copy(content = preserved, verification = "cancelled")
+                }
+            }
+            throw ce
+        } catch (t: Throwable) {
+            if (!isSuperseded()) {
+                val errText = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
+                if (appendedStreamEntry) {
+                    sink.update(streamId) { m ->
+                        val text = if (m.content.isNotBlank() && m.content != "…") {
+                            "${m.content}\n\n[error: $errText]"
+                        } else {
+                            "Backend error: $errText"
+                        }
+                        m.copy(content = text, verification = "error")
+                    }
+                } else {
+                    sink.append(
+                        ChatEntry(
+                            id = idGenerator(),
+                            role = "assistant",
+                            content = "Backend error: $errText",
+                            backend = "error",
+                            verification = "error"
+                        )
+                    )
+                }
+            }
         }
     }
 
-    private suspend fun dispatchWeb(clean: String, req: ChatDispatchRequest, sink: ChatMessageSink) {
+    private suspend fun dispatchWeb(streamId: String, clean: String, req: ChatDispatchRequest, sink: ChatMessageSink) {
         if (req.jarvisSettings.privacyMode == OperatingPrivacyMode.STRICT_OFFLINE ||
             req.jarvisSettings.privacyMode == OperatingPrivacyMode.PHONE_ONLY
         ) {
@@ -224,7 +311,6 @@ class ChatInferenceCoordinator(
             return
         }
 
-        val streamId = idGenerator()
         sink.append(
             ChatEntry(
                 id = streamId,
@@ -273,8 +359,7 @@ class ChatInferenceCoordinator(
         }
     }
 
-    private suspend fun dispatchQwen(clean: String, req: ChatDispatchRequest, sink: ChatMessageSink) {
-        val streamId = idGenerator()
+    private suspend fun dispatchQwen(streamId: String, clean: String, req: ChatDispatchRequest, sink: ChatMessageSink) {
         val modelFile = req.scopedModels.firstOrNull { it.validHeader }
         if (backends.jniLibrariesLoaded && modelFile != null) {
             sink.append(
@@ -332,41 +417,43 @@ class ChatInferenceCoordinator(
                 }
             }
         } else {
-            sink.append(
-                ChatEntry(
-                    id = streamId,
-                    role = "assistant",
-                    content = "…",
-                    backend = "qwen2.5_0.5b_local_cpu",
-                    verification = "streaming (ChatML · 127.0.0.1:8080)"
-                )
-            )
-            val res = backends.streamQwenLoopback(
-                prompt = clean,
-                maxTokens = 128,
-                cancelled = req.cancelFlag,
-                onPartial = { partial -> sink.update(streamId) { m -> m.copy(content = partial) } }
-            )
-            val tg = String.format(Locale.US, "%.1f", res.genTokPerSec)
-            val pp = String.format(Locale.US, "%.1f", res.promptTokPerSec)
-            sink.onPerfSummary(
-                if (res.ok) "Qwen · ttft=${res.ttftMs}ms · pp=${pp} t/s · tg=${tg} t/s"
-                else "Qwen error: ${res.error}"
-            )
-            sink.update(streamId) { m ->
-                m.copy(
-                    content = if (res.ok) res.text else (res.error ?: "Local llama-server unavailable"),
-                    backend = "qwen2.5_0.5b_local_cpu",
-                    verification = if (res.ok) "completed · ttft=${res.ttftMs}ms · pp=${pp} t/s · tg=${tg} t/s" else "error",
-                    tokensUsed = res.completionTokens,
-                    durationMs = res.durationMs
-                )
-            }
+            runQwenLoopback(streamId, clean, req, "streaming (ChatML · 127.0.0.1:8080)", null, sink)
         }
     }
 
-    private suspend fun dispatchCoop(clean: String, req: ChatDispatchRequest, sink: ChatMessageSink) {
-        val streamId = idGenerator()
+    private suspend fun runQwenLoopback(
+        streamId: String,
+        clean: String,
+        req: ChatDispatchRequest,
+        initialVerification: String,
+        routeReason: String?,
+        sink: ChatMessageSink
+    ) {
+        sink.append(ChatEntry(streamId, "assistant", "…", "qwen2.5_0.5b_local_cpu", initialVerification))
+        val res = backends.streamQwenLoopback(clean, maxTokens = 128, cancelled = req.cancelFlag) { partial ->
+            sink.update(streamId) { m -> m.copy(content = partial) }
+        }
+        val tg = String.format(Locale.US, "%.1f", res.genTokPerSec)
+        val pp = String.format(Locale.US, "%.1f", res.promptTokPerSec)
+        sink.onPerfSummary(
+            if (routeReason != null) "Auto→Qwen · ttft=${res.ttftMs}ms · tg=${tg} t/s"
+            else if (res.ok) "Qwen · ttft=${res.ttftMs}ms · pp=${pp} t/s · tg=${tg} t/s"
+            else "Qwen error: ${res.error}"
+        )
+        sink.update(streamId) { m ->
+            m.copy(
+                content = if (res.ok) res.text else (res.error ?: "Local llama-server unavailable"),
+                backend = "qwen2.5_0.5b_local_cpu",
+                verification = if (routeReason != null) "$routeReason · tg=${tg} t/s"
+                else if (res.ok) "completed · ttft=${res.ttftMs}ms · pp=${pp} t/s · tg=${tg} t/s"
+                else "error",
+                tokensUsed = res.completionTokens,
+                durationMs = res.durationMs
+            )
+        }
+    }
+
+    private suspend fun dispatchCoop(streamId: String, clean: String, req: ChatDispatchRequest, sink: ChatMessageSink) {
         sink.append(
             ChatEntry(
                 id = streamId,
@@ -393,30 +480,35 @@ class ChatInferenceCoordinator(
         }
     }
 
-    private suspend fun dispatchNano(clean: String, sink: ChatMessageSink) {
-        val streamId = idGenerator()
+    private suspend fun dispatchNano(
+        streamId: String,
+        clean: String,
+        sink: ChatMessageSink,
+        routeReason: String? = null
+    ) {
         sink.append(
             ChatEntry(
                 id = streamId,
                 role = "assistant",
                 content = "…",
                 backend = "gemini_nano_aicore",
-                verification = "streaming (on-device AICore)"
+                verification = routeReason ?: "streaming (on-device AICore)"
             )
         )
         val res = backends.streamGeminiNano(clean) { partial ->
             sink.update(streamId) { m -> m.copy(content = partial) }
         }
         sink.onPerfSummary(
-            if (res.ok) "Nano · ttft=${res.ttftMs}ms · total=${res.durationMs}ms · ${res.chunkCount} chunks"
+            if (routeReason != null) "Auto→Nano · ttft=${res.ttftMs}ms · total=${res.durationMs}ms"
+            else if (res.ok) "Nano · ttft=${res.ttftMs}ms · total=${res.durationMs}ms · ${res.chunkCount} chunks"
             else "Nano unavailable"
         )
         sink.update(streamId) { m ->
             m.copy(
                 content = if (res.ok) res.text else (res.error ?: "Gemini Nano unavailable"),
                 backend = "gemini_nano_aicore",
-                verification = if (res.ok)
-                    "completed · ttft=${res.ttftMs}ms · ${res.chunkCount} chunks (AICore system-managed)"
+                verification = if (routeReason != null) "$routeReason · ttft=${res.ttftMs}ms"
+                else if (res.ok) "completed · ttft=${res.ttftMs}ms · ${res.chunkCount} chunks (AICore system-managed)"
                 else "unavailable",
                 tokensUsed = res.chunkCount.toLong(),
                 durationMs = res.durationMs
@@ -424,7 +516,7 @@ class ChatInferenceCoordinator(
         }
     }
 
-    private suspend fun dispatchAutoOrLaptop(clean: String, req: ChatDispatchRequest, sink: ChatMessageSink) {
+    private suspend fun dispatchAutoOrLaptop(streamId: String, clean: String, req: ChatDispatchRequest, sink: ChatMessageSink) {
         val rawDecision = if (req.routingMode == "Laptop") {
             if (!req.jarvisSettings.privacyMode.allowLaptop) {
                 RoutingDecision(
@@ -447,43 +539,9 @@ class ChatInferenceCoordinator(
         }
         val decision = NanoFusionEngine.enforcePrivacyPolicy(rawDecision, req.jarvisSettings.privacyMode)
         when (decision.selectedBackend) {
-            "qwen_local_cpu" -> {
-                val streamId = idGenerator()
-                sink.append(ChatEntry(streamId, "assistant", "…", "qwen2.5_0.5b_local_cpu", decision.reason))
-                val res = backends.streamQwenLoopback(clean, maxTokens = 128, cancelled = req.cancelFlag) { partial ->
-                    sink.update(streamId) { m -> m.copy(content = partial) }
-                }
-                val tg = String.format(Locale.US, "%.1f", res.genTokPerSec)
-                sink.onPerfSummary("Auto→Qwen · ttft=${res.ttftMs}ms · tg=${tg} t/s")
-                sink.update(streamId) { m ->
-                    m.copy(
-                        content = if (res.ok) res.text else (res.error ?: "Qwen error"),
-                        verification = "${decision.reason} · tg=${tg} t/s",
-                        tokensUsed = res.completionTokens,
-                        durationMs = res.durationMs
-                    )
-                }
-            }
-
-            "gemini_nano_aicore" -> {
-                val streamId = idGenerator()
-                sink.append(ChatEntry(streamId, "assistant", "…", "gemini_nano_aicore", decision.reason))
-                val res = backends.streamGeminiNano(clean) { partial ->
-                    sink.update(streamId) { m -> m.copy(content = partial) }
-                }
-                sink.onPerfSummary("Auto→Nano · ttft=${res.ttftMs}ms · total=${res.durationMs}ms")
-                sink.update(streamId) { m ->
-                    m.copy(
-                        content = if (res.ok) res.text else (res.error ?: "Gemini Nano unavailable"),
-                        verification = "${decision.reason} · ttft=${res.ttftMs}ms",
-                        tokensUsed = res.chunkCount.toLong(),
-                        durationMs = res.durationMs
-                    )
-                }
-            }
-
+            "qwen_local_cpu" -> runQwenLoopback(streamId, clean, req, decision.reason, decision.reason, sink)
+            "gemini_nano_aicore" -> dispatchNano(streamId, clean, sink, decision.reason)
             "coop_parallel" -> {
-                val streamId = idGenerator()
                 sink.append(ChatEntry(streamId, "assistant", "Running parallel Qwen + Nano…", "coop_parallel", decision.reason))
                 val res = backends.runCooperation(CooperationMode.PARALLEL, clean) {}
                 sink.onPerfSummary("Auto→Parallel · wall=${res.wallMs}ms")
@@ -491,7 +549,6 @@ class ChatInferenceCoordinator(
                     m.copy(content = res.combinedText, verification = res.verificationNote, durationMs = res.wallMs)
                 }
             }
-
             "laptop_ollama_stream" -> {
                 if (!NanoFusionEngine.isRemoteExecutionPermitted(decision, req.jarvisSettings.privacyMode)) {
                     sink.append(
@@ -504,7 +561,6 @@ class ChatInferenceCoordinator(
                         )
                     )
                 } else {
-                    val streamId = idGenerator()
                     sink.append(ChatEntry(streamId, "assistant", "…", "laptop_ollama_stream:qwen2.5:0.5b", "streaming"))
                     val res = backends.streamLaptop(
                         token = req.pairingToken,
@@ -524,18 +580,15 @@ class ChatInferenceCoordinator(
                     }
                 }
             }
-
-            else -> {
-                sink.append(
-                    ChatEntry(
-                        id = idGenerator(),
-                        role = "assistant",
-                        content = decision.reason.ifBlank { "No permitted local backend available (fail-closed)." },
-                        backend = if (decision.selectedBackend == "on_device_reflex") "on_device_reflex" else "privacy_gate",
-                        verification = "blocked (fail-closed)"
-                    )
+            else -> sink.append(
+                ChatEntry(
+                    id = idGenerator(),
+                    role = "assistant",
+                    content = decision.reason.ifBlank { "No permitted local backend available (fail-closed)." },
+                    backend = if (decision.selectedBackend == "on_device_reflex") "on_device_reflex" else "privacy_gate",
+                    verification = "blocked (fail-closed)"
                 )
-            }
+            )
         }
     }
 }

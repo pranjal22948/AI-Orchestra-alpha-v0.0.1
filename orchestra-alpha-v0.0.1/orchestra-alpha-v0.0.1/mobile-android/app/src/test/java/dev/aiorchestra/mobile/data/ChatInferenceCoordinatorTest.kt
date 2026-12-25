@@ -271,4 +271,97 @@ class ChatInferenceCoordinatorTest {
         assertEquals(1, backends.laptopStreamCount)
         assertEquals("Laptop Reply", sink.entries.single().content)
     }
+
+    @Test
+    fun sendStopAndLateCallbacks_preservePartialAndNeverCorruptNewerRequest() = runBlocking {
+        val lateCallbackHolder = mutableListOf<suspend (String) -> Unit>()
+        var callIndex = 0
+        val scriptedBackends = object : ChatBackends by FakeBackends() {
+            override suspend fun streamGeminiNano(
+                prompt: String,
+                onPartial: suspend (String) -> Unit
+            ): GeminiNanoStreamResult {
+                callIndex++
+                if (callIndex == 1) {
+                    onPartial("Req1 partial")
+                    lateCallbackHolder.add(onPartial)
+                    return GeminiNanoStreamResult(true, "Req1 final", 10, 20, 2)
+                }
+                onPartial("Req2 answer")
+                return GeminiNanoStreamResult(true, "Req2 answer", 10, 20, 1)
+            }
+        }
+        val coordinator = ChatInferenceCoordinator(scriptedBackends)
+        val sink = RecordingSink()
+        val req1Cancel = AtomicBoolean(false)
+
+        // 1. Send -> Stop racing with completion: mark cancelled and preserve partial
+        val req1Backends = object : ChatBackends by FakeBackends() {
+            override suspend fun streamGeminiNano(
+                prompt: String,
+                onPartial: suspend (String) -> Unit
+            ): GeminiNanoStreamResult {
+                onPartial("Partial before stop")
+                coordinator.stopActive(req1Cancel, OperatingPrivacyMode.STRICT_OFFLINE, "tok")
+                onPartial("Late callback after stop MUST be dropped")
+                return GeminiNanoStreamResult(true, "Completed after stop MUST NOT win", 10, 20, 2)
+            }
+        }
+        val stopCoord = ChatInferenceCoordinator(req1Backends)
+        val stopSink = RecordingSink()
+        stopCoord.dispatch(baseReq("hello", "Nano").copy(cancelFlag = req1Cancel), stopSink)
+        assertEquals("Partial before stop", stopSink.entries.single().content)
+        assertEquals("cancelled", stopSink.entries.single().verification)
+
+        // 2. Send -> Stop -> Send: old callback from Req1 cannot mutate Req2
+        val reqAFlag = AtomicBoolean(false)
+        coordinator.dispatch(baseReq("first", "Nano").copy(cancelFlag = reqAFlag), sink)
+        coordinator.stopActive(reqAFlag, OperatingPrivacyMode.PHONE_ONLY, "tok")
+        coordinator.dispatch(baseReq("second", "Nano"), sink)
+        lateCallbackHolder.single().invoke("STALE REQ1 CALLBACK")
+        assertEquals(2, sink.entries.size)
+        assertEquals("Req2 answer", sink.entries.last().content)
+    }
+
+    @Test
+    fun backendFailureAfterPartial_surfacesExplicitErrorInsteadOfStalling() = runBlocking {
+        val failingBackends = object : ChatBackends by FakeBackends() {
+            override suspend fun streamGeminiNano(
+                prompt: String,
+                onPartial: suspend (String) -> Unit
+            ): GeminiNanoStreamResult {
+                onPartial("Partial output")
+                throw IllegalStateException("simulated native crash")
+            }
+        }
+        val coordinator = ChatInferenceCoordinator(failingBackends)
+        val sink = RecordingSink()
+        coordinator.dispatch(baseReq("trigger fault", "Nano"), sink)
+        assertEquals(1, sink.entries.size)
+        assertEquals("error", sink.entries.single().verification)
+        assertTrue(sink.entries.single().content.contains("Partial output"))
+        assertTrue(sink.entries.single().content.contains("simulated native crash"))
+    }
+
+    @Test
+    fun backendSwitchAndPrivacyChangeDuringGeneration_enforcesUpdatedPolicy() = runBlocking {
+        val backends = FakeBackends()
+        val coordinator = ChatInferenceCoordinator(backends)
+        val sink = RecordingSink()
+        val flag1 = AtomicBoolean(false)
+
+        // Start Qwen, stop under STRICT_OFFLINE (0 laptop cancel), then switch to Nano
+        coordinator.dispatch(baseReq("q1", "Qwen").copy(cancelFlag = flag1), sink)
+        coordinator.stopActive(flag1, OperatingPrivacyMode.STRICT_OFFLINE, "tok")
+        // Repeated stop is safe and never contacts remote under STRICT_OFFLINE
+        coordinator.stopActive(flag1, OperatingPrivacyMode.STRICT_OFFLINE, "tok")
+        coordinator.dispatch(baseReq("q2", "Nano"), sink)
+        // Subsequent Laptop request under STRICT_OFFLINE fails closed
+        coordinator.dispatch(baseReq("q3", "Laptop", privacyMode = OperatingPrivacyMode.STRICT_OFFLINE), sink)
+
+        assertEquals(0, backends.laptopCancelCount)
+        assertEquals(0, backends.laptopStreamCount)
+        assertEquals("gemini_nano_aicore", sink.entries[1].backend)
+        assertEquals("privacy_gate", sink.entries[2].backend)
+    }
 }
