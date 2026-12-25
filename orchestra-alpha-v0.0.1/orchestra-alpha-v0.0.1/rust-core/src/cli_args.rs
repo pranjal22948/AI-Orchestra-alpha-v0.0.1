@@ -16,6 +16,11 @@ impl ParsedCliFlags {
         self.values.get(name).cloned()
     }
 
+    pub(crate) fn require(&self, name: &str, context: &str) -> Result<String, String> {
+        self.get(name)
+            .ok_or_else(|| format!("{context} requires {name}"))
+    }
+
     pub(crate) fn has(&self, name: &str) -> bool {
         self.bools.contains(name)
     }
@@ -91,5 +96,40 @@ mod tests {
         // Missing value rejected
         let missing = vec!["--policy".to_string()];
         assert!(parse_cli_flags(&missing, &["--policy"], &[]).is_err());
+
+        // Duplicate bool flag rejected
+        let dup_bool = vec!["--keep-verified".to_string(), "--keep-verified".to_string()];
+        assert!(parse_cli_flags(&dup_bool, &[], &["--keep-verified"]).is_err());
+
+        // Bare '--' rejected when trailing positionals are not expected
+        let ddash = vec!["--".to_string(), "--policy".to_string(), "/a.json".to_string()];
+        assert!(parse_cli_flags(&ddash, &["--policy"], &[]).is_err());
+    }
+
+    #[test]
+    fn sec01_cli_flag_parser_preserves_hyphen_values_and_require_errors() {
+        let opts = vec![
+            "--task".to_string(),
+            "--negative -42".to_string(),
+            "--reason".to_string(),
+            "-1".to_string(),
+            "--keep-verified".to_string(),
+        ];
+        let parsed = parse_cli_flags(
+            &opts,
+            &["--task", "--reason", "--model"],
+            &["--keep-verified"],
+        )
+        .expect("values starting with hyphen should be accepted as option values");
+        assert_eq!(
+            parsed.require("--task", "vex add").as_deref(),
+            Ok("--negative -42")
+        );
+        assert_eq!(parsed.require("--reason", "vex quarantine").as_deref(), Ok("-1"));
+        assert!(parsed.has("--keep-verified"));
+        assert_eq!(
+            parsed.require("--model", "vex add").unwrap_err(),
+            "vex add requires --model"
+        );
     }
 }
