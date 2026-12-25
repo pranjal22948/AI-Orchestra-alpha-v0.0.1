@@ -550,41 +550,80 @@ impl StorageConfig {
     }
 }
 
-/// Write bytes atomically with `sync_all()`, `.bak` swap, and rollback on failure.
+/// RUN-04: Write bytes atomically using a unique, exclusive temp file on the same
+/// filesystem, `sync_all()`, atomic rename, and temp-file cleanup on failure.
 pub fn atomic_write_bytes(target: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = target.parent().unwrap_or_else(|| Path::new("."));
+    if parent.as_os_str().is_empty() {
+        return Err("invalid empty target parent directory".into());
+    }
     fs::create_dir_all(parent)
         .map_err(|e| format!("failed to create parent dir {}: {e}", parent.display()))?;
     let name = target
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "file".to_string());
-    let tmp = parent.join(format!("{name}.tmp"));
-    let bak = parent.join(format!("{name}.bak"));
-
-    {
-        let mut f = File::create(&tmp)
-            .map_err(|e| format!("failed to create temp file {}: {e}", tmp.display()))?;
-        f.write_all(bytes)
-            .map_err(|e| format!("failed to write temp file {}: {e}", tmp.display()))?;
-        f.sync_all()
-            .map_err(|e| format!("failed to sync temp file {}: {e}", tmp.display()))?;
-    }
-
-    let had_existing = target.exists();
-    if had_existing {
-        let _ = fs::remove_file(&bak);
-        fs::rename(target, &bak)
-            .map_err(|e| format!("failed to back up {}: {e}", target.display()))?;
-    }
-    if let Err(e) = fs::rename(&tmp, target) {
-        if had_existing {
-            let _ = fs::rename(&bak, target);
+        .filter(|n| !n.is_empty())
+        .ok_or_else(|| format!("invalid target filename: {}", target.display()))?;
+    let pid = std::process::id();
+    let mut tmp = None;
+    let mut file = None;
+    for _ in 0..8 {
+        let nonce = crate::enforce::random_hex(8);
+        let candidate = parent.join(format!(".{name}.{pid}.{nonce}.tmp"));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(f) => {
+                tmp = Some(candidate);
+                file = Some(f);
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                return Err(format!(
+                    "failed to create unique temp file {}: {e}",
+                    candidate.display()
+                ));
+            }
         }
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("failed to replace {}: {e}", target.display()));
     }
-    let _ = fs::remove_file(&bak);
+    let tmp = tmp.ok_or_else(|| "failed to allocate unique temp filename".to_string())?;
+    let mut f = file.ok_or_else(|| "failed to open temp file".to_string())?;
+
+    if let Err(e) = f.write_all(bytes).and_then(|_| f.sync_all()) {
+        drop(f);
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("failed to write/sync temp file {}: {e}", tmp.display()));
+    }
+    drop(f);
+
+    #[cfg(unix)]
+    {
+        if let Ok(meta) = fs::metadata(target) {
+            let _ = fs::set_permissions(&tmp, meta.permissions());
+        }
+        if let Err(e) = fs::rename(&tmp, target) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("failed to atomically replace {}: {e}", target.display()));
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
+        }
+        let from: Vec<u16> = tmp.as_os_str().encode_wide().chain(Some(0)).collect();
+        let to: Vec<u16> = target.as_os_str().encode_wide().chain(Some(0)).collect();
+        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 1 | 8) } == 0 {
+            let err = std::io::Error::last_os_error();
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("failed to atomically replace {}: {err}", target.display()));
+        }
+    }
     Ok(())
 }
 
@@ -1123,5 +1162,54 @@ mod tests {
             cfg.logs_dir,
             PathBuf::from("/Users/bob/Library/Logs/ai-orchestra")
         );
+    }
+
+    #[test]
+    fn run04_atomic_write_handles_concurrency_same_basename_and_failure_cleanup() {
+        let dir = std::env::temp_dir().join(format!(
+            "orch-run04-{}",
+            crate::enforce::random_hex(6)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("state.json");
+        atomic_write_bytes(&target, b"initial").unwrap();
+
+        // Concurrent writers to same target must never fail or corrupt
+        let mut handles = Vec::new();
+        for t in 0..4u32 {
+            let p = target.clone();
+            handles.push(std::thread::spawn(move || {
+                for i in 0..10u32 {
+                    let payload = format!("{{\"t\":{t},\"i\":{i}}}");
+                    atomic_write_bytes(&p, payload.as_bytes()).unwrap();
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        let final_str = fs::read_to_string(&target).unwrap();
+        assert!(final_str.starts_with('{') && final_str.ends_with('}'));
+
+        // Distinct files sharing a basename (foo.json vs foo.txt) must not collide
+        let f1 = dir.join("foo.json");
+        let f2 = dir.join("foo.txt");
+        atomic_write_bytes(&f1, b"json-body").unwrap();
+        atomic_write_bytes(&f2, b"txt-body").unwrap();
+        assert_eq!(fs::read_to_string(&f1).unwrap(), "json-body");
+        assert_eq!(fs::read_to_string(&f2).unwrap(), "txt-body");
+
+        // Replacing a directory fails cleanly without leaving .tmp files behind
+        let sub = dir.join("adir");
+        fs::create_dir_all(&sub).unwrap();
+        assert!(atomic_write_bytes(&sub, b"nope").is_err());
+        let leftover_tmps: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftover_tmps.is_empty(), "temp files must be cleaned up");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
