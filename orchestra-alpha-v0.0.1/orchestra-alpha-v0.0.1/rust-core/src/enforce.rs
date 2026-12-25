@@ -98,37 +98,23 @@ fn hex_encode(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Generate `n_bytes` of token material. On Unix this reads `/dev/urandom`.
-/// Elsewhere (and as a fallback) it mixes OS-seeded `RandomState` hashers with
-/// the timestamp, pid and a counter. Never uses a predictable clock-only seed.
+/// SEC-07: Generate `n_bytes` of OS-backed cryptographic random hex.
+/// Fails closed if OS cryptographic entropy is unavailable (no timestamp/PID fallback).
 pub fn random_hex(n_bytes: usize) -> String {
     #[cfg(unix)]
     {
-        if let Ok(mut f) = fs::File::open("/dev/urandom") {
-            let mut buf = vec![0u8; n_bytes];
-            if f.read_exact(&mut buf).is_ok() {
-                return hex_encode(&buf);
-            }
-        }
+        let mut f = fs::File::open("/dev/urandom")
+            .expect("SEC-07 fail-closed: OS cryptographic randomness (/dev/urandom) unavailable");
+        let mut buf = vec![0u8; n_bytes];
+        f.read_exact(&mut buf)
+            .expect("SEC-07 fail-closed: failed to read OS cryptographic randomness");
+        return hex_encode(&buf);
     }
-    let seed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0);
-    let pid = std::process::id() as u64;
-    let mut out = Vec::with_capacity(n_bytes);
-    let mut counter = 0u64;
-    while out.len() < n_bytes {
-        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-        h.write_u64(seed);
-        h.write_u64(pid);
-        h.write_u64(counter);
-        h.write_u64(&counter as *const u64 as usize as u64);
-        out.extend_from_slice(&h.finish().to_le_bytes());
-        counter += 1;
+    #[cfg(not(unix))]
+    {
+        let _ = n_bytes;
+        panic!("SEC-07 fail-closed: OS-backed CSPRNG required on non-Unix platforms");
     }
-    out.truncate(n_bytes);
-    hex_encode(&out)
 }
 
 /// Canonical command text used for policy evaluation: argv joined with single
@@ -238,6 +224,20 @@ pub enum ApprovalCheck {
         approval_id: String,
     },
     Invalid(String),
+}
+
+/// SEC-06: Revoke all unused SQLite approval tokens atomically (for coordinated Emergency Stop).
+pub fn revoke_all_approvals(db: &Path, actor: &str) -> std::result::Result<usize, String> {
+    let conn = open_approvals(db)?;
+    let now = now_unix();
+    let tag = format!("emergency_stop:{actor}");
+    let changed = conn
+        .execute(
+            "UPDATE approvals SET used_at_unix = ?1, used_by = ?2 WHERE used_at_unix IS NULL",
+            rusqlite::params![now as i64, tag],
+        )
+        .map_err(|e| format!("cannot revoke SQLite approvals: {e}"))?;
+    Ok(changed)
 }
 
 /// Atomically validate and consume an approval token. Any mismatch in action,
