@@ -102,7 +102,11 @@ mod tests {
         assert!(parse_cli_flags(&dup_bool, &[], &["--keep-verified"]).is_err());
 
         // Bare '--' rejected when trailing positionals are not expected
-        let ddash = vec!["--".to_string(), "--policy".to_string(), "/a.json".to_string()];
+        let ddash = vec![
+            "--".to_string(),
+            "--policy".to_string(),
+            "/a.json".to_string(),
+        ];
         assert!(parse_cli_flags(&ddash, &["--policy"], &[]).is_err());
     }
 
@@ -125,7 +129,10 @@ mod tests {
             parsed.require("--task", "vex add").as_deref(),
             Ok("--negative -42")
         );
-        assert_eq!(parsed.require("--reason", "vex quarantine").as_deref(), Ok("-1"));
+        assert_eq!(
+            parsed.require("--reason", "vex quarantine").as_deref(),
+            Ok("-1")
+        );
         assert!(parsed.has("--keep-verified"));
         assert_eq!(
             parsed.require("--model", "vex add").unwrap_err(),

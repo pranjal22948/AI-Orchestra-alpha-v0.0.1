@@ -222,9 +222,7 @@ mod tests {
         assert!(run_vex_cli(&s(&["vex", "list", db_s, "--evil", "1"])).is_err());
 
         // Duplicate --limit rejected
-        assert!(
-            run_vex_cli(&s(&["vex", "list", db_s, "--limit", "5", "--limit", "10"])).is_err()
-        );
+        assert!(run_vex_cli(&s(&["vex", "list", db_s, "--limit", "5", "--limit", "10"])).is_err());
 
         // Stray extra option on stats rejected
         assert!(run_vex_cli(&s(&["vex", "stats", db_s, "--limit", "5"])).is_err());

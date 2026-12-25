@@ -13,7 +13,6 @@
 use super::*;
 use crate::shield;
 use rusqlite::{params, OptionalExtension};
-use std::hash::{BuildHasher, Hasher};
 use std::io::Read;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -1578,7 +1577,8 @@ mod tests {
         let revoked = revoke_all_approvals(&db, "operator").unwrap();
         assert_eq!(revoked, 1);
         // Token must now be rejected on consume
-        let chk = consume_approval(&db, &tok, "shell.exec", "git status", &ah, &pol, "agent").unwrap();
+        let chk =
+            consume_approval(&db, &tok, "shell.exec", "git status", &ah, &pol, "agent").unwrap();
         assert!(matches!(chk, ApprovalCheck::Invalid(_)));
         let _ = fs::remove_dir_all(&dir);
     }
