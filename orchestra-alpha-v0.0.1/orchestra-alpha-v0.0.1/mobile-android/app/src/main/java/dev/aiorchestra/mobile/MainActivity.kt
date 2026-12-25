@@ -140,7 +140,7 @@ private fun OrchestraApp(
     val rmsLevel by voiceEngine.rmsLevel.collectAsState()
     val partialTranscript by voiceEngine.partialText.collectAsState()
     val ttsReady by voiceEngine.ttsReady.collectAsState()
-    var jarvisSettings by remember { mutableStateOf(JarvisSettings()) }
+    var jarvisSettings by remember { mutableStateOf(store.loadJarvisSettings()) }
     var lastJarvisReply by remember { mutableStateOf("") }
     var recentMemories by remember { mutableStateOf(memoryDb.listRecent(10)) }
     var memoryCount by remember { mutableStateOf(memoryDb.count()) }
@@ -323,7 +323,10 @@ private fun OrchestraApp(
                             if (jarvisSettings.autoSpeakReplies) voiceEngine.speak(tool.output, jarvisSettings)
                         }
                     },
-                    onUpdateSettings = { jarvisSettings = it }
+                    onUpdateSettings = {
+                        jarvisSettings = it
+                        store.saveJarvisSettings(it)
+                    }
                 )
 
                 Tab.Chat -> ChatScreen(
@@ -376,6 +379,45 @@ private fun OrchestraApp(
                                     backend = "on_device_reflex",
                                     verification = "not performed"
                                 )
+                            } else if (routingMode == "Web") {
+                                if (jarvisSettings.privacyMode == OperatingPrivacyMode.STRICT_OFFLINE ||
+                                    jarvisSettings.privacyMode == OperatingPrivacyMode.PHONE_ONLY
+                                ) {
+                                    messages = messages + ChatEntry(
+                                        id = UUID.randomUUID().toString(),
+                                        role = "assistant",
+                                        content = "Web lookup blocked by ${jarvisSettings.privacyMode.label} mode. Switch to Phone First or Automatic in the Jarvis tab to allow privacy-gated HTTPS lookups.",
+                                        backend = "privacy_gate",
+                                        verification = "blocked (fail-closed)"
+                                    )
+                                } else {
+                                    val streamId = UUID.randomUUID().toString()
+                                    messages = messages + ChatEntry(
+                                        id = streamId,
+                                        role = "assistant",
+                                        content = "Searching DuckDuckGo / Wikipedia / Open-Meteo…",
+                                        backend = "web_search_https",
+                                        verification = "fetching"
+                                    )
+                                    val web = WebSearchProvider.search(clean)
+                                    val formatted = if (web.ok) {
+                                        web.snippets.joinToString("\n\n") { s ->
+                                            "${s.title}\n${s.summary}\nSource (${s.provider}): ${s.sourceUrl}"
+                                        }
+                                    } else {
+                                        web.error ?: "No web results found."
+                                    }
+                                    lastPerfSummary = if (web.ok) "Web (${web.snippets.size} sources) · ${web.durationMs}ms" else "Web miss · ${web.durationMs}ms"
+                                    messages = messages.map { m ->
+                                        if (m.id == streamId) m.copy(
+                                            content = formatted,
+                                            backend = "web_search_https",
+                                            verification = if (web.ok) "live web · ${web.snippets.size} source(s) · allowlisted HTTPS" else "no match",
+                                            tokensUsed = 0,
+                                            durationMs = web.durationMs
+                                        ) else m
+                                    }
+                                }
                             } else if (routingMode == "Qwen") {
                                 val streamId = UUID.randomUUID().toString()
                                 messages = messages + ChatEntry(
@@ -781,7 +823,7 @@ private fun ChatScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            items(listOf("Auto", "Qwen", "Nano", "Coop", "Reflex", "Laptop")) { m ->
+            items(listOf("Auto", "Web", "Qwen", "Nano", "Coop", "Reflex", "Laptop")) { m ->
                 FilterChip(
                     selected = routingMode == m,
                     onClick = { onChangeMode(m) },

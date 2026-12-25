@@ -12,8 +12,8 @@ android {
         applicationId = "dev.aiorchestra.mobile"
         minSdk = 29
         targetSdk = 35
-        versionCode = 9
-        versionName = "2.0.0-jarvis.2"
+        versionCode = 10
+        versionName = "2.0.0-jarvis.3"
     }
 
     buildTypes {

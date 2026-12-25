@@ -26,7 +26,47 @@ object ReflexEngine {
     fun trySolve(rawPrompt: String): ReflexResult? {
         val start = System.nanoTime()
         val prompt = rawPrompt.trim()
-        if (prompt.isEmpty() || prompt.length > 160) return null
+        if (prompt.isEmpty() || prompt.length > 512) return null
+
+        // Text transforms (deterministic zero-LLM)
+        val lower = prompt.lowercase(java.util.Locale.US)
+        if (lower.startsWith("word count:") || lower.startsWith("count words:")) {
+            val text = prompt.substringAfter(':').trim()
+            val words = if (text.isEmpty()) 0 else text.split(Regex("\\s+")).size
+            return ReflexResult("$words words (${text.length} chars)", "verified (on-device-reflex:word-count)", elapsedMs(start))
+        }
+        if (lower.startsWith("reverse:")) {
+            val text = prompt.substringAfter(':').trim()
+            return ReflexResult(text.reversed(), "verified (on-device-reflex:text-reverse)", elapsedMs(start))
+        }
+        if (lower.startsWith("uppercase:")) {
+            val text = prompt.substringAfter(':').trim()
+            return ReflexResult(text.uppercase(java.util.Locale.US), "verified (on-device-reflex:uppercase)", elapsedMs(start))
+        }
+        if (lower.startsWith("lowercase:")) {
+            val text = prompt.substringAfter(':').trim()
+            return ReflexResult(text.lowercase(java.util.Locale.US), "verified (on-device-reflex:lowercase)", elapsedMs(start))
+        }
+        if (lower.startsWith("sort:")) {
+            val items = prompt.substringAfter(':').split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            if (items.size >= 2) {
+                val nums = items.map { it.toDoubleOrNull() }
+                val sorted = if (nums.all { it != null }) {
+                    nums.filterNotNull().sorted().joinToString(", ") { formatNumber(it) }
+                } else {
+                    items.sortedBy { it.lowercase(java.util.Locale.US) }.joinToString(", ")
+                }
+                return ReflexResult(sorted, "verified (on-device-reflex:sort)", elapsedMs(start))
+            }
+        }
+        // Date arithmetic: "days from now: 30" or "30 days from today"
+        Regex("""^(?:days from (?:now|today):\s*(\d+)|(\d+)\s+days from (?:now|today))$""", RegexOption.IGNORE_CASE)
+            .matchEntire(prompt)?.let { m ->
+                val days = (m.groupValues[1].ifEmpty { m.groupValues[2] }).toLongOrNull()?.coerceIn(0, 36500) ?: return null
+                val cal = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_YEAR, days.toInt()) }
+                val fmt = java.text.SimpleDateFormat("EEEE, MMMM d, yyyy", java.util.Locale.US)
+                return ReflexResult(fmt.format(cal.time), "verified (on-device-reflex:date-calc)", elapsedMs(start))
+            }
 
         pctRegex.matchEntire(prompt)?.let { m ->
             val pct = m.groupValues[1].toDoubleOrNull() ?: return null

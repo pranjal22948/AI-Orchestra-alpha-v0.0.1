@@ -149,4 +149,38 @@ class KeystoreStore(context: Context) {
         gpuEnabled = prefs.getBoolean("nano_gpu", true),
         geminiNanoEnabled = prefs.getBoolean("nano_gemini", true)
     )
+
+    fun saveJarvisSettings(s: JarvisSettings) {
+        prefs.edit()
+            .putString("jarvis_name", s.assistantName.take(32))
+            .putString("jarvis_preset", s.preset.name)
+            .putString("jarvis_custom", s.customDirective.take(240))
+            .putString("jarvis_privacy", s.privacyMode.name)
+            .putString("jarvis_lang", s.speechLanguageTag)
+            .putFloat("jarvis_rate", s.speechRate)
+            .putFloat("jarvis_pitch", s.speechPitch)
+            .putBoolean("jarvis_autospeak", s.autoSpeakReplies)
+            .putBoolean("jarvis_reduced_motion", s.reducedMotion)
+            .apply()
+    }
+
+    fun loadJarvisSettings(): JarvisSettings {
+        val preset = runCatching {
+            PersonalityPreset.valueOf(prefs.getString("jarvis_preset", PersonalityPreset.COMPOSED.name)!!)
+        }.getOrDefault(PersonalityPreset.COMPOSED)
+        val privacy = runCatching {
+            OperatingPrivacyMode.valueOf(prefs.getString("jarvis_privacy", OperatingPrivacyMode.PHONE_FIRST.name)!!)
+        }.getOrDefault(OperatingPrivacyMode.PHONE_FIRST)
+        return JarvisSettings(
+            assistantName = prefs.getString("jarvis_name", "Orchestra") ?: "Orchestra",
+            preset = preset,
+            customDirective = prefs.getString("jarvis_custom", "") ?: "",
+            privacyMode = privacy,
+            speechLanguageTag = prefs.getString("jarvis_lang", "en-US") ?: "en-US",
+            speechRate = prefs.getFloat("jarvis_rate", 1.0f),
+            speechPitch = prefs.getFloat("jarvis_pitch", 0.96f),
+            autoSpeakReplies = prefs.getBoolean("jarvis_autospeak", false),
+            reducedMotion = prefs.getBoolean("jarvis_reduced_motion", false)
+        )
+    }
 }
