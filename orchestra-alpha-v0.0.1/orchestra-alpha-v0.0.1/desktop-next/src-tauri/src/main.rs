@@ -7,6 +7,8 @@
 //! - Local Ollama endpoints are strictly restricted to loopback addresses.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod forge_fs;
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -22,7 +24,6 @@ struct CpuSample(Arc<Mutex<Option<(u64, u64)>>>);
 struct ApprovalTokens(Arc<Mutex<HashMap<String, (String, String)>>>);
 
 static NEXT_REQUEST_SEQ: AtomicU64 = AtomicU64::new(1);
-static NEXT_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 static CHAT_HISTORY_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 #[derive(Serialize)]
@@ -1496,19 +1497,13 @@ async fn forge_git_diff(rel_path: String) -> Result<String, String> {
 }
 
 fn read_scoped_forge_file(root: &Path, rel_path: &str) -> Result<ForgeFilePreview, String> {
-    use std::io::Read as _;
-    let target = safe_resolve_scoped_file(root, rel_path)?;
-    let max_bytes: u64 = 128 * 1024;
-    // SEC-03: Bound file read BEFORE allocating full file contents to prevent OOM on huge files.
-    let file = std::fs::File::open(&target).map_err(|e| format!("open failed: {e}"))?;
-    let mut raw = Vec::with_capacity(16 * 1024);
-    file.take(max_bytes + 1)
-        .read_to_end(&mut raw)
-        .map_err(|e| format!("read failed: {e}"))?;
-    let truncated = raw.len() as u64 > max_bytes;
-    if truncated {
-        raw.truncate(max_bytes as usize);
+    let trimmed = rel_path.trim();
+    if let Some(reason) = is_forbidden_forge_credential_rel_path(trimmed) {
+        return Err(reason.into());
     }
+    let max_bytes: u64 = 128 * 1024;
+    // SEC-03: Race-resistant descriptor-relative O_NOFOLLOW bounded read.
+    let (raw, truncated) = forge_fs::read_file_bounded_no_follow(root, trimmed, max_bytes)?;
     let content = String::from_utf8_lossy(&raw).to_string();
     let line_count = content.lines().count();
     Ok(ForgeFilePreview {
@@ -2530,40 +2525,6 @@ fn consume_shield_approval_via_core(
     Ok(())
 }
 
-fn atomic_write_forge_file(target: &Path, bytes: &[u8]) -> Result<(), String> {
-    let parent = target
-        .parent()
-        .ok_or_else(|| "missing parent directory".to_string())?;
-    std::fs::create_dir_all(parent)
-        .map_err(|e| format!("failed to create parent directory: {e}"))?;
-    let fname = target
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "file".into());
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let seq = NEXT_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = parent.join(format!(
-        ".{fname}.orch-tmp-{}-{nanos}-{seq}",
-        std::process::id()
-    ));
-    {
-        let mut f =
-            std::fs::File::create(&tmp).map_err(|e| format!("failed to create temp file: {e}"))?;
-        f.write_all(bytes)
-            .map_err(|e| format!("failed to write temp file: {e}"))?;
-        f.sync_all()
-            .map_err(|e| format!("failed to sync temp file: {e}"))?;
-    }
-    if let Err(e) = std::fs::rename(&tmp, target) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(format!("failed to replace file atomically: {e}"));
-    }
-    Ok(())
-}
-
 #[tauri::command]
 async fn forge_write_file(
     tokens_state: tauri::State<'_, ApprovalTokens>,
@@ -2584,7 +2545,7 @@ async fn forge_write_file(
         let root = resolve_forge_workspace()
             .ok_or_else(|| "ORCHESTRA_WORKSPACE_ROOT is not configured".to_string())?;
         let trimmed = rel_path.trim().to_string();
-        let target = safe_resolve_scoped_write_path(&root, &trimmed)?;
+        let _target = safe_resolve_scoped_write_path(&root, &trimmed)?;
         let content_sha = sha256_hex(content.as_bytes());
         consume_shield_approval_via_core(
             &tokens,
@@ -2595,7 +2556,8 @@ async fn forge_write_file(
             Some(&content_sha),
             nonce.as_deref(),
         )?;
-        atomic_write_forge_file(&target, content.as_bytes())?;
+        // SEC-03: Race-resistant descriptor-relative O_NOFOLLOW atomic write.
+        forge_fs::atomic_write_file_no_follow(&root, &trimmed, content.as_bytes())?;
         Ok(serde_json::json!({
             "written": true,
             "path": trimmed,
