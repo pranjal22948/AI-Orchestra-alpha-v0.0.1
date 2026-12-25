@@ -13,6 +13,7 @@ use cli_args::parse_cli_flags;
 #[cfg(test)]
 use http_transport::{decode_chunked_body, parse_http_headers};
 use http_transport::{parse_loopback_http_url, send_cancelable_post, MAX_HTTP_BODY_BYTES};
+use scheduler::evaluate_operating_profile;
 mod context;
 mod controller;
 mod echo;
@@ -4947,47 +4948,6 @@ fn plan_residency_grouped_batch(
             "phase2_resident_8b": phase2,
             "phase3_escalated_14b": phase3
         }
-    })
-}
-
-/// Generation XVII (Mission 13): Operating profiles & Gaming Coexistence policy.
-/// Never terminates unrelated foreground apps or modifies OS power plans.
-fn evaluate_operating_profile(
-    profile: &str,
-    avail_vram_mib: u64,
-    avail_ram_mib: u64,
-    gpu_temp_c: u64,
-) -> Value {
-    let (vram_reserve_mib, ram_reserve_mib, max_slots, temp_cap_c) = match profile {
-        "gaming" => (6144u64, 10240u64, 1u64, 72u64),
-        "eco" => (3072, 8192, 1, 74),
-        "balanced" => (2048, 6144, 4, 80),
-        "performance" => (1536, 4096, 6, 84),
-        "deep" => (2048, 6144, 2, 82),
-        "headless" => (1536, 4096, 4, 83),
-        _ => (2048, 6144, 2, 80),
-    };
-    let thermal_throttle = gpu_temp_c >= temp_cap_c;
-    let mem_pressure = avail_vram_mib < vram_reserve_mib || avail_ram_mib < ram_reserve_mib;
-    let admitted_slots = if profile == "gaming" && (mem_pressure || thermal_throttle) {
-        0
-    } else if mem_pressure || thermal_throttle {
-        1.min(max_slots)
-    } else {
-        max_slots
-    };
-    json!({
-        "profile": profile,
-        "vram_reserve_mib": vram_reserve_mib,
-        "ram_reserve_mib": ram_reserve_mib,
-        "temp_cap_c": temp_cap_c,
-        "observed_avail_vram_mib": avail_vram_mib,
-        "observed_avail_ram_mib": avail_ram_mib,
-        "observed_gpu_temp_c": gpu_temp_c,
-        "admitted_concurrency_slots": admitted_slots,
-        "background_inference_paused": admitted_slots == 0,
-        "terminates_unrelated_apps": false,
-        "modifies_os_power_plan": false
     })
 }
 

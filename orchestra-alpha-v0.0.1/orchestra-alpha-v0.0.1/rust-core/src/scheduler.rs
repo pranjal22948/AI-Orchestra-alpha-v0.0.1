@@ -672,4 +672,62 @@ mod tests {
         let batch = sched.select_batch(&mut tasks, &done, 2);
         assert_eq!(batch, vec!["security-auditor"]);
     }
+
+    #[test]
+    fn evaluate_operating_profile_covers_gaming_balanced_performance_and_unknown() {
+        let gaming_pressured = evaluate_operating_profile("gaming", 3000, 12000, 75);
+        assert_eq!(gaming_pressured["admitted_concurrency_slots"], json!(0));
+        assert_eq!(gaming_pressured["background_inference_paused"], json!(true));
+        assert_eq!(gaming_pressured["terminates_unrelated_apps"], json!(false));
+
+        let balanced = evaluate_operating_profile("balanced", 14000, 20000, 62);
+        assert_eq!(balanced["admitted_concurrency_slots"], json!(4));
+
+        let perf = evaluate_operating_profile("performance", 14000, 20000, 62);
+        assert_eq!(perf["admitted_concurrency_slots"], json!(6));
+
+        let unknown = evaluate_operating_profile("legacy-custom", 14000, 20000, 62);
+        assert_eq!(unknown["admitted_concurrency_slots"], json!(2));
+    }
+}
+
+/// Operating-profile coexistence evaluator (gaming, eco, balanced, performance, deep, headless).
+/// Never terminates unrelated foreground apps or modifies OS power plans.
+pub fn evaluate_operating_profile(
+    profile: &str,
+    avail_vram_mib: u64,
+    avail_ram_mib: u64,
+    gpu_temp_c: u64,
+) -> Value {
+    let (vram_reserve_mib, ram_reserve_mib, max_slots, temp_cap_c) = match profile {
+        "gaming" => (6144u64, 10240u64, 1u64, 72u64),
+        "eco" => (3072, 8192, 1, 74),
+        "balanced" => (2048, 6144, 4, 80),
+        "performance" => (1536, 4096, 6, 84),
+        "deep" => (2048, 6144, 2, 82),
+        "headless" => (1536, 4096, 4, 83),
+        _ => (2048, 6144, 2, 80),
+    };
+    let thermal_throttle = gpu_temp_c >= temp_cap_c;
+    let mem_pressure = avail_vram_mib < vram_reserve_mib || avail_ram_mib < ram_reserve_mib;
+    let admitted_slots = if profile == "gaming" && (mem_pressure || thermal_throttle) {
+        0
+    } else if mem_pressure || thermal_throttle {
+        1.min(max_slots)
+    } else {
+        max_slots
+    };
+    json!({
+        "profile": profile,
+        "vram_reserve_mib": vram_reserve_mib,
+        "ram_reserve_mib": ram_reserve_mib,
+        "temp_cap_c": temp_cap_c,
+        "observed_avail_vram_mib": avail_vram_mib,
+        "observed_avail_ram_mib": avail_ram_mib,
+        "observed_gpu_temp_c": gpu_temp_c,
+        "admitted_concurrency_slots": admitted_slots,
+        "background_inference_paused": admitted_slots == 0,
+        "terminates_unrelated_apps": false,
+        "modifies_os_power_plan": false
+    })
 }
