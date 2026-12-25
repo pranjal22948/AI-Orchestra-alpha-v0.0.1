@@ -23,6 +23,7 @@ mod engine;
 mod fingerprints;
 mod gguf;
 mod governor;
+mod governor_cli;
 mod graph_studio;
 mod guardian;
 mod intelligence;
@@ -542,7 +543,7 @@ fn build_chat_payload(
     body
 }
 
-fn hw_profile_from_telemetry(m: &Value) -> resource::HardwareProfile {
+pub(crate) fn hw_profile_from_telemetry(m: &Value) -> resource::HardwareProfile {
     let wsl = m["wsl"].as_bool().unwrap_or(false);
     let os = if wsl {
         "wsl".to_string()
@@ -1907,261 +1908,12 @@ fn main() -> Result<()> {
             let out = vex_cli::run_vex_cli(&a).map_err(|e| err(&e))?;
             println!("{}", serde_json::to_string_pretty(&out)?);
         }
-        Some("governor-plan") if a.len() >= 2 => {
-            let parsed = parse_cli_flags(
-                &a[2..],
-                &["--scenario", "--profile", "--output", "--loaded-model"],
-                &["--reasoning-supported"],
-            )
-            .map_err(|e| err(&e))?;
-            let hw = match parsed.get("--scenario") {
-                Some(name) => resource::simulation_profile(&name)
-                    .ok_or_else(|| err(&format!("unknown simulation profile: {name}")))?,
-                None => hw_profile_from_telemetry(&platform::hardware()),
-            };
-            let profile = parsed.get("--profile").unwrap_or_else(|| "balanced".into());
-            let base_output: u64 = match parsed.get("--output") {
-                Some(raw) => raw
-                    .parse()
-                    .map_err(|_| err("governor-plan --output must be an unsigned integer"))?,
-                None => 512,
-            };
-            let loaded_model = parsed.get("--loaded-model");
-            let out = governor::plan_governor(
-                &a[1],
-                &hw,
-                &profile,
-                base_output,
-                parsed.has("--reasoning-supported"),
-                loaded_model.as_deref(),
-            )
-            .map_err(|e| err(&e))?;
-            println!("{}", serde_json::to_string_pretty(&out)?);
-        }
-        Some("governor-run") if a.len() >= 2 => {
-            let parsed = parse_cli_flags(
-                &a[2..],
-                &[
-                    "--scenario",
-                    "--profile",
-                    "--output",
-                    "--loaded-model",
-                    "--vex",
-                    "--verifier",
-                    "--opencode-url",
-                    "--opencode-provider",
-                    "--opencode-model",
-                    "--local-ollama-url",
-                    "--model",
-                    "--num-ctx",
-                    "--num-predict",
-                    "--wait-ms",
-                    "--timeout-ms",
-                    "--policy",
-                    "--audit",
-                    "--actor",
-                ],
-                &["--reasoning-supported"],
-            )
-            .map_err(|e| err(&e))?;
-            let flag = |name: &str| parsed.get(name);
-            let scenario = flag("--scenario");
-            let hw = match &scenario {
-                Some(name) => resource::simulation_profile(name)
-                    .ok_or_else(|| err(&format!("unknown simulation profile: {name}")))?,
-                None => hw_profile_from_telemetry(&platform::hardware()),
-            };
-            let profile = flag("--profile").unwrap_or_else(|| "balanced".into());
-            let base_output: u64 = flag("--output")
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(512);
-            let loaded_model = flag("--loaded-model");
-            let vex_db = flag("--vex").map(PathBuf::from);
-            let verifier = flag("--verifier");
-            let opencode_url = flag("--opencode-url");
-            let opencode_provider = flag("--opencode-provider");
-            let opencode_model = flag("--opencode-model");
-            let local_ollama_url = flag("--local-ollama-url");
-            let local_model = flag("--model");
-            let num_ctx = flag("--num-ctx")
-                .and_then(|s| s.parse::<u32>().ok())
-                .map(|v| v.clamp(256, 32768));
-            let num_predict = flag("--num-predict")
-                .and_then(|s| s.parse::<u32>().ok())
-                .map(|v| v.clamp(8, 2048));
-            let wait_ms: u64 = flag("--wait-ms")
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(15_000);
-            let timeout_ms: u64 = flag("--timeout-ms")
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(30_000);
-            let policy_loaded = match flag("--policy") {
-                Some(p) => Some(shield::Policy::load(Path::new(&p)).map_err(|e| err(&e))?),
-                None => None,
-            };
-            let audit_path = flag("--audit").map(PathBuf::from);
-            let actor = flag("--actor").unwrap_or_else(|| "governor".into());
-            let opencode = opencode_url
-                .as_deref()
-                .map(|base_url| governor::OpencodeBackend {
-                    base_url,
-                    provider: opencode_provider.as_deref(),
-                    model: opencode_model.as_deref(),
-                    wait_ms,
-                    timeout_ms,
-                    policy: policy_loaded.as_ref(),
-                    audit_path: audit_path.as_deref(),
-                    actor: &actor,
-                });
-            let local_ollama_model = local_model.unwrap_or_else(|| "qwen2.5:0.5b".into());
-            let local_ollama = local_ollama_url
-                .as_deref()
-                .map(|base_url| governor::OllamaBackend {
-                    base_url,
-                    model: &local_ollama_model,
-                    num_ctx,
-                    num_predict,
-                    timeout_ms,
-                    policy: policy_loaded.as_ref(),
-                    audit_path: audit_path.as_deref(),
-                    actor: &actor,
-                });
-            let out = governor::run_governor_with_ollama(
-                &governor::GovernorRunConfig {
-                    task: &a[1],
-                    hw: &hw,
-                    profile: &profile,
-                    base_output_tokens: base_output,
-                    supports_reasoning_budget: parsed.has("--reasoning-supported"),
-                    loaded_model: loaded_model.as_deref(),
-                    simulated_hardware: scenario.is_some(),
-                    vex_db: vex_db.as_deref(),
-                    verifier: verifier.as_deref(),
-                    opencode,
-                },
-                local_ollama.as_ref(),
-            )
-            .map_err(|e| err(&e))?;
-            let status = out["status"].as_str().unwrap_or("").to_string();
-            println!("{}", serde_json::to_string_pretty(&out)?);
-            if status != "completed" {
-                std::process::exit(2);
+        Some("governor-plan" | "governor-run" | "governor-hybrid") if a.len() >= 2 => {
+            let outcome = governor_cli::run_governor_cli(&a).map_err(|e| err(&e))?;
+            println!("{}", serde_json::to_string_pretty(&outcome.output)?);
+            if outcome.exit_code != 0 {
+                std::process::exit(outcome.exit_code);
             }
-        }
-        Some("governor-hybrid") if a.len() >= 2 => {
-            let parsed = parse_cli_flags(
-                &a[2..],
-                &[
-                    "--scenario",
-                    "--mode",
-                    "--profile",
-                    "--max-requests",
-                    "--primary-verified",
-                    "--primary-url",
-                    "--primary-provider",
-                    "--primary-model",
-                    "--supervisor-url",
-                    "--supervisor-provider",
-                    "--supervisor-model",
-                    "--wait-ms",
-                    "--timeout-ms",
-                    "--policy",
-                    "--audit",
-                    "--actor",
-                ],
-                &["--cloud-authorized"],
-            )
-            .map_err(|e| err(&e))?;
-            let hw = match parsed.get("--scenario") {
-                Some(name) => resource::simulation_profile(&name)
-                    .ok_or_else(|| err(&format!("unknown simulation profile: {name}")))?,
-                None => hw_profile_from_telemetry(&platform::hardware()),
-            };
-            let mode_raw = parsed.get("--mode").unwrap_or_else(|| "local-first".into());
-            let mode = governor::HybridMode::parse(&mode_raw).ok_or_else(|| {
-                err("unknown --mode; use local-only, cloud-only, local-first, cloud-supervised-local, quality-first, or efficiency-first")
-            })?;
-            let profile = parsed.get("--profile").unwrap_or_else(|| "balanced".into());
-            let max_requests: u64 = match parsed.get("--max-requests") {
-                Some(raw) => raw.parse().map_err(|_| {
-                    err("governor-hybrid --max-requests must be an unsigned integer")
-                })?,
-                None => 1,
-            };
-            let cloud_authorized = parsed.has("--cloud-authorized");
-            let primary_verified = match parsed.get("--primary-verified").as_deref() {
-                Some("true") => Some(true),
-                Some("false") => Some(false),
-                Some(_) => {
-                    return Err(err(
-                        "governor-hybrid --primary-verified must be true or false",
-                    ))
-                }
-                None => None,
-            };
-            let primary_url = parsed.get("--primary-url");
-            let primary_provider = parsed.get("--primary-provider");
-            let primary_model = parsed.get("--primary-model");
-            let supervisor_url = parsed.get("--supervisor-url");
-            let supervisor_provider = parsed.get("--supervisor-provider");
-            let supervisor_model = parsed.get("--supervisor-model");
-            let wait_ms: u64 = match parsed.get("--wait-ms") {
-                Some(raw) => raw
-                    .parse()
-                    .map_err(|_| err("governor-hybrid --wait-ms must be an unsigned integer"))?,
-                None => 15_000,
-            };
-            let timeout_ms: u64 = match parsed.get("--timeout-ms") {
-                Some(raw) => raw
-                    .parse()
-                    .map_err(|_| err("governor-hybrid --timeout-ms must be an unsigned integer"))?,
-                None => 30_000,
-            };
-            let policy_loaded = match parsed.get("--policy") {
-                Some(p) => Some(shield::Policy::load(Path::new(&p)).map_err(|e| err(&e))?),
-                None => None,
-            };
-            let audit_path = parsed.get("--audit").map(PathBuf::from);
-            let actor = parsed
-                .get("--actor")
-                .unwrap_or_else(|| "governor-hybrid".into());
-            let primary = primary_url
-                .as_deref()
-                .map(|base_url| governor::OpencodeBackend {
-                    base_url,
-                    provider: primary_provider.as_deref(),
-                    model: primary_model.as_deref(),
-                    wait_ms,
-                    timeout_ms,
-                    policy: policy_loaded.as_ref(),
-                    audit_path: audit_path.as_deref(),
-                    actor: &actor,
-                });
-            let supervisor = supervisor_url
-                .as_deref()
-                .map(|base_url| governor::OpencodeBackend {
-                    base_url,
-                    provider: supervisor_provider.as_deref(),
-                    model: supervisor_model.as_deref(),
-                    wait_ms,
-                    timeout_ms,
-                    policy: policy_loaded.as_ref(),
-                    audit_path: audit_path.as_deref(),
-                    actor: &actor,
-                });
-            let out = governor::run_hybrid_supervision(&governor::HybridRunConfig {
-                task: &a[1],
-                hw: &hw,
-                mode,
-                profile: &profile,
-                max_requests,
-                cloud_authorized,
-                primary_verified,
-                primary,
-                supervisor,
-            })
-            .map_err(|e| err(&e))?;
-            println!("{}", serde_json::to_string_pretty(&out)?);
         }
         Some("storage") if a.len() >= 2 => {
             let flag = |name: &str| {
