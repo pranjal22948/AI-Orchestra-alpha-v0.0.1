@@ -2,6 +2,8 @@
   import { onDestroy, onMount } from 'svelte';
   import Graph from 'graphology';
   import { Download, Maximize2, RefreshCw, Search } from 'lucide-svelte';
+  import { getAuditLog, listModels } from '../lib/services/backend';
+  import { appStore } from '../lib/stores/app.svelte';
 
   let canvasEl = $state<HTMLCanvasElement | null>(null);
   let graph: Graph | null = null;
@@ -11,6 +13,7 @@
   let zoom = $state(1);
   let panX = $state(0);
   let panY = $state(0);
+  let liveObservedCount = $state(0);
   let hoveredId = $state<string | null>(null);
   let selected = $state<{
     id: string;
@@ -381,6 +384,59 @@
       resizeObs.observe(parent);
     }
     draw();
+
+    // Merge real observed runtime records (installed Ollama models & Shield audit entries)
+    Promise.all([listModels().catch(() => []), getAuditLog().catch(() => [])]).then(([models, audits]) => {
+      if (!graph) return;
+      let added = 0;
+      models.slice(0, 4).forEach((m, idx) => {
+        const nid = `model-${idx}`;
+        if (!graph!.hasNode(nid)) {
+          graph!.addNode(nid, {
+            label: `${m.name} (${(m.sizeBytes / 1e6).toFixed(0)} MB)`,
+            x: 3.4,
+            y: 1.4 - idx * 0.8,
+            size: 11,
+            color: '#34d399',
+            category: 'backend',
+            detail: `Observed installed model via loopback Ollama API (${m.sizeBytes} bytes)`
+          });
+          graph!.addEdge('ollama', nid, { label: 'hosts_model', rel: 'hosts_model', size: 1.5, color: '#34d399' });
+          added++;
+        }
+      });
+      if (audits.length > 0 && !graph.hasNode('audit-chain')) {
+        graph.addNode('audit-chain', {
+          label: `Audit Chain (${audits.length} events)`,
+          x: -3.4,
+          y: 1.2,
+          size: 11,
+          color: '#fbbf24',
+          category: 'security',
+          detail: `Observed shield-audit.jsonl · latest: ${audits[0].action} (${audits[0].effect})`
+        });
+        graph.addEdge('shield', 'audit-chain', { label: 'recorded_audit', rel: 'recorded_audit', size: 1.5, color: '#fbbf24' });
+        added++;
+      }
+      appStore.conversations.slice(0, 3).forEach((conv, idx) => {
+        const cid = `conv-${idx}`;
+        if (!graph!.hasNode(cid)) {
+          graph!.addNode(cid, {
+            label: `${conv.title} (${conv.messages.length} msg)`,
+            x: -2.0 + idx * 2.0,
+            y: 2.35,
+            size: 10,
+            color: '#c4b5fd',
+            category: 'ui',
+            detail: `User-session conversation (${conv.messages.length} messages, updated ${conv.updatedAt.slice(0, 19)})`
+          });
+          graph!.addEdge('app', cid, { label: 'conversation', rel: 'conversation', size: 1.4, color: '#a78bfa' });
+          added++;
+        }
+      });
+      liveObservedCount = added;
+      if (added > 0) draw();
+    });
   });
 
   $effect(() => {
@@ -389,6 +445,59 @@
     void relationFilter;
     void selected;
     draw();
+
+    // Merge real observed runtime records (installed Ollama models & Shield audit entries)
+    Promise.all([listModels().catch(() => []), getAuditLog().catch(() => [])]).then(([models, audits]) => {
+      if (!graph) return;
+      let added = 0;
+      models.slice(0, 4).forEach((m, idx) => {
+        const nid = `model-${idx}`;
+        if (!graph!.hasNode(nid)) {
+          graph!.addNode(nid, {
+            label: `${m.name} (${(m.sizeBytes / 1e6).toFixed(0)} MB)`,
+            x: 3.4,
+            y: 1.4 - idx * 0.8,
+            size: 11,
+            color: '#34d399',
+            category: 'backend',
+            detail: `Observed installed model via loopback Ollama API (${m.sizeBytes} bytes)`
+          });
+          graph!.addEdge('ollama', nid, { label: 'hosts_model', rel: 'hosts_model', size: 1.5, color: '#34d399' });
+          added++;
+        }
+      });
+      if (audits.length > 0 && !graph.hasNode('audit-chain')) {
+        graph.addNode('audit-chain', {
+          label: `Audit Chain (${audits.length} events)`,
+          x: -3.4,
+          y: 1.2,
+          size: 11,
+          color: '#fbbf24',
+          category: 'security',
+          detail: `Observed shield-audit.jsonl · latest: ${audits[0].action} (${audits[0].effect})`
+        });
+        graph.addEdge('shield', 'audit-chain', { label: 'recorded_audit', rel: 'recorded_audit', size: 1.5, color: '#fbbf24' });
+        added++;
+      }
+      appStore.conversations.slice(0, 3).forEach((conv, idx) => {
+        const cid = `conv-${idx}`;
+        if (!graph!.hasNode(cid)) {
+          graph!.addNode(cid, {
+            label: `${conv.title} (${conv.messages.length} msg)`,
+            x: -2.0 + idx * 2.0,
+            y: 2.35,
+            size: 10,
+            color: '#c4b5fd',
+            category: 'ui',
+            detail: `User-session conversation (${conv.messages.length} messages, updated ${conv.updatedAt.slice(0, 19)})`
+          });
+          graph!.addEdge('app', cid, { label: 'conversation', rel: 'conversation', size: 1.4, color: '#a78bfa' });
+          added++;
+        }
+      });
+      liveObservedCount = added;
+      if (added > 0) draw();
+    });
   });
 
   onDestroy(() => {
@@ -404,7 +513,7 @@
       <div class="flex items-center gap-2">
         <span class="text-[14px] font-semibold">Atlas Architecture Graph</span>
         <span class="text-[11px] px-2 py-0.5 rounded bg-[var(--elevated)] border border-[var(--border)] text-[var(--text-muted)]">
-          Graphology · Canvas2D (verified)
+          Graphology · Canvas2D{liveObservedCount > 0 ? ` · +${liveObservedCount} live` : ' (verified)'}
         </span>
       </div>
       <div class="flex items-center gap-1.5">

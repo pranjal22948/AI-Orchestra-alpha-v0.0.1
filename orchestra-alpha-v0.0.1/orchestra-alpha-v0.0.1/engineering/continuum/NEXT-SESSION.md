@@ -1,10 +1,12 @@
 # Session Handoff — Project Continuum
 
 - **Branch:** `orchestra-2.0-dev` (check `git rev-parse --short HEAD`)
-- **Completed in this session:** `CONT-01` through `CONT-07` (durable `engineering/continuum/`, hardened Tauri IPC with real PID cancel + loopback-only Ollama + `list_models` + `get_audit_log`, live `qwen2.5:0.5b` inference inside packaged AppImage + restart persistence + live Shield audit UI, Vitest 16/16 + Rust IPC security 2/2, `1280x720`/`1366x768`/`1920x1080` QA, repacked `6.6 MiB` AppImage, `ORCHESTRA-CONTINUUM-VERIFICATION.zip`).
-- **Next executable ready tasks:**
-  1. `CONT-08`: Upgrade `Developer.svelte` (Forge) with lazy Monaco preview + read-only scoped Git status.
-  2. `CONT-09`: Separate Playwright browser E2E suite (download Chromium into `/tmp` when headroom permits).
-  3. `CONT-10`: Vault KeePassXC / OS keychain synthetic-credential integration design & mock tests.
-  4. Hardware GPU 60Hz/120Hz frame-probe run (requires non-Xvfb display).
-- **Recovery / Safety:** Keep `/mnt/btrfs-top/...` read-only (`corruption_errs=1817`), `>= 4 GiB` free RAM, `0B` `/swapfile`, normal non-force push to `orchestra-2.0-dev` only.
+- **Verified Tasks:** `CONT-01` through `CONT-08`, `CONT-11` through `CONT-14`.
+- **Next Ready Tasks (Full Backlog `CONT-01`–`CONT-26` in `MASTER-BACKLOG.md`):**
+  1. `CONT-15`: True incremental token streaming over Tauri events (`chat-token`) + live in-flight cancel E2E.
+  2. `CONT-16`: Forge lazy Monaco Editor & Shield-gated edit workflow.
+  3. `CONT-17` / `CONT-18`: VEX SQLite FTS experience retrieval & Memory Fabric / Chronicle viewer.
+  4. `CONT-19` / `CONT-20`: Agents / Nexus timeline + Observatory CPU/disk/throughput metrics.
+  5. `CONT-10`: Vault KeePassXC / OS keychain synthetic-credential integration.
+  6. `CONT-09`: Separate Playwright browser E2E suite (deferred while prioritizing native AppImage QA).
+- **Safety:** Keep `/mnt/btrfs-top/...` read-only (`corruption_errs=1817`), `>= 4 GiB` RAM available, `0B` `/swapfile`, normal non-force push to `orchestra-2.0-dev` only.

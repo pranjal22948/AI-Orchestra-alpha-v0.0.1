@@ -4,9 +4,10 @@
   import { LineChart } from 'echarts/charts';
   import { GridComponent, TooltipComponent } from 'echarts/components';
   import { CanvasRenderer } from 'echarts/renderers';
-  import { Download, Pause, Play } from 'lucide-svelte';
+  import { Download, Gauge, Pause, Play } from 'lucide-svelte';
   import { appStore } from '../lib/stores/app.svelte';
   import { getHardware } from '../lib/services/backend';
+  import { measureFrames, type FrameReport } from '../lib/utils/frame-probe';
 
   echarts.use([LineChart, GridComponent, TooltipComponent, CanvasRenderer]);
 
@@ -20,6 +21,18 @@
   let swapSamples = $state<number[]>([]);
   let labels = $state<string[]>([]);
   let timer: ReturnType<typeof setInterval> | null = null;
+  let probing = $state(false);
+  let frameReport = $state<FrameReport | null>(null);
+
+  async function runFrameProbe() {
+    if (probing) return;
+    probing = true;
+    try {
+      frameReport = await measureFrames(2000, 60);
+    } finally {
+      probing = false;
+    }
+  }
 
   const maxPoints = $derived(range === '30s' ? 15 : range === '1m' ? 30 : 120);
 
@@ -131,6 +144,16 @@
           <option value="1m">1m window</option>
           <option value="5m">5m window</option>
         </select>
+        <button
+          type="button"
+          data-testid="observatory-frame-probe"
+          onclick={runFrameProbe}
+          disabled={probing}
+          class="h-9 px-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--hover)] disabled:opacity-50 text-[13px] flex items-center gap-1.5 cursor-pointer motion-control"
+        >
+          <Gauge class="w-3.5 h-3.5 text-[var(--accent)]" />
+          {probing ? 'Probing 2s...' : 'Frame Probe'}
+        </button>
         <button type="button" onclick={exportTelemetry} class="h-9 px-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--hover)] text-[13px] flex items-center gap-1.5 cursor-pointer">
           <Download class="w-3.5 h-3.5" />
           Export
@@ -179,5 +202,18 @@
         <div bind:this={swapEl} class="w-full h-[250px]"></div>
       </div>
     </div>
+
+    {#if frameReport}
+      <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-3 text-[12.5px]">
+        <div class="font-medium text-[var(--text)]">Live WebKit rAF Frame Probe (2s · 60Hz budget proxy)</div>
+        <div class="flex flex-wrap items-center gap-4 mono text-[12px]">
+          <span>samples: <strong class="text-[var(--text)]">{frameReport.samples.length}</strong></span>
+          <span>median: <strong class="text-[var(--success)]">{frameReport.median?.toFixed(2) ?? 'n/a'} ms</strong></span>
+          <span>P95: <strong class="text-[var(--accent)]">{frameReport.p95?.toFixed(2) ?? 'n/a'} ms</strong></span>
+          <span>P99: <strong class="text-[var(--warning)]">{frameReport.p99?.toFixed(2) ?? 'n/a'} ms</strong></span>
+          <span>est. missed: <strong class="text-[var(--text)]">{frameReport.estimatedMissed}</strong></span>
+        </div>
+      </div>
+    {/if}
   </div>
 </div>

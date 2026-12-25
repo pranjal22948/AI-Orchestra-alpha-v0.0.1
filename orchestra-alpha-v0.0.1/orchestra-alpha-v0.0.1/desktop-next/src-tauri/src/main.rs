@@ -65,6 +65,25 @@ struct AuditEntry {
     actor: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ForgeGitStatus {
+    available: bool,
+    workspace_root: Option<String>,
+    branch: String,
+    changed_files: Vec<String>,
+    note: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ForgeFilePreview {
+    path: String,
+    content: String,
+    line_count: usize,
+    truncated: bool,
+}
+
 fn resolve_core_bin() -> PathBuf {
     if let Some(p) = std::env::var_os("ORCHESTRA_CORE_BIN") {
         let pb = PathBuf::from(p);
@@ -148,6 +167,131 @@ fn strip_workflow_permissions(raw: &str) -> Result<String, String> {
         .ok_or_else(|| "workflow JSON must be an object".to_string())?;
     obj.insert("permissions_granted".into(), serde_json::Value::Bool(false));
     serde_json::to_string(&val).map_err(|e| format!("failed to serialize workflow: {e}"))
+}
+
+fn resolve_forge_workspace() -> Option<PathBuf> {
+    if let Some(root) = std::env::var_os("ORCHESTRA_WORKSPACE_ROOT") {
+        let p = PathBuf::from(root);
+        if p.is_dir() {
+            return p.canonicalize().ok();
+        }
+    }
+    None
+}
+
+fn safe_resolve_scoped_file(root: &std::path::Path, rel_path: &str) -> Result<PathBuf, String> {
+    let trimmed = rel_path.trim();
+    if trimmed.is_empty() || trimmed.starts_with('/') || trimmed.contains('\0') {
+        return Err("invalid relative file path".into());
+    }
+    for comp in std::path::Path::new(trimmed).components() {
+        if matches!(
+            comp,
+            std::path::Component::ParentDir
+                | std::path::Component::RootDir
+                | std::path::Component::Prefix(_)
+        ) {
+            return Err("path traversal is forbidden".into());
+        }
+    }
+    let canon_root = root
+        .canonicalize()
+        .map_err(|e| format!("workspace root unavailable: {e}"))?;
+    let candidate = canon_root
+        .join(trimmed)
+        .canonicalize()
+        .map_err(|e| format!("file not found: {e}"))?;
+    if !candidate.starts_with(&canon_root) {
+        return Err("resolved path escapes workspace root".into());
+    }
+    if !candidate.is_file() {
+        return Err("target is not a regular file".into());
+    }
+    Ok(candidate)
+}
+
+#[tauri::command]
+fn forge_git_status() -> ForgeGitStatus {
+    let Some(root) = resolve_forge_workspace() else {
+        return ForgeGitStatus {
+            available: false,
+            workspace_root: None,
+            branch: "unavailable".into(),
+            changed_files: Vec::new(),
+            note: "Set ORCHESTRA_WORKSPACE_ROOT to an authorized repository to enable read-only Forge preview.".into(),
+        };
+    };
+    let out = Command::new("git")
+        .args(["-C", &root.to_string_lossy(), "status", "--short", "--branch"])
+        .output();
+    match out {
+        Ok(o) if o.status.success() => {
+            let text = String::from_utf8_lossy(&o.stdout);
+            let mut lines = text.lines();
+            let branch = lines
+                .next()
+                .unwrap_or("## unknown")
+                .trim_start_matches("## ")
+                .to_string();
+            let changed_files = lines.take(40).map(|l| l.to_string()).collect();
+            ForgeGitStatus {
+                available: true,
+                workspace_root: Some(root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "workspace".into())),
+                branch,
+                changed_files,
+                note: "Read-only Git status via scoped workspace root.".into(),
+            }
+        }
+        _ => ForgeGitStatus {
+            available: false,
+            workspace_root: None,
+            branch: "unavailable".into(),
+            changed_files: Vec::new(),
+            note: "Git status unavailable in configured workspace.".into(),
+        },
+    }
+}
+
+#[tauri::command]
+fn forge_git_diff(rel_path: String) -> Result<String, String> {
+    let root = resolve_forge_workspace()
+        .ok_or_else(|| "ORCHESTRA_WORKSPACE_ROOT is not configured".to_string())?;
+    let _target = safe_resolve_scoped_file(&root, &rel_path)?;
+    let out = Command::new("git")
+        .args(["-C", &root.to_string_lossy(), "diff", "--", rel_path.trim()])
+        .output()
+        .map_err(|e| format!("git diff failed: {e}"))?;
+    let max_bytes = 64 * 1024;
+    let slice = if out.stdout.len() > max_bytes {
+        &out.stdout[..max_bytes]
+    } else {
+        &out.stdout[..]
+    };
+    Ok(String::from_utf8_lossy(slice).to_string())
+}
+
+#[tauri::command]
+fn forge_read_file(rel_path: String) -> Result<ForgeFilePreview, String> {
+    let root = resolve_forge_workspace()
+        .ok_or_else(|| "ORCHESTRA_WORKSPACE_ROOT is not configured (read-only Forge disabled)".to_string())?;
+    let target = safe_resolve_scoped_file(&root, &rel_path)?;
+    let meta = std::fs::metadata(&target).map_err(|e| format!("stat failed: {e}"))?;
+    let max_bytes: u64 = 128 * 1024;
+    let raw = std::fs::read(&target).map_err(|e| format!("read failed: {e}"))?;
+    let truncated = meta.len() > max_bytes;
+    let slice = if raw.len() > max_bytes as usize {
+        &raw[..max_bytes as usize]
+    } else {
+        &raw[..]
+    };
+    let content = String::from_utf8_lossy(slice).to_string();
+    let line_count = content.lines().count();
+    Ok(ForgeFilePreview {
+        path: rel_path,
+        content,
+        line_count,
+        truncated,
+    })
 }
 
 #[tauri::command]
@@ -413,6 +557,9 @@ fn main() {
             get_hardware,
             list_models,
             get_audit_log,
+            forge_git_status,
+            forge_git_diff,
+            forge_read_file,
             submit_chat,
             execute_workflow,
             cancel_request
@@ -446,5 +593,45 @@ mod tests {
         let out = strip_workflow_permissions(raw).unwrap();
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert_eq!(v["permissions_granted"], serde_json::Value::Bool(false));
+    }
+
+    #[test]
+    fn forge_rejects_path_traversal_and_absolute_paths() {
+        let root = std::env::temp_dir();
+        assert!(safe_resolve_scoped_file(&root, "../../etc/passwd").is_err());
+        assert!(safe_resolve_scoped_file(&root, "/etc/passwd").is_err());
+        assert!(safe_resolve_scoped_file(&root, "").is_err());
+    }
+
+    #[test]
+    fn forge_rejects_symlink_escape() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let sandbox = std::env::temp_dir().join(format!("orch-symtest-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&sandbox);
+            std::fs::create_dir_all(&sandbox).unwrap();
+            let link = sandbox.join("escape.txt");
+            let _ = symlink("/etc/hosts", &link);
+            let res = safe_resolve_scoped_file(&sandbox, "escape.txt");
+            let _ = std::fs::remove_dir_all(&sandbox);
+            assert!(res.is_err());
+        }
+    }
+
+    #[test]
+    fn real_child_process_termination_leaves_no_orphan() {
+        #[cfg(unix)]
+        {
+            let mut child = Command::new("sleep").arg("15").spawn().unwrap();
+            let pid = child.id();
+            let status = Command::new("kill")
+                .args(["-TERM", &pid.to_string()])
+                .status()
+                .unwrap();
+            assert!(status.success());
+            let exited = child.wait().unwrap();
+            assert!(!exited.success());
+        }
     }
 }

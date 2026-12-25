@@ -8,7 +8,7 @@
     type Edge
   } from '@xyflow/svelte';
   import '@xyflow/svelte/dist/style.css';
-  import { Download, Play, Plus, Redo2, Search, Trash2, Undo2, Upload } from 'lucide-svelte';
+  import { Download, GitBranch, Play, Plus, Redo2, Search, Trash2, Undo2, Upload } from 'lucide-svelte';
   import OrchestraNode from '../lib/components/automation/OrchestraNode.svelte';
   import { executeWorkflow } from '../lib/services/backend';
   import { parseImportedWorkflow, validateConnection } from '../lib/utils/workflow';
@@ -345,7 +345,7 @@
         <input
           bind:value={payload}
           aria-label="Trigger payload"
-          class="h-7 w-[170px] px-2.5 rounded-md border border-[var(--border)] bg-[var(--bg)] mono text-[12px] focus:outline-none"
+          class="h-7 w-[124px] px-2 rounded-md border border-[var(--border)] bg-[var(--bg)] mono text-[12px] focus:outline-none"
         />
       </div>
       <div class="flex items-center gap-1.5 shrink-0">
@@ -403,31 +403,62 @@
         </button>
         <button
           type="button"
+          data-testid="workflow-branching-template"
+          onclick={() => {
+            pushHistory();
+            nodes = [
+              { id: 'b-trig', type: 'orchestra', position: { x: 40, y: 160 }, data: { label: 'Manual Trigger', category: 'trigger', nodeType: 'manual_trigger', description: 'trigger · text', status: 'idle' } },
+              { id: 'b-upper', type: 'orchestra', position: { x: 330, y: 70 }, data: { label: 'Branch A: Uppercase', category: 'logic', nodeType: 'transform_upper', description: 'logic · text -> text', status: 'idle' } },
+              { id: 'b-count', type: 'orchestra', position: { x: 330, y: 250 }, data: { label: 'Branch B: Char Count', category: 'logic', nodeType: 'transform_count_chars', description: 'logic · text -> number', status: 'idle' } },
+              { id: 'b-out-a', type: 'orchestra', position: { x: 630, y: 70 }, data: { label: 'Output A', category: 'output', nodeType: 'save_result', description: 'output · upper', status: 'idle' } },
+              { id: 'b-out-b', type: 'orchestra', position: { x: 630, y: 250 }, data: { label: 'Output B', category: 'output', nodeType: 'save_result', description: 'output · count', status: 'idle' } }
+            ];
+            edges = [
+              { id: 'be1', source: 'b-trig', target: 'b-upper', animated: false },
+              { id: 'be2', source: 'b-trig', target: 'b-count', animated: false },
+              { id: 'be3', source: 'b-upper', target: 'b-out-a', animated: false },
+              { id: 'be4', source: 'b-count', target: 'b-out-b', animated: false }
+            ];
+            selectedId = 'b-trig';
+            selectedEdgeId = null;
+            runSummary = null;
+            notice = 'Loaded 2-branch parallel DAG';
+          }}
+          class="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] text-[12px] flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 motion-control"
+        >
+          <GitBranch class="w-3.5 h-3.5 text-[var(--accent)]" />
+          Branching
+        </button>
+        <button
+          type="button"
           data-testid="workflow-import"
           onclick={() => fileInputEl?.click()}
-          class="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] text-[12px] flex items-center gap-1 cursor-pointer"
+          title="Import workflow JSON"
+          aria-label="Import workflow JSON"
+          class="h-8 w-8 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] flex items-center justify-center cursor-pointer shrink-0 motion-control"
         >
           <Upload class="w-3.5 h-3.5" />
-          Import
         </button>
         <button
           type="button"
           data-testid="workflow-export"
           onclick={exportJson}
-          class="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] text-[12px] flex items-center gap-1 cursor-pointer"
+          title="Export workflow JSON"
+          aria-label="Export workflow JSON"
+          class="h-8 w-8 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] flex items-center justify-center cursor-pointer shrink-0 motion-control"
         >
           <Download class="w-3.5 h-3.5" />
-          Export
         </button>
         <button
           type="button"
           data-testid="workflow-delete"
           onclick={deleteSelected}
           disabled={!selectedId && !selectedEdgeId}
-          class="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] disabled:opacity-40 text-[12px] flex items-center gap-1 cursor-pointer"
+          title={selectedEdgeId ? 'Delete selected edge' : 'Delete selected node'}
+          aria-label={selectedEdgeId ? 'Delete selected edge' : 'Delete selected node'}
+          class="h-8 w-8 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] disabled:opacity-40 flex items-center justify-center cursor-pointer shrink-0 motion-control"
         >
           <Trash2 class="w-3.5 h-3.5" />
-          {selectedEdgeId ? 'Delete Edge' : 'Delete'}
         </button>
         <button
           type="button"

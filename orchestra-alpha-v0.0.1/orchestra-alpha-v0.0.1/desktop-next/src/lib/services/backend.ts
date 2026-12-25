@@ -160,6 +160,48 @@ export async function getAuditLog(): Promise<AuditEntry[]> {
   return [];
 }
 
+export interface ForgeGitStatus {
+  available: boolean;
+  workspaceRoot: string | null;
+  branch: string;
+  changedFiles: string[];
+  note: string;
+}
+
+export interface ForgeFilePreview {
+  path: string;
+  content: string;
+  lineCount: number;
+  truncated: boolean;
+}
+
+export async function forgeGitStatus(): Promise<ForgeGitStatus> {
+  if (isTauri()) {
+    return tauriInvoke<ForgeGitStatus>('forge_git_status');
+  }
+  return {
+    available: false,
+    workspaceRoot: null,
+    branch: 'preview-mode',
+    changedFiles: [],
+    note: 'Tauri IPC not attached in standalone browser preview.'
+  };
+}
+
+export async function forgeGitDiff(relPath: string): Promise<string> {
+  if (isTauri()) {
+    return tauriInvoke<string>('forge_git_diff', { relPath });
+  }
+  return '';
+}
+
+export async function forgeReadFile(relPath: string): Promise<ForgeFilePreview> {
+  if (isTauri()) {
+    return tauriInvoke<ForgeFilePreview>('forge_read_file', { relPath });
+  }
+  throw new Error('Read-only Forge preview requires Tauri IPC');
+}
+
 export async function emergencyStop(): Promise<{ stopped: boolean; terminatedPid?: number | null }> {
   if (isTauri()) {
     return tauriInvoke<{ stopped: boolean; terminatedPid?: number | null }>('cancel_request');

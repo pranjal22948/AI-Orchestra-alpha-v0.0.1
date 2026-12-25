@@ -5,6 +5,7 @@
   import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
   import { CanvasRenderer } from 'echarts/renderers';
   import { appStore } from '../lib/stores/app.svelte';
+  import { listModels, type DiscoveredModel } from '../lib/services/backend';
 
   echarts.use([BarChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
 
@@ -27,6 +28,7 @@
   let selectedId = $state('rtx-5080-laptop-64g');
   let selectedModelId = $state('dense-14b');
   let contextLen = $state(8192);
+  let installedModels = $state<DiscoveredModel[]>([]);
   let chartEl = $state<HTMLDivElement | null>(null);
   let chart: echarts.ECharts | null = null;
 
@@ -93,6 +95,7 @@
     if (!chartEl) return;
     chart = echarts.init(chartEl);
     renderChart();
+    listModels().then((m) => (installedModels = m)).catch(() => {});
     const onResize = () => chart?.resize();
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
@@ -154,6 +157,42 @@
           61–66 tok/s
         </div>
       </div>
+    </div>
+
+    <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] space-y-2.5">
+      <div class="flex items-center justify-between">
+        <h2 class="text-[14.5px] font-semibold">Discovered Local Models (Ollama Loopback)</h2>
+        <span class="mono text-[11px] text-[var(--text-muted)]">{installedModels.length} detected</span>
+      </div>
+      {#if installedModels.length === 0}
+        <div class="text-[12.5px] text-[var(--text-secondary)]">
+          No active loopback Ollama daemon detected at startup. Start Ollama locally to list installed GGUF/Ollama models.
+        </div>
+      {:else}
+        <table class="w-full text-[12.5px]">
+          <thead class="text-[11px] uppercase tracking-wider text-[var(--text-muted)] border-b border-[var(--border)]">
+            <tr>
+              <th class="text-left py-1.5">Model</th>
+              <th class="text-left py-1.5">Disk Size</th>
+              <th class="text-left py-1.5">Backend</th>
+              <th class="text-left py-1.5">Status</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-[var(--border)] mono text-[12px]">
+            {#each installedModels as im}
+              <tr class="hover:bg-[var(--hover)] cursor-pointer" onclick={() => {
+                const match = models.find((m) => m.id === im.name);
+                if (match) selectedModelId = match.id;
+              }}>
+                <td class="py-1.5 text-[var(--accent)]">{im.name}</td>
+                <td class="py-1.5 text-[var(--text-secondary)]">{(im.sizeBytes / 1e6).toFixed(1)} MB</td>
+                <td class="py-1.5 text-[var(--text-muted)]">ollama (loopback)</td>
+                <td class="py-1.5 text-[var(--success)]">available · click to plan</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      {/if}
     </div>
 
     <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] space-y-3">
