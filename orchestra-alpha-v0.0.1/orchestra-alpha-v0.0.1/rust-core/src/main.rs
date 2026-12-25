@@ -1916,12 +1916,12 @@ fn main() -> Result<()> {
             }
         }
         Some("storage") if a.len() >= 2 => {
-            let flag = |name: &str| {
-                a.windows(2)
-                    .find(|w| w[0] == name)
-                    .map(|w| w[1].clone())
+            let allowed: &[&str] = match a[1].as_str() {
+                "guard" => &["--config", "--op", "--path", "--required-bytes"],
+                _ => &["--config"],
             };
-            let cfg_path = flag("--config").map(PathBuf::from);
+            let parsed = parse_cli_flags(&a[2..], allowed, &[]).map_err(|e| err(&e))?;
+            let cfg_path = parsed.get("--config").map(PathBuf::from);
             let cfg = storage::StorageConfig::load_or_default(cfg_path.as_deref())
                 .map_err(|e| err(&e))?;
             match a[1].as_str() {
@@ -1952,15 +1952,19 @@ fn main() -> Result<()> {
                     );
                 }
                 "guard" => {
-                    let op_raw = flag("--op").unwrap_or_else(|| "data_write".into());
+                    let op_raw = parsed.get("--op").unwrap_or_else(|| "data_write".into());
                     let op = storage::StorageOpKind::parse(&op_raw)
                         .ok_or_else(|| err("invalid --op (remote|data_write|system_write|model_download|cache_write|database_write|temp_write)"))?;
-                    let target = flag("--path")
+                    let target = parsed
+                        .get("--path")
                         .map(PathBuf::from)
                         .unwrap_or_else(|| cfg.data_root.clone());
-                    let req: u64 = flag("--required-bytes")
-                        .and_then(|s| s.parse().ok())
-                        .unwrap_or(0);
+                    let req: u64 = match parsed.get("--required-bytes") {
+                        Some(raw) => raw.parse().map_err(|_| {
+                            err("storage guard --required-bytes must be an unsigned integer")
+                        })?,
+                        None => 0,
+                    };
                     let decision = storage::evaluate_volume_guard(&cfg, op, &target, req);
                     println!("{}", serde_json::to_string_pretty(&decision.to_json())?);
                     if !decision.allowed {
@@ -1991,21 +1995,66 @@ fn main() -> Result<()> {
                     || low.contains("id_rsa")
                     || low.starts_with("~/")
             };
-            let flag = |name: &str| {
-                a.windows(2)
-                    .find(|w| w[0] == name)
-                    .map(|w| w[1].clone())
+            let (opt_slice, allowed): (&[String], &[&str]) = match a[1].as_str() {
+                "status" | "evict" | "verify" => (&a[2..], &["--root", "--max-bytes", "--ttl-secs"]),
+                "delete" if a.len() >= 3 => (&a[3..], &["--root", "--max-bytes", "--ttl-secs"]),
+                "put" => (
+                    &a[2..],
+                    &[
+                        "--root",
+                        "--max-bytes",
+                        "--ttl-secs",
+                        "--text",
+                        "--context",
+                        "--model",
+                        "--revision",
+                        "--quant",
+                        "--tokenizer",
+                        "--backend",
+                        "--kind",
+                        "--scope",
+                    ],
+                ),
+                "get" => (
+                    &a[2..],
+                    &[
+                        "--root",
+                        "--max-bytes",
+                        "--ttl-secs",
+                        "--context",
+                        "--model",
+                        "--revision",
+                        "--quant",
+                        "--tokenizer",
+                        "--backend",
+                        "--kind",
+                        "--scope",
+                    ],
+                ),
+                other => {
+                    return Err(err(&format!(
+                        "unknown memory-fabric subcommand: {other} (expected status|evict|verify|delete|put|get)"
+                    )))
+                }
             };
+            let parsed = parse_cli_flags(opt_slice, allowed, &[]).map_err(|e| err(&e))?;
+            let flag = |name: &str| parsed.get(name);
             let cfg = storage::StorageConfig::load_or_default(None).map_err(|e| err(&e))?;
             let root = flag("--root")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| cfg.memory_fabric_dir.clone());
-            let max_bytes: u64 = flag("--max-bytes")
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(cfg.max_cache_bytes);
-            let ttl_secs: u64 = flag("--ttl-secs")
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(cfg.cache_ttl_secs);
+            let max_bytes: u64 = match flag("--max-bytes") {
+                Some(raw) => raw
+                    .parse()
+                    .map_err(|_| err("memory-fabric --max-bytes must be an unsigned integer"))?,
+                None => cfg.max_cache_bytes,
+            };
+            let ttl_secs: u64 = match flag("--ttl-secs") {
+                Some(raw) => raw
+                    .parse()
+                    .map_err(|_| err("memory-fabric --ttl-secs must be an unsigned integer"))?,
+                None => cfg.cache_ttl_secs,
+            };
             let mf = memory_fabric::MemoryFabric::new(root, max_bytes, ttl_secs);
             match a[1].as_str() {
                 "status" => {
@@ -2100,11 +2149,65 @@ fn main() -> Result<()> {
             }
         }
         Some("automation") if a.len() >= 2 => {
-            let flag = |name: &str| {
-                a.windows(2)
-                    .find(|w| w[0] == name)
-                    .map(|w| w[1].clone())
-            };
+            let (opt_slice, allowed_vals, allowed_bools): (&[String], &[&str], &[&str]) =
+                match a[1].as_str() {
+                    "status" | "due" => (&a[2..], &["--dir"], &[]),
+                    "set-global-budget" | "emergency-stop" | "pause" | "resume" if a.len() >= 3 => {
+                        (&a[3..], &["--dir"], &[])
+                    }
+                    "reset-global-budget" => (&a[2..], &["--dir"], &["--confirm"]),
+                    "add" => (
+                        &a[2..],
+                        &[
+                            "--dir",
+                            "--id",
+                            "--name",
+                            "--trigger",
+                            "--interval-secs",
+                            "--backend",
+                            "--payload",
+                            "--max-requests",
+                        ],
+                        &["--requires-approval"],
+                    ),
+                    "trigger" if a.len() >= 3 => (&a[3..], &["--dir", "--event-key"], &["--approved"]),
+                    "run-due" => (
+                        &a[2..],
+                        &[
+                            "--dir",
+                            "--opencode-url",
+                            "--opencode-provider",
+                            "--opencode-model",
+                            "--wait-ms",
+                            "--timeout-ms",
+                            "--policy",
+                            "--audit",
+                            "--actor",
+                        ],
+                        &[],
+                    ),
+                    "serve" => (
+                        &a[2..],
+                        &[
+                            "--dir",
+                            "--poll-secs",
+                            "--max-ticks",
+                            "--opencode-url",
+                            "--opencode-provider",
+                            "--opencode-model",
+                            "--wait-ms",
+                            "--timeout-ms",
+                            "--policy",
+                            "--audit",
+                            "--actor",
+                        ],
+                        &[],
+                    ),
+                    other => return Err(err(&format!("unknown automation subcommand: {other}"))),
+                };
+            let parsed =
+                parse_cli_flags(opt_slice, allowed_vals, allowed_bools).map_err(|e| err(&e))?;
+            let flag = |name: &str| parsed.get(name);
             let cfg = storage::StorageConfig::load_or_default(None).map_err(|e| err(&e))?;
             let dir = flag("--dir")
                 .map(PathBuf::from)
@@ -2121,7 +2224,7 @@ fn main() -> Result<()> {
                     println!("{}", serde_json::to_string_pretty(&eng.set_global_budget(cap).map_err(|e| err(&e))?)?);
                 }
                 "reset-global-budget" => {
-                    if !a.iter().any(|x| x == "--confirm") {
+                    if !parsed.has("--confirm") {
                         return Err(err("reset-global-budget requires explicit --confirm"));
                     }
                     println!("{}", serde_json::to_string_pretty(&eng.reset_global_budget().map_err(|e| err(&e))?)?);
@@ -2140,7 +2243,7 @@ fn main() -> Result<()> {
                     let interval_secs: u64 = flag("--interval-secs").and_then(|s| s.parse().ok()).unwrap_or(0);
                     let backend = flag("--backend").unwrap_or_else(|| "deterministic".into());
                     let payload = flag("--payload").ok_or_else(|| err("automation add requires --payload"))?;
-                    let requires_approval = a.iter().any(|x| x == "--requires-approval");
+                    let requires_approval = parsed.has("--requires-approval");
                     let max_requests: u32 = flag("--max-requests").and_then(|s| s.parse().ok()).unwrap_or(0);
                     let wf = automation::WorkflowDef {
                         id,
@@ -2168,7 +2271,7 @@ fn main() -> Result<()> {
                             .unwrap_or(0);
                         format!("manual-{ts}")
                     });
-                    let approved = a.iter().any(|x| x == "--approved");
+                    let approved = parsed.has("--approved");
                     let out = eng.trigger(&a[2], &event_key, approved, 0).map_err(|e| err(&e))?;
                     println!("{}", serde_json::to_string_pretty(&out)?);
                 }
@@ -2976,11 +3079,34 @@ fn main() -> Result<()> {
             );
         }
         Some("mission") if a.len() >= 2 => {
-            let flag = |name: &str| {
-                a.windows(2)
-                    .find(|w| w[0] == name)
-                    .map(|w| w[1].clone())
+            let (opt_slice, allowed): (&[String], &[&str]) = match a[1].as_str() {
+                "create" => (
+                    &a[2..],
+                    &[
+                        "--db",
+                        "--id",
+                        "--objective",
+                        "--owner",
+                        "--scope",
+                        "--priority",
+                        "--request-budget",
+                        "--token-budget",
+                        "--permission",
+                        "--accept",
+                    ],
+                ),
+                "list" => (&a[2..], &["--db", "--limit"]),
+                "get" if a.len() >= 3 => (&a[3..], &["--db"]),
+                "transition" if a.len() >= 4 => (&a[4..], &["--db", "--reason"]),
+                "checkpoint" if a.len() >= 4 => (&a[4..], &["--db"]),
+                _ => {
+                    return Err(err(
+                        "usage: mission create --id ID --objective OBJ [--scope S] [--priority P] [--db PATH] | mission list [--limit N] [--db PATH] | mission get ID [--db PATH] | mission transition ID STATE [--reason R] [--db PATH] | mission checkpoint ID NOTE [--db PATH]",
+                    ));
+                }
             };
+            let parsed = parse_cli_flags(opt_slice, allowed, &[]).map_err(|e| err(&e))?;
+            let flag = |name: &str| parsed.get(name);
             let db = flag("--db")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| {

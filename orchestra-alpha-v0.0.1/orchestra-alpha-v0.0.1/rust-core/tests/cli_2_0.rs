@@ -944,3 +944,80 @@ fn governor_plan_and_hybrid_isolate_task_from_control_flags() {
     .success());
     assert!(!run_cli(&["governor-hybrid", "Compute 2 + 2", "--evil", "1"]).status.success());
 }
+
+#[test]
+fn storage_automation_and_mission_cli_enforce_strict_boundaries() {
+    let tmp = TempDir::new("orch-stor-auto-miss");
+
+    // 1. storage guard rejects unknown flags and non-numeric --required-bytes
+    assert!(!run_cli(&["storage", "status", "--evil", "1"]).status.success());
+    assert!(!run_cli(&["storage", "guard", "--required-bytes", "nan"]).status.success());
+
+    // 2. memory-fabric rejects duplicate --root and unknown flags
+    assert!(!run_cli(&[
+        "memory-fabric",
+        "status",
+        "--root",
+        "/tmp/a",
+        "--root",
+        "/tmp/b",
+    ])
+    .status
+    .success());
+    assert!(!run_cli(&["memory-fabric", "status", "--evil", "1"]).status.success());
+
+    // 3. automation trigger: --event-key equal to "--approved" MUST NOT self-approve!
+    let auto_dir = tmp.path().join("auto");
+    let add = run_cli(&[
+        "automation",
+        "add",
+        "--dir",
+        auto_dir.to_str().unwrap(),
+        "--id",
+        "wf-appr",
+        "--payload",
+        "Compute 2 + 2",
+        "--requires-approval",
+    ]);
+    assert!(
+        add.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&add.stderr)
+    );
+    let trig = run_cli(&[
+        "automation",
+        "trigger",
+        "wf-appr",
+        "--dir",
+        auto_dir.to_str().unwrap(),
+        "--event-key",
+        "--approved",
+    ]);
+    assert!(
+        trig.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&trig.stderr)
+    );
+    let trig_json = parse_stdout_json(&trig);
+    assert_eq!(
+        trig_json["status"].as_str(),
+        Some("awaiting_approval"),
+        "passing --event-key --approved must NOT self-approve an approval-gated workflow"
+    );
+
+    // 4. mission rejects unknown flags and duplicate --db
+    let mdb = tmp.path().join("missions.db");
+    assert!(!run_cli(&["mission", "list", "--db", mdb.to_str().unwrap(), "--evil", "1"])
+        .status
+        .success());
+    assert!(!run_cli(&[
+        "mission",
+        "list",
+        "--db",
+        mdb.to_str().unwrap(),
+        "--db",
+        mdb.to_str().unwrap(),
+    ])
+    .status
+    .success());
+}
