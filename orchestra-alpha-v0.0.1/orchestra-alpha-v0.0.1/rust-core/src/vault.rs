@@ -255,6 +255,23 @@ impl VaultLease {
         })
     }
 
+    /// Public listing view that redacts the raw single-use nonce so callers
+    /// cannot harvest unconsumed nonces from `vault list` (GEN-SEC-01).
+    pub fn to_redacted_json(&self) -> Value {
+        json!({
+            "lease_id": self.lease_id,
+            "handle": self.handle,
+            "scope": self.scope,
+            "session_id": self.session_id,
+            "operation": self.operation,
+            "nonce_redacted": true,
+            "issued_at_unix": self.issued_at_unix,
+            "expires_at_unix": self.expires_at_unix,
+            "revoked": self.revoked,
+            "used": self.used,
+        })
+    }
+
     fn from_json(v: &Value) -> Result<Self, String> {
         let req_str = |k: &str| -> Result<String, String> {
             v.get(k)
@@ -608,7 +625,7 @@ pub fn list_vault_state(data_root: Option<&Path>) -> Result<Value, String> {
             "os_keychain_touched": false,
             "state_path": resolve_vault_state_path(data_root).to_string_lossy(),
             "handles": st.handles.iter().map(SyntheticHandleMeta::to_json).collect::<Vec<_>>(),
-            "leases": st.leases.iter().map(VaultLease::to_json).collect::<Vec<_>>(),
+            "leases": st.leases.iter().map(VaultLease::to_redacted_json).collect::<Vec<_>>(),
             "consumed_nonce_count": st.consumed_nonces.len(),
         }))
     })
@@ -881,6 +898,25 @@ mod tests {
         assert!(!exp_res.ok);
         assert!(exp_res.reason.contains("expired"));
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn vault_list_redacts_raw_nonces_gen_sec_01() {
+        let root = temp_root("redact-nonce");
+        let h = register_synthetic_handle(Some(&root), "Demo", "forge:read", "api_key", None)
+            .unwrap();
+        let lease =
+            issue_lease(Some(&root), &h.handle, "forge:read", "ses-redact", "git.status", 60)
+                .unwrap();
+        assert!(lease.nonce.starts_with("vn-"));
+        let listed = list_vault_state(Some(&root)).unwrap();
+        let serialized = listed.to_string();
+        assert!(
+            !serialized.contains(&lease.nonce),
+            "vault list must not disclose raw nonce"
+        );
+        assert_eq!(listed["leases"][0]["nonce_redacted"], true);
         let _ = fs::remove_dir_all(&root);
     }
 }

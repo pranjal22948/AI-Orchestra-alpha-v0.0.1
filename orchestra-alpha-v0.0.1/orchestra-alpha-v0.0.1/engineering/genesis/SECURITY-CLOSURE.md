@@ -1,0 +1,10 @@
+# Project Genesis — Security Closure Register
+
+| ID | Severity | Affected Source | Finding | Fix / Status | Regression Test |
+|---|---|---|---|---|---|
+| GEN-SEC-01 | High | `rust-core/src/vault.rs` (`list_vault_state`) | Raw single-use lease `nonce` values were returned in `vault list` JSON, allowing callers to harvest and replay unconsumed nonces. | **FIXED** — added `VaultLease::to_redacted_json()` emitting `nonce_redacted: true` and switched `list_vault_state()` to use it; raw `nonce` returned only once at issuance. | `vault::tests::vault_list_redacts_raw_nonces_gen_sec_01` |
+| GEN-SEC-02 | Info/Verified | `rust-core/src/shield.rs` (`resolve_approval`) | Self-approval bypass check (`requester_id != approver_id`). | **Verified** — case-insensitive equality check enforced at line 1593. | Existing `shield::tests` |
+| GEN-SEC-03 | Info/Verified | `rust-core/src/gguf.rs` | Bounded GGUF header parsing limits (`MAX_KV_ENTRIES=16384`, `MAX_TENSORS=100000`, `MAX_STRING_BYTES=1MiB`, `MAX_ARRAY_LEN=1MiB`, `MAX_NESTED_DEPTH=8`). | **Verified** — rejects oversized headers and deep nesting without unbounded allocation. | Existing `gguf::tests` |
+| GEN-SEC-04 | Info/Verified | `rust-core/src/relay.rs`, `vex.rs`, `memory_fabric.rs` | Secret redaction before handoff/persistence. | **Verified** — `shield::redact_sensitive` applied across all three modules. | Existing module tests |
+| GEN-SEC-05 | Info/Verified | `mobile-android/app/src/main/res/xml/network_security_config.xml` | Mobile cleartext HTTP exposure. | **Enforced** — global `cleartextTrafficPermitted="false"`, allowed strictly for `127.0.0.1` and `localhost` (ADB reverse tunnel only). | Verified in manifest & client `check(url.host)` |
+| GEN-SEC-06 | Info/Verified | `mobile-android/.../KeystoreStore.kt` | Mobile pairing token storage. | **Enforced** — Bearer token encrypted via `AndroidKeyStore` `AES/GCM/NoPadding` (256-bit); never stored in plaintext SharedPreferences; `allowBackup="false"`. | Verified in code & Pixel 10 runtime |

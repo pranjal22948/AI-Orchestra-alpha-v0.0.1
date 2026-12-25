@@ -16,6 +16,7 @@ mod fingerprints;
 mod gguf;
 mod governor;
 mod graph_studio;
+mod guardian;
 mod intelligence;
 mod kernel;
 mod kv_budget;
@@ -23,6 +24,7 @@ mod lens;
 mod llamacpp;
 mod mcp;
 mod memory_fabric;
+mod mission;
 mod nvml;
 mod ollama;
 mod openclaw;
@@ -4080,6 +4082,77 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&out)?);
         }
         Some("telemetry") => println!("{}", serde_json::to_string_pretty(&mem()?)?),
+        Some("guardian") => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&guardian::collect_health_snapshot())?
+            );
+        }
+        Some("mission") if a.len() >= 2 => {
+            let flag = |name: &str| {
+                a.windows(2)
+                    .find(|w| w[0] == name)
+                    .map(|w| w[1].clone())
+            };
+            let db = flag("--db")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    storage::StorageConfig::default_platform()
+                        .data_root
+                        .join("missions.db")
+                });
+            let conn = mission::open_db(&db).map_err(|e| err(&e))?;
+            match a[1].as_str() {
+                "create" => {
+                    let id = flag("--id").ok_or_else(|| err("mission create requires --id"))?;
+                    let objective = flag("--objective")
+                        .ok_or_else(|| err("mission create requires --objective"))?;
+                    let owner = flag("--owner").unwrap_or_else(|| "owner".into());
+                    let scope = flag("--scope").unwrap_or_else(|| "workspace".into());
+                    let priority = flag("--priority").unwrap_or_else(|| "normal".into());
+                    let req_budget = flag("--request-budget")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(20);
+                    let tok_budget = flag("--token-budget")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(8192);
+                    let perm = flag("--permission").unwrap_or_else(|| "observer".into());
+                    let acc: Vec<String> = flag("--accept")
+                        .map(|s| s.split(';').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect())
+                        .unwrap_or_default();
+                    let out = mission::create_mission(
+                        &conn, &id, &owner, &objective, &scope, &priority, req_budget, tok_budget, &perm, &acc,
+                    )
+                    .map_err(|e| err(&e))?;
+                    println!("{}", serde_json::to_string_pretty(&out)?);
+                }
+                "list" => {
+                    let limit = flag("--limit").and_then(|s| s.parse().ok()).unwrap_or(20);
+                    let rows = mission::list_missions(&conn, limit).map_err(|e| err(&e))?;
+                    println!("{}", serde_json::to_string_pretty(&json!({"count": rows.len(), "missions": rows}))?);
+                }
+                "get" if a.len() >= 3 => {
+                    let out = mission::get_mission(&conn, &a[2]).map_err(|e| err(&e))?;
+                    println!("{}", serde_json::to_string_pretty(&out)?);
+                }
+                "transition" if a.len() >= 4 => {
+                    let reason = flag("--reason").unwrap_or_else(|| "cli transition".into());
+                    let out = mission::transition_mission(&conn, &a[2], &a[3], &reason)
+                        .map_err(|e| err(&e))?;
+                    println!("{}", serde_json::to_string_pretty(&out)?);
+                }
+                "checkpoint" if a.len() >= 4 => {
+                    let out = mission::checkpoint_mission(&conn, &a[2], &a[3])
+                        .map_err(|e| err(&e))?;
+                    println!("{}", serde_json::to_string_pretty(&out)?);
+                }
+                _ => {
+                    return Err(err(
+                        "usage: mission create --id ID --objective OBJ [--scope S] [--priority P] [--db PATH] | mission list [--limit N] [--db PATH] | mission get ID [--db PATH] | mission transition ID STATE [--reason R] [--db PATH] | mission checkpoint ID NOTE [--db PATH]",
+                    ));
+                }
+            }
+        }
         Some("serve") => {
             let mut cfg = server::ServerConfig::default();
             if let Ok(tok) = std::env::var("ORCHESTRA_API_TOKEN") {

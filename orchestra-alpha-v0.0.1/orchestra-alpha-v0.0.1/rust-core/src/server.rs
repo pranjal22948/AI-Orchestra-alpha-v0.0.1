@@ -4,7 +4,7 @@
 // fail-closed non-loopback authentication, bounded request/header limits,
 // per-window rate limiting, and TaskLifecycle + Cascade integration.
 
-use crate::{cascade, kernel, state_machine};
+use crate::{cascade, guardian, kernel, mission, state_machine, storage};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, Read, Write};
@@ -349,6 +349,147 @@ fn handle_request(
             drop(guard);
             let res = resource_provider();
             (200, "OK", res)
+        }
+        ("GET", "/api/guardian") => {
+            drop(guard);
+            (200, "OK", guardian::collect_health_snapshot())
+        }
+        ("GET", "/api/missions") => {
+            drop(guard);
+            let db = storage::StorageConfig::default_platform()
+                .data_root
+                .join("missions.db");
+            match mission::open_db(&db).and_then(|c| mission::list_missions(&c, 50)) {
+                Ok(rows) => (200, "OK", json!({"count": rows.len(), "missions": rows})),
+                Err(e) => (500, "Internal Server Error", json!({"error": e})),
+            }
+        }
+        ("POST", "/api/missions") => {
+            drop(guard);
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(e) => return (400, "Bad Request", json!({"error": format!("invalid JSON: {e}")})),
+            };
+            let id = parsed.get("id").and_then(Value::as_str).unwrap_or("");
+            let objective = parsed.get("objective").and_then(Value::as_str).unwrap_or("");
+            let scope = parsed.get("project_scope").and_then(Value::as_str).unwrap_or("mobile");
+            let priority = parsed.get("priority").and_then(Value::as_str).unwrap_or("normal");
+            let db = storage::StorageConfig::default_platform()
+                .data_root
+                .join("missions.db");
+            match mission::open_db(&db).and_then(|c| {
+                mission::create_mission(&c, id, "mobile-owner", objective, scope, priority, 20, 8192, "observer", &[])
+            }) {
+                Ok(m) => (201, "Created", m),
+                Err(e) => (400, "Bad Request", json!({"error": e})),
+            }
+        }
+        ("POST", "/api/chat") => {
+            drop(guard);
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(e) => return (400, "Bad Request", json!({"error": format!("invalid JSON: {e}")})),
+            };
+            let prompt = match parsed.get("prompt").and_then(Value::as_str) {
+                Some(p) if !p.trim().is_empty() && p.len() <= 8192 => p.trim(),
+                _ => return (400, "Bad Request", json!({"error": "prompt must be 1..=8192 bytes"})),
+            };
+            let mode = parsed.get("mode").and_then(Value::as_str).unwrap_or("automatic");
+            let cas = cascade::predict_and_cascade(prompt);
+            if let Some(ans) = cas.deterministic_answer {
+                return (
+                    200,
+                    "OK",
+                    json!({
+                        "status": "completed",
+                        "answer": ans,
+                        "backend": "deterministic_zero_llm",
+                        "mode": mode,
+                        "tokens_used": 0,
+                        "verification": "verified (deterministic-recompute)",
+                    }),
+                );
+            }
+            if mode == "deterministic_only" {
+                return (
+                    200,
+                    "OK",
+                    json!({
+                        "status": "blocked",
+                        "answer": "Not a bounded deterministic task.",
+                        "backend": "deterministic_only",
+                        "mode": mode,
+                        "tokens_used": 0,
+                        "verification": "unverified",
+                    }),
+                );
+            }
+            // Loopback Ollama call only if configured / running locally.
+            let ollama_url = std::env::var("ORCHESTRA_OLLAMA_URL")
+                .unwrap_or_else(|_| "http://127.0.0.1:11435".into());
+            let is_loopback = ollama_url.starts_with("http://127.0.0.1")
+                || ollama_url.starts_with("http://localhost");
+            if !is_loopback {
+                return (403, "Forbidden", json!({"error": "non-loopback ollama URL rejected"}));
+            }
+            let model = parsed.get("model").and_then(Value::as_str).unwrap_or("qwen2.5:0.5b");
+            let body = json!({
+                "model": model,
+                "prompt": prompt,
+                "stream": false,
+                "options": { "num_predict": 128 }
+            });
+            let client = reqwest::blocking::Client::builder()
+                .timeout(Duration::from_secs(30))
+                .build();
+            match client.and_then(|c| c.post(format!("{ollama_url}/api/generate")).json(&body).send()) {
+                Ok(resp) if resp.status().is_success() => {
+                    let v: Value = resp.json().unwrap_or(json!({}));
+                    let ans = v.get("response").and_then(Value::as_str).unwrap_or("").trim();
+                    let tok = v.get("eval_count").and_then(Value::as_u64).unwrap_or(0);
+                    (
+                        200,
+                        "OK",
+                        json!({
+                            "status": "completed",
+                            "answer": ans,
+                            "backend": format!("laptop_ollama:{model}"),
+                            "mode": mode,
+                            "tokens_used": tok,
+                            "verification": "unverified (local-llm-generation)",
+                        }),
+                    )
+                }
+                Ok(resp) => (
+                    502,
+                    "Bad Gateway",
+                    json!({"error": format!("ollama HTTP {}", resp.status())}),
+                ),
+                Err(_) => (
+                    503,
+                    "Service Unavailable",
+                    json!({"error": "laptop ollama daemon offline"}),
+                ),
+            }
+        }
+        ("GET", "/api/nano/profiles") => {
+            drop(guard);
+            (
+                200,
+                "OK",
+                json!({
+                    "target_device": "Pixel 10 (frankel, Tensor G5, arm64-v8a, Android 17)",
+                    "bundled_in_apk": false,
+                    "download_requires_approval": true,
+                    "candidates": [
+                        {"id": "smollm2-135m", "size_mb": 95, "status": "requires_approval", "runtime": "llama.cpp / LiteRT"},
+                        {"id": "qwen2.5-0.5b", "size_mb": 397, "status": "cached_on_laptop_only", "runtime": "llama.cpp / LiteRT"},
+                        {"id": "gemma-3-1b", "size_mb": 650, "status": "requires_approval", "runtime": "LiteRT / MediaPipe"},
+                        {"id": "llama-3.2-1b", "size_mb": 720, "status": "requires_approval", "runtime": "ExecuTorch / llama.cpp"},
+                        {"id": "qwen3-1.7b", "size_mb": 1100, "status": "requires_approval", "runtime": "llama.cpp Android"},
+                    ]
+                }),
+            )
         }
         ("GET", "/api/jobs") => {
             let list: Vec<Value> = guard
