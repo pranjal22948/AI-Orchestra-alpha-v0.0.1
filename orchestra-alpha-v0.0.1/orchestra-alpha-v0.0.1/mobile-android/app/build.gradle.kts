@@ -12,8 +12,8 @@ android {
         applicationId = "dev.aiorchestra.mobile"
         minSdk = 29
         targetSdk = 35
-        versionCode = 5
-        versionName = "2.0.0-nano-fusion.2"
+        versionCode = 6
+        versionName = "2.0.0-nano-fusion.3"
     }
 
     buildTypes {
@@ -63,4 +63,5 @@ dependencies {
     implementation("androidx.compose.material3:material3:1.3.0")
     implementation("androidx.compose.material:material-icons-extended:1.7.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("com.google.mlkit:genai-prompt:1.0.0")
 }

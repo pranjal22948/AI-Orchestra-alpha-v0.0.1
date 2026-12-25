@@ -21,6 +21,6 @@
 | **B. `llama.cpp` Vulkan GPU** | PowerVR DXT-48-1536 (`Vulkan 1.4.0`) | `PENDING APPROVAL` | Vulkan compute verified; requires NDK + real driver benchmark |
 | **C. LiteRT / LiteRT-LM** | Runtime Delegate | `PENDING APPROVAL` | Only `tensorflow-lite-metadata-0.1.0-rc2.jar` cached locally |
 | **D. Direct TPU Delegate** | Tensor G5 TPU | **`UNSUPPORTED`** | No public API for arbitrary custom GGUF execution on Tensor G5 TPU |
-| **E. Gemini Nano (AICore)** | System-Managed AICore | **`AICORE PRESENT`** | `com.google.android.aicore` installed; ML Kit GenAI AAR requires approval |
+| **E. Gemini Nano (AICore)** | System-Managed AICore (`nano-v4-full`, `32K` ctx) | **`LIVE`** | **Verified offline on Pixel 10!** `ttft=466ms`, `total=1031ms`, `3` chunks, `99.8 MiB` app PSS, `30.8°C`, `Thermal 0` |
 | **F. Laptop Ollama Bridge** | `qwen2.5:0.5b` (`127.0.0.1:8787`) | **`LIVE`** | Verified `Paris.` (`152 ms`, `3 tok`) over replay-protected ADB reverse |
 | **G. On-Device Reflex** | CPU Deterministic Zero-LLM | **`LIVE`** | Verified `42 * 13 = 546` (`1 ms`, `0 tok`, `verified`) offline |

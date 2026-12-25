@@ -126,10 +126,15 @@ private fun OrchestraApp(
     var nanoConfig by remember { mutableStateOf(store.loadNanoConfig()) }
     val ctx = LocalContext.current
     val hwSnapshot = remember(activeTab, health.online) { HardwareProbe.probe(ctx) }
+    var geminiProbe by remember { mutableStateOf<GeminiNanoProbeResult?>(null) }
     var messages by remember { mutableStateOf(store.loadMessages()) }
     var routingMode by remember { mutableStateOf("Auto") }
     var chatBusy by remember { mutableStateOf(false) }
     var cancelFlag by remember { mutableStateOf(AtomicBoolean(false)) }
+
+    LaunchedEffect(Unit) {
+        geminiProbe = GeminiNanoProvider.probe()
+    }
 
     fun refreshBridge() {
         scope.launch {
@@ -269,6 +274,34 @@ private fun OrchestraApp(
                                     backend = "on_device_reflex",
                                     verification = "not performed"
                                 )
+                            } else if (routingMode == "Nano") {
+                                val streamId = UUID.randomUUID().toString()
+                                messages = messages + ChatEntry(
+                                    id = streamId,
+                                    role = "assistant",
+                                    content = "…",
+                                    backend = "gemini_nano_aicore",
+                                    verification = "streaming (on-device AICore)"
+                                )
+                                val res = GeminiNanoProvider.generateStream(
+                                    prompt = clean,
+                                    onPartial = { partial ->
+                                        messages = messages.map { m ->
+                                            if (m.id == streamId) m.copy(content = partial) else m
+                                        }
+                                    }
+                                )
+                                messages = messages.map { m ->
+                                    if (m.id == streamId) m.copy(
+                                        content = if (res.ok) res.text else (res.error ?: "Gemini Nano unavailable"),
+                                        backend = "gemini_nano_aicore",
+                                        verification = if (res.ok)
+                                            "completed · ttft=${res.ttftMs}ms · ${res.chunkCount} chunks (AICore system-managed)"
+                                        else "unavailable",
+                                        tokensUsed = res.chunkCount.toLong(),
+                                        durationMs = res.durationMs
+                                    ) else m
+                                }
                             } else {
                                 val streamId = UUID.randomUUID().toString()
                                 messages = messages + ChatEntry(
@@ -322,9 +355,13 @@ private fun OrchestraApp(
 
                 Tab.Knowledge -> KnowledgeScreen(
                     hw = hwSnapshot,
+                    geminiProbe = geminiProbe,
                     nanoConfig = nanoConfig,
                     nanoProfiles = nanoProfiles,
                     laptopOnline = health.online,
+                    onRefreshGemini = {
+                        scope.launch { geminiProbe = GeminiNanoProvider.probe() }
+                    },
                     onUpdateConfig = { updated ->
                         nanoConfig = updated
                         store.saveNanoConfig(updated)
@@ -526,7 +563,7 @@ private fun ChatScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            items(listOf("Auto", "Reflex", "Laptop")) { m ->
+            items(listOf("Auto", "Nano", "Reflex", "Laptop")) { m ->
                 FilterChip(
                     selected = routingMode == m,
                     onClick = { onChangeMode(m) },
@@ -715,9 +752,11 @@ private fun MissionsScreen(
 @Composable
 private fun KnowledgeScreen(
     hw: MobileHardwareSnapshot,
+    geminiProbe: GeminiNanoProbeResult?,
     nanoConfig: NanoLabConfig,
     nanoProfiles: List<NanoCandidate>,
     laptopOnline: Boolean,
+    onRefreshGemini: () -> Unit,
     onUpdateConfig: (NanoLabConfig) -> Unit
 ) {
     val adapters = remember(hw, laptopOnline) {
@@ -765,6 +804,47 @@ private fun KnowledgeScreen(
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Gemini Nano (ML Kit GenAI 1.0.0)", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp)
+                        Text(
+                            geminiProbe?.statusLabel ?: "PROBING…",
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = if (geminiProbe?.statusLabel == "AVAILABLE") Color(0xFF34D399) else Color(0xFFFBBF24)
+                        )
+                    }
+                    if (geminiProbe != null) {
+                        if (geminiProbe.error != null) {
+                            Text(geminiProbe.error, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = Color(0xFFF87171))
+                        } else {
+                            Text(
+                                "model=${geminiProbe.baseModelName} · tokLimit=${geminiProbe.tokenLimit} · cache=${geminiProbe.cachingAvailable} · sysPrompt=${geminiProbe.systemPromptAvailable}",
+                                fontSize = 11.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                "structOut=${geminiProbe.structuredOutputAvailable} · thinking=${geminiProbe.thinkingModeAvailable} · AICore system-managed",
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    OutlinedButton(onClick = onRefreshGemini, shape = RoundedCornerShape(10.dp)) {
+                        Text("Re-probe AICore")
+                    }
                 }
             }
         }
