@@ -8,12 +8,17 @@ use std::collections::{HashMap, HashSet};
 
 pub(crate) struct ParsedCliFlags {
     values: HashMap<String, String>,
+    multi_values: HashMap<String, Vec<String>>,
     bools: HashSet<String>,
 }
 
 impl ParsedCliFlags {
     pub(crate) fn get(&self, name: &str) -> Option<String> {
         self.values.get(name).cloned()
+    }
+
+    pub(crate) fn get_all(&self, name: &str) -> Vec<String> {
+        self.multi_values.get(name).cloned().unwrap_or_default()
     }
 
     pub(crate) fn require(&self, name: &str, context: &str) -> Result<String, String> {
@@ -31,7 +36,17 @@ pub(crate) fn parse_cli_flags(
     allowed_values: &[&str],
     allowed_bools: &[&str],
 ) -> Result<ParsedCliFlags, String> {
+    parse_cli_flags_multi(opts, allowed_values, &[], allowed_bools)
+}
+
+pub(crate) fn parse_cli_flags_multi(
+    opts: &[String],
+    allowed_values: &[&str],
+    allowed_multi: &[&str],
+    allowed_bools: &[&str],
+) -> Result<ParsedCliFlags, String> {
     let mut values = HashMap::new();
+    let mut multi_values: HashMap<String, Vec<String>> = HashMap::new();
     let mut bools = HashSet::new();
     let mut i = 0usize;
     while i < opts.len() {
@@ -50,11 +65,24 @@ pub(crate) fn parse_cli_flags(
             };
             values.insert(tok.to_string(), val.clone());
             i += 2;
+        } else if allowed_multi.contains(&tok) {
+            let Some(val) = opts.get(i + 1) else {
+                return Err(format!("missing value for CLI option: {tok}"));
+            };
+            multi_values
+                .entry(tok.to_string())
+                .or_default()
+                .push(val.clone());
+            i += 2;
         } else {
             return Err(format!("unexpected CLI option or argument: {tok}"));
         }
     }
-    Ok(ParsedCliFlags { values, bools })
+    Ok(ParsedCliFlags {
+        values,
+        multi_values,
+        bools,
+    })
 }
 
 #[cfg(test)]

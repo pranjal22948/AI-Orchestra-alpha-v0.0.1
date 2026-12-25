@@ -9,7 +9,7 @@ mod calibration;
 mod cascade;
 mod cli_args;
 mod http_transport;
-use cli_args::parse_cli_flags;
+use cli_args::{parse_cli_flags, parse_cli_flags_multi};
 #[cfg(test)]
 use http_transport::{decode_chunked_body, parse_http_headers};
 use http_transport::{parse_loopback_http_url, send_cancelable_post, MAX_HTTP_BODY_BYTES};
@@ -2349,13 +2349,15 @@ fn main() -> Result<()> {
             }
         }
         Some("openclaw") if a.len() >= 2 => {
-            let flag = |name: &str| {
-                a.windows(2)
-                    .find(|w| w[0] == name)
-                    .map(|w| w[1].clone())
+            let allowed_vals: &[&str] = match a[1].as_str() {
+                "status" => &["--endpoint"],
+                "chat" => &["--endpoint", "--prompt", "--model", "--policy", "--audit"],
+                other => return Err(err(&format!("unknown openclaw subcommand: {other}"))),
             };
-            let enabled = a.iter().any(|x| x == "--enable-openclaw");
-            let endpoint = flag("--endpoint");
+            let parsed =
+                parse_cli_flags(&a[2..], allowed_vals, &["--enable-openclaw"]).map_err(|e| err(&e))?;
+            let enabled = parsed.has("--enable-openclaw");
+            let endpoint = parsed.get("--endpoint");
             match a[1].as_str() {
                 "status" => {
                     println!(
@@ -2367,13 +2369,15 @@ fn main() -> Result<()> {
                     );
                 }
                 "chat" => {
-                    let prompt = flag("--prompt").ok_or_else(|| err("openclaw chat requires --prompt"))?;
-                    let model = flag("--model").unwrap_or_else(|| "default".into());
-                    let policy_loaded = match flag("--policy") {
+                    let prompt = parsed
+                        .require("--prompt", "openclaw chat")
+                        .map_err(|e| err(&e))?;
+                    let model = parsed.get("--model").unwrap_or_else(|| "default".into());
+                    let policy_loaded = match parsed.get("--policy") {
                         Some(p) => Some(shield::Policy::load(Path::new(&p)).map_err(|e| err(&e))?),
                         None => None,
                     };
-                    let audit_path = flag("--audit").map(PathBuf::from);
+                    let audit_path = parsed.get("--audit").map(PathBuf::from);
                     let out = openclaw::openclaw_chat_gated(
                         endpoint.as_deref().unwrap_or(openclaw::OPENCLAW_DEFAULT_ENDPOINT),
                         enabled,
@@ -2391,31 +2395,42 @@ fn main() -> Result<()> {
             }
         }
         Some("mcp") if a.len() >= 2 => {
-            let flag = |name: &str| {
-                a.windows(2)
-                    .find(|w| w[0] == name)
-                    .map(|w| w[1].clone())
-            };
-            let command = flag("--command")
-                .ok_or_else(|| err("mcp requires --command ABSOLUTE_PATH (bare names are not resolved through PATH)"))?;
-            let mut cmd_args: Vec<String> = Vec::new();
-            let mut idx = 0;
-            while idx + 1 < a.len() {
-                if a[idx] == "--arg" {
-                    cmd_args.push(a[idx + 1].clone());
-                    idx += 2;
-                } else {
-                    idx += 1;
+            let allowed_vals: &[&str] = match a[1].as_str() {
+                "probe" => &["--command", "--timeout-ms"],
+                "call" => &["--command", "--timeout-ms", "--tool", "--args"],
+                "notebook-run" => &[
+                    "--command",
+                    "--timeout-ms",
+                    "--code",
+                    "--connect-tool",
+                    "--create-tool",
+                    "--exec-tool",
+                ],
+                _ => {
+                    return Err(err(
+                        "usage: mcp probe --command ABS [--arg A ...] [--timeout-ms N] | mcp call --command ABS [--arg A ...] --tool NAME [--args JSON] [--timeout-ms N] | mcp notebook-run --command ABS [--arg A ...] --code PYTHON [--connect-tool T] [--create-tool T] [--exec-tool T] [--timeout-ms N]",
+                    ))
                 }
-            }
-            let timeout_ms: u64 = flag("--timeout-ms")
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(20_000);
+            };
+            let parsed = parse_cli_flags_multi(&a[2..], allowed_vals, &["--arg"], &[])
+                .map_err(|e| err(&e))?;
+            let command = parsed.get("--command").ok_or_else(|| {
+                err("mcp requires --command ABSOLUTE_PATH (bare names are not resolved through PATH)")
+            })?;
+            let cmd_args = parsed.get_all("--arg");
+            let timeout_ms: u64 = match parsed.get("--timeout-ms") {
+                Some(raw) => raw
+                    .parse()
+                    .map_err(|_| err("mcp --timeout-ms must be an unsigned integer"))?,
+                None => 20_000,
+            };
             let out = match a[1].as_str() {
                 "probe" => mcp::probe_server(&command, &cmd_args, timeout_ms).map_err(|e| err(&e))?,
                 "call" => {
-                    let tool = flag("--tool").ok_or_else(|| err("mcp call requires --tool NAME"))?;
-                    let args_raw = flag("--args").unwrap_or_else(|| "{}".into());
+                    let tool = parsed
+                        .get("--tool")
+                        .ok_or_else(|| err("mcp call requires --tool NAME"))?;
+                    let args_raw = parsed.get("--args").unwrap_or_else(|| "{}".into());
                     let arguments: Value = serde_json::from_str(&args_raw)
                         .map_err(|_| err("mcp call --args must be a JSON object"))?;
                     let mut client =
@@ -2424,10 +2439,16 @@ fn main() -> Result<()> {
                     client.call_tool(&tool, arguments, timeout_ms).map_err(|e| err(&e))?
                 }
                 "notebook-run" => {
-                    let code = flag("--code").ok_or_else(|| err("mcp notebook-run requires --code PYTHON"))?;
-                    let connect_tool = flag("--connect-tool");
-                    let create_tool = flag("--create-tool").unwrap_or_else(|| "add_code_cell".into());
-                    let exec_tool = flag("--exec-tool").unwrap_or_else(|| "run_code_cell".into());
+                    let code = parsed
+                        .get("--code")
+                        .ok_or_else(|| err("mcp notebook-run requires --code PYTHON"))?;
+                    let connect_tool = parsed.get("--connect-tool");
+                    let create_tool = parsed
+                        .get("--create-tool")
+                        .unwrap_or_else(|| "add_code_cell".into());
+                    let exec_tool = parsed
+                        .get("--exec-tool")
+                        .unwrap_or_else(|| "run_code_cell".into());
                     mcp::run_notebook_cell_workflow(
                         &command,
                         &cmd_args,
@@ -2439,26 +2460,37 @@ fn main() -> Result<()> {
                     )
                     .map_err(|e| err(&e))?
                 }
-                _ => {
-                    return Err(err(
-                        "usage: mcp probe --command ABS [--arg A ...] [--timeout-ms N] | mcp call --command ABS [--arg A ...] --tool NAME [--args JSON] [--timeout-ms N] | mcp notebook-run --command ABS [--arg A ...] --code PYTHON [--connect-tool T] [--create-tool T] [--exec-tool T] [--timeout-ms N]",
-                    ))
-                }
+                _ => unreachable!(),
             };
             println!("{}", serde_json::to_string_pretty(&out)?);
         }
         Some("adapters") if a.get(1).map(String::as_str) == Some("opencode") => {
-            let flag = |name: &str| {
-                a.windows(2)
-                    .find(|w| w[0] == name)
-                    .map(|w| w[1].clone())
+            let op = a.get(2).map(String::as_str).unwrap_or("");
+            let allowed_vals: &[&str] = match op {
+                "create" => &[
+                    "--url",
+                    "--timeout-ms",
+                    "--title",
+                    "--directory",
+                    "--provider",
+                    "--model",
+                ],
+                "prompt" => &["--url", "--timeout-ms", "--session", "--text", "--wait-ms"],
+                "stream" => &["--url", "--timeout-ms", "--session", "--wait-ms", "--max-events"],
+                "interrupt" | "get" | "messages" | "delete" => &["--url", "--timeout-ms", "--session"],
+                _ => {
+                    return Err(err(
+                        "usage: adapters opencode create --url URL [--title T] [--directory DIR] [--provider P --model M] [--timeout-ms N] | prompt --session ID --text TEXT | interrupt|get|messages|delete --session ID",
+                    ))
+                }
             };
+            let parsed = parse_cli_flags(&a[3..], allowed_vals, &[]).map_err(|e| err(&e))?;
+            let flag = |name: &str| parsed.get(name);
             let url = flag("--url").unwrap_or_else(|| "http://127.0.0.1:4099".into());
             let timeout_ms: u64 = flag("--timeout-ms")
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(30_000);
             let auth = adapters::opencode_auth_header();
-            let op = a.get(2).map(String::as_str).unwrap_or("");
             let out = match op {
                 "create" => {
                     let title = flag("--title").unwrap_or_else(|| "orchestra-session".into());
@@ -2530,23 +2562,22 @@ fn main() -> Result<()> {
                         _ => adapters::opencode_delete_session(&url, auth.as_deref(), &session, timeout_ms)?,
                     }
                 }
-                _ => {
-                    return Err(err(
-                        "usage: adapters opencode create --url URL [--title T] [--directory DIR] [--provider P --model M] [--timeout-ms N] | prompt --session ID --text TEXT | interrupt|get|messages|delete --session ID",
-                    ))
-                }
+                _ => unreachable!(),
             };
             println!("{}", serde_json::to_string_pretty(&out)?);
         }
         Some("adapters") if a.len() == 1 || a.get(1).map(String::as_str) == Some("status") => {
-            let flag = |name: &str| {
-                a.windows(2)
-                    .find(|w| w[0] == name)
-                    .map(|w| w[1].clone())
-            };
-            let root = flag("--root").map(PathBuf::from);
-            let probe = !a.iter().any(|s| s == "--no-probe");
-            let opencode_url = flag("--opencode-url")
+            let opt_slice = if a.len() == 1 { &a[1..] } else { &a[2..] };
+            let parsed = parse_cli_flags(
+                opt_slice,
+                &["--root", "--opencode-url"],
+                &["--no-probe"],
+            )
+            .map_err(|e| err(&e))?;
+            let root = parsed.get("--root").map(PathBuf::from);
+            let probe = !parsed.has("--no-probe");
+            let opencode_url = parsed
+                .get("--opencode-url")
                 .unwrap_or_else(|| "http://127.0.0.1:4099".into());
             let out = adapters::status(root.as_deref(), probe, &opencode_url);
             println!("{}", serde_json::to_string_pretty(&out)?);
@@ -2555,12 +2586,8 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&aie::backend_registry())?);
         }
         Some("aie-plan") => {
-            let flag = |name: &str| {
-                a.windows(2)
-                    .find(|w| w[0] == name)
-                    .map(|w| w[1].clone())
-            };
             let req = if a.get(1).map(String::as_str) == Some("-") {
+                let _ = parse_cli_flags(&a[2..], &[], &[]).map_err(|e| err(&e))?;
                 use std::io::Read;
                 let mut buf = String::new();
                 std::io::stdin()
@@ -2568,85 +2595,103 @@ fn main() -> Result<()> {
                     .read_to_string(&mut buf)?;
                 serde_json::from_str::<aie::AiePlanRequest>(&buf)
                     .map_err(|e| err(&format!("invalid aie-plan JSON on stdin: {e}")))?
-            } else if let Some(raw_json) = flag("--request-json") {
-                serde_json::from_str::<aie::AiePlanRequest>(&raw_json)
-                    .map_err(|e| err(&format!("invalid --request-json: {e}")))?
             } else {
-                let target = flag("--target").unwrap_or_else(|| "intel-iris-xe-16g".into());
-                let params_b: f64 = flag("--params-b")
-                    .unwrap_or_else(|| "14".into())
-                    .parse()
-                    .map_err(|_| err("invalid --params-b number"))?;
-                let quant = flag("--quant").unwrap_or_else(|| "q4_k_m".into());
-                let context: u64 = flag("--context")
-                    .unwrap_or_else(|| "8192".into())
-                    .parse()
-                    .map_err(|_| err("invalid --context integer"))?;
-                let layers: Option<u64> = flag("--layers")
-                    .map(|s| s.parse::<u64>().map_err(|_| err("invalid --layers integer")))
-                    .transpose()?;
-                let kv_heads: Option<u64> = flag("--kv-heads")
-                    .map(|s| s.parse::<u64>().map_err(|_| err("invalid --kv-heads integer")))
-                    .transpose()?;
-                let head_dim: Option<u64> = flag("--head-dim")
-                    .map(|s| s.parse::<u64>().map_err(|_| err("invalid --head-dim integer")))
-                    .transpose()?;
-                let experts: Option<usize> = flag("--experts")
-                    .map(|s| s.parse::<usize>().map_err(|_| err("invalid --experts integer")))
-                    .transpose()?;
-                let active_experts: Option<usize> = flag("--active-experts")
-                    .map(|s| {
-                        s.parse::<usize>()
-                            .map_err(|_| err("invalid --active-experts integer"))
-                    })
-                    .transpose()?;
-                let speculative_draft_b: Option<f64> = flag("--speculative-draft-b")
-                    .map(|s| {
-                        s.parse::<f64>()
-                            .map_err(|_| err("invalid --speculative-draft-b number"))
-                    })
-                    .transpose()?;
-                let objective = flag("--objective");
-                let on_battery = a.iter().any(|s| s == "--battery");
-                let concurrent_agents = flag("--concurrent-agents")
-                    .and_then(|s| s.parse::<usize>().ok())
-                    .unwrap_or(1);
-                let model_name = flag("--model-name");
-                aie::AiePlanRequest {
-                    target,
-                    params_b,
-                    quant,
-                    context,
-                    layers,
-                    kv_heads,
-                    head_dim,
-                    experts,
-                    active_experts,
-                    speculative_draft_b,
-                    objective,
-                    on_battery,
-                    concurrent_agents,
-                    model_name,
-                    gguf: None,
-                    host_measurement: None,
+                let parsed = parse_cli_flags(
+                    &a[1..],
+                    &[
+                        "--request-json",
+                        "--target",
+                        "--params-b",
+                        "--quant",
+                        "--context",
+                        "--layers",
+                        "--kv-heads",
+                        "--head-dim",
+                        "--experts",
+                        "--active-experts",
+                        "--speculative-draft-b",
+                        "--objective",
+                        "--concurrent-agents",
+                        "--model-name",
+                    ],
+                    &["--battery"],
+                )
+                .map_err(|e| err(&e))?;
+                let flag = |name: &str| parsed.get(name);
+                if let Some(raw_json) = flag("--request-json") {
+                    serde_json::from_str::<aie::AiePlanRequest>(&raw_json)
+                        .map_err(|e| err(&format!("invalid --request-json: {e}")))?
+                } else {
+                    let target = flag("--target").unwrap_or_else(|| "intel-iris-xe-16g".into());
+                    let params_b: f64 = flag("--params-b")
+                        .unwrap_or_else(|| "14".into())
+                        .parse()
+                        .map_err(|_| err("invalid --params-b number"))?;
+                    let quant = flag("--quant").unwrap_or_else(|| "q4_k_m".into());
+                    let context: u64 = flag("--context")
+                        .unwrap_or_else(|| "8192".into())
+                        .parse()
+                        .map_err(|_| err("invalid --context integer"))?;
+                    let layers: Option<u64> = flag("--layers")
+                        .map(|s| s.parse::<u64>().map_err(|_| err("invalid --layers integer")))
+                        .transpose()?;
+                    let kv_heads: Option<u64> = flag("--kv-heads")
+                        .map(|s| s.parse::<u64>().map_err(|_| err("invalid --kv-heads integer")))
+                        .transpose()?;
+                    let head_dim: Option<u64> = flag("--head-dim")
+                        .map(|s| s.parse::<u64>().map_err(|_| err("invalid --head-dim integer")))
+                        .transpose()?;
+                    let experts: Option<usize> = flag("--experts")
+                        .map(|s| s.parse::<usize>().map_err(|_| err("invalid --experts integer")))
+                        .transpose()?;
+                    let active_experts: Option<usize> = flag("--active-experts")
+                        .map(|s| {
+                            s.parse::<usize>()
+                                .map_err(|_| err("invalid --active-experts integer"))
+                        })
+                        .transpose()?;
+                    let speculative_draft_b: Option<f64> = flag("--speculative-draft-b")
+                        .map(|s| {
+                            s.parse::<f64>()
+                                .map_err(|_| err("invalid --speculative-draft-b number"))
+                        })
+                        .transpose()?;
+                    let objective = flag("--objective");
+                    let on_battery = parsed.has("--battery");
+                    let concurrent_agents = flag("--concurrent-agents")
+                        .map(|s| {
+                            s.parse::<usize>()
+                                .map_err(|_| err("invalid --concurrent-agents integer"))
+                        })
+                        .transpose()?
+                        .unwrap_or(1);
+                    let model_name = flag("--model-name");
+                    aie::AiePlanRequest {
+                        target,
+                        params_b,
+                        quant,
+                        context,
+                        layers,
+                        kv_heads,
+                        head_dim,
+                        experts,
+                        active_experts,
+                        speculative_draft_b,
+                        objective,
+                        on_battery,
+                        concurrent_agents,
+                        model_name,
+                        gguf: None,
+                        host_measurement: None,
+                    }
                 }
             };
             let out = aie::compute_aie_plan(&req).map_err(|e| err(&e))?;
             println!("{}", serde_json::to_string_pretty(&out)?);
         }
         Some("relay-handoff") => {
-            let flag = |name: &str| {
-                a.windows(2)
-                    .find(|w| w[0] == name)
-                    .map(|w| w[1].clone())
-            };
-            let multi_flag = |name: &str| -> Vec<String> {
-                a.windows(2)
-                    .filter(|w| w[0] == name)
-                    .map(|w| w[1].clone())
-                    .collect()
-            };
             let packet = if a.get(1).map(String::as_str) == Some("-") {
+                let _ = parse_cli_flags(&a[2..], &[], &[]).map_err(|e| err(&e))?;
                 use std::io::Read;
                 let mut buf = String::new();
                 std::io::stdin()
@@ -2654,23 +2699,50 @@ fn main() -> Result<()> {
                     .read_to_string(&mut buf)?;
                 serde_json::from_str::<relay::HandoffPacket>(&buf)
                     .map_err(|e| err(&format!("invalid relay-handoff JSON on stdin: {e}")))?
-            } else if let Some(raw_json) = flag("--request-json") {
-                serde_json::from_str::<relay::HandoffPacket>(&raw_json)
-                    .map_err(|e| err(&format!("invalid --request-json: {e}")))?
             } else {
-                relay::HandoffPacket {
-                    objective: flag("--objective")
-                        .ok_or_else(|| err("relay-handoff requires --objective"))?,
-                    task_state: flag("--state")
-                        .or_else(|| flag("--task-state"))
-                        .ok_or_else(|| err("relay-handoff requires --state"))?,
-                    git_commit: flag("--git-commit"),
-                    changed_files: multi_flag("--changed-file"),
-                    test_summary: flag("--test-summary").unwrap_or_default(),
-                    known_defects: multi_flag("--known-defect"),
-                    remaining_work: multi_flag("--remaining-work"),
-                    pending_approvals: multi_flag("--pending-approval"),
-                    remaining_request_budget: flag("--budget").and_then(|s| s.parse().ok()),
+                let parsed = parse_cli_flags_multi(
+                    &a[1..],
+                    &[
+                        "--request-json",
+                        "--objective",
+                        "--state",
+                        "--task-state",
+                        "--git-commit",
+                        "--test-summary",
+                        "--budget",
+                    ],
+                    &[
+                        "--changed-file",
+                        "--known-defect",
+                        "--remaining-work",
+                        "--pending-approval",
+                    ],
+                    &[],
+                )
+                .map_err(|e| err(&e))?;
+                if let Some(raw_json) = parsed.get("--request-json") {
+                    serde_json::from_str::<relay::HandoffPacket>(&raw_json)
+                        .map_err(|e| err(&format!("invalid --request-json: {e}")))?
+                } else {
+                    relay::HandoffPacket {
+                        objective: parsed
+                            .get("--objective")
+                            .ok_or_else(|| err("relay-handoff requires --objective"))?,
+                        task_state: parsed
+                            .get("--state")
+                            .or_else(|| parsed.get("--task-state"))
+                            .ok_or_else(|| err("relay-handoff requires --state"))?,
+                        git_commit: parsed.get("--git-commit"),
+                        changed_files: parsed.get_all("--changed-file"),
+                        test_summary: parsed.get("--test-summary").unwrap_or_default(),
+                        known_defects: parsed.get_all("--known-defect"),
+                        remaining_work: parsed.get_all("--remaining-work"),
+                        pending_approvals: parsed.get_all("--pending-approval"),
+                        remaining_request_budget: parsed
+                            .get("--budget")
+                            .map(|s| s.parse().map_err(|_| err("invalid --budget integer")))
+                            .transpose()?,
+                    }
                 }
             };
             let out = relay::build_handoff_json(&packet).map_err(|e| err(&e))?;
@@ -2980,88 +3052,80 @@ fn main() -> Result<()> {
             let out = vault_cli::run_vault_cli(&a).map_err(|e| err(&e))?;
             println!("{}", serde_json::to_string_pretty(&out)?);
         }
-        Some("sentinel") if a.len() >= 2 => {
-            let flag = |name: &str| {
-                a.windows(2)
-                    .find(|w| w[0] == name)
-                    .map(|w| w[1].clone())
-            };
-            match a[1].as_str() {
-                "diagnostics" => {
-                    let audit = flag("--audit").map(PathBuf::from);
-                    let out = sentinel::diagnostics_json_with_audit(audit.as_deref());
-                    println!("{}", serde_json::to_string_pretty(&out)?);
-                }
-                "eval-lease" => {
-                    let raw = if a.get(2).map(String::as_str) == Some("-") {
-                        use std::io::Read;
-                        let mut buf = String::new();
-                        std::io::stdin()
-                            .take((64 * 1024 + 1) as u64)
-                            .read_to_string(&mut buf)?;
-                        buf
-                    } else if let Some(j) = flag("--json") {
-                        j
-                    } else {
-                        return Err(err("sentinel eval-lease requires --json JSON or '-' stdin"));
-                    };
-                    let input: Value = serde_json::from_str(&raw)
-                        .map_err(|e| err(&format!("invalid eval-lease JSON: {e}")))?;
-                    let out = sentinel::eval_lease_json(&input).map_err(|e| err(&e))?;
-                    println!("{}", serde_json::to_string_pretty(&out)?);
-                }
-                other => {
-                    return Err(err(&format!(
-                        "unknown sentinel subcommand: {other} (expected diagnostics|eval-lease)"
-                    )))
-                }
+        Some("sentinel") if a.len() >= 2 => match a[1].as_str() {
+            "diagnostics" => {
+                let parsed = parse_cli_flags(&a[2..], &["--audit"], &[]).map_err(|e| err(&e))?;
+                let audit = parsed.get("--audit").map(PathBuf::from);
+                let out = sentinel::diagnostics_json_with_audit(audit.as_deref());
+                println!("{}", serde_json::to_string_pretty(&out)?);
             }
-        }
+            "eval-lease" => {
+                let raw = if a.get(2).map(String::as_str) == Some("-") {
+                    let _ = parse_cli_flags(&a[3..], &[], &[]).map_err(|e| err(&e))?;
+                    use std::io::Read;
+                    let mut buf = String::new();
+                    std::io::stdin()
+                        .take((64 * 1024 + 1) as u64)
+                        .read_to_string(&mut buf)?;
+                    buf
+                } else {
+                    let parsed =
+                        parse_cli_flags(&a[2..], &["--json"], &[]).map_err(|e| err(&e))?;
+                    parsed
+                        .get("--json")
+                        .ok_or_else(|| err("sentinel eval-lease requires --json JSON or '-' stdin"))?
+                };
+                let input: Value = serde_json::from_str(&raw)
+                    .map_err(|e| err(&format!("invalid eval-lease JSON: {e}")))?;
+                let out = sentinel::eval_lease_json(&input).map_err(|e| err(&e))?;
+                println!("{}", serde_json::to_string_pretty(&out)?);
+            }
+            other => {
+                return Err(err(&format!(
+                    "unknown sentinel subcommand: {other} (expected diagnostics|eval-lease)"
+                )))
+            }
+        },
         Some("echo") if a.get(1).map(String::as_str) == Some("capabilities") => {
             println!("{}", serde_json::to_string_pretty(&echo::capabilities_json())?);
         }
-        Some("lens") if a.len() >= 2 => {
-            let flag = |name: &str| {
-                a.windows(2)
-                    .find(|w| w[0] == name)
-                    .map(|w| w[1].clone())
-            };
-            match a[1].as_str() {
-                "capabilities" => {
-                    println!("{}", serde_json::to_string_pretty(&lens::capabilities_json())?);
-                }
-                "inspect" => {
-                    let rel_path = flag("--path").ok_or_else(|| err("lens inspect requires --path"))?;
-                    let mime = flag("--mime").unwrap_or_else(|| "text/plain".into());
-                    let bytes: Vec<u8> = if let Some(txt) = flag("--text") {
-                        txt.into_bytes()
-                    } else if let Some(fp) = flag("--file") {
-                        use std::io::Read;
-                        let f = fs::File::open(&fp)?;
-                        let mut buf = Vec::new();
-                        f.take((lens::MAX_LENS_BYTES + 1) as u64).read_to_end(&mut buf)?;
-                        buf
-                    } else {
-                        return Err(err("lens inspect requires --text STR or --file PATH"));
-                    };
-                    let out = lens::inspect_untrusted_document(&rel_path, &mime, &bytes)
-                        .map_err(|e| err(&e))?;
-                    println!("{}", serde_json::to_string_pretty(&out)?);
-                }
-                other => {
-                    return Err(err(&format!(
-                        "unknown lens subcommand: {other} (expected capabilities|inspect)"
-                    )))
-                }
+        Some("lens") if a.len() >= 2 => match a[1].as_str() {
+            "capabilities" => {
+                let _ = parse_cli_flags(&a[2..], &[], &[]).map_err(|e| err(&e))?;
+                println!("{}", serde_json::to_string_pretty(&lens::capabilities_json())?);
             }
-        }
+            "inspect" => {
+                let parsed =
+                    parse_cli_flags(&a[2..], &["--path", "--mime", "--text", "--file"], &[])
+                        .map_err(|e| err(&e))?;
+                let rel_path = parsed
+                    .require("--path", "lens inspect")
+                    .map_err(|e| err(&e))?;
+                let mime = parsed.get("--mime").unwrap_or_else(|| "text/plain".into());
+                let bytes: Vec<u8> = if let Some(txt) = parsed.get("--text") {
+                    txt.into_bytes()
+                } else if let Some(fp) = parsed.get("--file") {
+                    use std::io::Read;
+                    let f = fs::File::open(&fp)?;
+                    let mut buf = Vec::new();
+                    f.take((lens::MAX_LENS_BYTES + 1) as u64).read_to_end(&mut buf)?;
+                    buf
+                } else {
+                    return Err(err("lens inspect requires --text STR or --file PATH"));
+                };
+                let out = lens::inspect_untrusted_document(&rel_path, &mime, &bytes)
+                    .map_err(|e| err(&e))?;
+                println!("{}", serde_json::to_string_pretty(&out)?);
+            }
+            other => {
+                return Err(err(&format!(
+                    "unknown lens subcommand: {other} (expected capabilities|inspect)"
+                )))
+            }
+        },
         Some("nexus") if a.get(1).map(String::as_str) == Some("status") => {
-            let flag = |name: &str| {
-                a.windows(2)
-                    .find(|w| w[0] == name)
-                    .map(|w| w[1].clone())
-            };
-            let root = flag("--root").map(PathBuf::from);
+            let parsed = parse_cli_flags(&a[2..], &["--root"], &[]).map_err(|e| err(&e))?;
+            let root = parsed.get("--root").map(PathBuf::from);
             let mut out = adapters::nexus_capabilities_json(root.as_deref());
             if let Some(obj) = out.as_object_mut() {
                 obj.insert(

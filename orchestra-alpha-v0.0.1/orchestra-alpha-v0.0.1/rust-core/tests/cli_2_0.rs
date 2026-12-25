@@ -1021,3 +1021,79 @@ fn storage_automation_and_mission_cli_enforce_strict_boundaries() {
     .status
     .success());
 }
+
+#[test]
+fn integrations_and_aie_plan_cli_reject_injection_and_unknown_flags() {
+    // 1. openclaw: --prompt equal to "--enable-openclaw" must NOT enable OpenClaw
+    let oc = run_cli(&["openclaw", "chat", "--prompt", "--enable-openclaw"]);
+    assert!(
+        !oc.status.success(),
+        "openclaw chat must remain disabled when --enable-openclaw is only a prompt value"
+    );
+    assert!(!run_cli(&["openclaw", "status", "--evil", "1"]).status.success());
+
+    // 2. mcp rejects unknown flags and duplicate --command
+    assert!(!run_cli(&["mcp", "probe", "--command", "/bin/true", "--evil", "1"])
+        .status
+        .success());
+    assert!(!run_cli(&[
+        "mcp",
+        "probe",
+        "--command",
+        "/bin/true",
+        "--command",
+        "/bin/false",
+    ])
+    .status
+    .success());
+
+    // 3. adapters rejects unknown flags
+    assert!(!run_cli(&["adapters", "status", "--evil", "1"]).status.success());
+    assert!(!run_cli(&["adapters", "opencode", "get", "--session", "s1", "--evil", "1"])
+        .status
+        .success());
+
+    // 4. aie-plan rejects unknown flags & non-numeric --concurrent-agents
+    assert!(!run_cli(&["aie-plan", "--evil", "1"]).status.success());
+    assert!(!run_cli(&["aie-plan", "--concurrent-agents", "nan"]).status.success());
+
+    // 5. relay-handoff supports repeatable --changed-file while rejecting duplicate --objective
+    let rh_ok = run_cli(&[
+        "relay-handoff",
+        "--objective",
+        "stabilize cli",
+        "--state",
+        "in_progress",
+        "--changed-file",
+        "a.rs",
+        "--changed-file",
+        "b.rs",
+    ]);
+    assert!(
+        rh_ok.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&rh_ok.stderr)
+    );
+    let rh_json = parse_stdout_json(&rh_ok);
+    assert_eq!(
+        rh_json["changed_files"].as_array().map(Vec::len),
+        Some(2),
+        "repeatable --changed-file must collect all entries"
+    );
+    assert!(!run_cli(&[
+        "relay-handoff",
+        "--objective",
+        "a",
+        "--objective",
+        "b",
+        "--state",
+        "ok",
+    ])
+    .status
+    .success());
+
+    // 6. sentinel, lens, nexus status reject unknown flags
+    assert!(!run_cli(&["sentinel", "diagnostics", "--evil", "1"]).status.success());
+    assert!(!run_cli(&["lens", "capabilities", "--evil", "1"]).status.success());
+    assert!(!run_cli(&["nexus", "status", "--evil", "1"]).status.success());
+}
