@@ -3144,51 +3144,64 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&summary.to_json())?);
         }
         Some("ollama-models") => {
-            let flag = |name: &str| {
-                a.windows(2)
-                    .find(|w| w[0] == name)
-                    .map(|w| w[1].clone())
-            };
-            let url = flag("--url").unwrap_or_else(|| ollama::OLLAMA_DEFAULT_BASE_URL.into());
+            let parsed = parse_cli_flags(&a[1..], &["--url"], &[]).map_err(|e| err(&e))?;
+            let url = parsed
+                .get("--url")
+                .unwrap_or_else(|| ollama::OLLAMA_DEFAULT_BASE_URL.into());
             let out = ollama::list_models(&url, None, None, "cli", 3000).map_err(|e| err(&e))?;
             println!("{}", serde_json::to_string_pretty(&out)?);
         }
         Some("ollama-show") if a.len() >= 2 => {
-            let flag = |name: &str| {
-                a.windows(2)
-                    .find(|w| w[0] == name)
-                    .map(|w| w[1].clone())
-            };
-            let url = flag("--url").unwrap_or_else(|| ollama::OLLAMA_DEFAULT_BASE_URL.into());
+            let parsed = parse_cli_flags(&a[2..], &["--url"], &[]).map_err(|e| err(&e))?;
+            let url = parsed
+                .get("--url")
+                .unwrap_or_else(|| ollama::OLLAMA_DEFAULT_BASE_URL.into());
             let out = ollama::show_model(&url, &a[1], None, None, "cli", 3000)
                 .map_err(|e| err(&e))?;
             println!("{}", serde_json::to_string_pretty(&out)?);
         }
         Some("ollama-chat") if a.len() >= 3 => {
-            let flag = |name: &str| {
-                a.windows(2)
-                    .find(|w| w[0] == name)
-                    .map(|w| w[1].clone())
+            let parsed = parse_cli_flags(
+                &a[3..],
+                &[
+                    "--url",
+                    "--num-ctx",
+                    "--num-predict",
+                    "--timeout-ms",
+                    "--policy",
+                    "--audit",
+                ],
+                &[],
+            )
+            .map_err(|e| err(&e))?;
+            let url = parsed
+                .get("--url")
+                .unwrap_or_else(|| ollama::OLLAMA_DEFAULT_BASE_URL.into());
+            let num_ctx = match parsed.get("--num-ctx") {
+                Some(raw) => raw
+                    .parse::<u32>()
+                    .map_err(|_| err("ollama-chat --num-ctx must be an unsigned integer"))?
+                    .clamp(256, 32768),
+                None => 2048,
             };
-            let url = flag("--url").unwrap_or_else(|| ollama::OLLAMA_DEFAULT_BASE_URL.into());
-            let num_ctx = flag("--num-ctx")
-                .and_then(|v| v.parse::<u32>().ok())
-                .unwrap_or(2048)
-                .clamp(256, 32768);
-            let num_predict = flag("--num-predict")
-                .and_then(|v| v.parse::<u32>().ok())
-                .unwrap_or(256)
-                .clamp(8, 2048);
-            let timeout_ms = flag("--timeout-ms")
-                .and_then(|v| v.parse::<u64>().ok())
-                .unwrap_or(60_000);
-            let pol = match flag("--policy") {
-                Some(p) if Path::new(&p).exists() => {
-                    shield::Policy::load(Path::new(&p)).map_err(|e| err(&e))?
-                }
-                _ => shield::Policy::default_policy(),
+            let num_predict = match parsed.get("--num-predict") {
+                Some(raw) => raw
+                    .parse::<u32>()
+                    .map_err(|_| err("ollama-chat --num-predict must be an unsigned integer"))?
+                    .clamp(8, 2048),
+                None => 256,
             };
-            let audit = flag("--audit").map(PathBuf::from);
+            let timeout_ms = match parsed.get("--timeout-ms") {
+                Some(raw) => raw
+                    .parse::<u64>()
+                    .map_err(|_| err("ollama-chat --timeout-ms must be an unsigned integer"))?,
+                None => 60_000,
+            };
+            let pol = match parsed.get("--policy") {
+                Some(p) => shield::Policy::load(Path::new(&p)).map_err(|e| err(&e))?,
+                None => shield::Policy::default_policy(),
+            };
+            let audit = parsed.get("--audit").map(PathBuf::from);
             let req = ollama::OllamaChatRequest {
                 base_url: url.clone(),
                 model: a[1].clone(),

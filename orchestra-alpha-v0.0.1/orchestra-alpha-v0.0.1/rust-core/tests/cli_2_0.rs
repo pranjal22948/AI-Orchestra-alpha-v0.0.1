@@ -837,3 +837,58 @@ fn workflow_cli_rejects_unknown_duplicate_and_invalid_numeric_flags() {
         "zero --max-concurrency must fail"
     );
 }
+
+#[test]
+fn ollama_cli_isolates_positionals_and_rejects_non_loopback_and_unknown_flags() {
+    // 1. ollama-models rejects unknown flag & duplicate --url
+    assert!(!run_cli(&["ollama-models", "--evil", "1"]).status.success());
+    assert!(!run_cli(&[
+        "ollama-models",
+        "--url",
+        "http://127.0.0.1:11434",
+        "--url",
+        "http://127.0.0.1:11435",
+    ])
+    .status
+    .success());
+
+    // 2. ollama-models & ollama-show reject non-loopback URLs before network
+    let bad_url = run_cli(&["ollama-models", "--url", "http://example.invalid:11434"]);
+    assert!(!bad_url.status.success());
+    let bad_show = run_cli(&[
+        "ollama-show",
+        "qwen2.5:0.5b",
+        "--url",
+        "http://example.invalid:11434",
+    ]);
+    assert!(!bad_show.status.success());
+
+    // 3. ollama-chat rejects duplicate --url, unknown flags, non-numeric --num-ctx, and missing explicit --policy
+    assert!(!run_cli(&[
+        "ollama-chat",
+        "qwen2.5:0.5b",
+        "hello",
+        "--unknown",
+        "1",
+    ])
+    .status
+    .success());
+    assert!(!run_cli(&[
+        "ollama-chat",
+        "qwen2.5:0.5b",
+        "hello",
+        "--num-ctx",
+        "not-a-number",
+    ])
+    .status
+    .success());
+    assert!(!run_cli(&[
+        "ollama-chat",
+        "qwen2.5:0.5b",
+        "hello",
+        "--policy",
+        "/nonexistent-orchestra-policy.json",
+    ])
+    .status
+    .success());
+}
