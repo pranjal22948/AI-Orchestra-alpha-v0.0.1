@@ -67,4 +67,13 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended:1.7.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("com.google.mlkit:genai-prompt:1.0.0")
+
+    val gradleLibs = file("${gradle.gradleHomeDir}/lib")
+    val localJunit = gradleLibs.resolve("junit-4.13.2.jar")
+    val localHamcrest = gradleLibs.resolve("hamcrest-core-1.3.jar")
+    if (localJunit.isFile && localHamcrest.isFile) {
+        testImplementation(files(localJunit, localHamcrest))
+    } else {
+        testImplementation("junit:junit:4.13.2")
+    }
 }
