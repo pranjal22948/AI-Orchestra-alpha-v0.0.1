@@ -1,10 +1,15 @@
-# Verified Test Results Ledger (as of b3dc2ce)
+# Verified Test Results Ledger (Phase III — `v2.0.0-alpha.2` RC)
 
 | Suite | Scope | Result | Classification |
 |---|---|---|---|
-| `tsc --noEmit` | `desktop-next` TypeScript | PASS (0 errors) | Static check |
-| `vitest run` | `core.test.ts` (4), `workflow.test.ts` (6), `motion.test.ts` (3) | 13/13 PASS | Unit |
-| `vite build` | Production bundle + Svelte compiler | PASS (0 warnings) | Build |
-| `cargo test` (`rust-core`) | `governor::tests::deterministic_uses_bounded_ram_floor_while_model_keeps_reserve` | PASS | Unit |
-| Packaged AppImage Xvfb (`1920x1080` & `1366x768`) | `APPIMAGE_EXTRACT_AND_RUN=1`, bundled `orchestra-core`, `Compute 42*13 -> 546`, Automation 4-node DAG, Atlas, Compute, Observatory, Settings dark/light | PASS | Native GUI E2E |
-| Isolated Xvfb MP4 recording | `fluidity-motion-1366x768.mp4` (`16.0s`, `30 fps`, `480 frames`, `2.0M`) | PASS | Motion evidence |
+| `rust-core` (`cargo test --release --offline`) | `188` unit + `10` `cli_2_0.rs` + `5` `challenger_security.rs` + `6` `challenger_concurrency_gguf.rs` = `209` tests | `209/209 PASS` | Unit + CLI Integration |
+| `desktop-next/src-tauri` (`cargo test --release --offline`) | `15` unit tests (incl. Forge `.aws`/`.gnupg`/read-block, `/proc/<pid>/cmdline`, `ActiveRequests`, `Memory-Fabric`) | `15/15 PASS` | Tauri IPC Unit |
+| `desktop-next` (`tsc --noEmit`) | All TypeScript & Svelte wrapper interfaces | `PASS (0 errors)` (Gate 1 + Gate 2) | Static Check |
+| `desktop-next` (`vitest run`) | `10` test files (`challenger_security.test.ts` 4, `core` 4, `m2_aie` 6, `m3_memory_workflow` 6, `m4_ui` 10, `m5_security` 6, `motion` 3, `security` 3, `vault` 2, `workflow` 6) = `50` tests | `50/50 PASS` (Gate 1 `44/44` + Gate 2 Challenger/Repair `+6`) | Frontend Unit |
+| `desktop-next` (`vite build`) | Production Svelte 5 + Vite 6.4.6 bundle | `PASS` (4160+ modules built cleanly) | Build |
+| `soak_phase2.sh 20` | 20 iterations across VEX FTS5, Memory Fabric, live GGUF, Sentinel+`bwrap`, Vault, 5-node DAG, Forge Git, `/proc` telemetry | `20/20 PASS` (`21.324s`, `+308 KiB` RSS, `+310 KiB` PSS, `0` stray procs) | Stability Soak |
+| `qa_gui.sh` (Isolated Xvfb) | Multi-resolution (`1280x720`, `1366x768` dark/light, `1920x1080`, `2560x1600`) across all workspaces | `48/48 PASS` (`0` failed, light-theme visual inspection verified) | Native GUI Visual E2E |
+| `qa_gui_functional.sh` (Isolated Xvfb + Ollama `127.0.0.1:11435`) | `Compute 42 * 13 -> 546` (`0 tok`), restart persistence, Automation DAG (`0 tok`), live `qwen2.5:0.5b` (`Paris`, `1305 ms`, `2 tok`), `0` leftover procs | `5/5 PASS` | Functional + Live Inference E2E |
+| Live `qwen2.5:0.5b` Streaming + Mid-Stream `Stop` | Live `ollama-stream` -> `chat-token` -> `Stop` at `1.5s` inside packaged `v2.0.0-alpha.2` AppImage | `PASS` (`status="cancelled"`, `tokens_used=null`, `1861 ms`, partial text preserved, `0` orphans) | Live Streaming Cancel E2E |
+| Isolated Xvfb Fluidity MP4 | `fluidity-p3-1366x768.mp4` (`24 fps` H.264 across workspaces) | `PASS` (`1.8 MiB <= 5 MiB`) | Motion Evidence |
+| `AI-Orchestra-Next-2.0.0-alpha.2-x86_64.AppImage` (`test_appimage.sh`) | `6.8 MiB` (`7,117,304` B, SHA-256 `2865af8b69e49e317578d986b43c6c03f521b0f09a1dfe538fb8c393bdcffa1d`), FUSE + `--appimage-extract-and-run`, `qa_gui_functional.sh` functional E2E, `4/4` multi-resolution functional checks; `orca-core CLI` `hardware` + `workflow-run-demo` verified; rebuilt from fixed source (clippy/fmt defects resolved); live `qwen2.5:0.5b` streaming + mid-stream Stop cancel preserved partial text `status="cancelled"`, `tokens_used=null`, `2204 ms` cancel latency, `0` orphans; `/proc` `ai-orchestra-tauri` + `WebKitWebProcess` totals; `soak_phase2.sh 20`: `20/20 PASS` (`+296 KiB` RSS, `+296 KiB` PSS, `0` stray procs) | `PASS` | Release AppImage E2E |

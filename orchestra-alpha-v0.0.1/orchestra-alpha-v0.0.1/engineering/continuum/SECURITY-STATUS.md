@@ -1,8 +1,23 @@
-# Security Status
+# Security Status (Phase III Verified)
 
-- **Tauri IPC surface:** Narrow typed commands only; NO `execute_shell`, NO arbitrary filesystem read/write.
-- **CSP:** `default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:*;`
-- **Markdown sanitization:** DOMPurify + Marked; untrusted HTML/scripts stripped.
-- **Workflow imports:** Size/node/edge/DAG bounded; `permissions_granted` unconditionally forced `false` in both frontend and backend.
-- **Shield OS Sandbox Strict Mode:** Explicitly disabled and disclosed as disabled until full execution-path isolation is verified.
-- **Vault:** Disabled until approved OS keychain / KeePassXC integration.
+- **Tauri IPC Surface:** Narrow typed `async fn` + `spawn_blocking` commands only; zero `execute_shell` or arbitrary filesystem read/write commands.
+- **CSP & Markdown Sanitization:** Strict Tauri CSP (`default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:*;`); DOMPurify + Marked strips untrusted HTML/scripts.
+- **Shield Policy, Scoped Approvals & Emergency Stop (`shield.rs`, `shield_emergency_stop`):**
+  - Default-deny policy engine + SHA-256 hash-chained `shield-audit.jsonl` with tamper verification.
+  - Scoped approvals (`shield-approvals.json`, `fs2`-locked) enforce TTL expiry, revocation, self-approval rejection (`requester_id != approver_id`), `(action, resource, scope, content_sha256)` binding, single-use `token_hash`, and bounded consumed-nonce replay protection (`MAX_CONSUMED_NONCES = 1024`).
+  - `shield_emergency_stop` invokes `orchestra-core shield emergency-stop`, clears in-memory `ApprovalTokens`, and terminates all active `ActiveRequests` child PIDs (`-TERM` -> `/proc` zombie-aware `-KILL` escalation).
+  - Tauri Shield IPC propagates errors fail-closed without fabricating fallback approvals.
+- **Forge Containment & Git Guards (`desktop-next/src-tauri/src/main.rs`):**
+  - `safe_resolve_scoped_write_path` canonicalizes workspace root and nearest existing ancestor directory, rejects symlinks via `symlink_metadata`, blocks `..`, absolute paths, `\`, NUL, `.git/**`, `.ssh/**`, `.aws/**`, `.gnupg/**`, `.env*`, key/credential patterns, `AGENTS.md` / `../../AGENTS.md`, and `desktop/data/shield-audit.jsonl`, enforces `<= 512 KiB`, consumes single-use `(rel_path, sha256)` Shield approval, and writes via unique temp file + `sync_all` + atomic rename.
+  - `forge_read_file` enforces credential path blocking (`.ssh`, `.aws`, `.gnupg`, `.env*`, `*.pem`/`*.key`/SSH keys) while keeping repo source readable.
+  - `forge_git_stage` validates every path individually; `forge_git_commit` hardcodes `git commit -m` and blocks `--amend` / `push --force`.
+- **Synthetic Vault (`rust-core/src/vault.rs`):**
+  - Persisted at `$ORCHESTRA_DATA_ROOT/Vault/vault-state.json` via `fs2` exclusive lock + atomic write.
+  - Enforces `cred://synthetic/...` handles only, rejects raw secrets, clamps TTL (`1..=300s`), binds `(scope, session_id, operation)`, enforces revocation, and rejects consumed-nonce replays (tested under 6-thread concurrency). Real OS keychain writes remain disabled.
+- **Sentinel Isolation (`rust-core/src/sentinel.rs`):**
+  - `strict_sandbox_mode: false` hardcoded across all outputs until full child-path enforcement is proven; `bubblewrap 0.13.1` probe passes in observer mode; `podman` & `pkexec` unused; `eval-lease` rejects self-approved/expired/revoked leases.
+- **Memory Fabric, Lens, Echo, OpenClaw & Workflows:**
+  - `memory_fabric.rs` + `main.rs` reject secrets on `put()` and personal/traversal/secret markers on `--context` pre-hash; deduplicates content-addressed blobs across scopes.
+  - `lens.rs` + `security.ts` enforce `<= 2 MiB`, extension/MIME/magic-byte validation, zero-width char stripping, and prompt-injection/boundary-spoof quarantine.
+  - `echo.rs`, `openclaw.rs`, and `adapters.rs` are opt-in and disabled by default (`continuous_capture: false`, loopback-only).
+  - `graph_studio.rs` & `workflow.ts` force `permissions_granted = false` on parse/import and enforce typed ports, DAG cycle rejection, `--deadline-ms`, `--approval-token`, and cooperative `SIGTERM`.

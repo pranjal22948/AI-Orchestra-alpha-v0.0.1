@@ -1,9 +1,19 @@
 {
-  "schema": "orchestra-continuum/1.3",
+  "schema": "orchestra-continuum/1.4",
   "branch": "orchestra-2.0-dev",
-  "appimage_sha256": "b9711bf228c42094bb150a81ff562144bb0b4c9f7822317f13c9ac5fd7b35233",
-  "updated_at": "2026-12-25T06:06:00+05:30",
-  "verified_ids": ["CONT-01","CONT-02","CONT-03","CONT-04","CONT-05","CONT-06","CONT-07","CONT-08","CONT-10","CONT-11","CONT-12","CONT-13","CONT-14","CONT-15","CONT-16","CONT-17","CONT-19","CONT-20","CONT-21","CONT-36"],
-  "next_ready_ids": ["CONT-18","CONT-22","CONT-23","CONT-24","CONT-25","CONT-26","CONT-27","CONT-28","CONT-29","CONT-30","CONT-31","CONT-32","CONT-33"],
-  "deferred_or_blocked_ids": ["CONT-09","CONT-34","CONT-35"]
+  "version": "2.0.0-alpha.2",
+  "appimage_path": "/tmp/orchestra-next-appimage/AI-Orchestra-Next-2.0.0-alpha.2-x86_64.AppImage",
+  "appimage_sha256": "2865af8b69e49e317578d986b43c6c03f521b0f09a1dfe538fb8c393bdcffa1d",
+  "appimage_bytes": 7117304,
+  "build_manifest": "/tmp/orchestra-next-appimage/BUILD-MANIFEST-2.0.0-alpha.2.txt",
+  "previous_alpha_1_sha256": "b9711bf228c42094bb150a81ff562144bb0b4c9f7822317f13c9ac5fd7b35233",
+  "updated_at": "2026-12-25T19:30:00+05:30",
+  "verified_ids": [
+    "CONT-01","CONT-02","CONT-03","CONT-04","CONT-05","CONT-06","CONT-07","CONT-08",
+    "CONT-10","CONT-11","CONT-12","CONT-13","CONT-14","CONT-15","CONT-16","CONT-17",
+    "CONT-18","CONT-19","CONT-20","CONT-21","CONT-24","CONT-25","CONT-26","CONT-27",
+    "CONT-28","CONT-29","CONT-30","CONT-31","CONT-32","CONT-33","CONT-36"
+  ],
+  "partial_ids": ["CONT-22"],
+  "deferred_or_blocked_ids": ["CONT-09","CONT-23","CONT-34","CONT-35"]
 }

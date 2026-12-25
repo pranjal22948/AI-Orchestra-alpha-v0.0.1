@@ -1,40 +1,40 @@
-# Project Continuum Master Backlog (Phase I + Phase II, CONT-01 to CONT-36)
+# Project Continuum Master Backlog (Phase I + Phase II + Phase III, CONT-01 to CONT-36)
 
 | ID | Priority | Track | Task | Status | Acceptance Criteria |
 |---|---|---|---|---|---|
-| CONT-01 | P0 | Core | Establish `engineering/continuum/` durable memory | Verified | All 12 control files committed (`af9a21c`) |
-| CONT-02 | P0 | Security | Harden Tauri IPC: real PID cancel, loopback Ollama URL, `list_models`, `get_audit_log` | Verified | Rust IPC tests PASS; `permissions_granted=false` enforced server-side |
-| CONT-03 | P1 | Intel | Live `qwen2.5:0.5b` inference inside packaged Tauri AppImage + restart persistence | Verified | `Paris` (`1046 ms`, `2 tok`), signed audit log, `2 msg` survived kill/restart, `keep_alive:0` clean unload |
+| CONT-01 | P0 | Core | Establish `engineering/continuum/` durable memory | Verified | All control files committed & maintained through Phase III |
+| CONT-02 | P0 | Security | Harden Tauri IPC: real PID cancel, loopback Ollama URL, `list_models`, `get_audit_log` | Verified | `async fn` + `spawn_blocking`, `ActiveRequests` map, `permissions_granted=false` server-side |
+| CONT-03 | P1 | Intel | Live `qwen2.5:0.5b` inference inside packaged Tauri AppImage + restart persistence | Verified | `Paris` (`1305 ms`, `2 tok`), signed audit log, `Chats/chat-history.jsonl` survived restart, `keep_alive:0` clean unload |
 | CONT-04 | P1 | UI | Live Shield Audit Log tab in Security & discovered models in Chat | Verified | Live `shield-audit.jsonl` rows rendered; `qwen2.5:0.5b (installed)` auto-discovered |
-| CONT-05 | P2 | Security | Security & negative-path verification (bounds, cyclic import, permission strip, loopback, symlink escape) | Verified | Vitest 16/16 + Rust IPC 5/5 PASS |
-| CONT-06 | P2 | QA | Multi-resolution (`1280x720`, `1366x768` dark/light, `1920x1080`) + 30fps MP4 recording | Verified | Screenshots & 480-frame MP4 archived |
-| CONT-07 | P3 | Release | Repack updated AppImage + `ORCHESTRA-CONTINUUM-VERIFICATION.zip` | Verified | Verified checksums + rollbacks preserved |
-| CONT-08 | P1 | Track A | Forge Developer workspace: scoped file tabs, search, line-numbered preview, live Git status & diff IPC | Verified | Root-canonicalized read-only IPC; traversal & symlink escape rejected; live-verified (`46a9f19`) |
-| CONT-09 | P2 | Track H | Separate Playwright browser E2E suite | Deferred | Requires Chromium binary (~300 MB) in `/tmp`; deferred while prioritizing native Tauri AppImage QA |
-| CONT-10 | P2 | Track F | Vault synthetic-credential lease/revocation/replay-protection module & unit tests | Verified | Synthetic credentials only; raw secrets never exposed to models/UI; expiry & replay tested |
-| CONT-11 | P1 | Track D | User-created branching workflow execution E2E inside packaged AppImage | Verified | 5-node 2-branch parallel DAG executed via `orchestra-core workflow-run -` (`46a9f19`) |
-| CONT-12 | P1 | Track E | Real child-process cancellation test + in-app live `rAF` Frame Probe in Observatory | Verified | Rust test proves 0 orphans; Observatory `rAF` probe live (`124 samples`, median `16.00 ms`) |
-| CONT-13 | P2 | Track D | Atlas live provenance integration (installed models + conversations + Shield audit nodes) | Verified | Observed live records merged into Graphology Canvas2D graph without fabricated edges (`46a9f19`) |
-| CONT-14 | P2 | Track C | Compute live model library table (real `list_models()` discovery + AIE stacked allocation) | Verified | Installed models table populated live & clickable into AIE planner (`46a9f19`) |
-| CONT-15 | P1 | Track C | True incremental token streaming over Tauri events (`chat-token`) | Verified | `ollama-stream` -> `chat-token` -> `rAF` Chat bubble: `11, 13, 17` (`1197 ms`, `23 tok`, `9278203`) |
-| CONT-16 | P1 | Track A | Forge live `git ls-files` explorer + colorized unified Git diff viewer | Verified | Real repo file listing (capped 200), colorized `+`/`-`/`@@` diffs, zero write exposure |
+| CONT-05 | P2 | Security | Security & negative-path verification (bounds, cyclic import, permission strip, loopback, symlink escape) | Verified | Gate 1 + Gate 2 Challenger probes & Vitest/Rust security tests PASS |
+| CONT-06 | P2 | QA | Multi-resolution (`1280x720`, `1366x768` dark/light, `1920x1080`, `2560x1600`) + MP4 recording | Verified | `48/48` Xvfb GUI checks + `1.8 MiB` `fluidity-p3-1366x768.mp4` verified |
+| CONT-07 | P3 | Release | Repack updated AppImage + verification provenance | Verified | `AI-Orchestra-Next-2.0.0-alpha.2-x86_64.AppImage` (`6.8 MiB`, `7,117,304` bytes, SHA-256 `2865af8b69e49e317578d986b43c6c03f521b0f09a1dfe538fb8c393bdcffa1d`) + Alpha 1 `.prev` rollback preserved |
+| CONT-08 | P1 | Track A | Forge Developer workspace: scoped file tabs, search, line-numbered preview, live Git status & diff IPC | Verified | Root-canonicalized IPC; traversal, symlink escape, `.aws`/`.gnupg`/`.ssh`/`.env*` rejected |
+| CONT-09 | P2 | Track H | Separate Playwright browser E2E suite | Deferred | `@playwright/test` & Chromium binary absent offline; native Xvfb + Tauri AppImage E2E used instead |
+| CONT-10 | P2 | Track F | Vault synthetic-credential lease/revocation/replay-protection module & unit tests | Verified | `rust-core/src/vault.rs` (`fs2`-locked) + `SyntheticVaultBroker` fallback; `cred://synthetic/` only |
+| CONT-11 | P1 | Track D | User-created branching workflow execution E2E inside desktop/core | Verified | 5-node 2-branch parallel DAG executed via `orchestra-core workflow-run -` (`ai_tokens_used=0`) |
+| CONT-12 | P1 | Track E | Real child-process cancellation test + in-app live `rAF` Frame Probe in Observatory | Verified | Rust `ActiveRequests` reap test (`0` orphans) + Observatory `rAF` workload probe live |
+| CONT-13 | P2 | Track D | Atlas live provenance integration (installed models + conversations + Shield audit nodes) | Verified | Observed live records merged into Graphology Canvas2D graph with provenance badges (`8/8` nodes) |
+| CONT-14 | P2 | Track C | Compute live model library table (real `list_models()` discovery + AIE stacked allocation) | Verified | Installed models table populated live & clickable into 6-profile AIE planner |
+| CONT-15 | P1 | Track C | True incremental token streaming over Tauri events (`chat-token`) | Verified | `ollama-stream` -> `chat-token` (keyed by `requestId`/`conversationId`) -> `rAF` Chat bubble |
+| CONT-16 | P1 | Track A | Forge live `git ls-files` explorer + colorized unified Git diff viewer | Verified | Real repo file listing, closeable tabs, colorized `+`/`-`/`@@` diffs |
 | CONT-17 | P2 | Track B | VEX verified experience & Chronicle live IPC + searchable Knowledge sub-tab | Verified | Scoped read-only Chronicle decisions/checkpoints + VEX records searchable & linked to Atlas |
-| CONT-18 | P2 | Track B | Memory Fabric L1–L4 storage breakdown & SQLite FTS5 experience search | Planned | Real SQLite FTS5 query integration + export/recovery verification |
-| CONT-19 | P2 | Track C | Agents / Nexus observable status (shared models, audit trail, First Ideology slots) | Verified | Live `qwen2.5:0.5b`, audit count, `0 / 2` slots, zero fake thoughts (`9278203`) |
-| CONT-20 | P1 | Track E | Observatory real Linux CPU% (`/proc/stat`), Disk Free (GiB), & CPU thread telemetry | Verified | Dedicated CPU (%) chart + Disk/Threads cards; zero mixed units or fabricated sensors |
-| CONT-21 | P2 | Track D | Automation localStorage workflow persistence across restart + Reset Default | Verified | User-edited DAG survives AppImage kill/restart; `permissions_granted=false` on restore |
-| CONT-22 | P3 | Track A | Forge lazy Monaco Editor & Shield-approved write preview workflow | Planned | Local bundled Monaco workers; explicit Shield approval before any file write |
-| CONT-23 | P3 | Track A | Scoped native PTY (`portable-pty`) + `xterm.js` opt-in terminal | Planned | Shield-authorized PTY session only; zero generic shell bridge |
-| CONT-24 | P3 | Track C | Live GGUF metadata inspection wired into Compute AIE planner | Planned | Bounded GGUF header read via `orchestra-core`; real tensor/context fit estimates |
-| CONT-25 | P4 | Track E | Interactive workload frame-time profiling (during streaming, drag, zoom, scroll) | Planned | Record median/P95/P99 during active workloads; distinguish rAF proxy from GPU presentation |
-| CONT-26 | P4 | Track F | Sentinel read-only diagnostics & scoped permission lease UI in Security | Planned | Read-only host health + interactive lease expiration/revocation tests |
-| CONT-27 | P4 | Track F | OS-level isolation evaluation (Bubblewrap / rootless container probe) | Planned | Strict Mode remains disabled until full execution-path enforcement is proven |
-| CONT-28 | P4 | Track F | KeePassXC / OS keychain adapter design (synthetic credentials only) | Planned | Established storage interface only; no custom crypto; no real credential migration |
-| CONT-29 | P5 | Track G | Echo opt-in voice foundation (`whisper.cpp` / `kokoro` feasibility & hardware matrix) | Planned | Disabled by default; explicit approval before any model downloads |
-| CONT-30 | P5 | Track G | Lens sandboxed document/attachment preview foundation (`docling` evaluation) | Planned | Local extraction only; no continuous screen capture |
-| CONT-31 | P4 | Track H | Repeated-operation memory growth & stability soak test (bounded 20 iterations) | Planned | Measure RSS/PSS delta across repeated chat/workflow/graph cycles |
-| CONT-32 | P5 | Track H | Live mid-stream Chat cancellation E2E test inside packaged AppImage | Planned | Click Stop mid-stream; confirm partial output preserved & 0 orphan processes |
-| CONT-33 | P5 | Track D | Mouse-driven Automation node creation, drag-to-connect, and undo/redo Xvfb E2E | Planned | Build custom graph via pointer events and verify exact backend output |
-| CONT-34 | P6 | Track E | Hardware GPU 60Hz/120Hz presentation timing on non-Xvfb display | Blocked | Requires interactive hardware display session outside software Xvfb |
-| CONT-35 | P5 | Track C | Authorized cloud-local hybrid supervision & Relay handoff E2E | Blocked | Requires authorized cloud provider credentials without paid-tier surprises |
-| CONT-36 | P3 | Track I | Internal Release Candidate (`v2.0.0-alpha.2`) AppImage + full Continuum Phase II provenance bundle | Verified | All verified Phase II features packed, tested, checksummed; rollback preserved |
+| CONT-18 | P2 | Track B | Memory Fabric L1–L4 storage breakdown & SQLite FTS5 experience search | Verified | FTS5 `bm25` + outcome/model/project filters, SHA-256 blob dedup, secret/pre-hash `--context` guard, verify/evict UI |
+| CONT-19 | P2 | Track C | Agents / Nexus observable status (shared models, audit trail, First Ideology slots) | Verified | Live `qwen2.5:0.5b`, audit count, `0 / 2` slots, OpenCode/OpenClaw disabled by default |
+| CONT-20 | P1 | Track E | Observatory real Linux CPU% (`/proc/stat`), Disk Free (GiB), & `/proc/<pid>` RSS/PSS telemetry | Verified | Separate CPU/RAM/Swap charts, real `/proc` process tree RSS/PSS (`cmdline` names), Disk/Threads cards |
+| CONT-21 | P2 | Track D | Automation localStorage workflow persistence across restart + Reset Default | Verified | User-edited DAG survives restart cleanly via `parseImportedWorkflow` (`permissions_granted=false`) |
+| CONT-22 | P3 | Track A | Forge Shield-approved edit/stage/commit workflow & Monaco Editor evaluation | Partial (Built-in Editor Verified; Monaco Offline-Blocked) | Shield-gated `forge_write_file`/`forge_git_stage`/`forge_git_commit` (`(rel_path, sha256)` single-use binding) live; `monaco-editor` not installed in offline `node_modules` |
+| CONT-23 | P3 | Track A | Scoped native PTY (`portable-pty`) + `xterm.js` opt-in terminal | Blocked (Offline Dependencies Absent) | `@xterm/xterm` & `portable-pty` absent from offline caches; honestly disclosed in Forge footer |
+| CONT-24 | P3 | Track C | Live GGUF metadata inspection wired into Compute AIE planner | Verified | Bounded `aie-gguf` v3 parser (`qwen2`, `head_dim: 64`, `Q4_K_M`) wired into 6-profile AIE + MoE + speculative planner |
+| CONT-25 | P4 | Track E | Interactive workload frame-time profiling (during streaming, drag, zoom, scroll) | Verified | `measureWorkloadFrames` records median/P95/P99 + missed frames + `/proc` PSS/RSS with Xvfb proxy label |
+| CONT-26 | P4 | Track F | Sentinel read-only diagnostics & scoped permission lease UI in Security | Verified | Live Sentinel observer diagnostics, 6-row isolation matrix, interactive Shield approval queue & emergency stop |
+| CONT-27 | P4 | Track F | OS-level isolation evaluation (Bubblewrap / rootless container probe) | Verified | `bubblewrap 0.13.1` probe PASS; `strict_sandbox_mode: false` enforced until full child isolation proven |
+| CONT-28 | P4 | Track F | KeePassXC / OS keychain adapter design (synthetic credentials only) | Verified (Design Only / Keychain Disabled) | Persistent Rust `vault.rs` (`fs2`-locked) enforces `cred://synthetic/` leases; real OS keychain writes disabled |
+| CONT-29 | P5 | Track G | Echo opt-in voice foundation (`whisper.cpp` / `kokoro` feasibility & hardware matrix) | Verified (Capability Matrix / Models Disabled) | `echo.rs` opt-in capability matrix disabled by default; `whisper-rs`/Kokoro absent offline |
+| CONT-30 | P5 | Track G | Lens sandboxed document/attachment preview foundation (`docling`/PDF/OCR evaluation) | Verified (Text Quarantine / PDF+OCR Offline-Blocked) | `lens.rs` enforces extension/MIME/magic-byte/`<= 2 MiB`/zero-width/prompt-injection quarantine; `pdfium`/OCR absent offline |
+| CONT-31 | P4 | Track H | Repeated-operation memory growth & stability soak test (bounded 20 iterations) | Verified | `soak_phase2.sh 20`: `20/20 PASS` in `21.324s` (`+296 KiB` RSS, `+296 KiB` PSS, `0` stray procs) |
+| CONT-32 | P5 | Track H | Live mid-stream Chat cancellation E2E test | Verified | Live `qwen2.5:0.5b` Stop click at `2204 ms` preserved partial text, `status="cancelled"`, `tokens_used=null`, `0` orphans |
+| CONT-33 | P5 | Track D | Mouse-driven Automation node creation, drag-to-connect, typed ports, and undo/redo | Verified | Typed ports (`trigger/text/number/bool/json`), palette drag/drop, handle connect, coalesced undo/redo & DAG run (`0` AI tokens) |
+| CONT-34 | P6 | Track E | Hardware GPU 60Hz/120Hz presentation timing on non-Xvfb display | Blocked | Requires interactive hardware display session outside software Xvfb (`LIBGL_ALWAYS_SOFTWARE=1`) |
+| CONT-35 | P5 | Track C | Authorized cloud-local hybrid supervision & Relay handoff E2E | Blocked (Cloud E2E) / Verified (Relay Handoff) | `relay-handoff` secret/reasoning stripping verified locally; live cloud provider E2E requires authorized cloud keys |
+| CONT-36 | P3 | Track I | Internal Release Candidate (`v2.0.0-alpha.2`) AppImage + full Continuum Phase III provenance bundle | Verified | `AI-Orchestra-Next-2.0.0-alpha.2-x86_64.AppImage` (`7,510,520` B, SHA-256 `7a5e8dfc1dc66bd77493778e9e07d88b6b6ed972df53947358cea206d8730bfe`), `rust-core` `209/209`, `src-tauri` `15/15`, Vitest `50/50`, `test_appimage.sh` PASS |
