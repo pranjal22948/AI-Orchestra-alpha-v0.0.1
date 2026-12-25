@@ -1,7 +1,7 @@
 {
   "mission": "Project Omega \u2014 Infinity Protocol",
   "branch": "orchestra-2.0-dev",
-  "completed_iterations": 1,
+  "completed_iterations": 2,
   "history": [
     {
       "iteration": 1,
@@ -19,8 +19,25 @@
       "verified": true,
       "security_ok": true,
       "test_summary": "BUILD SUCCESSFUL in 12s (offline, --no-daemon, JAVA_HOME=/home/rd/.local/jdk-17). 29 tests run across 5 suites, 0 failures, 0 errors, 0 skipped: AdaptiveCpuSchedulerTest (6/6), GgufInspectorTest (6/6), ReflexEngineTest (8/8), SlashCommandAndHardwareTest (4/4), WebSearchProviderTest (5/5).",
-      "review_summary": "Verified OMG-14-ANDROID-UNIT-TESTS in /tmp/orchestra-work/orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1. Only mobile-android/app/build.gradle.kts was modified (adding offline gradleHomeDir/lib JUnit 4.13.2 + Hamcrest 1.3 jars with junit:junit:4.13.2 fallback) and 5 pure-JVM unit test files were added under mobile-android/app/src/test/java/dev/aiorchestra/mobile/data/. No production files were modified and nothing is staged (git diff --cached --name-only is empty). Ran gradle testDebugUnitTest --offline --no-daemon --rerun-tasks with JAVA_HOME=/home/rd/.local/jdk-17: BUILD SUCCESSFUL in 26s, 29/29 tests passing across all 5 suites (AdaptiveCpuSchedulerTest 6, GgufInspectorTest 6, ReflexEngineTest 8, SlashCommandAndHardwareTest 4, WebSearchProviderTest 5), 0 failures, 0 errors, 0 skipped. All acceptance criteria and security/hygiene checks passed."
+      "review_summary": "Verified OMG-14-ANDROID-UNIT-TESTS in /tmp/orchestra-work/orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1. Only mobile-android/app/build.gradle.kts was modified (adding offline gradleHomeDir/lib JUnit 4.13.2 + Hamcrest 1.3 jars with junit:junit:4.13.2 fallback) and 5 pure-JVM unit test files were added under mobile-android/app/src/test/java/dev/aiorchestra/mobile/data/. No production files were modified and nothing is staged (git diff --cached --name-only is empty). Ran gradle testDebugUnitTest --offline --no-daemon --rerun-tasks with JAVA_HOME=/home/rd/.local/jdk-17: BUILD SUCCESSFUL in 26s, 29/29 tests passing across all 5 suites (AdaptiveCpuSchedulerTest 6, GgufInspectorTest 6, ReflexEngineTest 8, SlashCommandAndHardwareTest 4, WebSearchProviderTest 5), 0 failures, 0 errors, 0 skipped. All acceptance criteria and security/hygiene checks passed.",
+      "commit": "76c938ebcfceece5336107dd17d79e0f1b5d36ba",
+      "pushed": true
+    },
+    {
+      "iteration": 2,
+      "timestamp": "2026-12-25T18:27:10.641706+00:00",
+      "task_id": "OMG-15-ANDROID-POLICY-ROUTING-TESTS",
+      "title": "Add offline JVM Kotlin unit tests for NanoFusionEngine, HorizonDreamEngine, JarvisPersonality, and LlamaNativeEngine",
+      "files_changed": [
+        "mobile-android/app/src/test/java/dev/aiorchestra/mobile/data/NanoFusionEngineTest.kt",
+        "mobile-android/app/src/test/java/dev/aiorchestra/mobile/data/HorizonDreamEngineTest.kt",
+        "mobile-android/app/src/test/java/dev/aiorchestra/mobile/data/JarvisPersonalityAndLlamaTest.kt"
+      ],
+      "verified": true,
+      "security_ok": true,
+      "test_summary": "Offline Gradle run (`testDebugUnitTest --offline --no-daemon --rerun-tasks`): BUILD SUCCESSFUL in 26s (22 actionable tasks: 22 executed). JUnit XML total: 50 tests, 0 failures, 0 errors, 0 skipped (NanoFusionEngineTest: 10, HorizonDreamEngineTest: 5, JarvisPersonalityAndLlamaTest: 6, AdaptiveCpuSchedulerTest: 6, GgufInspectorTest: 6, ReflexEngineTest: 8, SlashCommandAndHardwareTest: 4, WebSearchProviderTest: 5).",
+      "review_summary": "Verified OMG-15-ANDROID-POLICY-ROUTING-TESTS in /tmp/orchestra-work/orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1.\n\nInspection & Hygiene:\n- No production Kotlin files or mobile-android/app/build.gradle.kts were modified (`git diff --name-only` only shows engineering/omega/WORKFLOW-STATE.json metadata from prior OMG-14 state update; `git diff --cached --name-only` is empty).\n- Added pure-JVM JUnit 4 test files only: NanoFusionEngineTest.kt (10 tests), HorizonDreamEngineTest.kt (5 tests), JarvisPersonalityAndLlamaTest.kt (6 tests).\n- No secrets, shell injection, unapproved permissions, or personal data in the added test files; no build/local artifacts staged.\n\nAcceptance Criteria & Independent Verification:\n- NanoFusionEngineTest.kt covers all 11 executionProfiles, buildAdapterMatrix (Direct TPU UNSUPPORTED, Vulkan UNSUPPORTED when vulkanLoaded=false, AICore/CPU/Laptop states), deterministic Reflex short-circuit, Severe/Critical thermal throttling, Battery Saver floor & charging bypass, Privacy First/Phone Only strict on-device isolation, GPU First safe downgrade, Parallel Intelligence fallback chain, and remaining profiles.\n- HorizonDreamEngineTest.kt covers evaluateEligibility for Severe/Critical thermal pause, Critical memoryPressure pause, discharge battery <= 25% pause, charging bypass at low battery, and healthy eligibility.\n- JarvisPersonalityAndLlamaTest.kt covers OperatingPrivacyMode allowLaptop/allowCloud fail-closed matrix across all 6 modes, JarvisSettings.buildSystemPrompt preset/trimming/240-char truncation/blank fallback, LlamaNativeEngine.formatChatMl Qwen2.5 ChatML template formatting, and safe host-JVM fallback (librariesLoaded=false, vulkanLoaded=false, isLoaded()=false, loadError, systemInfo(), unload/cancel no-ops).\n- Ran `JAVA_HOME=/home/rd/.local/jdk-17 /home/rd/.gradle/wrapper/dists/gradle-8.9-bin/90cnw93cvbtalezasaz0blq0a/gradle-8.9/bin/gradle testDebugUnitTest --offline --no-daemon --rerun-tasks`: BUILD SUCCESSFUL in 29s (22 actionable tasks: 22 executed).\n- Parsed JUnit XML reports in mobile-android/app/build/test-results/testDebugUnitTest/: 50 tests, 0 failures, 0 errors, 0 skipped (AdaptiveCpuSchedulerTest: 6, GgufInspectorTest: 6, HorizonDreamEngineTest: 5, JarvisPersonalityAndLlamaTest: 6, NanoFusionEngineTest: 10, ReflexEngineTest: 8, SlashCommandAndHardwareTest: 4, WebSearchProviderTest: 5)."
     }
   ],
-  "last_updated": "2026-12-25T18:15:33.345121+00:00"
+  "last_updated": "2026-12-25T18:27:10.641859+00:00"
 }
