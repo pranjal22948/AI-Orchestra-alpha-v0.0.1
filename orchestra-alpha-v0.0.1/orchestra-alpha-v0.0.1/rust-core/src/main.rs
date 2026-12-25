@@ -439,24 +439,7 @@ fn event(db: &Connection, key: &str, role: &str, status: &str) -> Result<()> {
 }
 
 fn atomic(p: &Path, s: &str) -> Result<()> {
-    let tmp = p.with_extension("tmp");
-    fs::write(&tmp, s)?;
-    #[cfg(not(windows))]
-    fs::rename(&tmp, p)?;
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        #[link(name = "kernel32")]
-        extern "system" {
-            fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
-        }
-        let from: Vec<u16> = tmp.as_os_str().encode_wide().chain(Some(0)).collect();
-        let to: Vec<u16> = p.as_os_str().encode_wide().chain(Some(0)).collect();
-        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 1 | 8) } == 0 {
-            return Err(io::Error::last_os_error().into());
-        }
-    }
-    Ok(())
+    storage::atomic_write_bytes(p, s.as_bytes()).map_err(|e| err(&e))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -873,6 +856,61 @@ fn find_header_end(buf: &[u8]) -> Option<usize> {
     buf.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4)
 }
 
+/// RUN-02: Stateful HTTP chunked-transfer framing validator.
+/// Returns `Ok(true)` ONLY when a complete terminal `0\r\n` chunk and trailer
+/// terminator (`\r\n`) have been parsed; `Ok(false)` if more bytes are needed;
+/// `Err(...)` immediately on malformed chunk size or framing.
+fn chunked_body_is_complete(raw: &[u8]) -> std::result::Result<bool, String> {
+    let mut pos = 0usize;
+    let mut total_payload = 0usize;
+    loop {
+        let Some(rel_crlf) = raw[pos..].windows(2).position(|w| w == b"\r\n") else {
+            return Ok(false);
+        };
+        let size_line = std::str::from_utf8(&raw[pos..pos + rel_crlf])
+            .map_err(|_| "invalid UTF-8 in chunk size line".to_string())?;
+        let size_hex = size_line.split(';').next().unwrap_or("").trim();
+        if size_hex.is_empty() {
+            return Err("empty chunk size".into());
+        }
+        let chunk_len = usize::from_str_radix(size_hex, 16)
+            .map_err(|_| format!("invalid hex chunk size: {size_hex}"))?;
+        pos += rel_crlf + 2;
+        if chunk_len == 0 {
+            // Parse optional trailer headers ending in empty line (\r\n)
+            loop {
+                if raw[pos..].starts_with(b"\r\n") {
+                    return Ok(true);
+                }
+                let Some(tr_crlf) = raw[pos..].windows(2).position(|w| w == b"\r\n") else {
+                    return Ok(false);
+                };
+                if tr_crlf == 0 {
+                    return Ok(true);
+                }
+                pos += tr_crlf + 2;
+            }
+        }
+        total_payload = total_payload
+            .checked_add(chunk_len)
+            .ok_or_else(|| "chunked body size overflow".to_string())?;
+        if total_payload > MAX_HTTP_BODY_BYTES {
+            return Err("chunked body exceeds MAX_HTTP_BODY_BYTES".into());
+        }
+        let needed = pos
+            .checked_add(chunk_len)
+            .and_then(|v| v.checked_add(2))
+            .ok_or_else(|| "chunked offset overflow".to_string())?;
+        if raw.len() < needed {
+            return Ok(false);
+        }
+        if &raw[pos + chunk_len..pos + chunk_len + 2] != b"\r\n" {
+            return Err("missing CRLF after chunk payload".into());
+        }
+        pos = needed;
+    }
+}
+
 fn decode_chunked_body(raw: &[u8]) -> std::result::Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let mut pos = 0usize;
@@ -1171,8 +1209,19 @@ fn send_cancelable_post(
                         if buf.len() >= expected_total {
                             break;
                         }
-                    } else if is_chunked && buf[end..].ends_with(b"0\r\n\r\n") {
-                        break;
+                    } else if is_chunked {
+                        match chunked_body_is_complete(&buf[end..]) {
+                            Ok(true) => break,
+                            Ok(false) => {}
+                            Err(e) => {
+                                let _ = stream.shutdown(Shutdown::Both);
+                                return Err(CancelablePostError {
+                                    message: format!("malformed chunked HTTP response: {e}"),
+                                    cancelled: false,
+                                    client_connection_cancelled: false,
+                                });
+                            }
+                        }
                     }
                 }
             }
@@ -2559,25 +2608,44 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&rec.to_json())?);
             }
             "emergency-stop" => {
-                let flag = |name: &str| {
-                    a.windows(2)
-                        .find(|w| w[0] == name)
-                        .map(|w| w[1].clone())
-                };
+                let parsed = parse_cli_flags(
+                    &a[2..],
+                    &["--store", "--approvals", "--audit", "--actor", "--reason"],
+                    &[],
+                )
+                .map_err(|e| err(&e))?;
+                let flag = |name: &str| parsed.get(name);
                 let cfg = storage::StorageConfig::load_or_default(None).map_err(|e| err(&e))?;
                 let store_path = flag("--store")
                     .map(PathBuf::from)
                     .unwrap_or_else(|| cfg.audit_dir.join("shield-approvals.json"));
+                let approvals_db = flag("--approvals")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| {
+                        store_path
+                            .parent()
+                            .unwrap_or_else(|| Path::new("."))
+                            .join("approvals.db")
+                    });
                 let audit_path = flag("--audit").map(PathBuf::from);
                 let actor = flag("--actor").unwrap_or_else(|| "operator".into());
                 let reason = flag("--reason").unwrap_or_else(|| "manual emergency stop".into());
-                let out = shield::emergency_stop_store(
+                let mut out = shield::emergency_stop_store(
                     &store_path,
                     audit_path.as_deref(),
                     &actor,
                     &reason,
                 )
                 .map_err(|e| err(&e))?;
+                // SEC-06: Coordinate Emergency Stop across SQLite approvals.db as well.
+                let sqlite_revoked = if approvals_db.exists() {
+                    enforce::revoke_all_approvals(&approvals_db, &actor).map_err(|e| err(&e))?
+                } else {
+                    0
+                };
+                if let Some(obj) = out.as_object_mut() {
+                    obj.insert("sqlite_approvals_revoked".into(), json!(sqlite_revoked));
+                }
                 println!("{}", serde_json::to_string_pretty(&out)?);
             }
             "approve" | "exec" => {
@@ -7184,5 +7252,25 @@ mod tests {
         // Missing value rejected
         let missing = vec!["--policy".to_string()];
         assert!(parse_cli_flags(&missing, &["--policy"], &[]).is_err());
+    }
+
+    #[test]
+    fn run02_chunked_framing_handles_embedded_sentinel_trailers_and_malformed_chunks() {
+        // Payload containing "0\r\n\r\n" inside a valid chunk must NOT prematurely mark complete
+        let embedded_incomplete = b"a\r\nhello0\r\n\r\n"; // 10-byte chunk without trailing CRLF + terminal 0\r\n\r\n
+        assert_eq!(chunked_body_is_complete(embedded_incomplete), Ok(false));
+
+        // Complete chunk containing "0\r\n\r\n" followed by real terminal chunk
+        let embedded_complete = b"a\r\nhello0\r\n\r\n\r\n0\r\n\r\n";
+        assert_eq!(chunked_body_is_complete(embedded_complete), Ok(true));
+
+        // Chunked response with HTTP trailer headers after terminal 0\r\n
+        let with_trailer_incomplete = b"3\r\nabc\r\n0\r\nX-Checksum: 1234\r\n";
+        assert_eq!(chunked_body_is_complete(with_trailer_incomplete), Ok(false));
+        let with_trailer_complete = b"3\r\nabc\r\n0\r\nX-Checksum: 1234\r\n\r\n";
+        assert_eq!(chunked_body_is_complete(with_trailer_complete), Ok(true));
+
+        // Malformed hex chunk size rejected immediately
+        assert!(chunked_body_is_complete(b"ZZZZ\r\nabc\r\n").is_err());
     }
 }
