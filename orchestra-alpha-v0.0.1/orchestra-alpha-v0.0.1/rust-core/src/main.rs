@@ -3330,12 +3330,9 @@ fn main() -> Result<()> {
             );
         }
         Some("workflow-run-demo") => {
+            let parsed = parse_cli_flags(&a[1..], &["--payload"], &[]).map_err(|e| err(&e))?;
             let mut wf = graph_studio::deterministic_demo_workflow();
-            if let Some(payload) = a
-                .windows(2)
-                .find(|w| w[0] == "--payload")
-                .map(|w| w[1].clone())
-            {
+            if let Some(payload) = parsed.get("--payload") {
                 if let Some(trig) = wf.nodes.first_mut() {
                     trig.config.insert("payload".into(), payload);
                 }
@@ -3344,11 +3341,12 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&report.to_json())?);
         }
         Some("workflow-run") if a.len() >= 2 => {
-            let flag = |name: &str| {
-                a.windows(2)
-                    .find(|w| w[0] == name)
-                    .map(|w| w[1].clone())
-            };
+            let parsed = parse_cli_flags(
+                &a[2..],
+                &["--deadline-ms", "--approval-token", "--max-concurrency"],
+                &[],
+            )
+            .map_err(|e| err(&e))?;
             let raw = if a[1] == "-" {
                 use std::io::Read;
                 let mut buf = String::new();
@@ -3359,11 +3357,26 @@ fn main() -> Result<()> {
             } else {
                 fs::read_to_string(&a[1])?
             };
-            let deadline_ms = flag("--deadline-ms").and_then(|s| s.parse::<u64>().ok());
-            let approval_token = flag("--approval-token");
-            let max_concurrency = flag("--max-concurrency")
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(graph_studio::MAX_CONCURRENCY);
+            let deadline_ms = match parsed.get("--deadline-ms") {
+                Some(raw) => Some(
+                    raw.parse::<u64>()
+                        .map_err(|_| err("workflow-run --deadline-ms must be an unsigned integer"))?,
+                ),
+                None => None,
+            };
+            let approval_token = parsed.get("--approval-token");
+            let max_concurrency = match parsed.get("--max-concurrency") {
+                Some(raw) => {
+                    let n = raw.parse::<usize>().map_err(|_| {
+                        err("workflow-run --max-concurrency must be a positive integer")
+                    })?;
+                    if n == 0 {
+                        return Err(err("workflow-run --max-concurrency must be >= 1"));
+                    }
+                    n
+                }
+                None => graph_studio::MAX_CONCURRENCY,
+            };
             static WF_CANCEL: std::sync::atomic::AtomicBool =
                 std::sync::atomic::AtomicBool::new(false);
             WF_CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);

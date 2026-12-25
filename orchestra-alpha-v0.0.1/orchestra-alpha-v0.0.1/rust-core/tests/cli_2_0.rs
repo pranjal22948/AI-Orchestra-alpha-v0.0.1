@@ -796,3 +796,44 @@ fn shield_cli_hardens_evaluate_approve_exec_and_consume_boundaries() {
         String::from_utf8_lossy(&appr.stderr)
     );
 }
+
+#[test]
+fn workflow_cli_rejects_unknown_duplicate_and_invalid_numeric_flags() {
+    // 1. workflow-run-demo rejects unknown options
+    let demo_unk = run_cli(&["workflow-run-demo", "--evil", "1"]);
+    assert!(!demo_unk.status.success(), "unknown flag must fail");
+
+    // 2. workflow-run-demo accepts valid --payload including hyphenated value
+    let demo_ok = run_cli(&["workflow-run-demo", "--payload", "--not-a-flag"]);
+    assert!(
+        demo_ok.status.success(),
+        "valid --payload must succeed; stderr={}",
+        String::from_utf8_lossy(&demo_ok.stderr)
+    );
+
+    // 3. workflow-run rejects duplicate --approval-token
+    let wf_dup = run_cli(&[
+        "workflow-run",
+        "-",
+        "--approval-token",
+        "tok1",
+        "--approval-token",
+        "tok2",
+    ]);
+    assert!(
+        !wf_dup.status.success(),
+        "duplicate --approval-token must fail"
+    );
+
+    // 4. workflow-run rejects non-numeric --deadline-ms and zero --max-concurrency
+    let wf_bad_dl = run_cli(&["workflow-run", "-", "--deadline-ms", "abc"]);
+    assert!(
+        !wf_bad_dl.status.success(),
+        "non-numeric --deadline-ms must fail"
+    );
+    let wf_zero_c = run_cli(&["workflow-run", "-", "--max-concurrency", "0"]);
+    assert!(
+        !wf_zero_c.status.success(),
+        "zero --max-concurrency must fail"
+    );
+}
