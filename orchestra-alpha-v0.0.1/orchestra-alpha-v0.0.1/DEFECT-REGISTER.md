@@ -19,10 +19,10 @@
 ## Phase 4 — Android Privacy & Native Inference (`AND-01`..`AND-06`)
 | ID | Status | Root Cause / Notes | Commit |
 |---|---|---|---|
-| `AND-01` | `UNIT_TEST_VERIFIED` | Fixed `else -> streamLaptopChat` fallthrough & `!vulkanLoaded` label in `MainActivity.kt` (`50/50` JVM tests + fresh `22M` APK PASS) | `70aba3a` |
-| `AND-02..04` | `PATCHED` | Fixed `orchestra_llama_jni.cpp` UTF-8 conversion, `n_batch` chunking, lock-free `g_loaded`, cancel-before-lock; **NDK recompile of `.so` requires re-fetching `llama.cpp` headers/libs (previously reclaimed for `/tmp` space); physical Pixel 10 verification `DEFERRED`** | `70aba3a` |
-| `AND-05` | `UNIT_TEST_VERIFIED` | Added throttled ~50 ms incremental `onPartial` streaming in `LlamaNativeEngine.kt`; physical Pixel 10 verification `DEFERRED` | `70aba3a` |
-| `AND-06` | `DEFERRED` | `MainActivity.kt` lifecycle modularisation deferred to Phase 7 | — |
+| `AND-01` | `UNIT_TEST_VERIFIED` | Fixed `else -> streamLaptopChat` fallthrough, added `NanoFusionEngine.enforcePrivacyPolicy()` / `isRemoteExecutionPermitted()` fail-closed boundary, and gated `MainActivity.kt` `onStop` remote cancel behind `allowLaptop` (`54/54` JVM tests PASS) | `70aba3a` + Phase 7C.1 |
+| `AND-02..04` | `INTEGRATION_TEST_VERIFIED` (Host/Build) / `DEFERRED` (Device) | Recovered pinned `llama.cpp` `b13712` (`0376b39f91ade6d482b3a863771cb18114c6fa9e`), replaced Modified-UTF-8 `GetStringUTFChars` with standard UTF-8 `String.getBytes("UTF-8")`, extracted pure `orchestra_jni_helpers.hpp` + host C++ tests (`g++ -Werror` PASS), fixed `MainActivity.kt` `onStop` to invoke `LlamaNativeEngine.cancel()`, recompiled `liborchestra_llama_jni.so` (`arm64-v8a`, NDK r27c, `46,768` B, `f787063e...`, `-Wl,--no-undefined`), and verified exact SHA-256 match inside rebuilt `22,384,720` B release APK; physical Pixel 10 verification `DEFERRED` | `70aba3a`, `85c79b1` + Phase 7C.1 |
+| `AND-05` | `UNIT_TEST_VERIFIED` | Throttled ~50 ms incremental `onPartial` streaming in `LlamaNativeEngine.kt` with non-duplicated final emission and explicit `[error:...]` handling (`54/54` JVM tests PASS); physical Pixel 10 verification `DEFERRED` | `70aba3a` + Phase 7C.1 |
+| `AND-06` | `DEFERRED` | `MainActivity.kt` (`1,679` lines / `92,504` B) structural inventory complete; Phase 7C.2 extraction candidate identified (Chat inference coordinator & privacy-gated dispatch) | — |
 
 ## Phase 5 & 5B — Runtime Reliability, Persistence & Efficiency
 | ID | Status | Root Cause / Notes | Files Modified | Regression Test |
