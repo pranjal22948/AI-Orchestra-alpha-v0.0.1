@@ -11,5 +11,7 @@
 | OMG-07 | 9 | Typed `JarvisTools` + Expanded `ReflexEngine` | **Verified** | Clock, batt/RAM/storage/thermal, timer, word count, reverse, sort, date math |
 | OMG-08 | 12 | `WebSearchProvider` + `Web->Nano` cited synthesis + `WebSecurityPolicy` sanitizer | **Verified** | `4/4` synthetic injection tests PASS; tool execution strictly disabled during synthesis |
 | OMG-09 | 14 | `CooperationEngine` (Parallel / Qwen→Nano / Classify→Nano) | **Built (UI verified)** | Wired into Chat `Coop` chip |
+| OMG-12 | 13 | 16 Singularity Slash Commands (`SlashCommandParser.kt`) | **Built (`omega.8`)** | `/goal`, `/plan`, `/teamwork`, `/learn`, `/review`, `/test`, `/debug`, `/research`, `/build`, `/benchmark`, `/resume`, `/checkpoint`, `/rollback`, `/audit`, `/optimize`, `/stop` |
+| OMG-13 | 29 | Compute `JNI READY` + `Load`/`Unload` + `onTrimMemory` + offline TTS check | **Verified (`omega.7`)** | `p10-omega7-compute-jni-ready.png` (`2244/11544 MiB`, `Batt 54%+`) |
 | OMG-10 | 10–11 | Wake word, CameraX/OCR, `BiometricPrompt`, Glance widgets | **Planned** | Next unblocked Android vertical slices |
 | OMG-11 | 16–24 | Complete Desktop Forge, Mission Engine, Observatory, Automation Studio | **Planned** | Existing `desktop-next/` AppImage (`7.2M`) preserved |

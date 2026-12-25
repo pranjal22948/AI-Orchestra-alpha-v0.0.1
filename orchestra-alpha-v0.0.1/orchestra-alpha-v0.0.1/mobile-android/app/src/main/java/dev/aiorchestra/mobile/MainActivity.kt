@@ -387,6 +387,37 @@ private fun OrchestraApp(
                         val currentCancel = AtomicBoolean(false)
                         cancelFlag = currentCancel
                         scope.launch {
+                            val slash = SlashCommandParser.parse(clean)
+                            if (slash != null) {
+                                val out = SlashCommandParser.executeLocal(
+                                    cmd = slash,
+                                    hw = hwSnapshot,
+                                    topology = cpuTopology,
+                                    memoryDb = memoryDb,
+                                    settings = jarvisSettings,
+                                    lastPerf = lastPerfSummary,
+                                    onStopAll = {
+                                        currentCancel.set(true)
+                                        LlamaNativeEngine.cancel()
+                                        voiceEngine.stopListening()
+                                        voiceEngine.stopSpeaking()
+                                    }
+                                )
+                                recentMemories = memoryDb.listRecent(10)
+                                memoryCount = memoryDb.count()
+                                messages = messages + ChatEntry(
+                                    id = UUID.randomUUID().toString(),
+                                    role = "assistant",
+                                    content = out,
+                                    backend = "singularity_cmd:${slash.kind.slash}",
+                                    verification = "scoped [${slash.kind.scope}]",
+                                    tokensUsed = 0,
+                                    durationMs = 1
+                                )
+                                store.saveMessages(messages)
+                                chatBusy = false
+                                return@launch
+                            }
                             val local = if (routingMode == "Auto" || routingMode == "Reflex") ReflexEngine.trySolve(clean) else null
                             if (local != null) {
                                 lastPerfSummary = "Reflex · ${local.durationMs}ms · 0 tok"
