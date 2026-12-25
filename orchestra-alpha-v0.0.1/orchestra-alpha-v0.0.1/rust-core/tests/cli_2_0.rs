@@ -892,3 +892,55 @@ fn ollama_cli_isolates_positionals_and_rejects_non_loopback_and_unknown_flags() 
     .status
     .success());
 }
+
+#[test]
+fn governor_plan_and_hybrid_isolate_task_from_control_flags() {
+    // 1. governor-plan: positional TASK equal to "--reasoning-supported" does NOT enable reasoning_supported
+    let plan_ok = run_cli(&[
+        "governor-plan",
+        "--reasoning-supported",
+        "--scenario",
+        "legion-32",
+    ]);
+    assert!(
+        plan_ok.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&plan_ok.stderr)
+    );
+
+    // 2. governor-plan rejects unknown flag & non-numeric --output
+    assert!(!run_cli(&["governor-plan", "Compute 2 + 2", "--evil", "1"]).status.success());
+    assert!(!run_cli(&["governor-plan", "Compute 2 + 2", "--output", "nan"]).status.success());
+
+    // 3. governor-hybrid: positional TASK equal to "--cloud-authorized" MUST NOT authorize cloud!
+    let hyb = run_cli(&[
+        "governor-hybrid",
+        "--cloud-authorized",
+        "--scenario",
+        "legion-32",
+        "--mode",
+        "cloud-only",
+    ]);
+    assert!(
+        hyb.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&hyb.stderr)
+    );
+    let hyb_json = parse_stdout_json(&hyb);
+    assert_eq!(
+        hyb_json["cloud_authorized"].as_bool(),
+        Some(false),
+        "positional task '--cloud-authorized' must never flip cloud_authorized=true"
+    );
+
+    // 4. governor-hybrid rejects invalid --primary-verified and unknown flags
+    assert!(!run_cli(&[
+        "governor-hybrid",
+        "Compute 2 + 2",
+        "--primary-verified",
+        "maybe",
+    ])
+    .status
+    .success());
+    assert!(!run_cli(&["governor-hybrid", "Compute 2 + 2", "--evil", "1"]).status.success());
+}
