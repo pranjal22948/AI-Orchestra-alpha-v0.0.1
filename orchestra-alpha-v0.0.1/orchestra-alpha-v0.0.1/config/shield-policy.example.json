@@ -227,16 +227,16 @@
     },
     {
       "action": "shell.exec",
-      "effect": "allow",
-      "id": "allow-cargo-test",
-      "reason": "bounded locked local test run (unbounded cargo test requires approval)",
+      "effect": "ask",
+      "id": "ask-cargo-test",
+      "reason": "cargo test executes repository-controlled build.rs, proc-macros, and test binaries; requires approval",
       "resource": "cargo test --locked*"
     },
     {
       "action": "shell.exec",
-      "effect": "allow",
-      "id": "allow-cargo-check",
-      "reason": "bounded locked local compile check (unbounded cargo check requires approval)",
+      "effect": "ask",
+      "id": "ask-cargo-check",
+      "reason": "cargo check executes repository-controlled build.rs and proc-macros; requires approval",
       "resource": "cargo check --locked*"
     },
     {

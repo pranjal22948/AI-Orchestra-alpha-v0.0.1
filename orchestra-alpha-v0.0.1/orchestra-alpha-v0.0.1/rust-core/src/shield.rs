@@ -329,18 +329,18 @@ impl Policy {
                 "read-only git diff (unsafe flags gated above)",
             ),
             rule(
-                "allow-cargo-test",
+                "ask-cargo-test",
                 "shell.exec",
                 "cargo test --locked*",
-                Allow,
-                "bounded locked local test run (unbounded cargo test requires approval)",
+                Ask,
+                "cargo test executes repository-controlled build.rs, proc-macros, and test binaries; requires approval",
             ),
             rule(
-                "allow-cargo-check",
+                "ask-cargo-check",
                 "shell.exec",
                 "cargo check --locked*",
-                Allow,
-                "bounded locked local compile check (unbounded cargo check requires approval)",
+                Ask,
+                "cargo check executes repository-controlled build.rs and proc-macros; requires approval",
             ),
             rule(
                 "ask-other-shell",
@@ -2069,11 +2069,19 @@ mod tests {
     #[test]
     fn shell_and_network_rules_are_conservative() {
         let p = policy();
+        // SEC-04: Repository-controlled Cargo commands execute build.rs / proc-macros
+        // and must require explicit approval rather than auto-allow.
         assert_eq!(
             evaluate(&p, "shell.exec", "cargo test --locked")
                 .unwrap()
                 .effect,
-            Effect::Allow
+            Effect::Ask
+        );
+        assert_eq!(
+            evaluate(&p, "shell.exec", "cargo check --locked")
+                .unwrap()
+                .effect,
+            Effect::Ask
         );
         assert_eq!(
             evaluate(&p, "shell.exec", "git status --short")
