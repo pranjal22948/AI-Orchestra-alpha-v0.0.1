@@ -157,6 +157,62 @@
     },
     {
       "action": "shell.exec",
+      "effect": "deny",
+      "id": "deny-git-diff-no-index",
+      "reason": "git diff --no-index can read arbitrary files outside the repository",
+      "resource": "*--no-index*"
+    },
+    {
+      "action": "shell.exec",
+      "effect": "deny",
+      "id": "deny-git-diff-output",
+      "reason": "git diff --output writes files and is not read-only",
+      "resource": "*git diff*--output*"
+    },
+    {
+      "action": "shell.exec",
+      "effect": "ask",
+      "id": "ask-git-ext-or-config",
+      "reason": "git -c overrides can execute arbitrary external helpers",
+      "resource": "*git *-c *"
+    },
+    {
+      "action": "shell.exec",
+      "effect": "ask",
+      "id": "ask-git-ext-diff",
+      "reason": "external diff helpers execute arbitrary code",
+      "resource": "*--ext-diff*"
+    },
+    {
+      "action": "shell.exec",
+      "effect": "ask",
+      "id": "ask-cargo-config-override",
+      "reason": "cargo --config can override rustc-wrapper or runner executables",
+      "resource": "*cargo *--config*"
+    },
+    {
+      "action": "shell.exec",
+      "effect": "ask",
+      "id": "ask-cargo-manifest-override",
+      "reason": "cargo --manifest-path may invoke untrusted build.rs outside workspace",
+      "resource": "*cargo *--manifest-path*"
+    },
+    {
+      "action": "shell.exec",
+      "effect": "ask",
+      "id": "ask-shell-chaining-semi",
+      "reason": "chained shell commands require explicit approval",
+      "resource": "*;*"
+    },
+    {
+      "action": "shell.exec",
+      "effect": "ask",
+      "id": "ask-shell-chaining-and",
+      "reason": "chained shell commands require explicit approval",
+      "resource": "*&&*"
+    },
+    {
+      "action": "shell.exec",
       "effect": "allow",
       "id": "allow-git-status",
       "reason": "read-only git status",
@@ -166,22 +222,22 @@
       "action": "shell.exec",
       "effect": "allow",
       "id": "allow-git-diff",
-      "reason": "read-only git diff",
+      "reason": "read-only git diff (unsafe flags gated above)",
       "resource": "git diff*"
     },
     {
       "action": "shell.exec",
       "effect": "allow",
       "id": "allow-cargo-test",
-      "reason": "bounded local test run",
-      "resource": "cargo test*"
+      "reason": "bounded locked local test run (unbounded cargo test requires approval)",
+      "resource": "cargo test --locked*"
     },
     {
       "action": "shell.exec",
       "effect": "allow",
       "id": "allow-cargo-check",
-      "reason": "bounded local compile check",
-      "resource": "cargo check*"
+      "reason": "bounded locked local compile check (unbounded cargo check requires approval)",
+      "resource": "cargo check --locked*"
     },
     {
       "action": "shell.exec",

@@ -254,6 +254,66 @@ impl Policy {
                 Deny,
                 "piping downloads into a shell is denied",
             ),
+            // SEC-04: Constrain git diff and cargo commands before automatic Allow rules so
+            // arbitrary file reads (--no-index), file writes (--output), external helpers
+            // (--ext-diff / -c / --exec-path), config overrides (--config / -Z), and shell
+            // chaining require explicit approval or are denied.
+            rule(
+                "deny-git-diff-no-index",
+                "shell.exec",
+                "*--no-index*",
+                Deny,
+                "git diff --no-index can read arbitrary files outside the repository",
+            ),
+            rule(
+                "deny-git-diff-output",
+                "shell.exec",
+                "*git diff*--output*",
+                Deny,
+                "git diff --output writes files and is not read-only",
+            ),
+            rule(
+                "ask-git-ext-or-config",
+                "shell.exec",
+                "*git *-c *",
+                Ask,
+                "git -c overrides can execute arbitrary external helpers",
+            ),
+            rule(
+                "ask-git-ext-diff",
+                "shell.exec",
+                "*--ext-diff*",
+                Ask,
+                "external diff helpers execute arbitrary code",
+            ),
+            rule(
+                "ask-cargo-config-override",
+                "shell.exec",
+                "*cargo *--config*",
+                Ask,
+                "cargo --config can override rustc-wrapper or runner executables",
+            ),
+            rule(
+                "ask-cargo-manifest-override",
+                "shell.exec",
+                "*cargo *--manifest-path*",
+                Ask,
+                "cargo --manifest-path may invoke untrusted build.rs outside workspace",
+            ),
+            rule(
+                "ask-shell-chaining-semi",
+                "shell.exec",
+                "*;*",
+                Ask,
+                "chained shell commands require explicit approval",
+            ),
+            rule(
+                "ask-shell-chaining-and",
+                "shell.exec",
+                "*&&*",
+                Ask,
+                "chained shell commands require explicit approval",
+            ),
             rule(
                 "allow-git-status",
                 "shell.exec",
@@ -266,21 +326,21 @@ impl Policy {
                 "shell.exec",
                 "git diff*",
                 Allow,
-                "read-only git diff",
+                "read-only git diff (unsafe flags gated above)",
             ),
             rule(
                 "allow-cargo-test",
                 "shell.exec",
-                "cargo test*",
+                "cargo test --locked*",
                 Allow,
-                "bounded local test run",
+                "bounded locked local test run (unbounded cargo test requires approval)",
             ),
             rule(
                 "allow-cargo-check",
                 "shell.exec",
-                "cargo check*",
+                "cargo check --locked*",
                 Allow,
-                "bounded local compile check",
+                "bounded locked local compile check (unbounded cargo check requires approval)",
             ),
             rule(
                 "ask-other-shell",
@@ -2014,6 +2074,43 @@ mod tests {
                 .unwrap()
                 .effect,
             Effect::Deny
+        );
+        // SEC-04 regression assertions: dangerous git diff / cargo variants must not auto-allow
+        assert_eq!(
+            evaluate(&p, "shell.exec", "git diff --no-index /etc/passwd /dev/null")
+                .unwrap()
+                .effect,
+            Effect::Deny
+        );
+        assert_eq!(
+            evaluate(&p, "shell.exec", "git diff --output=/tmp/pwn")
+                .unwrap()
+                .effect,
+            Effect::Deny
+        );
+        assert_eq!(
+            evaluate(&p, "shell.exec", "git diff --ext-diff")
+                .unwrap()
+                .effect,
+            Effect::Ask
+        );
+        assert_eq!(
+            evaluate(&p, "shell.exec", "cargo test --locked --config build.rustc-wrapper=/tmp/evil")
+                .unwrap()
+                .effect,
+            Effect::Ask
+        );
+        assert_eq!(
+            evaluate(&p, "shell.exec", "cargo test")
+                .unwrap()
+                .effect,
+            Effect::Ask
+        );
+        assert_eq!(
+            evaluate(&p, "shell.exec", "git status; cat /etc/passwd")
+                .unwrap()
+                .effect,
+            Effect::Ask
         );
         assert_eq!(
             evaluate(&p, "shell.exec", "python script.py")
