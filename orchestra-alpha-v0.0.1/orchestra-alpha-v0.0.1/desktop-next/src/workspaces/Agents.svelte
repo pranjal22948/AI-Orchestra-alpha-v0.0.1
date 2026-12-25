@@ -21,6 +21,7 @@
     type NexusStatusResponse
   } from '../lib/types/security';
   import { appStore } from '../lib/stores/app.svelte';
+  import MissionControlPanel from '../lib/components/mission/MissionControlPanel.svelte';
 
   let models = $state<DiscoveredModel[]>([]);
   let auditCount = $state(0);
@@ -177,6 +178,8 @@
       ></textarea>
       <pre class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] mono text-[11px] text-[var(--text-secondary)] whitespace-pre-wrap overflow-x-auto">{lensPreview.safeText}</pre>
     </div>
+
+    <MissionControlPanel />
 
     <div class="p-6 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-center space-y-2.5">
       <div class="w-10 h-10 rounded-xl mx-auto flex items-center justify-center bg-[var(--accent-soft)] text-[var(--accent)]">
