@@ -6,25 +6,11 @@
 //! `memory_fabric.rs` while enforcing strict option boundaries via
 //! `cli_args::parse_cli_flags`.
 
-use crate::cli_args::{parse_cli_flags, ParsedCliFlags};
+use crate::cli_args::{parse_cli_flags, CliOutcome, ParsedCliFlags};
 use crate::{memory_fabric, storage};
-use serde_json::{json, Value};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
-
-pub(crate) struct StorageCliOutcome {
-    pub(crate) output: Value,
-    pub(crate) exit_code: i32,
-}
-
-impl StorageCliOutcome {
-    fn ok(output: Value) -> Self {
-        Self {
-            output,
-            exit_code: 0,
-        }
-    }
-}
 
 fn contains_personal_or_traversal_marker(val: &str) -> bool {
     let low = val.to_ascii_lowercase();
@@ -65,7 +51,7 @@ fn build_cache_key(parsed: &ParsedCliFlags, raw_context: &str) -> memory_fabric:
     }
 }
 
-pub(crate) fn run_storage_cli(a: &[String]) -> Result<StorageCliOutcome, String> {
+pub(crate) fn run_storage_cli(a: &[String]) -> Result<CliOutcome, String> {
     if a.len() < 2 {
         return Err("storage/memory-fabric requires a subcommand".to_string());
     }
@@ -76,7 +62,7 @@ pub(crate) fn run_storage_cli(a: &[String]) -> Result<StorageCliOutcome, String>
     }
 }
 
-fn run_storage_subcommand(a: &[String]) -> Result<StorageCliOutcome, String> {
+fn run_storage_subcommand(a: &[String]) -> Result<CliOutcome, String> {
     let allowed: &[&str] = match a[1].as_str() {
         "guard" => &["--config", "--op", "--path", "--required-bytes"],
         _ => &["--config"],
@@ -85,17 +71,17 @@ fn run_storage_subcommand(a: &[String]) -> Result<StorageCliOutcome, String> {
     let cfg_path = parsed.get("--config").map(PathBuf::from);
     let cfg = storage::StorageConfig::load_or_default(cfg_path.as_deref())?;
     match a[1].as_str() {
-        "status" => Ok(StorageCliOutcome::ok(storage::storage_status_json(&cfg))),
+        "status" => Ok(CliOutcome::ok(storage::storage_status_json(&cfg))),
         "init" => {
             let created = cfg.init_layout()?;
             let saved = cfg.save_atomic(cfg_path.as_deref())?;
-            Ok(StorageCliOutcome::ok(json!({
+            Ok(CliOutcome::ok(json!({
                 "initialized": true,
                 "created_dirs": created,
                 "config_path": saved.to_string_lossy(),
             })))
         }
-        "env" => Ok(StorageCliOutcome::ok(json!({
+        "env" => Ok(CliOutcome::ok(json!({
             "env_overrides": cfg.process_env_overrides(),
         }))),
         "guard" => {
@@ -107,18 +93,10 @@ fn run_storage_subcommand(a: &[String]) -> Result<StorageCliOutcome, String> {
                 .get("--path")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| cfg.data_root.clone());
-            let req: u64 = match parsed.get("--required-bytes") {
-                Some(raw) => raw.parse().map_err(|_| {
-                    "storage guard --required-bytes must be an unsigned integer".to_string()
-                })?,
-                None => 0,
-            };
+            let req = parsed.get_u64_or("--required-bytes", 0, "storage guard")?;
             let decision = storage::evaluate_volume_guard(&cfg, op, &target, req);
             let exit_code = if decision.allowed { 0 } else { 2 };
-            Ok(StorageCliOutcome {
-                output: decision.to_json(),
-                exit_code,
-            })
+            Ok(CliOutcome::with_exit(decision.to_json(), exit_code))
         }
         other => Err(format!(
             "unknown storage subcommand: {other} (expected status|init|env|guard)"
@@ -126,7 +104,7 @@ fn run_storage_subcommand(a: &[String]) -> Result<StorageCliOutcome, String> {
     }
 }
 
-fn run_memory_fabric_subcommand(a: &[String]) -> Result<StorageCliOutcome, String> {
+fn run_memory_fabric_subcommand(a: &[String]) -> Result<CliOutcome, String> {
     let (opt_slice, allowed): (&[String], &[&str]) = match a[1].as_str() {
         "status" | "evict" | "verify" => (&a[2..], &["--root", "--max-bytes", "--ttl-secs"]),
         "delete" if a.len() >= 3 => (&a[3..], &["--root", "--max-bytes", "--ttl-secs"]),
@@ -175,22 +153,12 @@ fn run_memory_fabric_subcommand(a: &[String]) -> Result<StorageCliOutcome, Strin
         .get("--root")
         .map(PathBuf::from)
         .unwrap_or_else(|| cfg.memory_fabric_dir.clone());
-    let max_bytes: u64 = match parsed.get("--max-bytes") {
-        Some(raw) => raw
-            .parse()
-            .map_err(|_| "memory-fabric --max-bytes must be an unsigned integer".to_string())?,
-        None => cfg.max_cache_bytes,
-    };
-    let ttl_secs: u64 = match parsed.get("--ttl-secs") {
-        Some(raw) => raw
-            .parse()
-            .map_err(|_| "memory-fabric --ttl-secs must be an unsigned integer".to_string())?,
-        None => cfg.cache_ttl_secs,
-    };
+    let max_bytes = parsed.get_u64_or("--max-bytes", cfg.max_cache_bytes, "memory-fabric")?;
+    let ttl_secs = parsed.get_u64_or("--ttl-secs", cfg.cache_ttl_secs, "memory-fabric")?;
     let mf = memory_fabric::MemoryFabric::new(root, max_bytes, ttl_secs);
     match a[1].as_str() {
-        "status" => Ok(StorageCliOutcome::ok(mf.status()?)),
-        "evict" => Ok(StorageCliOutcome::ok(mf.evict()?)),
+        "status" => Ok(CliOutcome::ok(mf.status()?)),
+        "evict" => Ok(CliOutcome::ok(mf.evict()?)),
         "verify" => {
             let v = mf.verify_all()?;
             let exit_code = if v["all_valid"].as_bool() == Some(true) {
@@ -198,14 +166,11 @@ fn run_memory_fabric_subcommand(a: &[String]) -> Result<StorageCliOutcome, Strin
             } else {
                 2
             };
-            Ok(StorageCliOutcome {
-                output: v,
-                exit_code,
-            })
+            Ok(CliOutcome::with_exit(v, exit_code))
         }
         "delete" if a.len() >= 3 => {
             let removed = mf.delete(&a[2])?;
-            Ok(StorageCliOutcome::ok(json!({
+            Ok(CliOutcome::ok(json!({
                 "deleted": removed,
                 "key_hash": a[2],
             })))
@@ -221,7 +186,7 @@ fn run_memory_fabric_subcommand(a: &[String]) -> Result<StorageCliOutcome, Strin
                 );
             }
             let key = build_cache_key(&parsed, &raw_context);
-            Ok(StorageCliOutcome::ok(mf.put(
+            Ok(CliOutcome::ok(mf.put(
                 &key,
                 text.as_bytes(),
                 Some(ttl_secs),
@@ -232,13 +197,13 @@ fn run_memory_fabric_subcommand(a: &[String]) -> Result<StorageCliOutcome, Strin
             let ctx = parsed.require("--context", "memory-fabric get")?;
             let key = build_cache_key(&parsed, &ctx);
             match mf.get(&key)? {
-                Some(bytes) => Ok(StorageCliOutcome::ok(json!({
+                Some(bytes) => Ok(CliOutcome::ok(json!({
                     "hit": true,
                     "key_hash": key.digest_hex(),
                     "size_bytes": bytes.len(),
                     "text": String::from_utf8_lossy(&bytes),
                 }))),
-                None => Ok(StorageCliOutcome::ok(json!({
+                None => Ok(CliOutcome::ok(json!({
                     "hit": false,
                     "key_hash": key.digest_hex(),
                 }))),

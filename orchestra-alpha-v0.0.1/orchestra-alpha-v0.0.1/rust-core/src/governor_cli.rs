@@ -5,26 +5,11 @@
 //! `cli_args::parse_cli_flags` while preserving JSON output schemas, exit codes,
 //! measured vs. simulated hardware distinctions, and cloud-authorization boundaries.
 
-use crate::cli_args::parse_cli_flags;
+use crate::cli_args::{parse_cli_flags, CliOutcome};
 use crate::{governor, hw_profile_from_telemetry, platform, resource, shield};
-use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-pub(crate) struct GovernorCliOutcome {
-    pub(crate) output: Value,
-    pub(crate) exit_code: i32,
-}
-
-impl GovernorCliOutcome {
-    fn ok(output: Value) -> Self {
-        Self {
-            output,
-            exit_code: 0,
-        }
-    }
-}
-
-pub(crate) fn run_governor_cli(a: &[String]) -> Result<GovernorCliOutcome, String> {
+pub(crate) fn run_governor_cli(a: &[String]) -> Result<CliOutcome, String> {
     if a.len() < 2 {
         return Err("governor command requires a positional TASK argument".to_string());
     }
@@ -41,12 +26,7 @@ pub(crate) fn run_governor_cli(a: &[String]) -> Result<GovernorCliOutcome, Strin
                 None => hw_profile_from_telemetry(&platform::hardware()),
             };
             let profile = parsed.get("--profile").unwrap_or_else(|| "balanced".into());
-            let base_output: u64 = match parsed.get("--output") {
-                Some(raw) => raw.parse().map_err(|_| {
-                    "governor-plan --output must be an unsigned integer".to_string()
-                })?,
-                None => 512,
-            };
+            let base_output = parsed.get_u64_or("--output", 512, "governor-plan")?;
             let loaded_model = parsed.get("--loaded-model");
             let out = governor::plan_governor(
                 &a[1],
@@ -56,7 +36,7 @@ pub(crate) fn run_governor_cli(a: &[String]) -> Result<GovernorCliOutcome, Strin
                 parsed.has("--reasoning-supported"),
                 loaded_model.as_deref(),
             )?;
-            Ok(GovernorCliOutcome::ok(out))
+            Ok(CliOutcome::ok(out))
         }
         "governor-run" => {
             let parsed = parse_cli_flags(
@@ -170,10 +150,7 @@ pub(crate) fn run_governor_cli(a: &[String]) -> Result<GovernorCliOutcome, Strin
             } else {
                 2
             };
-            Ok(GovernorCliOutcome {
-                output: out,
-                exit_code,
-            })
+            Ok(CliOutcome::with_exit(out, exit_code))
         }
         "governor-hybrid" => {
             let parsed = parse_cli_flags(
@@ -208,12 +185,7 @@ pub(crate) fn run_governor_cli(a: &[String]) -> Result<GovernorCliOutcome, Strin
                 "unknown --mode; use local-only, cloud-only, local-first, cloud-supervised-local, quality-first, or efficiency-first".to_string()
             })?;
             let profile = parsed.get("--profile").unwrap_or_else(|| "balanced".into());
-            let max_requests: u64 = match parsed.get("--max-requests") {
-                Some(raw) => raw.parse().map_err(|_| {
-                    "governor-hybrid --max-requests must be an unsigned integer".to_string()
-                })?,
-                None => 1,
-            };
+            let max_requests = parsed.get_u64_or("--max-requests", 1, "governor-hybrid")?;
             let cloud_authorized = parsed.has("--cloud-authorized");
             let primary_verified = match parsed.get("--primary-verified").as_deref() {
                 Some("true") => Some(true),
@@ -231,18 +203,8 @@ pub(crate) fn run_governor_cli(a: &[String]) -> Result<GovernorCliOutcome, Strin
             let supervisor_url = parsed.get("--supervisor-url");
             let supervisor_provider = parsed.get("--supervisor-provider");
             let supervisor_model = parsed.get("--supervisor-model");
-            let wait_ms: u64 = match parsed.get("--wait-ms") {
-                Some(raw) => raw.parse().map_err(|_| {
-                    "governor-hybrid --wait-ms must be an unsigned integer".to_string()
-                })?,
-                None => 15_000,
-            };
-            let timeout_ms: u64 = match parsed.get("--timeout-ms") {
-                Some(raw) => raw.parse().map_err(|_| {
-                    "governor-hybrid --timeout-ms must be an unsigned integer".to_string()
-                })?,
-                None => 30_000,
-            };
+            let wait_ms = parsed.get_u64_or("--wait-ms", 15_000, "governor-hybrid")?;
+            let timeout_ms = parsed.get_u64_or("--timeout-ms", 30_000, "governor-hybrid")?;
             let policy_loaded = match parsed.get("--policy") {
                 Some(p) => Some(shield::Policy::load(Path::new(&p))?),
                 None => None,
@@ -286,7 +248,7 @@ pub(crate) fn run_governor_cli(a: &[String]) -> Result<GovernorCliOutcome, Strin
                 primary,
                 supervisor,
             })?;
-            Ok(GovernorCliOutcome::ok(out))
+            Ok(CliOutcome::ok(out))
         }
         other => Err(format!("unknown governor CLI command: {other}")),
     }

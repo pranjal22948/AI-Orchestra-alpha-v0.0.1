@@ -4,7 +4,26 @@
 //! duplicate flags, unknown options, and missing option values so untrusted
 //! positional arguments (prompts, model names, paths) are never parsed as flags.
 
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+
+pub(crate) struct CliOutcome {
+    pub(crate) output: Value,
+    pub(crate) exit_code: i32,
+}
+
+impl CliOutcome {
+    pub(crate) fn ok(output: Value) -> Self {
+        Self {
+            output,
+            exit_code: 0,
+        }
+    }
+
+    pub(crate) fn with_exit(output: Value, exit_code: i32) -> Self {
+        Self { output, exit_code }
+    }
+}
 
 pub(crate) struct ParsedCliFlags {
     values: HashMap<String, String>,
@@ -24,6 +43,20 @@ impl ParsedCliFlags {
     pub(crate) fn require(&self, name: &str, context: &str) -> Result<String, String> {
         self.get(name)
             .ok_or_else(|| format!("{context} requires {name}"))
+    }
+
+    pub(crate) fn get_u64_or(
+        &self,
+        name: &str,
+        default: u64,
+        context: &str,
+    ) -> Result<u64, String> {
+        match self.get(name) {
+            Some(raw) => raw
+                .parse::<u64>()
+                .map_err(|_| format!("{context} {name} must be an unsigned integer")),
+            None => Ok(default),
+        }
     }
 
     pub(crate) fn has(&self, name: &str) -> bool {

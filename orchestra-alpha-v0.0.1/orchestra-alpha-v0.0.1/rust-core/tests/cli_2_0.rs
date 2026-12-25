@@ -1126,3 +1126,49 @@ fn planning_and_benchmark_cli_reject_unknown_and_malformed_flags() {
     assert!(!run_cli(&["tune", "/tmp", "--evil", "1"]).status.success());
     assert!(!run_cli(&["failure-memory", "/tmp", "--evil", "1"]).status.success());
 }
+
+#[test]
+fn sec04_exec_blocks_cargo_test_and_check_without_approval() {
+    let tmp = TempDir::new("orch-sec04-exec");
+    let db = tmp.path().join("approvals.db");
+
+    // Actual execution enforcement path must refuse cargo test --locked without an approval token
+    let out_test = run_cli(&[
+        "shield",
+        "exec",
+        "--approvals",
+        db.to_str().unwrap(),
+        "--cwd",
+        tmp.path().to_str().unwrap(),
+        "--",
+        "cargo",
+        "test",
+        "--locked",
+    ]);
+    assert!(
+        !out_test.status.success(),
+        "SEC-04: shield exec must not auto-execute cargo test --locked without approval"
+    );
+    let v_test = parse_stdout_json(&out_test);
+    assert_eq!(v_test["status"].as_str(), Some("approval_required"));
+
+    // Actual execution enforcement path must refuse cargo check --locked without an approval token
+    let out_check = run_cli(&[
+        "shield",
+        "exec",
+        "--approvals",
+        db.to_str().unwrap(),
+        "--cwd",
+        tmp.path().to_str().unwrap(),
+        "--",
+        "cargo",
+        "check",
+        "--locked",
+    ]);
+    assert!(
+        !out_check.status.success(),
+        "SEC-04: shield exec must not auto-execute cargo check --locked without approval"
+    );
+    let v_check = parse_stdout_json(&out_check);
+    assert_eq!(v_check["status"].as_str(), Some("approval_required"));
+}

@@ -5,48 +5,29 @@
 //! the explicit `--` boundary between Orchestra options and child-process `argv`
 //! for `shield approve` and `shield exec`.
 
-use crate::cli_args::parse_cli_flags;
+use crate::cli_args::{parse_cli_flags, CliOutcome};
 use crate::{enforce, shield, storage};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::path::{Path, PathBuf};
 
 const SHIELD_USAGE: &str = "usage: shield default-policy | shield evaluate ACTION RESOURCE [--policy FILE] [--actor NAME] [--audit FILE] | shield audit-verify AUDIT.jsonl | shield approve [flags] -- PROGRAM [ARGS...] | shield exec [flags] -- PROGRAM [ARGS...]";
 const APPROVE_EXEC_USAGE: &str = "usage: shield approve [--policy FILE] [--actor NAME] [--audit FILE] [--approvals DB] [--ttl-secs N] -- PROGRAM [ARGS...] | shield exec [--policy FILE] [--actor NAME] [--audit FILE] [--approvals DB] [--approval TOKEN] [--timeout-ms N] [--max-output-bytes N] [--cwd DIR] -- PROGRAM [ARGS...]";
 
-pub(crate) struct ShieldCliOutcome {
-    pub(crate) output: Value,
-    pub(crate) exit_code: i32,
-}
-
-impl ShieldCliOutcome {
-    fn ok(output: Value) -> Self {
-        Self {
-            output,
-            exit_code: 0,
-        }
-    }
-}
-
-pub(crate) fn run_shield_cli(a: &[String]) -> Result<ShieldCliOutcome, String> {
+pub(crate) fn run_shield_cli(a: &[String]) -> Result<CliOutcome, String> {
     if a.len() < 2 {
         return Err(SHIELD_USAGE.to_string());
     }
     match a[1].as_str() {
         "default-policy" => {
             let _ = parse_cli_flags(&a[2..], &[], &[])?;
-            Ok(ShieldCliOutcome::ok(
-                shield::Policy::default_policy().to_json(),
-            ))
+            Ok(CliOutcome::ok(shield::Policy::default_policy().to_json()))
         }
         "lint" if a.len() >= 3 => {
             let _ = parse_cli_flags(&a[3..], &[], &[])?;
             let policy = shield::Policy::load(Path::new(&a[2]))?;
             let report = shield::lint_policy(&policy);
             let ok = report["valid"].as_bool().unwrap_or(false);
-            Ok(ShieldCliOutcome {
-                output: report,
-                exit_code: if ok { 0 } else { 2 },
-            })
+            Ok(CliOutcome::with_exit(report, if ok { 0 } else { 2 }))
         }
         "evaluate" if a.len() >= 4 => {
             let parsed = parse_cli_flags(&a[4..], &["--policy", "--actor", "--audit"], &[])?;
@@ -61,13 +42,11 @@ pub(crate) fn run_shield_cli(a: &[String]) -> Result<ShieldCliOutcome, String> {
                 let entry = shield::append_audit(Path::new(&audit_path), &actor, &decision)?;
                 out["audit_entry"] = entry.to_json();
             }
-            Ok(ShieldCliOutcome::ok(out))
+            Ok(CliOutcome::ok(out))
         }
         "audit-verify" if a.len() >= 3 => {
             let _ = parse_cli_flags(&a[3..], &[], &[])?;
-            Ok(ShieldCliOutcome::ok(shield::verify_audit(Path::new(
-                &a[2],
-            ))?))
+            Ok(CliOutcome::ok(shield::verify_audit(Path::new(&a[2]))?))
         }
         "approval-request" => {
             let parsed = parse_cli_flags(
@@ -131,7 +110,7 @@ pub(crate) fn run_shield_cli(a: &[String]) -> Result<ShieldCliOutcome, String> {
                     content_sha256,
                 },
             )?;
-            Ok(ShieldCliOutcome::ok(rec.to_json()))
+            Ok(CliOutcome::ok(rec.to_json()))
         }
         "approval-resolve" => {
             let parsed = parse_cli_flags(
@@ -166,7 +145,7 @@ pub(crate) fn run_shield_cli(a: &[String]) -> Result<ShieldCliOutcome, String> {
                 &approver,
                 reason.as_deref(),
             )?;
-            Ok(ShieldCliOutcome::ok(out))
+            Ok(CliOutcome::ok(out))
         }
         "approval-list" => {
             let parsed = parse_cli_flags(&a[2..], &["--store"], &[])?;
@@ -175,9 +154,7 @@ pub(crate) fn run_shield_cli(a: &[String]) -> Result<ShieldCliOutcome, String> {
                 .get("--store")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| cfg.audit_dir.join("shield-approvals.json"));
-            Ok(ShieldCliOutcome::ok(shield::list_scoped_approvals(
-                &store_path,
-            )?))
+            Ok(CliOutcome::ok(shield::list_scoped_approvals(&store_path)?))
         }
         "approval-revoke" => {
             let parsed = parse_cli_flags(
@@ -201,7 +178,7 @@ pub(crate) fn run_shield_cli(a: &[String]) -> Result<ShieldCliOutcome, String> {
                 &actor,
                 reason.as_deref(),
             )?;
-            Ok(ShieldCliOutcome::ok(rec.to_json()))
+            Ok(CliOutcome::ok(rec.to_json()))
         }
         "approval-consume" => {
             let parsed = parse_cli_flags(
@@ -243,7 +220,7 @@ pub(crate) fn run_shield_cli(a: &[String]) -> Result<ShieldCliOutcome, String> {
                 content_sha256.as_deref(),
                 &nonce,
             )?;
-            Ok(ShieldCliOutcome::ok(rec.to_json()))
+            Ok(CliOutcome::ok(rec.to_json()))
         }
         "emergency-stop" => {
             let parsed = parse_cli_flags(
@@ -281,7 +258,7 @@ pub(crate) fn run_shield_cli(a: &[String]) -> Result<ShieldCliOutcome, String> {
             if let Some(obj) = out.as_object_mut() {
                 obj.insert("sqlite_approvals_revoked".into(), json!(sqlite_revoked));
             }
-            Ok(ShieldCliOutcome::ok(out))
+            Ok(CliOutcome::ok(out))
         }
         "approve" | "exec" => {
             let idx = a.iter().position(|s| s == "--");
@@ -324,12 +301,11 @@ pub(crate) fn run_shield_cli(a: &[String]) -> Result<ShieldCliOutcome, String> {
                 .unwrap_or_else(enforce::default_approvals_db);
             if a[1] == "approve" {
                 let actor = parsed.get("--actor").unwrap_or_else(|| "approver".into());
-                let ttl_secs = match parsed.get("--ttl-secs") {
-                    Some(raw) => raw.parse().map_err(|_| {
-                        "shield approve --ttl-secs must be an unsigned integer".to_string()
-                    })?,
-                    None => enforce::default_ttl_secs(),
-                };
+                let ttl_secs = parsed.get_u64_or(
+                    "--ttl-secs",
+                    enforce::default_ttl_secs(),
+                    "shield approve",
+                )?;
                 let req = enforce::ApproveRequest {
                     argv,
                     policy,
@@ -339,15 +315,14 @@ pub(crate) fn run_shield_cli(a: &[String]) -> Result<ShieldCliOutcome, String> {
                     ttl_secs,
                 };
                 let out = enforce::approve_request(&req).map_err(|e| e.to_string())?;
-                Ok(ShieldCliOutcome::ok(out))
+                Ok(CliOutcome::ok(out))
             } else {
                 let actor = parsed.get("--actor").unwrap_or_else(|| "cli".into());
-                let timeout_ms = match parsed.get("--timeout-ms") {
-                    Some(raw) => raw.parse().map_err(|_| {
-                        "shield exec --timeout-ms must be an unsigned integer".to_string()
-                    })?,
-                    None => enforce::default_timeout_ms(),
-                };
+                let timeout_ms = parsed.get_u64_or(
+                    "--timeout-ms",
+                    enforce::default_timeout_ms(),
+                    "shield exec",
+                )?;
                 let max_output_bytes = match parsed.get("--max-output-bytes") {
                     Some(raw) => raw.parse().map_err(|_| {
                         "shield exec --max-output-bytes must be an unsigned integer".to_string()
@@ -376,10 +351,7 @@ pub(crate) fn run_shield_cli(a: &[String]) -> Result<ShieldCliOutcome, String> {
                     "failed" => out["exit_code"].as_i64().unwrap_or(2) as i32,
                     _ => 2,
                 };
-                Ok(ShieldCliOutcome {
-                    output: out,
-                    exit_code,
-                })
+                Ok(CliOutcome::with_exit(out, exit_code))
             }
         }
         _ => Err(SHIELD_USAGE.to_string()),
