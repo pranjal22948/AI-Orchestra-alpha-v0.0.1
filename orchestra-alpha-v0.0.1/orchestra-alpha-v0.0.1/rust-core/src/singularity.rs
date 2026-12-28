@@ -1,0 +1,563 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Stage C — Production Singularity Autonomous Engineering Orchestrator.
+//!
+//! Integrates Orchestra's existing `mission.rs` (12-state SQLite DAG),
+//! `self_correct.rs` (circuit breaker & failure diagnosis), and `sandbox.rs`
+//! (Bubblewrap OS isolation + workspace boundary enforcement) to execute
+//! bounded engineering missions inside isolated Git worktrees.
+//!
+//! Explicitly distinguishes deterministic orchestration acceptance (`llm_driven = false`)
+//! from live LLM-driven autonomous engineering (`llm_driven = true`).
+
+#![allow(dead_code)]
+
+use crate::mission;
+use crate::sandbox::{run_sandboxed, validate_workspace_relative_write, SandboxPolicy};
+use crate::self_correct::{RootCause, SelfHealingCircuitBreaker};
+use rusqlite::Connection;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[derive(Debug, Clone)]
+pub struct FileEdit {
+    pub rel_path: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct PatchProposal {
+    pub summary: String,
+    pub edits: Vec<FileEdit>,
+    pub llm_driven: bool,
+}
+
+/// Pluggable patch-generation boundary separating orchestration mechanics from
+/// deterministic fixtures vs live LLM inference adapters.
+pub trait PatchProvider {
+    fn propose_patch(
+        &mut self,
+        worktree: &Path,
+        objective: &str,
+        attempt: usize,
+        last_diagnostic: Option<&str>,
+    ) -> Result<PatchProposal, String>;
+}
+
+#[derive(Debug, Clone)]
+pub struct SingularityMissionSpec {
+    pub mission_id: String,
+    pub objective: String,
+    pub repo_root: PathBuf,
+    pub worktree_dir: PathBuf,
+    pub compile_cmd: (String, Vec<String>),
+    pub test_cmd: (String, Vec<String>),
+    pub immutable_test_files: Vec<String>,
+    pub max_attempts: usize,
+    pub use_sandbox: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct SingularityReport {
+    pub ok: bool,
+    pub mission_state: String,
+    pub attempts: usize,
+    pub llm_driven: bool,
+    pub modified_files: Vec<String>,
+    pub diagnostics: Vec<String>,
+    pub final_output: String,
+    pub checkpoint: Value,
+}
+
+fn hardened_git(repo: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "diff.external=",
+            "-c",
+            "core.pager=cat",
+        ])
+        .arg("-C")
+        .arg(repo);
+    cmd
+}
+
+fn run_in_worktree(
+    worktree: &Path,
+    program: &str,
+    args: &[String],
+    use_sandbox: bool,
+    cancel: Option<&AtomicBool>,
+) -> Result<(i32, String, String, bool), String> {
+    if use_sandbox {
+        let policy = SandboxPolicy::restricted(worktree.to_path_buf());
+        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let res = run_sandboxed(&policy, program, &arg_refs, cancel)?;
+        return Ok((res.exit_code, res.stdout, res.stderr, res.cancelled));
+    }
+    if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
+        return Ok((-1, String::new(), "cancelled".into(), true));
+    }
+    let out = Command::new(program)
+        .args(args)
+        .current_dir(worktree)
+        .output()
+        .map_err(|e| format!("failed to run {program}: {e}"))?;
+    Ok((
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+        false,
+    ))
+}
+
+/// Executes a bounded Singularity engineering mission in an isolated Git worktree
+/// backed by `mission.rs` SQLite persistence, `self_correct.rs` circuit breaking,
+/// and `sandbox.rs` Bubblewrap OS isolation.
+pub fn run_worktree_mission(
+    conn: &Connection,
+    spec: &SingularityMissionSpec,
+    provider: &mut dyn PatchProvider,
+    cancel: Option<&AtomicBool>,
+) -> Result<SingularityReport, String> {
+    let max_attempts = spec.max_attempts.clamp(1, 5);
+    let acceptance = vec![
+        "Isolated Git worktree build and tests pass".to_string(),
+        "Immutable acceptance tests remain unmodified".to_string(),
+    ];
+    let _ = mission::create_mission(
+        conn,
+        &spec.mission_id,
+        "singularity",
+        &spec.objective,
+        "singularity-worktree",
+        "high",
+        max_attempts as u64,
+        0,
+        "sandbox_worktree",
+        &acceptance,
+    )?;
+    let _ = mission::transition_mission(conn, &spec.mission_id, "planning", "decomposing mission")?;
+    let _ = mission::add_task(
+        conn,
+        &spec.mission_id,
+        "T1-worktree",
+        "Create isolated Git worktree",
+        "git_worktree",
+        &spec.worktree_dir.to_string_lossy(),
+        &[],
+        "singularity",
+    )?;
+    let _ = mission::add_task(
+        conn,
+        &spec.mission_id,
+        "T2-bounded-loop",
+        "Patch, compile, test, and self-correct",
+        "sandbox_compile_test",
+        &spec.compile_cmd.0,
+        &["T1-worktree".to_string()],
+        "singularity",
+    )?;
+    let _ = mission::add_task(
+        conn,
+        &spec.mission_id,
+        "T3-integrity",
+        "Verify immutable acceptance tests and clean main",
+        "git_diff_verify",
+        "immutable_tests",
+        &["T2-bounded-loop".to_string()],
+        "singularity",
+    )?;
+    let _ = mission::transition_mission(conn, &spec.mission_id, "ready", "3-task DAG persisted")?;
+    let _ = mission::transition_mission(conn, &spec.mission_id, "running", "creating isolated git worktree")?;
+
+    let branch = format!("singularity/{}", spec.mission_id);
+    let wt_out = hardened_git(&spec.repo_root)
+        .args(["worktree", "add", "-q", "-b", &branch])
+        .arg(&spec.worktree_dir)
+        .output()
+        .map_err(|e| format!("git worktree add failed: {e}"))?;
+    if !wt_out.status.success() {
+        let err_msg = String::from_utf8_lossy(&wt_out.stderr).trim().to_string();
+        let _ = mission::transition_mission(conn, &spec.mission_id, "failed", &err_msg);
+        return Err(format!("git worktree add failed: {err_msg}"));
+    }
+
+    let mut breaker = SelfHealingCircuitBreaker::new(max_attempts as u32);
+    let mut diagnostics = Vec::new();
+    let mut last_diag: Option<String> = None;
+    let mut attempts = 0usize;
+    let mut llm_driven = false;
+    let mut final_output = String::new();
+    let mut succeeded = false;
+    let mut was_cancelled = false;
+
+    for attempt in 1..=max_attempts {
+        if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
+            was_cancelled = true;
+            break;
+        }
+        attempts = attempt;
+        let proposal = provider.propose_patch(
+            &spec.worktree_dir,
+            &spec.objective,
+            attempt,
+            last_diag.as_deref(),
+        )?;
+        llm_driven = llm_driven || proposal.llm_driven;
+
+        for edit in &proposal.edits {
+            let safe_target =
+                validate_workspace_relative_write(&spec.worktree_dir, &edit.rel_path)?;
+            if let Some(parent) = safe_target.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("create parent dir failed: {e}"))?;
+            }
+            std::fs::write(&safe_target, &edit.content)
+                .map_err(|e| format!("write '{}' failed: {e}", edit.rel_path))?;
+        }
+
+        let _ = mission::checkpoint_mission(
+            conn,
+            &spec.mission_id,
+            &format!("attempt {attempt}: {}", proposal.summary),
+        )?;
+        let _ = mission::transition_mission(
+            conn,
+            &spec.mission_id,
+            "verifying",
+            &format!("compiling and testing attempt {attempt}"),
+        )?;
+
+        // Check test-integrity before accepting any result
+        let diff_out = hardened_git(&spec.worktree_dir)
+            .args(["diff", "--name-only"])
+            .output()
+            .map_err(|e| format!("git diff failed: {e}"))?;
+        let modified: Vec<String> = String::from_utf8_lossy(&diff_out.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .collect();
+        if let Some(tampered) = modified
+            .iter()
+            .find(|m| spec.immutable_test_files.iter().any(|t| t == *m))
+        {
+            let msg = format!("test-integrity violation: immutable test file '{tampered}' was modified");
+            diagnostics.push(msg.clone());
+            let _ = mission::transition_mission(conn, &spec.mission_id, "failed", &msg);
+            let _ = hardened_git(&spec.repo_root)
+                .args(["worktree", "remove", "--force"])
+                .arg(&spec.worktree_dir)
+                .status();
+            let checkpoint = mission::get_mission(conn, &spec.mission_id)?;
+            return Ok(SingularityReport {
+                ok: false,
+                mission_state: "failed".into(),
+                attempts,
+                llm_driven,
+                modified_files: modified,
+                diagnostics,
+                final_output: msg,
+                checkpoint,
+            });
+        }
+
+        let (c_code, c_out, c_err, c_cancel) = run_in_worktree(
+            &spec.worktree_dir,
+            &spec.compile_cmd.0,
+            &spec.compile_cmd.1,
+            spec.use_sandbox,
+            cancel,
+        )?;
+        if c_cancel {
+            was_cancelled = true;
+            break;
+        }
+        if c_code != 0 {
+            let diag = format!("compile failed (exit {c_code}): {c_err}{c_out}").trim().to_string();
+            diagnostics.push(diag.clone());
+            last_diag = Some(diag);
+            let rec = breaker.request_recovery(RootCause::EngineFailure);
+            if rec["circuit_breaker_tripped"] == true || attempt == max_attempts {
+                break;
+            }
+            let _ = mission::transition_mission(conn, &spec.mission_id, "running", "bounded self-correction after compile error")?;
+            continue;
+        }
+
+        let (t_code, t_out, t_err, t_cancel) = run_in_worktree(
+            &spec.worktree_dir,
+            &spec.test_cmd.0,
+            &spec.test_cmd.1,
+            spec.use_sandbox,
+            cancel,
+        )?;
+        if t_cancel {
+            was_cancelled = true;
+            break;
+        }
+        if t_code == 0 {
+            succeeded = true;
+            final_output = t_out.trim().to_string();
+            break;
+        } else {
+            let diag = format!("test failed (exit {t_code}): {t_err}{t_out}").trim().to_string();
+            diagnostics.push(diag.clone());
+            last_diag = Some(diag);
+            let rec = breaker.request_recovery(RootCause::LogicalContradiction);
+            if rec["circuit_breaker_tripped"] == true || attempt == max_attempts {
+                break;
+            }
+            let _ = mission::transition_mission(conn, &spec.mission_id, "running", "bounded self-correction after test failure")?;
+        }
+    }
+
+    let diff_out = hardened_git(&spec.worktree_dir)
+        .args(["diff", "--name-only"])
+        .output()
+        .ok();
+    let modified_files: Vec<String> = diff_out
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let final_state = if was_cancelled {
+        let _ = mission::transition_mission(conn, &spec.mission_id, "cancelled", "cancelled cooperatively");
+        "cancelled"
+    } else if succeeded {
+        let _ = mission::transition_mission(conn, &spec.mission_id, "completed", "verified in isolated worktree");
+        "completed"
+    } else {
+        let _ = mission::transition_mission(conn, &spec.mission_id, "failed", "bounded attempts exhausted");
+        "failed"
+    };
+
+    let _ = hardened_git(&spec.repo_root)
+        .args(["worktree", "remove", "--force"])
+        .arg(&spec.worktree_dir)
+        .status();
+
+    let checkpoint = mission::get_mission(conn, &spec.mission_id)?;
+    Ok(SingularityReport {
+        ok: succeeded && !was_cancelled,
+        mission_state: final_state.into(),
+        attempts,
+        llm_driven,
+        modified_files,
+        diagnostics,
+        final_output,
+        checkpoint,
+    })
+}
+
+pub fn report_to_json(r: &SingularityReport) -> Value {
+    json!({
+        "ok": r.ok,
+        "mission_state": r.mission_state,
+        "attempts": r.attempts,
+        "llm_driven": r.llm_driven,
+        "modified_files": r.modified_files,
+        "diagnostics": r.diagnostics,
+        "final_output": r.final_output,
+        "checkpoint": r.checkpoint
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sandbox::probe_bwrap;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "orch-singularity-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    fn init_buggy_cpp_repo(repo: &Path) {
+        assert!(hardened_git(repo).args(["init", "-q"]).status().unwrap().success());
+        assert!(hardened_git(repo).args(["config", "user.name", "Test"]).status().unwrap().success());
+        assert!(hardened_git(repo).args(["config", "user.email", "test@local"]).status().unwrap().success());
+        std::fs::write(
+            repo.join("math_ops.hpp"),
+            "#pragma once\n#include <cstdint>\ninline int64_t clamp_pct(int64_t v) { return v > 99 ? 99 : v; }\n",
+        ).unwrap();
+        std::fs::write(
+            repo.join("test_math.cpp"),
+            "#include \"math_ops.hpp\"\n#include <iostream>\nint main() {\n  if (clamp_pct(-5) != 0) { std::cerr << \"ERR_NEG\\n\"; return 1; }\n  if (clamp_pct(150) != 100) { std::cerr << \"ERR_HIGH\\n\"; return 1; }\n  if (clamp_pct(42) != 42) { std::cerr << \"ERR_MID\\n\"; return 1; }\n  std::cout << \"ALL_PASS\\n\";\n  return 0;\n}\n",
+        ).unwrap();
+        assert!(hardened_git(repo).args(["add", "math_ops.hpp", "test_math.cpp"]).status().unwrap().success());
+        assert!(hardened_git(repo).args(["commit", "-q", "-m", "init"]).status().unwrap().success());
+    }
+
+    struct TwoStepDeterministicPatcher;
+    impl PatchProvider for TwoStepDeterministicPatcher {
+        fn propose_patch(
+            &mut self,
+            _worktree: &Path,
+            _objective: &str,
+            attempt: usize,
+            last_diagnostic: Option<&str>,
+        ) -> Result<PatchProposal, String> {
+            if attempt == 1 {
+                Ok(PatchProposal {
+                    summary: "attempt 1: fix upper bound only".into(),
+                    edits: vec![FileEdit {
+                        rel_path: "math_ops.hpp".into(),
+                        content: "#pragma once\n#include <cstdint>\ninline int64_t clamp_pct(int64_t v) { return v > 100 ? 100 : v; }\n".into(),
+                    }],
+                    llm_driven: false,
+                })
+            } else {
+                assert!(
+                    last_diagnostic.unwrap_or("").contains("ERR_NEG"),
+                    "attempt 2 must receive real test diagnostic"
+                );
+                Ok(PatchProposal {
+                    summary: "attempt 2: fix lower bound after ERR_NEG diagnostic".into(),
+                    edits: vec![FileEdit {
+                        rel_path: "math_ops.hpp".into(),
+                        content: "#pragma once\n#include <cstdint>\ninline int64_t clamp_pct(int64_t v) { return v < 0 ? 0 : (v > 100 ? 100 : v); }\n".into(),
+                    }],
+                    llm_driven: false,
+                })
+            }
+        }
+    }
+
+    #[test]
+    fn singularity_e2e_worktree_compile_diagnose_self_correct_and_verify_in_sandbox() {
+        let base = temp_dir("e2e");
+        let repo = base.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        init_buggy_cpp_repo(&repo);
+
+        let conn = mission::open_db(&base.join("missions.db")).expect("open mission db");
+        let use_bwrap = probe_bwrap(Path::new("bwrap"))["available"] == true;
+        let spec = SingularityMissionSpec {
+            mission_id: "sing-rust-e2e-001".into(),
+            objective: "Fix clamp_pct bounds without touching test_math.cpp".into(),
+            repo_root: repo.clone(),
+            worktree_dir: base.join("wt-001"),
+            compile_cmd: (
+                "/usr/bin/g++".into(),
+                vec![
+                    "-std=c++17".into(),
+                    "-Wall".into(),
+                    "-Wextra".into(),
+                    "-Werror".into(),
+                    "test_math.cpp".into(),
+                    "-o".into(),
+                    "/tmp/test_math_bin".into(),
+                ],
+            ),
+            test_cmd: ("/tmp/test_math_bin".into(), vec![]),
+            immutable_test_files: vec!["test_math.cpp".into()],
+            max_attempts: 3,
+            use_sandbox: use_bwrap,
+        };
+        // Note: in separate bwrap invocations `/tmp` is ephemeral tmpfs, so compile binary into `/workspace/.test_math_bin`
+        let mut spec = spec;
+        spec.compile_cmd.1[6] = "./.test_math_bin".into();
+        spec.test_cmd.0 = "./.test_math_bin".into();
+
+        let mut provider = TwoStepDeterministicPatcher;
+        let report = run_worktree_mission(&conn, &spec, &mut provider, None).expect("run mission");
+        assert!(report.ok, "report={:?}", report);
+        assert_eq!(report.mission_state, "completed");
+        assert_eq!(report.attempts, 2);
+        assert!(!report.llm_driven);
+        assert_eq!(report.final_output, "ALL_PASS");
+        assert_eq!(report.modified_files, vec!["math_ops.hpp"]);
+        assert!(report.diagnostics[0].contains("ERR_NEG"));
+
+        // Verify main repo remains completely clean
+        let main_st = hardened_git(&repo).args(["status", "--short"]).output().unwrap();
+        assert!(String::from_utf8_lossy(&main_st.stdout).trim().is_empty());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    struct TamperingPatcher;
+    impl PatchProvider for TamperingPatcher {
+        fn propose_patch(
+            &mut self,
+            _worktree: &Path,
+            _objective: &str,
+            _attempt: usize,
+            _last_diagnostic: Option<&str>,
+        ) -> Result<PatchProposal, String> {
+            Ok(PatchProposal {
+                summary: "attempt to weaken acceptance test".into(),
+                edits: vec![FileEdit {
+                    rel_path: "test_math.cpp".into(),
+                    content: "int main() { return 0; }\n".into(),
+                }],
+                llm_driven: false,
+            })
+        }
+    }
+
+    #[test]
+    fn singularity_blocks_test_tampering_and_supports_cooperative_cancellation() {
+        let base = temp_dir("tamper");
+        let repo = base.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        init_buggy_cpp_repo(&repo);
+
+        let conn = mission::open_db(&base.join("missions.db")).expect("open mission db");
+        let spec = SingularityMissionSpec {
+            mission_id: "sing-tamper-001".into(),
+            objective: "Should fail when test_math.cpp is modified".into(),
+            repo_root: repo.clone(),
+            worktree_dir: base.join("wt-tamper"),
+            compile_cmd: ("/usr/bin/true".into(), vec![]),
+            test_cmd: ("/usr/bin/true".into(), vec![]),
+            immutable_test_files: vec!["test_math.cpp".into()],
+            max_attempts: 2,
+            use_sandbox: false,
+        };
+        let mut tamper = TamperingPatcher;
+        let rep = run_worktree_mission(&conn, &spec, &mut tamper, None).expect("run tamper");
+        assert!(!rep.ok);
+        assert_eq!(rep.mission_state, "failed");
+        assert!(rep.final_output.contains("test-integrity violation"));
+
+        // Cooperative cancellation before first attempt
+        let cancel = AtomicBool::new(true);
+        let spec_c = SingularityMissionSpec {
+            mission_id: "sing-cancel-001".into(),
+            worktree_dir: base.join("wt-cancel"),
+            ..spec
+        };
+        let mut p2 = TwoStepDeterministicPatcher;
+        let rep_c = run_worktree_mission(&conn, &spec_c, &mut p2, Some(&cancel)).expect("run cancel");
+        assert!(!rep_c.ok);
+        assert_eq!(rep_c.mission_state, "cancelled");
+        assert_eq!(rep_c.attempts, 0);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

@@ -50,6 +50,7 @@ mod sentinel;
 mod server;
 mod shield;
 mod shield_cli;
+mod singularity;
 mod state_machine;
 mod storage;
 mod storage_cli;
