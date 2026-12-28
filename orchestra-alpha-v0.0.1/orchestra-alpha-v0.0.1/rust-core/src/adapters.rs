@@ -838,6 +838,14 @@ pub fn status(root: Option<&Path>, probe: bool, opencode_url: &str) -> Value {
         "endpoints": endpoints,
         "opencode_adapter": opencode_adapter_status(opencode_url, false, false),
         "openclaw_adapter": crate::openclaw::openclaw_status(None, false),
+        "basalt_adapter": if probe {
+            crate::basalt::probe_basalt(&crate::basalt::BasaltConfig::rtx5090_qwen4_nvfp4_target())
+        } else {
+            json!({"backend": "basalt", "probed": false, "fallback_backend": "llamacpp"})
+        },
+        "basalt_profiles": crate::basalt::operating_profiles_json(),
+        "sandbox": crate::sandbox::probe_bwrap(Path::new("bwrap")),
+        "heterogeneous": crate::basalt::probe_heterogeneous_devices(),
         "summary": {
             "detected_tools": detected_tools,
             "reachable_local_endpoints": reachable_endpoints,

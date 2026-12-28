@@ -26,6 +26,135 @@ use std::time::Duration;
 pub const DEFAULT_BASALT_ENDPOINT: &str = "http://127.0.0.1:8080";
 pub const MAX_BASALT_CONCURRENCY_CAP: usize = 16;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BasaltOperatingProfile {
+    Eco,
+    Balanced,
+    Performance,
+    Turbo,
+    Experimental,
+}
+
+impl BasaltOperatingProfile {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Eco => "eco",
+            Self::Balanced => "balanced",
+            Self::Performance => "performance",
+            Self::Turbo => "turbo",
+            Self::Experimental => "experimental",
+        }
+    }
+
+    pub fn target_concurrency(&self) -> usize {
+        match self {
+            Self::Eco => 1,
+            Self::Balanced => 2,
+            Self::Performance => 4,
+            Self::Turbo => 8,
+            Self::Experimental => 16,
+        }
+    }
+}
+
+pub fn operating_profiles_json() -> Value {
+    json!({
+        "target_hardware": "RTX 5090 Laptop (24GB GDDR7 VRAM, 64GB DDR5 RAM, native Linux)",
+        "primary_model_candidate": "Qwen4-35B-A3B-NVFP4.basalt",
+        "registered_agents_target": "32-64 (shared single resident model)",
+        "hardware_verified": false,
+        "profiles": [
+            {"id": "eco", "active_inference_requests": 1, "status": "design_target"},
+            {"id": "balanced", "active_inference_requests": 2, "status": "design_target"},
+            {"id": "performance", "active_inference_requests": 4, "status": "design_target"},
+            {"id": "turbo", "active_inference_requests": 8, "status": "experimental_target"},
+            {"id": "experimental", "active_inference_requests": 16, "status": "extended_benchmark_target"}
+        ]
+    })
+}
+
+/// Safe heterogeneous hardware capability probe separating device detection,
+/// runtime compatibility, and actual verified execution. Never claims NPU or
+/// GPU inference readiness merely because a device node exists.
+pub fn probe_heterogeneous_devices() -> Value {
+    let cpu_threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
+    let dri_render_nodes: Vec<String> = std::fs::read_dir("/dev/dri")
+        .ok()
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| n.starts_with("renderD"))
+                .collect()
+        })
+        .unwrap_or_default();
+    let accel_npu_nodes: Vec<String> = std::fs::read_dir("/dev/accel")
+        .ok()
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut vulkan_devices: Vec<Value> = Vec::new();
+    if let Ok(out) = Command::new("vulkaninfo").arg("--summary").output() {
+        if out.status.success() {
+            let text = String::from_utf8_lossy(&out.stdout);
+            let mut cur_api: Option<String> = None;
+            for line in text.lines() {
+                let t = line.trim();
+                if let Some(rest) = t.strip_prefix("apiVersion") {
+                    if let Some((_, val)) = rest.split_once('=') {
+                        cur_api = Some(val.trim().to_string());
+                    }
+                } else if let Some(rest) = t.strip_prefix("deviceName") {
+                    if let Some((_, val)) = rest.split_once('=') {
+                        vulkan_devices.push(json!({
+                            "name": val.trim(),
+                            "api_version": cur_api.clone(),
+                            "detected": true,
+                            "verified_inference": false
+                        }));
+                    }
+                }
+            }
+        }
+    }
+
+    let nvml_gpus = crate::nvml::sample();
+    let nvidia_cuda_detected = nvml_gpus
+        .as_ref()
+        .and_then(|v| v.as_array())
+        .is_some_and(|a| !a.is_empty());
+
+    json!({
+        "cpu": {
+            "detected": true,
+            "logical_threads": cpu_threads,
+            "runtime_compatible": true,
+            "verified_execution": true
+        },
+        "vulkan": {
+            "dri_render_nodes": dri_render_nodes,
+            "detected": !vulkan_devices.is_empty(),
+            "devices": vulkan_devices,
+            "verified_execution": false
+        },
+        "nvidia_cuda": {
+            "detected": nvidia_cuda_detected,
+            "verified_execution": false
+        },
+        "npu": {
+            "accel_nodes": accel_npu_nodes,
+            "detected": !accel_npu_nodes.is_empty(),
+            "runtime_compatible": false,
+            "verified_execution": false
+        }
+    })
+}
+
 #[derive(Debug, Clone)]
 pub struct BasaltConfig {
     pub endpoint: String,
@@ -60,6 +189,12 @@ impl BasaltConfig {
             vram_budget_mib: 22_528,
             ram_budget_mib: 49_152,
         }
+    }
+
+    pub fn for_rtx5090_profile(profile: BasaltOperatingProfile) -> Self {
+        let mut cfg = Self::rtx5090_qwen4_nvfp4_target();
+        cfg.max_concurrent_requests = profile.target_concurrency();
+        cfg
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -409,5 +544,27 @@ mod tests {
             "hello from basalt mock"
         );
         let _ = server.join();
+    }
+
+    #[test]
+    fn basalt_operating_profiles_and_heterogeneous_probe_are_honest() {
+        let profiles = operating_profiles_json();
+        assert_eq!(profiles["hardware_verified"], false);
+        assert_eq!(profiles["profiles"].as_array().unwrap().len(), 5);
+        assert_eq!(
+            BasaltConfig::for_rtx5090_profile(BasaltOperatingProfile::Eco).max_concurrent_requests,
+            1
+        );
+        assert_eq!(
+            BasaltConfig::for_rtx5090_profile(BasaltOperatingProfile::Experimental)
+                .max_concurrent_requests,
+            16
+        );
+        assert_eq!(BasaltOperatingProfile::Performance.as_str(), "performance");
+
+        let hetero = probe_heterogeneous_devices();
+        assert_eq!(hetero["cpu"]["detected"], true);
+        assert_eq!(hetero["npu"]["verified_execution"], false);
+        assert_eq!(hetero["vulkan"]["verified_execution"], false);
     }
 }
