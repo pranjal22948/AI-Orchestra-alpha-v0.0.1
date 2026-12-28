@@ -18,6 +18,8 @@
 | **Google Pixel 10 (`Tensor G5`)** | Orchestra Mobile APK (`v2.0.0-omega.9`) | **`191 ms` cold launch**, **`22.4 MB` APK** (`7/7` `.so` SHA-256 verified) | Release R8 build |
 | **Intel `i5-1235U` (`15 GiB RAM`, CachyOS)** | `rust-core` full regression suite (`5296a8e`) | **`250/250` PASS**, `0` warnings, live `bwrap 0.13.1` + `g++` worktree E2E | `rustc 1.89.0`, `-j 1`, `9.6–10 GiB` RAM available |
 | **Intel `i5-1235U` (`15 GiB RAM`, CachyOS)** | `singularity_e2e_acceptance.py` (`fb3c90a`) | **`732.4 ms`** non-mocked worktree E2E | Disposable Git repo, real compile/verify |
+| **Intel `i5-1235U` (`15 GiB RAM`, CachyOS)** | `asg017/sqlite-vec` (`04d28bd217`, `v0.1.10-alpha.4`) | **`188,088` B** `vec0.so`; **`31.16 ms`** (`1,000 × 384-d` insert); **`0.988 ms`** top-5 KNN | Compiled locally via `gcc -O2 -shared`; in-memory Python `sqlite3` `load_extension` |
+| **Intel `i5-1235U` (`15 GiB RAM`, CachyOS)** | `rust-core` Wave 0 (`shield exec --sandbox`) | **`251/251` PASS**, `0` warnings, `0` new deps | Live `bwrap 0.13.1` OS isolation in `shield_exec_sandbox_enforces_bwrap_os_isolation` |
 
 ## 2. External Published & Developer Evidence (Require Orchestra Reproduction on Target Hardware)
 

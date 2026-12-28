@@ -1,8 +1,8 @@
 {
   "branch": "orchestra-2.0-stabilization",
   "original_dev_branch": "orchestra-2.0-dev@a8ffa53",
-  "mission": "AI Orchestra Omega Infinity \u2014 Expanded Best-of-the-Best Global Technology Discovery",
-  "status": "BEST_OF_THE_BEST_RESEARCH_VERIFIED",
+  "mission": "AI Orchestra Omega Infinity \u2014 Master Source Code Acquisition & Wave 0 Closure",
+  "status": "ACQUISITION_WORKSPACE_AND_WAVE0_VERIFIED",
   "durable_workspace": "/home/rd/.gemini/antigravity/scratch/orchestra-work",
   "durable_rust_toolchain": "rustc 1.89.0 (/home/rd/.rustup, /home/rd/.cargo)",
   "latest_code_commits": [
@@ -12,7 +12,7 @@
     "5296a8e"
   ],
   "verified_baselines": {
-    "rust_core_tests": "250/250 (220 unit + 6 concurrency/GGUF + 5 challenger security + 19 CLI 2.0; 0 warnings; 0 new deps)",
+    "rust_core_tests": "251/251 (220 unit + 6 concurrency/GGUF + 5 challenger security + 20 CLI 2.0 incl. shield exec --sandbox; 0 warnings; 0 new deps)",
     "tauri_native_tests": "26/26 (Phase 7B.3)",
     "desktop_frontend_vitest": "187/187 (Phase 7B.3)",
     "android_jvm_tests": "62/62 across 9 suites (Phase 7C.3)",
@@ -38,5 +38,14 @@
     "actual_source_files_inspected": 23,
     "deep_source_trees_inspected": 12,
     "deliverables_count": 28
+  },
+  "source_acquisition": {
+    "workspace": "/home/rd/.gemini/antigravity/scratch/orchestra-acquisition",
+    "total_acquired_repositories": 20,
+    "newly_acquired_repositories": 18,
+    "newly_acquired_mib": 336.77,
+    "selected_component_bundles": 7,
+    "sqlite_vec_benchmark": "PASS (188,088 B vec0.so; 1000x384 insert 31.16ms; top-5 KNN 0.988ms)",
+    "wave0_closed": "PROD-WIRE-01 (shield exec --sandbox)"
   }
 }

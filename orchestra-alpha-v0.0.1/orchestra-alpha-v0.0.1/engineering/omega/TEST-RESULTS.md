@@ -1,3 +1,12 @@
+# Project Omega — Verified Test & Benchmark Results (Post-Master Source Acquisition)
+
+- **Rust Core (`orchestra-2.0-stabilization`):** **`251/251` PASS** (`220` unit + `6` concurrency/GGUF + `5` challenger security + `20` CLI 2.0 including live `shield_exec_sandbox_enforces_bwrap_os_isolation`, `0` warnings, `0` new deps).
+- **Acquired Component Compatibility (`sqlite-vec` `04d28bd217`):** **PASS** — `gcc -O2 -shared` produced `188,088` B `vec0.so`; live `1,000 × 384-d` insert in `31.16 ms`, top-5 KNN in `0.988 ms`.
+- **Tauri Native / Desktop:** `26/26` Tauri native + `187/187` Vitest (preserved baseline).
+- **Android:** `62/62` JVM + host C++ + `lintRelease --offline` 0 errors + `22.4 MB` APK (`7/7` `.so` SHA-256 verified).
+
+---
+
 # Project Omega — Physical Hardware Verification Results (`v2.0.0-omega.5`)
 
 - **Device:** Google Pixel 10 (`frankel_beta`, Tensor G5, `DEV/DP21.261204.009`, `sdk=37`, `preview_sdk=3802`)
