@@ -278,25 +278,31 @@ impl McpClient {
         }
     }
 
-    /// Fetch the server's tool list (`tools/list`) and remember tool names so
-    /// `call_tool` only invokes tools the server actually advertised.
+    /// Fetch the server's tool list (`tools/list`), enforce Unicode-tag hygiene
+    /// (stripping `U+E0000..=U+E007F` from descriptions and rejecting tagged
+    /// call contracts), and remember tool names so `call_tool` only invokes
+    /// advertised tools.
     pub fn list_tools(&mut self, timeout_ms: u64) -> std::result::Result<Vec<Value>, String> {
         let timeout = timeout_ms.clamp(100, MAX_TIMEOUT_MS);
         let resp = self.request("tools/list", json!({}), timeout)?;
-        let tools = resp
+        let raw_tools = resp
             .pointer("/result/tools")
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        let mut out = Vec::with_capacity(tools.len());
-        for t in &tools {
+        let mut out = Vec::with_capacity(raw_tools.len());
+        let mut sanitized_tools = Vec::with_capacity(raw_tools.len());
+        for mut t in raw_tools.into_iter().take(512) {
+            let stripped = sanitize_mcp_tool(&mut t)?;
             out.push(json!({
                 "name": t.get("name").cloned().unwrap_or(Value::Null),
                 "description_chars": t.get("description").and_then(Value::as_str).map(|s| s.chars().count()).unwrap_or(0),
                 "input_schema_present": t.get("inputSchema").is_some(),
+                "unicode_tags_stripped": stripped,
             }));
+            sanitized_tools.push(t);
         }
-        self.tools = tools.into_iter().take(512).collect();
+        self.tools = sanitized_tools;
         self.tool_list_changed = false;
         Ok(out)
     }
@@ -378,6 +384,74 @@ impl Drop for McpClient {
 /// Explicitly prioritizes Google Colab MCP's `newCellId` field, followed by
 /// `cell_id` and `cellId`. Intentionally refuses bare `id` keys so unrelated
 /// nested object/request/metadata IDs are never misselected.
+fn is_unicode_tag(c: char) -> bool {
+    ('\u{E0000}'..='\u{E007F}').contains(&c)
+}
+
+fn strip_unicode_tags_str(s: &str) -> (String, usize) {
+    let mut removed = 0usize;
+    let cleaned: String = s
+        .chars()
+        .filter(|&c| {
+            if is_unicode_tag(c) {
+                removed += 1;
+                false
+            } else {
+                true
+            }
+        })
+        .collect();
+    (cleaned, removed)
+}
+
+/// MCP Unicode-tag hygiene (Phase 7G.1 pattern):
+/// - Rejects invisible Unicode Tag characters (`U+E0000..=U+E007F`) inside
+///   call-contract identifiers (`name`, `inputSchema.properties` keys).
+/// - Strips them from descriptive text (`description`, `title`, `$comment`).
+pub fn sanitize_mcp_tool(tool: &mut Value) -> std::result::Result<usize, String> {
+    let Some(obj) = tool.as_object_mut() else {
+        return Err("malformed MCP tool entry: expected JSON object".into());
+    };
+    if let Some(name) = obj.get("name").and_then(Value::as_str) {
+        if name.chars().any(is_unicode_tag) {
+            return Err("MCP tool contract rejected: Unicode Tag character in tool name".into());
+        }
+    }
+    let mut total_stripped = 0usize;
+    for key in ["description", "title", "$comment"] {
+        if let Some(s) = obj.get(key).and_then(Value::as_str) {
+            let (cleaned, n) = strip_unicode_tags_str(s);
+            if n > 0 {
+                obj.insert(key.to_string(), Value::String(cleaned));
+                total_stripped += n;
+            }
+        }
+    }
+    if let Some(schema) = obj.get_mut("inputSchema").and_then(Value::as_object_mut) {
+        if let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut) {
+            for (k, v) in props.iter_mut() {
+                if k.chars().any(is_unicode_tag) {
+                    return Err(
+                        "MCP tool contract rejected: Unicode Tag character in argument name".into(),
+                    );
+                }
+                if let Some(pobj) = v.as_object_mut() {
+                    for dkey in ["description", "title", "$comment"] {
+                        if let Some(s) = pobj.get(dkey).and_then(Value::as_str) {
+                            let (cleaned, n) = strip_unicode_tags_str(s);
+                            if n > 0 {
+                                pobj.insert(dkey.to_string(), Value::String(cleaned));
+                                total_stripped += n;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(total_stripped)
+}
+
 pub fn extract_cell_id(value: &Value) -> Option<String> {
     fn valid_id(raw: &str) -> Option<String> {
         let t = raw.trim();
@@ -730,5 +804,43 @@ for line in sys.stdin:
             "executed:colab-new-cell-99"
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mcp_tool_unicode_tag_sanitization_strips_descriptions_and_rejects_tagged_contracts() {
+        let mut cleanable = json!({
+            "name": "search_docs",
+            "description": "Find docs\u{E0001}\u{E0041} safely",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Query\u{E007F} text"}
+                }
+            }
+        });
+        let stripped = sanitize_mcp_tool(&mut cleanable).expect("descriptive tags should be stripped");
+        assert_eq!(stripped, 3);
+        assert_eq!(cleanable["description"], "Find docs safely");
+        assert_eq!(
+            cleanable["inputSchema"]["properties"]["query"]["description"],
+            "Query text"
+        );
+
+        let mut bad_name = json!({
+            "name": "run\u{E0001}_tool",
+            "description": "normal"
+        });
+        assert!(sanitize_mcp_tool(&mut bad_name).is_err());
+
+        let mut bad_arg = json!({
+            "name": "safe_name",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "arg\u{E0020}": {"type": "string"}
+                }
+            }
+        });
+        assert!(sanitize_mcp_tool(&mut bad_arg).is_err());
     }
 }

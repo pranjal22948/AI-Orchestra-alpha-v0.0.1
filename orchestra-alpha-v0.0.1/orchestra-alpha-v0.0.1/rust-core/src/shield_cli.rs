@@ -22,6 +22,10 @@ pub(crate) fn run_shield_cli(a: &[String]) -> Result<CliOutcome, String> {
             let _ = parse_cli_flags(&a[2..], &[], &[])?;
             Ok(CliOutcome::ok(shield::Policy::default_policy().to_json()))
         }
+        "sandbox-probe" => {
+            let _ = parse_cli_flags(&a[2..], &[], &[])?;
+            Ok(CliOutcome::ok(crate::sandbox::probe_bwrap(Path::new("bwrap"))))
+        }
         "lint" if a.len() >= 3 => {
             let _ = parse_cli_flags(&a[3..], &[], &[])?;
             let policy = shield::Policy::load(Path::new(&a[2]))?;
