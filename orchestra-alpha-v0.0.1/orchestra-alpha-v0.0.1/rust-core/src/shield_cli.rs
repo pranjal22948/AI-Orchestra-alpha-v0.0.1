@@ -293,7 +293,8 @@ pub(crate) fn run_shield_cli(a: &[String]) -> Result<CliOutcome, String> {
                     "--cwd",
                 ]
             };
-            let parsed = parse_cli_flags(&before[2..], allowed, &[])?;
+            let bool_flags: &[&str] = if a[1] == "exec" { &["--sandbox"] } else { &[] };
+            let parsed = parse_cli_flags(&before[2..], allowed, bool_flags)?;
             let policy = match parsed.get("--policy") {
                 Some(p) => shield::Policy::load(Path::new(&p))?,
                 None => shield::Policy::default_policy(),
@@ -347,7 +348,8 @@ pub(crate) fn run_shield_cli(a: &[String]) -> Result<CliOutcome, String> {
                     max_output_bytes,
                     cwd,
                 };
-                let out = enforce::exec_request(&req).map_err(|e| e.to_string())?;
+                let out = enforce::exec_request_with_sandbox(&req, parsed.has("--sandbox"))
+                    .map_err(|e| e.to_string())?;
                 let status = out["status"].as_str().unwrap_or("");
                 let exit_code: i32 = match status {
                     "success" => 0,

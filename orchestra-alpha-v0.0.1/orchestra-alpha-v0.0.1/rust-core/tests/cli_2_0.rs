@@ -1197,3 +1197,54 @@ fn production_cli_exposes_sandbox_probe_basalt_and_heterogeneous_status() {
     assert_eq!(ad_json["heterogeneous"]["npu"]["verified_execution"], false);
     assert!(ad_json["sandbox"]["available"].is_boolean());
 }
+
+#[test]
+fn shield_exec_sandbox_enforces_bwrap_os_isolation() {
+    let probe = parse_stdout_json(&run_cli(&["shield", "sandbox-probe"]));
+    if probe["available"] != true {
+        return; // host without unprivileged bwrap
+    }
+    let tmp = TempDir::new("orch-cli-shield-bwrap");
+    let db = tmp.path().join("approvals.db");
+    let policy = tmp.path().join("allow-echo.json");
+    std::fs::write(
+        &policy,
+        serde_json::to_string_pretty(&serde_json::json!({
+            "version": 1,
+            "default_effect": "deny",
+            "rules": [
+                { "id": "allow-echo", "effect": "allow", "action": "shell.exec", "resource": "*echo*", "reason": "test sandbox" }
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let out = run_cli(&[
+        "shield",
+        "exec",
+        "--sandbox",
+        "--policy",
+        policy.to_str().unwrap(),
+        "--approvals",
+        db.to_str().unwrap(),
+        "--cwd",
+        tmp.path().to_str().unwrap(),
+        "--",
+        "/usr/bin/echo",
+        "orchestra-bwrap-verified",
+    ]);
+    assert!(
+        out.status.success(),
+        "shield exec --sandbox failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v = parse_stdout_json(&out);
+    assert_eq!(v["executed"], true);
+    assert_eq!(v["sandboxed"], true);
+    assert_eq!(v["status"], "success");
+    assert!(v["stdout"]
+        .as_str()
+        .unwrap_or("")
+        .contains("orchestra-bwrap-verified"));
+}

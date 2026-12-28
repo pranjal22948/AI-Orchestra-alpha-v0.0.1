@@ -761,6 +761,12 @@ fn refusal(out: Value) -> Result<Value> {
 /// Evaluate policy and (for `ask`) require a valid single-use approval token,
 /// then execute the literal argv under timeout/output bounds.
 pub fn exec_request(req: &ExecRequest) -> Result<Value> {
+    exec_request_with_sandbox(req, false)
+}
+
+/// Evaluate policy and approvals, optionally wrapping the authorized child
+/// process in Orchestra's fail-closed Bubblewrap (`bwrap`) OS sandbox (`PROD-WIRE-01`).
+pub fn exec_request_with_sandbox(req: &ExecRequest, use_sandbox: bool) -> Result<Value> {
     let argv = &req.argv;
     if argv.is_empty() {
         return Err(err("shield exec requires a command after `--`"));
@@ -917,7 +923,55 @@ pub fn exec_request(req: &ExecRequest) -> Result<Value> {
             resolved.name, resolved.interpreter, authorization, timeout_ms
         ),
     );
-    let run = run_literal_argv(&resolved.path, &argv[1..], &cwd, timeout_ms, max_out);
+    let run = if use_sandbox {
+        let mut sp = crate::sandbox::SandboxPolicy::restricted(cwd.clone());
+        sp.timeout_ms = timeout_ms;
+        sp.max_output_bytes = max_out;
+        let cancel = AtomicBool::new(false);
+        let prog_str = resolved.path.to_string_lossy().to_string();
+        let arg_refs: Vec<&str> = argv[1..].iter().map(String::as_str).collect();
+        match crate::sandbox::run_sandboxed(&sp, &prog_str, &arg_refs, Some(&cancel)) {
+            Ok(sr) => {
+                let status = if sr.timed_out {
+                    "timed_out"
+                } else if sr.success() {
+                    "success"
+                } else {
+                    "failed"
+                };
+                let stdout_redacted = shield::redact_sensitive(&sr.stdout);
+                let stderr_redacted = shield::redact_sensitive(&sr.stderr);
+                RawExecResult {
+                    status: status.into(),
+                    exit_code: Some(sr.exit_code),
+                    timed_out: sr.timed_out,
+                    duration_ms: sr.duration_ms,
+                    stdout_bytes: stdout_redacted.len() as u64,
+                    stderr_bytes: stderr_redacted.len() as u64,
+                    stdout: stdout_redacted,
+                    stderr: stderr_redacted,
+                    stdout_truncated: sr.stdout_truncated,
+                    stderr_truncated: sr.stderr_truncated,
+                    error: None,
+                }
+            }
+            Err(e) => RawExecResult {
+                status: "spawn_failed".into(),
+                exit_code: None,
+                timed_out: false,
+                duration_ms: 0,
+                stdout: String::new(),
+                stderr: String::new(),
+                stdout_bytes: 0,
+                stderr_bytes: 0,
+                stdout_truncated: false,
+                stderr_truncated: false,
+                error: Some(format!("sandbox fail-closed: {e}")),
+            },
+        }
+    } else {
+        run_literal_argv(&resolved.path, &argv[1..], &cwd, timeout_ms, max_out)
+    };
     let detail = format!(
         "program={} status={} exit_code={:?} duration_ms={} stdout_bytes={} stderr_bytes={} stdout_truncated={} stderr_truncated={}",
         resolved.name,
@@ -940,6 +994,7 @@ pub fn exec_request(req: &ExecRequest) -> Result<Value> {
     let executed = run.status != "spawn_failed";
     Ok(json!({
         "executed": executed,
+        "sandboxed": use_sandbox,
         "status": run.status,
         "reason": decision.reason,
         "decision": decision.to_json(),
