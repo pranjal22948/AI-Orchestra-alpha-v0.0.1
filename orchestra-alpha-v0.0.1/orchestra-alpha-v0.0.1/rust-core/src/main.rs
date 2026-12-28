@@ -5,6 +5,7 @@ mod advisor;
 mod aie;
 mod apple_silicon;
 mod automation;
+mod basalt;
 mod calibration;
 mod cascade;
 mod cli_args;
