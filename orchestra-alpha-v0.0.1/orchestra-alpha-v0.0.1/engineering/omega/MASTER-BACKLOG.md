@@ -23,3 +23,21 @@
 | **Stage I** | **P1** | Desktop & Android product consolidation + Observatory real telemetry + Benchmarking | **PARTIALLY IMPLEMENTED** (10 desktop workspaces, 187 Vitest tests; live GPU/NPU telemetry hardware-gated) |
 | **Stage J** | **P2** | Multimodal intelligence (CameraX/OCR, screen intelligence, document understanding) & RTX 5090 optimization | **MISSING / BLOCKED BY HARDWARE** |
 | **Stage K** | **P2** | Production readiness, reproducible cross-platform builds & release engineering | **PARTIALLY IMPLEMENTED** |
+
+## Global Technology Discovery & Acquisition Roadmap (Post-`5296a8e` Audit)
+> Canonical source: `engineering/research/GLOBAL-TECHNOLOGY-REGISTRY.md`, `TECHNOLOGY-REGISTRY.json`, and `SOURCE-ACQUISITION-MATRIX.md` (`119` unique technologies evaluated across Categories A–T; `117` repos SHA-verified; `56` license/manifest audits; `12` deep source-tree inspections).
+
+| Order | ID | Priority | Target Acquisition / Integration | Target Subsystem | Status |
+|---:|---|---|---|---|---|
+| 1 | `ACQ-01` | **P0** | Wire `sandbox.rs` (`bwrap`) into `shield exec` + integrate `pydantic/monty` (`14ddf4b87f`, MIT) | `rust-core/src/sandbox.rs`, `enforce.rs` | **READY** |
+| 2 | `ACQ-02` | **P0** | Link `asg017/sqlite-vec` (`04d28bd217`, Apache-2.0/MIT) into `rusqlite` & Android SQLite | `vex.rs`, `memory_fabric.rs`, `LocalMemoryDb` | **READY** |
+| 3 | `ACQ-03` | **P0** | Integrate `VirusTotal/yara-x` (`4d30e6e62e`, BSD-3) + `NVIDIA/SkillSpector` (`01e8c1d51f`, Apache-2.0) rules | `rust-core/src/shield.rs` (Skill Shield) | **READY** |
+| 4 | `ACQ-04` | **P0** | Unified offline voice: `sherpa-onnx` + `Moonshine` + `Kokoro-82M` + `Silero VAD` (replaces GPL `Piper`) | Desktop + Android Voice (Stage E) | **READY (Needs Model Approval)** |
+| 5 | `ACQ-05` | **P0** | `tree-sitter` + Aider RepoMap + Goose Phase 7G.2 `StructuredSummary` + `Ponytail` YAGNI gate | `context.rs`, `singularity.rs` | **READY** |
+| 6 | `ACQ-06` | **P0** | Selective Kotlin `AccessibilityService` adaptation from `notef-neighbor/musedive-android` (`7aceac2de2`, Apache-2.0) | `mobile-android` (strip Meta relay, add Shield overlay) | **READY** |
+| 7 | `ACQ-07` | **P0** | `n0-computer/iroh` (`8c8b4be4f9`, Apache-2.0/MIT) encrypted P2P QUIC transport | `rust-core/src/relay.rs` (Stage H) | **READY** |
+| 8 | `ACQ-08` | **P0** | `google-research/harness2` (`6868817518`) Propose–Probe–Compose + `1jehuang/jcode` patterns + `Harbor` eval | `singularity.rs`, `self_correct.rs` | **READY** |
+| 9 | `ACQ-09` | **P0** | Evaluate `google-ai-edge/LiteRT-LM` (`fc17a81321`, Apache-2.0) on Pixel 10 GPU/NPU | `mobile-android` (`NanoFusionEngine`) | **DEFERRED (Pixel 10 USB)** |
+| 10 | `ACQ-10` | **P1** | `cedar-policy/cedar` + `proptest` + `kani` + `cargo-mutants` + `hotpath` + `mold` | `rust-core` security & perf verification | **READY** |
+| 11 | `ACQ-11` | **P1** | `NVIDIA/hyperflare-inference` (`73a95ac8c2`, Apache-2.0) vs `Basalt` head-to-head on RTX 5090 Laptop | `rust-core/src/basalt.rs`, `adapters.rs` | **DEFERRED (RTX 5090 HW)** |
+| 12 | `ACQ-12` | **P1** | Orchestra Technology Scout + `Trafilatura` + `Docling` + `GLiNER` + `Graphiti` bi-temporal SQLite KG | Web Intelligence Engine | **DESIGNED (`WEB-INTELLIGENCE-RESEARCH.md`)** |
