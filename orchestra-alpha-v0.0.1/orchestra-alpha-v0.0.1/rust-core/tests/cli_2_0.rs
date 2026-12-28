@@ -1172,3 +1172,28 @@ fn sec04_exec_blocks_cargo_test_and_check_without_approval() {
     let v_check = parse_stdout_json(&out_check);
     assert_eq!(v_check["status"].as_str(), Some("approval_required"));
 }
+
+#[test]
+fn production_cli_exposes_sandbox_probe_basalt_and_heterogeneous_status() {
+    let sb = run_cli(&["shield", "sandbox-probe"]);
+    assert!(
+        sb.status.success(),
+        "shield sandbox-probe failed: {}",
+        String::from_utf8_lossy(&sb.stderr)
+    );
+    let sb_json = parse_stdout_json(&sb);
+    assert!(sb_json["available"].is_boolean());
+
+    let ad = run_cli(&["adapters", "status"]);
+    assert!(
+        ad.status.success(),
+        "adapters status failed: {}",
+        String::from_utf8_lossy(&ad.stderr)
+    );
+    let ad_json = parse_stdout_json(&ad);
+    assert_eq!(ad_json["basalt_adapter"]["backend"], "basalt");
+    assert_eq!(ad_json["basalt_profiles"]["hardware_verified"], false);
+    assert_eq!(ad_json["heterogeneous"]["cpu"]["detected"], true);
+    assert_eq!(ad_json["heterogeneous"]["npu"]["verified_execution"], false);
+    assert!(ad_json["sandbox"]["available"].is_boolean());
+}

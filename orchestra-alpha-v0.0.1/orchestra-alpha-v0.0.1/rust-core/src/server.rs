@@ -425,6 +425,54 @@ fn handle_request(
             let res = resource_provider();
             (200, "OK", res)
         }
+        ("GET", "/api/observatory") => {
+            let active_jobs = guard
+                .jobs
+                .values()
+                .filter(|j| j.status == "queued" || j.status == "running")
+                .count();
+            let active_streams = guard.active_streams.len();
+            drop(guard);
+            let resources = resource_provider();
+            let db = storage::StorageConfig::default_platform()
+                .data_root
+                .join("missions.db");
+            let missions_count = mission::open_db(&db)
+                .and_then(|c| mission::list_missions(&c, 200))
+                .map(|m| m.len())
+                .unwrap_or(0);
+            let basalt_probe = crate::basalt::probe_basalt(
+                &crate::basalt::BasaltConfig::rtx5090_qwen4_nvfp4_target(),
+            );
+            let sandbox_probe = crate::sandbox::probe_bwrap(std::path::Path::new("bwrap"));
+            let hetero = crate::basalt::probe_heterogeneous_devices();
+            let mut unavailable = vec![
+                "dflash2_acceptance_rate",
+                "gpu_wattage_watts",
+                "cpu_package_power_watts",
+                "npu_utilization_pct",
+            ];
+            if basalt_probe["telemetry_available"] != true {
+                unavailable.push("basalt_kv_cache_consumption");
+                unavailable.push("basalt_prefill_decode_tps");
+            }
+            (
+                200,
+                "OK",
+                json!({
+                    "observatory": "orchestra-observatory/2.0",
+                    "resources": resources,
+                    "active_jobs": active_jobs,
+                    "active_streams": active_streams,
+                    "missions_count": missions_count,
+                    "sandbox": sandbox_probe,
+                    "basalt": basalt_probe,
+                    "basalt_profiles": crate::basalt::operating_profiles_json(),
+                    "heterogeneous": hetero,
+                    "unavailable_metrics": unavailable
+                }),
+            )
+        }
         ("POST", "/api/cancel") => {
             let target_stream = serde_json::from_slice::<Value>(&req.body)
                 .ok()
