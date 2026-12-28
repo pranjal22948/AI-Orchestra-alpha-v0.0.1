@@ -1,20 +1,25 @@
-# Project Omega — Master Backlog (Verified Status)
+# Project Omega — Reconciled Master Backlog (Post-Phase 7C.3)
 
-| ID | Wave | Task | Status | Evidence / Notes |
+> **Authoritative Branch:** `orchestra-2.0-stabilization` (`c7cdc76` baseline; `orchestra-2.0-dev` @ `a8ffa53` untouched)
+> **Full-History Recovery Bundle:** `/home/rd/Downloads/orchestra-full-history-recovery-20261228/orchestra-full-history-c7cdc76.bundle` (`SHA-256: 27182ceec9aab0fa579183376e4e6629a62c6009fdf3b0601bf44faedda4c4c5`, clone-verified OK)
+
+## Completed Stabilisation & Foundation Milestones
+| ID | Track | Task | Status | Verified Evidence |
 |---|---|---|---|---|
-| OMG-01 | 1–2 | Offline `VoiceEngine` (`TTS` + `SpeechRecognizer`) + `JarvisOrb` | **Built (UI verified)** | `p10-jarvis1-orb.png`; airplane-mode human speech E2E pending |
-| OMG-02 | 3 | Self-contained in-process `llama.cpp` JNI CPU (`6t`, ZERO ADB, ZERO `llama-server`) | **LIVE VERIFIED (`omega.5`)** | `p10-omega5-inprocess-jni-success.png` (`621 ms` load, `ttft=272 ms`, `812 ms` / `17 tok`, `771.3 MiB` PSS, `27.9°C`) |
-| OMG-03 | 4 | Vulkan GPU (`libggml-vulkan.so` on PowerVR DXT-48-1536) | **Root-caused (`UNSUPPORTED`)** | `omega.3` caught `vk::Device::createComputePipeline: ErrorUnknown`; safely quarantined via `GGML_VK_VISIBLE_DEVICES=-1` |
-| OMG-04 | 5 | `AdaptiveCpuScheduler` (`1P+5M+2E -> 6t`) + 11-mode Governor | **Verified** | `p10-jarvis1-compute-lab.png`; unsupported GPU slider disabled |
-| OMG-05 | 7 | `VoiceInteractionService` + `VoiceInteractionSessionService` + `RoleManager` | **Built (`omega.2`)** | User opt-in default assistant only (`supportsLaunchVoiceAssistFromKeyguard=false`) |
-| OMG-06 | 8 | Interactive SQLite FTS5 Memory Manager (Add/Search/Delete/Export) + `HorizonDreamEngine` | **Built (`omega.2`)** | Provenance-tagged, JSON export, charging/thermal Dream hygiene |
-| OMG-07 | 9 | Typed `JarvisTools` + Expanded `ReflexEngine` | **Verified** | Clock, batt/RAM/storage/thermal, timer, word count, reverse, sort, date math |
-| OMG-08 | 12 | `WebSearchProvider` + `Web->Nano` cited synthesis + `WebSecurityPolicy` sanitizer | **Verified** | `4/4` synthetic injection tests PASS; tool execution strictly disabled during synthesis |
-| OMG-09 | 14 | `CooperationEngine` (Parallel / Qwen→Nano / Classify→Nano) | **Built (UI verified)** | Wired into Chat `Coop` chip |
-| OMG-12 | 13 | 16 Singularity Slash Commands (`SlashCommandParser.kt`) | **Built (`omega.8`)** | `/goal`, `/plan`, `/teamwork`, `/learn`, `/review`, `/test`, `/debug`, `/research`, `/build`, `/benchmark`, `/resume`, `/checkpoint`, `/rollback`, `/audit`, `/optimize`, `/stop` |
-| OMG-13 | 29 | Compute `JNI READY` + `Load`/`Unload` + `onTrimMemory` + offline TTS check | **Verified (`omega.7`)** | `p10-omega7-compute-jni-ready.png` (`2244/11544 MiB`, `Batt 54%+`) |
-| OMG-10 | 10–11 | Wake word, CameraX/OCR, `BiometricPrompt`, Glance widgets | **Partial (`omega.9`)** | Widget, `BiometricPrompt`, `AutoResidencyManager`, opt-in NotificationListener done |
-| OMG-11 | 16–24 | Complete Desktop Forge, Mission Engine, Observatory, Automation Studio | **Partial (`OMG-16`)** | `mission.ts` + 16 slash commands + `CommandPalette.svelte` verified (`fb5ae6d`) |
-| OMG-14 | 30 | Offline JVM Kotlin unit tests (data/parser/Gguf/scheduler/Web) | **Verified (`76c938e`)** | `29/29` JUnit tests pass offline |
-| OMG-15 | 31 | Offline JVM Kotlin unit tests (policy/Dream/Jarvis/Llama) | **Verified (`24f7b86`)** | `50/50` total JUnit tests pass offline |
-| OMG-17 | 32 | Intel NPU & Quad-Backend Intelligence (`CPU + NPU + iGPU + RTX`, OpenVINO contract) | **Contract & tests done** | `desktop-next/src/lib/types/quadBackend.ts` + `QUAD-BACKEND-NPU.md`; hardware benchmarks deferred until Core Ultra 9 + RTX laptop |
+| 7A.1–7A.5 | Rust Core | Eliminate all 47 `windows(2)` CLI scans, extract `cli_args`/`http_transport`/`vault_cli`/`vex_cli`/`shield_cli`/`governor_cli`/`storage_cli`, contain `SEC-04` | **VERIFIED** | `238/238` Rust Core tests, `0` warnings (`e5deb36`) |
+| 7B.1–7B.3 | Tauri Native | Extract `forge_fs` (`openat`/`O_NOFOLLOW`/hard-link), `process_control` (PID `starttime` + `identityMismatch`), `core_process` (bounded output/timeouts/git hook neutralization), `approval_control` (Emergency Stop generation barrier) | **VERIFIED** | `26/26` Tauri native tests, `0` warnings, `36/36` IPC commands preserved (`a34ed0d`) |
+| 7C.1–7C.3 | Android | Recover pinned `llama.cpp` `b13712` (`0376b39f`), fix UTF-8 JNI + rebuild `liborchestra_llama_jni.so` (`arm64-v8a`), extract `ChatInferenceCoordinator`, request-scoped cancel, `USE_BIOMETRIC` + `OrchestraTileService` lint fixes, portable `mlkit-m2` | **VERIFIED (Host/Build)** | `62/62` Android JVM tests (`9` suites), host C++ tests PASS, `lintRelease --offline` 0 errors, `assembleRelease --offline` `22,401,148` B APK, `7/7` `.so` SHA-256 match (`c7cdc76`); physical Pixel 10 `DEFERRED` |
+| GOOSE-EVAL | Research | Apache 2.0 Goose architecture audit (`250d77de`) | **VERIFIED (Research)** | `engineering/stabilization/GOOSE-EVALUATION-RECORD.md` (`ddc9484`); Strategy A+D approved for Phase 7G, Strategy B deferred to Phase 9, Strategy C rejected |
+
+## Prioritized Omega Continuation Roadmap (Stages C–K)
+| Stage | Priority | Objective | Current Status |
+|---|---|---|---|
+| **Stage C** | **P0** | Singularity end-to-end autonomous engineering acceptance (disposable repo, Git worktree isolation, plan → edit → build/test → diagnose → bounded self-correct → verify → checkpoint report) | **IN PROGRESS** |
+| **Stage D** | **P0** | Security consolidation (Shield, Vault, Sentinel, fail-closed autonomous execution regression tests; Phase 7G.1/7G.4 after explicit authorisation) | **PARTIALLY IMPLEMENTED** (`SEC-01`..`SEC-08` verified; OS sandbox/bwrap integration pending) |
+| **Stage E** | **P0** | Fully offline spoken JARVIS acceptance (desktop + Android airplane-mode voice E2E) | **BLOCKED BY HARDWARE** (Pixel 10 disconnected; desktop offline STT/TTS pending) |
+| **Stage F** | **P1** | Basalt inference backend integration (first-class adapter alongside `llama.cpp`, NVFP4/DFlash 2/continuous batching/KV-cache/prefix reuse) + Governor VRAM/RAM/KV optimization | **MISSING** (future RTX 5090 24 GB VRAM target) |
+| **Stage G** | **P1** | Heterogeneous computing (CUDA, Vulkan, Intel/AMD CPU/iGPU/NPU capability detection + graceful fallback) | **PARTIALLY IMPLEMENTED** (contracts in `quadBackend.ts`; PowerVR Vulkan `BLOCKED`, Tensor G5 TPU `UNSUPPORTED`, Intel/AMD NPU hardware unavailable) |
+| **Stage H** | **P1** | Secure distributed intelligence (pairing, mutual auth, encrypted delegation, revocation) | **PARTIALLY IMPLEMENTED** (loopback bridge + Keystore token; Tailscale/remote `BLOCKED`) |
+| **Stage I** | **P1** | Desktop & Android product consolidation + Observatory real telemetry + Benchmarking | **PARTIALLY IMPLEMENTED** (10 desktop workspaces, 187 Vitest tests; live GPU/NPU telemetry hardware-gated) |
+| **Stage J** | **P2** | Multimodal intelligence (CameraX/OCR, screen intelligence, document understanding) & RTX 5090 optimization | **MISSING / BLOCKED BY HARDWARE** |
+| **Stage K** | **P2** | Production readiness, reproducible cross-platform builds & release engineering | **PARTIALLY IMPLEMENTED** |

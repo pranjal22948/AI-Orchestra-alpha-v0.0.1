@@ -1,22 +1,32 @@
 {
-  "branch": "orchestra-2.0-dev",
-  "mission": "Project Omega — Singularity & Awakening",
-  "status": "PARTIAL_VERIFIED",
-  "latest_version": "2.0.0-omega.7",
-  "target_device": "Google Pixel 10 (frankel_beta, Tensor G5, DEV/DP21.261204.009, sdk=37, preview_sdk=3802)",
-  "preserved_apks": {
-    "omega6_sha256": "7a47f446db68648998853cb1b9004b865e6e5a2d95a90a2ccbfce421bffc3fc8",
-    "omega5_sha256": "3722a405ff0cb5c381dc8be18d9fb42cf913edb1e09b56b798a0ea912d4ba48c",
-    "omega3_sha256": "514a13b3e9f69d455f4086d41da0a0fa0f1a9e6cce6db258ff78d3fed035d98a",
-    "omega2_sha256": "9859f3888a0357ec6783065ff62a3b1fd24e6867abc4248cb8a368e78872b3a9",
-    "omega1_sha256": "16e9cfe601c2504592ac779453388d16d04c36a36ea80799d81fe69b02a2570d"
+  "branch": "orchestra-2.0-stabilization",
+  "original_dev_branch": "orchestra-2.0-dev@a8ffa53",
+  "mission": "AI Orchestra Omega — Post-Phase 7C.3 Infinity Continuation",
+  "status": "PHASE_7C3_VERIFIED",
+  "latest_verified_commit": "c7cdc76fd2e0c086cfb3baa5ed01500e310f0dee",
+  "tracked_files": 538,
+  "recovery_artifacts": {
+    "full_history_git_bundle": "/home/rd/Downloads/orchestra-full-history-recovery-20261228/orchestra-full-history-c7cdc76.bundle",
+    "full_history_bundle_sha256": "27182ceec9aab0fa579183376e4e6629a62c6009fdf3b0601bf44faedda4c4c5",
+    "native_artifacts_dir": "/home/rd/Downloads/orchestra-phase7c3-native-artifacts-20261226",
+    "latest_release_apk_sha256": "fd7a0f0a5d96dd67a7e28e2bf794cfac541554960571bfc7651564d0b8d2f559",
+    "rebuilt_jni_so_sha256": "f787063ea41b4ac3e554981daa4cf66b647295d17837bfe1a0dd98489e3a37ca",
+    "normalized_zip_status": "PARTIAL_RECOVERY (308/463 project files; 0 extra vs live repo)"
   },
-  "resolved_blockers": [
-    "Android NDK r27c storage blocker RESOLVED via Option A; libllama.so + libggml-vulkan.so compiled from source"
-  ],
+  "verified_baselines": {
+    "rust_core_tests": "238/238 (Phase 7A.5 / 7B.3)",
+    "tauri_native_tests": "26/26 (Phase 7B.3)",
+    "desktop_frontend_vitest": "187/187 (Phase 7B.3)",
+    "android_jvm_tests": "62/62 across 9 suites (Phase 7C.3)",
+    "android_host_cpp_tests": "PASS (g++ -Werror, Phase 7C.3)",
+    "android_lint_release_offline": "PASS (0 errors, Phase 7C.3)"
+  },
   "active_blockers": [
-    "OMEGA-BLK-VK: PowerVR DXT-48-1536 vk::Device::createComputePipeline: ErrorUnknown (isolated via GGML_VK_VISIBLE_DEVICES=-1 & :vkprobe)",
-    "OMEGA-BLK-TPU: Direct Tensor G5 TPU GGUF execution unsupported via public Android APIs",
-    "OMEGA-BLK-VOICE: Human airplane-mode microphone voice E2E verification pending"
+    "ENV-RUST-REBOOT: Rust toolchain previously in volatile /tmp/rustup was cleared on reboot (reinstall into durable /home when authorised)",
+    "HW-PIXEL10: Physical Pixel 10 disconnected (JNI runtime, airplane-mode voice, thermal/battery DEFERRED)",
+    "HW-VK: PowerVR DXT-48-1536 vk::Device::createComputePipeline: ErrorUnknown (quarantined via GGML_VK_VISIBLE_DEVICES=-1)",
+    "HW-TPU: Direct Tensor G5 TPU GGUF execution UNSUPPORTED via public Android APIs",
+    "HW-RTX5090: Future RTX 5090 24GB VRAM / 64GB RAM hardware unavailable",
+    "NET-REMOTE: Tailscale / Colab L4 / remote Devstral unavailable (BLOCKED)"
   ]
 }
