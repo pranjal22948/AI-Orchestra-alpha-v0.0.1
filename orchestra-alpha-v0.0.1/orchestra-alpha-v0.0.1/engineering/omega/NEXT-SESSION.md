@@ -7,6 +7,7 @@
   - Android: **`62/62` JVM**, host C++ PASS, `lintRelease --offline` 0 errors, `22,401,148` B APK (`7/7` `.so` SHA-256 match).
   - Tauri / Desktop: **`26/26` Tauri**, **`187/187` Vitest**.
 - **Completed Research Deliverables (`engineering/research/`):**
+  - **Expanded Best-of-the-Best Catalogs (`28` total deliverables):** `BEST-OF-THE-BEST-COMPARISON.md`, `MCP-SERVER-REGISTRY.json` (`6,128`), `MCP-ECOSYSTEM-RESEARCH.md`, `UNIVERSAL-TOOL-REGISTRY.json` (`2,654` tools + `1,326` apps), `TOOL-ACQUISITION-MATRIX.md`, `SKILL-REGISTRY.json` (`1,786`), `SKILL-ECOSYSTEM-RESEARCH.md`, `APPLICATION-INTEGRATION-MATRIX.md`, `MEMORY-OPTIMIZATION-RESEARCH.md`, `DISTRIBUTED-INTELLIGENCE-RESEARCH.md`, `CREATIVE-TECHNOLOGY-RESEARCH.md`,
   - `GLOBAL-TECHNOLOGY-REGISTRY.md`, `TECHNOLOGY-REGISTRY.json`, `SOURCE-ACQUISITION-MATRIX.md`, `HARDWARE-OPTIMIZATION-MATRIX.md`, `SOFTWARE-OPTIMIZATION-MATRIX.md`, `HARNESS-RESEARCH.md`, `WEB-INTELLIGENCE-RESEARCH.md`, `MODEL-AND-INFERENCE-RESEARCH.md`, `ANDROID-INTELLIGENCE-RESEARCH.md`, `SECURITY-TECHNOLOGY-RESEARCH.md`, `THIRD-PARTY-COMPONENTS.md`, `LICENSE-INVENTORY.md`, `BENCHMARK-EVIDENCE.md`.
   - Updated `engineering/omega/MASTER-BACKLOG.md`, `engineering/omega/DEFECT-REGISTER.md`, `engineering/omega/CHECKPOINTS.json`, and this handoff.
 - **Next Unblocked Engineering Actions (in priority order):**

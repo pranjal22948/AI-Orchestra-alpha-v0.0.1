@@ -25,7 +25,7 @@
 | **Stage K** | **P2** | Production readiness, reproducible cross-platform builds & release engineering | **PARTIALLY IMPLEMENTED** |
 
 ## Global Technology Discovery & Acquisition Roadmap (Post-`5296a8e` Audit)
-> Canonical source: `engineering/research/GLOBAL-TECHNOLOGY-REGISTRY.md`, `TECHNOLOGY-REGISTRY.json`, and `SOURCE-ACQUISITION-MATRIX.md` (`119` unique technologies evaluated across Categories A–T; `117` repos SHA-verified; `56` license/manifest audits; `12` deep source-tree inspections).
+> Canonical source: `engineering/research/GLOBAL-TECHNOLOGY-REGISTRY.md`, `TECHNOLOGY-REGISTRY.json`, and `SOURCE-ACQUISITION-MATRIX.md` (`239` core technologies + `6,128` MCP servers + `1,786` skills + `2,654` tools + `1,326` apps; `231` repos SHA-verified; `133` license audits; `23` actual source-code files inspected; `12` deep source trees; `BEST-OF-THE-BEST-COMPARISON.md`).
 
 | Order | ID | Priority | Target Acquisition / Integration | Target Subsystem | Status |
 |---:|---|---|---|---|---|

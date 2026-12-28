@@ -33,3 +33,31 @@ Derived from `TECHNOLOGY-REGISTRY.json` (`5296a8e`). Prioritizes zero-bloat Rust
 | `VirusTotal/yara-x` | `4d30e6e62e` | BSD-3-Clause (LICENSE) | 2249 (299) | `.github/scripts/sync_version.py`, `.github/scripts/update_playground.py`, `capi/build.rs` |
 | `cedar-policy/cedar` | `48982583c0` | Apache-2.0 (LICENSE) | 1014 (388) | `.github/scripts/check-crate-version.py`, `.github/scripts/create_comment.py`, `.github/scripts/process_coverage.py` |
 | `k2-fsa/sherpa-onnx` | `0cb2a37b8e` | Apache-2.0 (LICENSE) | 7848 (1718) | `.github/scripts/export-ascend/__init__.py`, `.github/scripts/export-ascend/generate_paraformer.py`, `.github/scripts/export-ascend/generate_sense_voice.py` |
+
+## Actual Source-Code Inspections Completed (`23` Direct File Reads at Verified SHAs)
+
+| Project | File Path | Lines | Verified Symbols / Reusable Primitives |
+|---|---|---:|---|
+| `pydantic/monty` (`14ddf4b87f`) | `crates/monty-alloc/src/lib.rs` | 142 | `set_hard_limit`, `LimitedAllocator`, `charge`, `refund`, `out_of_memory` |
+| `NVIDIA/hyperflare-inference` (`73a95ac8c2`) | `eos/src/completion.rs` | 183 | `Slot`, `Queue`, `new`, `attach`, `pending`, `wait` |
+| `NVIDIA/hyperflare-inference` (`73a95ac8c2`) | `eos/src/ioring.rs` | 392 | `check`, `Timings`, `ReadRing`, `flush`, `try_completion`, `completion` |
+| `notef-neighbor/musedive-android` (`7aceac2de2`) | `app/src/androidTest/kotlin/gg/neighbor/musedive/AccessibilityCommandsTest.kt` | 191 | `AccessibilityCommandsTest` |
+| `1jehuang/jcode` (`3cfcccca63`) | `crates/jcode-agent-runtime/src/lib.rs` | 305 | `SoftInterruptMessage`, `SoftInterruptSource`, `InterruptSignal`, `new`, `fire`, `fire_deferred` |
+| `google-research/harness2` (`6868817518`) | `harness2/__init__.py` | 16 | _Manifest / module exports inspected_ |
+| `VirusTotal/yara-x` (`4d30e6e62e`) | `capi/include/yara_x.h` | 380 | `YRX_METADATA_BYTES`, `YRX_METADATA_TYPE`, `YRX_RESULT`, `YRX_RULES`, `YRX_COMPILER` |
+| `modelcontextprotocol/rust-sdk` (`24a79350ee`) | `crates/rmcp/src/lib.rs` | 46 | _Manifest / module exports inspected_ |
+| `ast-grep/ast-grep` (`bdf1dfd54c`) | `crates/core/src/lib.rs` | 96 | `test_replace`, `test_replace_by_rule`, `test_replace_unnamed_node`, `test_replace_trivia`, `test_replace_trivia_with_skipped` |
+| `n0-computer/iroh` (`8c8b4be4f9`) | `iroh/src/lib.rs` | 307 | _Manifest / module exports inspected_ |
+| `cedar-policy/cedar` (`48982583c0`) | `cedar-policy/src/lib.rs` | 123 | _Manifest / module exports inspected_ |
+| `pawurb/hotpath` (`c679c8ff35`) | `crates/hotpath/src/lib.rs` | 311 | _Manifest / module exports inspected_ |
+| `jesdga95/basalt` (`cc03327b16`) | `include/basalt/ggml/ggml_common.h` | 454 | _Manifest / module exports inspected_ |
+| `google-ai-edge/LiteRT-LM` (`fc17a81321`) | `Cargo.toml` | 36 | _Manifest / module exports inspected_ |
+| `NVIDIA/SkillSpector` (`01e8c1d51f`) | `pyproject.toml` | 134 | _Manifest / module exports inspected_ |
+| `gepa-ai/gepa` (`787d151907`) | `pyproject.toml` | 179 | _Manifest / module exports inspected_ |
+| `jlowin/fastmcp` (`dc4be555c7`) | `pyproject.toml` | 294 | _Manifest / module exports inspected_ |
+| `oraios/serena` (`8fbaa08f2e`) | `pyproject.toml` | 405 | _Manifest / module exports inspected_ |
+| `0xPlaygrounds/rig` (`9c6b251045`) | `Cargo.toml` | 388 | _Manifest / module exports inspected_ |
+| `enigo-rs/enigo` (`24beca2abf`) | `src/lib.rs` | 356 | `Button`, `fmt`, `Direction`, `Axis`, `Coordinate`, `Keyboard` |
+| `nashaofu/xcap` (`ca72fdd6cf`) | `src/lib.rs` | 42 | _Manifest / module exports inspected_ |
+| `quickwit-oss/tantivy` (`472077abd0`) | `src/lib.rs` | 448 | `Version`, `fmt`, `version`, `version_string`, `new`, `DocAddress` |
+| `fjall-rs/fjall` (`394db87fd9`) | `src/lib.rs` | 182 | _Manifest / module exports inspected_ |
