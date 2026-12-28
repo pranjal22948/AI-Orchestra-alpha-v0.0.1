@@ -1,20 +1,18 @@
 {
   "branch": "orchestra-2.0-stabilization",
   "original_dev_branch": "orchestra-2.0-dev@a8ffa53",
-  "mission": "AI Orchestra Omega — Post-Phase 7C.3 Infinity Continuation",
-  "status": "PHASE_7C3_VERIFIED",
-  "latest_verified_commit": "c7cdc76fd2e0c086cfb3baa5ed01500e310f0dee",
-  "tracked_files": 538,
-  "recovery_artifacts": {
-    "full_history_git_bundle": "/home/rd/Downloads/orchestra-full-history-recovery-20261228/orchestra-full-history-c7cdc76.bundle",
-    "full_history_bundle_sha256": "27182ceec9aab0fa579183376e4e6629a62c6009fdf3b0601bf44faedda4c4c5",
-    "native_artifacts_dir": "/home/rd/Downloads/orchestra-phase7c3-native-artifacts-20261226",
-    "latest_release_apk_sha256": "fd7a0f0a5d96dd67a7e28e2bf794cfac541554960571bfc7651564d0b8d2f559",
-    "rebuilt_jni_so_sha256": "f787063ea41b4ac3e554981daa4cf66b647295d17837bfe1a0dd98489e3a37ca",
-    "normalized_zip_status": "PARTIAL_RECOVERY (308/463 project files; 0 extra vs live repo)"
-  },
+  "mission": "AI Orchestra Omega — Post-Phase 7C.3 Stage C/D/F Continuation",
+  "status": "STAGE_CDF_FOUNDATIONS_VERIFIED",
+  "durable_workspace": "/home/rd/.gemini/antigravity/scratch/orchestra-work",
+  "durable_rust_toolchain": "rustc 1.89.0 (/home/rd/.rustup, /home/rd/.cargo)",
+  "latest_code_commits": [
+    "fb3c90a",
+    "6e7910b",
+    "7c9b385",
+    "ae93f9f"
+  ],
   "verified_baselines": {
-    "rust_core_tests": "238/238 (Phase 7A.5 / 7B.3)",
+    "rust_core_tests": "247/247 (218 unit + 6 concurrency/GGUF + 5 challenger security + 18 CLI 2.0; 0 warnings; 0 new deps)",
     "tauri_native_tests": "26/26 (Phase 7B.3)",
     "desktop_frontend_vitest": "187/187 (Phase 7B.3)",
     "android_jvm_tests": "62/62 across 9 suites (Phase 7C.3)",
@@ -22,11 +20,11 @@
     "android_lint_release_offline": "PASS (0 errors, Phase 7C.3)"
   },
   "active_blockers": [
-    "ENV-RUST-REBOOT: Rust toolchain previously in volatile /tmp/rustup was cleared on reboot (reinstall into durable /home when authorised)",
+    "LLM-ACCEPTANCE: Live LLM-driven Singularity coding acceptance pending compatible local model within 4 GiB RAM floor or future RTX 5090",
+    "HW-RTX5090: Physical Blackwell RTX 5090 24GB VRAM / 64GB RAM unavailable for live Basalt NVFP4 + DFlash 2 benchmarks",
     "HW-PIXEL10: Physical Pixel 10 disconnected (JNI runtime, airplane-mode voice, thermal/battery DEFERRED)",
     "HW-VK: PowerVR DXT-48-1536 vk::Device::createComputePipeline: ErrorUnknown (quarantined via GGML_VK_VISIBLE_DEVICES=-1)",
     "HW-TPU: Direct Tensor G5 TPU GGUF execution UNSUPPORTED via public Android APIs",
-    "HW-RTX5090: Future RTX 5090 24GB VRAM / 64GB RAM hardware unavailable",
     "NET-REMOTE: Tailscale / Colab L4 / remote Devstral unavailable (BLOCKED)"
   ]
 }
