@@ -12,7 +12,7 @@
     "ae93f9f"
   ],
   "verified_baselines": {
-    "rust_core_tests": "247/247 (218 unit + 6 concurrency/GGUF + 5 challenger security + 18 CLI 2.0; 0 warnings; 0 new deps)",
+    "rust_core_tests": "250/250 (220 unit + 6 concurrency/GGUF + 5 challenger security + 19 CLI 2.0; 0 warnings; 0 new deps)",
     "tauri_native_tests": "26/26 (Phase 7B.3)",
     "desktop_frontend_vitest": "187/187 (Phase 7B.3)",
     "android_jvm_tests": "62/62 across 9 suites (Phase 7C.3)",

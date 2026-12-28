@@ -3,7 +3,7 @@
 - **Durable Workspace:** `/home/rd/.gemini/antigravity/scratch/orchestra-work` (`orchestra-2.0-stabilization`, pushed to `origin/orchestra-2.0-stabilization`; `orchestra-2.0-dev` @ `a8ffa53` untouched).
 - **Durable Rust Toolchain:** `rustc 1.89.0` / `cargo 1.89.0` in `/home/rd/.rustup` & `/home/rd/.cargo` (`CARGO_TARGET_DIR=/home/rd/.cache/orch-rust-target`).
 - **Verified Baselines:**
-  - Rust Core: **`247/247` PASS** (`0` warnings, `0` new deps) — includes live Bubblewrap `sandbox.rs` (`3/3`), Singularity worktree E2E `singularity.rs` (`2/2`), and Basalt foundations `basalt.rs` (`4/4`).
+  - Rust Core: **`250/250` PASS** (`0` warnings, `0` new deps) — live production CLI/HTTP wiring for `basalt.rs` (5 RTX 5090 profiles + heterogeneous Vulkan/CUDA/NPU probe), `sandbox.rs` (`shield sandbox-probe`), MCP Unicode-tag hygiene (`mcp.rs`), `singularity.rs` worktree E2E, and `GET /api/observatory` (`server.rs`).
   - Android: **`62/62` JVM**, host C++ PASS, `lintRelease --offline` 0 errors, `22,401,148` B APK (`7/7` `.so` SHA-256 match).
   - Tauri / Desktop: **`26/26` Tauri**, **`187/187` Vitest** (Phase 7B.3 baseline).
 - **Next Unblocked Engineering Actions:**
