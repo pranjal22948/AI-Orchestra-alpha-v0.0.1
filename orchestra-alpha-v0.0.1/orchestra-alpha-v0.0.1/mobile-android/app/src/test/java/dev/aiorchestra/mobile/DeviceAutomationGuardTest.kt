@@ -94,4 +94,55 @@ class DeviceAutomationGuardTest {
         assertFalse(textNeedsConfirm.allowed)
         assertEquals("confirm_needed", textNeedsConfirm.auditTag)
     }
+
+    @Test
+    fun enforcesTaskScopeForegroundValidationPermissionDialogsAndLocalAudit() {
+        DeviceAutomationGuard.clearAuditForTest()
+        val cancel = AtomicBoolean(false)
+
+        // Android permission controller dialog must be blocked
+        val permDialog = DeviceAutomationGuard.evaluate(
+            DeviceActionRequest("r8", DeviceActionKind.TAP, "com.google.android.permissioncontroller", "Allow"),
+            baseState(),
+            cancel
+        )
+        assertFalse(permDialog.allowed)
+        assertEquals("payment_stop", permDialog.auditTag)
+
+        // Package outside task scope must be denied
+        val outOfScope = DeviceAutomationGuard.evaluate(
+            DeviceActionRequest("r9", DeviceActionKind.TAP, "com.other.app", "Open"),
+            baseState().copy(
+                allowedTaskPackages = setOf("com.example.notes"),
+                foregroundPackage = "com.other.app"
+            ),
+            cancel
+        )
+        assertFalse(outOfScope.allowed)
+        assertEquals("scope_denied", outOfScope.auditTag)
+
+        // Foreground mismatch must be denied
+        val fgMismatch = DeviceAutomationGuard.evaluate(
+            DeviceActionRequest("r10", DeviceActionKind.TAP, "com.example.notes", "Save"),
+            baseState().copy(
+                allowedTaskPackages = setOf("com.example.notes"),
+                foregroundPackage = "com.unexpected.overlay"
+            ),
+            cancel
+        )
+        assertFalse(fgMismatch.allowed)
+        assertEquals("fg_mismatch", fgMismatch.auditTag)
+
+        // Scoped foreground-matching local action allowed and audited
+        val scopedOk = DeviceAutomationGuard.evaluate(
+            DeviceActionRequest("r11", DeviceActionKind.TAP, "com.example.notes", "Save"),
+            baseState().copy(
+                allowedTaskPackages = setOf("com.example.notes"),
+                foregroundPackage = "com.example.notes"
+            ),
+            cancel
+        )
+        assertTrue(scopedOk.allowed)
+        assertEquals(4, DeviceAutomationGuard.recentAuditEntries(10).size)
+    }
 }

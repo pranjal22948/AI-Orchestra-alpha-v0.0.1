@@ -40,6 +40,7 @@ mod memory_fabric;
 mod mission;
 mod nvml;
 mod ollama;
+mod omega_slice;
 mod openclaw;
 mod optimizer;
 mod platform;

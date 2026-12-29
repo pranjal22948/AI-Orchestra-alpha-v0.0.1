@@ -1,0 +1,16 @@
+[package]
+name = "orchestra-network"
+version = "2.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "Apache-2.0"
+description = "Encrypted QUIC peer-to-peer transport (iroh 0.98.2) and signed selective Loro CRDT sync for AI Orchestra"
+
+[dependencies]
+orchestra-protocol = { path = "../orchestra-protocol" }
+iroh = { version = "=0.98.2", default-features = false, features = ["tls-ring"] }
+loro = "=1.21.4"
+ed25519-dalek = "=2.1.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "io-util", "sync"] }

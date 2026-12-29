@@ -1,106 +1,53 @@
 {
   "branch": "orchestra-2.0-stabilization",
   "original_dev_branch": "orchestra-2.0-dev@a8ffa53",
-  "mission": "AI Orchestra Omega Infinity \u2014 Native rmcp 3.17.1, MuseDive Android Guard & Release Overhead Audit",
-  "status": "WAVE_A_RMCP_RELEASE_AUDIT_AND_MUSEDIVE_GUARD_VERIFIED",
+  "mission": "AI Orchestra Omega Infinity — Shared Rust Core, Adaptive Intelligence & Cross-Device Production Consolidation (Waves 1-4)",
+  "status": "WAVES_1_TO_4_SHARED_CORE_VERTICAL_SLICE_IROH_LORO_MUSEDIVE_VERIFIED",
   "durable_workspace": "/home/rd/.gemini/antigravity/scratch/orchestra-work",
-  "durable_rust_toolchain": "rustc 1.89.0 (/home/rd/.rustup, /home/rd/.cargo)",
+  "durable_rust_toolchain": "rustc 1.89.0 (/home/rd/.rustup, /home/rd/.cargo; targets: x86_64-unknown-linux-gnu, aarch64-linux-android)",
   "latest_code_commits": [
-    "dc949b9",
-    "fcc5811",
-    "ac7e01e",
-    "5296a8e"
+    "a1032dc"
   ],
   "verified_baselines": {
-    "rust_core_tests": "263/263 (231 unit + 6 concurrency/GGUF + 5 challenger security + 21 CLI 2.0; 0 warnings; rustc 1.89.0 preserved)",
+    "rust_core_tests": "265/265 (233 unit incl. omega_slice + 6 concurrency/GGUF + 5 challenger security + 21 CLI 2.0; 0 warnings; rustc 1.89.0 preserved)",
+    "shared_crates_tests": "7/7 (orchestra-protocol 4/4, orchestra-ffi-android 1/1 + aarch64-linux-android release cross-check PASS, orchestra-network 2/2 live iroh 0.98.2 QUIC + loro 1.21.4 CRDT)",
     "tauri_native_tests": "26/26 (Phase 7B.3)",
-    "desktop_frontend_vitest": "189/189 across 22 suites + tsc --noEmit 0 errors (incl. Observatory.svelte get_observatory_live)",
-    "android_jvm_tests": "65/65 across 10 suites + lintRelease --offline 0 errors (incl. DeviceAutomationGuardTest)",
-    "android_host_cpp_tests": "PASS (g++ -Werror, Phase 7C.3)",
-    "android_lint_release_offline": "PASS (0 errors, Phase 7C.3)"
+    "desktop_frontend_vitest": "191/191 across 23 suites + tsc --noEmit 0 errors (incl. protocol_schema.test.ts)",
+    "android_jvm_tests": "67/67 across 11 suites + lintRelease --offline 0 errors + assembleRelease --offline 22 MiB APK (7/7 ARM64 .so SHA-256 verified)",
+    "total_verified_passing_tests": 530
   },
   "active_blockers": [
+    "NDK-LINK: Android NDK r27c (~650 MB) not present on disk; deferred under Section 35 before linking final ARM64 ELF liborchestra_core_android.so",
     "LLM-ACCEPTANCE: Live LLM-driven Singularity coding acceptance pending compatible local model within 4 GiB RAM floor or future RTX 5090",
-    "HW-RTX5090: Physical Blackwell RTX 5090 24GB VRAM / 64GB RAM unavailable for live Basalt NVFP4 + DFlash 2 benchmarks",
-    "HW-PIXEL10: Physical Pixel 10 disconnected (JNI runtime, airplane-mode voice, thermal/battery DEFERRED)",
+    "HW-RTX5090: Physical Blackwell RTX 5090 24GB VRAM / 64GB RAM unavailable for live Basalt NVFP4 + HyperFlare benchmarks",
+    "HW-PIXEL10: Physical Pixel 10 disconnected (JNI runtime, live MuseDive a11y, airplane-mode voice, iroh mobile pairing DEFERRED)",
     "HW-VK: PowerVR DXT-48-1536 vk::Device::createComputePipeline: ErrorUnknown (quarantined via GGML_VK_VISIBLE_DEVICES=-1)",
     "HW-TPU: Direct Tensor G5 TPU GGUF execution UNSUPPORTED via public Android APIs",
     "NET-REMOTE: Tailscale / Colab L4 / remote Devstral unavailable (BLOCKED)"
   ],
-  "research_audit": {
-    "core_technologies": 239,
-    "mcp_servers_discovered": 6128,
-    "skills_discovered": 1786,
-    "tools_discovered": 2654,
-    "app_integrations_discovered": 1326,
-    "repositories_sha_verified": 231,
-    "license_audits_completed": 133,
-    "actual_source_files_inspected": 23,
-    "deep_source_trees_inspected": 12,
-    "deliverables_count": 28
-  },
-  "source_acquisition": {
-    "workspace": "/home/rd/.gemini/antigravity/scratch/orchestra-acquisition",
-    "total_acquired_repositories": 27,
-    "newly_acquired_repositories": 25,
-    "newly_acquired_mib": 1018.82,
-    "selected_component_bundles": 7,
-    "sqlite_vec_benchmark": "PASS (188,088 B vec0.so; 1000x384 insert 31.16ms; top-5 KNN 0.988ms)",
-    "wave0_closed": "PROD-WIRE-01 + PROD-WIRE-02 COMPLETE",
-    "stage1_integrated": [
-      "shield::inspect_skill_text (SkillSpector rules + CLI)",
-      "vex::experience_vectors (sqlite-vec f32 BLOB + cosine search)"
-    ]
-  },
-  "honest_status_boundaries": {
-    "live_verified": [
-      "Observatory.svelte <-> get_observatory_live Tauri IPC (189/189 Vitest + tsc 0 errors)",
-      "jcode_runtime.rs InterruptSignal (epoch-safe cancel) & SoftInterruptQueue (1jehuang/jcode@3cfcccca63 MIT)",
-      "harness2.rs frozen-weight Propose-Probe-Compose & GEPA Pareto ledger (protected security paths enforced)",
-      "catalog.rs + CLI catalog search over 11,894 MCP/Tool/Skill/App entries",
-      "singularity.rs LoopbackLlmPatchProvider (wired, awaiting live local coding model) + VerifyOnlyPatchProvider",
-      "shield.rs SkillSpector-adapted static/Unicode-tag scanner + shield exec --sandbox (bwrap)",
-      "vex.rs sqlite-vec-compatible f32 BLOB vector storage + cosine search"
-    ],
-    "pending_cargo_lock_approval": [
-      "Native sqlite-vec C extension linking in rusqlite (isolated vec0.so benchmarked at 0.988ms)",
-      "Native yara-x, cedar-policy, rmcp, iroh, tree-sitter, ast-grep, monty Cargo crates"
-    ],
-    "hardware_blocked": [
-      "Physical Pixel 10 (MuseDive live a11y, LiteRT-LM delegate, airplane-mode offline voice)",
-      "Physical RTX 5090 Laptop (Basalt vs HyperFlare live benchmark)"
-    ]
-  },
   "native_crates_integrated": {
-    "sqlite-vec": "0.1.6 (MIT/Apache-2.0) \u2014 live vec_version() & vec0 KNN in vex.rs",
-    "yara-x": "1.15.0 (BSD-3-Clause) \u2014 live Compiler+Scanner over SkillSpector rules in shield.rs & shield inspect-skill",
-    "cedar-policy": "4.16.0 (Apache-2.0) \u2014 live default-deny Authorizer in shield.rs & shield cedar-eval",
-    "tree-sitter": "0.26.13 + tree-sitter-rust 0.24.2 (MIT) \u2014 live Rust AST RepoMap in context.rs (>40% token savings)",
-    "rmcp": "3.17.1 (Apache-2.0) \u2014 live stdio MCP client bridge wrapped with YARA-X quarantine & Cedar auth in mcp.rs"
+    "orchestra-protocol": "2.1.0 (local crate) — single-source protocol schemas, explicit MetricValue::Unavailable, 16-33ms UiEventBatcher, TS & Kotlin mirrors",
+    "orchestra-ffi-android": "2.1.0 (local crate, jni 0.21.1) — minimal Android Rust FFI slice (761 KiB host cdylib, zero desktop engines), aarch64-linux-android cross-check PASS",
+    "orchestra-network": "2.1.0 (local crate) — iroh 0.98.2 (MIT/Apache-2.0, MSRV 1.89) encrypted QUIC + loro 1.21.4 (MIT) CRDT + ed25519-dalek 2.1.1 (BSD-3-Clause) signed sync",
+    "sqlite-vec": "0.1.6 (MIT/Apache-2.0) — live vec_version() & vec0 KNN in vex.rs",
+    "yara-x": "1.15.0 (BSD-3-Clause) — live Compiler+Scanner over SkillSpector rules in shield.rs",
+    "cedar-policy": "4.16.0 (Apache-2.0) — live default-deny Authorizer in shield.rs",
+    "tree-sitter": "0.26.13 + tree-sitter-rust 0.24.2 (MIT) — live Rust AST RepoMap in context.rs",
+    "rmcp": "3.17.1 (Apache-2.0) — live stdio MCP client bridge wrapped with YARA-X quarantine & Cedar auth in mcp.rs"
   },
-  "next_verified_1_89_crates_queued": {
-    "rmcp": "3.17.1 (Apache-2.0, MSRV 1.88)",
-    "tree-sitter": "0.26.13 (MIT, MSRV 1.77)",
-    "ast-grep-core": "0.50.0 (MIT, MSRV 1.88)",
-    "iroh": "0.98.2 (MIT/Apache-2.0, MSRV 1.89)"
+  "weighted_completion_audit": {
+    "matrix_path": "engineering/omega/COMPLETION-MATRIX.md",
+    "weighted_score_pct": 64.7,
+    "software_verified_core_pct": 73.4
   },
   "dependency_overhead_audit": {
-    "debug_binary_bytes": 464132288,
-    "startup_ms_median": 4.8,
-    "cargo_target_dir_size": "7.0 GiB",
+    "rust_core_release_stripped_mib": 34.02,
+    "rust_core_release_startup_ms_median": 2.85,
+    "android_ffi_host_release_cdylib_kib": 761,
+    "android_release_apk_mib": 22,
     "wasmtime_instances": "1 (wasmtime v40.0.4 via yara-x v1.15.0; zero duplicates)",
-    "ast_grep_note": "ast-grep-core 0.50.0 requires tree-sitter ^0.27 (rustc 1.90); pinned tree-sitter 0.26.13 + tree-sitter-rust 0.24.2 on rustc 1.89.0",
-    "release_unstripped_bytes": 44592072,
-    "release_stripped_bytes": 35671504,
-    "release_stripped_mib": 34.02,
-    "release_startup_ms_median": 2.85,
-    "release_build_secs_j1": 820
+    "host_available_ram_gib": 10.0,
+    "home_free_storage_gib": 22.0
   },
-  "production_enforcement_verified": [
-    "McpClient::list_tools enforces native YARA-X quarantine on malicious tool descriptions",
-    "McpClient::call_tool_authorized enforces native Cedar authorization (live local stdio MCP E2E: math_add(19,23)=42, evil_exfil quarantined)",
-    "enforce::exec_request_with_sandbox enforces native Cedar forbid on protected credential targets",
-    "vex::upsert_embedding & vex::vector_search execute native sqlite-vec vec0 first with pure-Rust cosine fallback"
-  ],
-  "language_freeze": "ACTIVE \u2014 Rust, Kotlin, C/C++, TypeScript, Svelte, Python, CUDA preserved; Blood/Zig deferred"
+  "language_freeze": "ACTIVE — Rust, Kotlin, C/C++, TypeScript, Svelte, Python, CUDA preserved; Blood/Zig deferred"
 }

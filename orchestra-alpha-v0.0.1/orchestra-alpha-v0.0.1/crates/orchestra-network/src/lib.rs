@@ -1,0 +1,625 @@
+// SPDX-License-Identifier: Apache-2.0
+//! AI Orchestra Omega Infinity — Native iroh 0.98.2 Encrypted QUIC Transport
+//! & Signed Selective Loro 1.21.4 CRDT Synchronization.
+//!
+//! Security & Privacy Guarantees:
+//! - Mutual peer allowlisting by iroh EndpointId (public key) with explicit
+//!   capability scopes and immediate revocation.
+//! - Paired remote devices NEVER receive unrestricted host execution privileges.
+//! - Loro CRDT sync is restricted to low-risk allowlisted namespaces only;
+//!   Vault secrets, Shield policies, execution authority, unapproved instructions,
+//!   trusted harness configs, and active mission leases are hard-rejected.
+//! - Every sync envelope is Ed25519-signed, sequence-checked against replays,
+//!   size-bounded, and verified before `LoroDoc::import`.
+
+use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use iroh::endpoint::presets;
+use iroh::{Endpoint, EndpointAddr, EndpointId};
+use loro::{ExportMode, LoroDoc};
+use orchestra_protocol::{DeviceIdentity, PROTOCOL_VERSION};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+
+pub const ORCHESTRA_ALPN: &[u8] = b"orchestra/sync/2.1";
+pub const MAX_SYNC_PAYLOAD_BYTES: usize = 256 * 1024;
+pub const MAX_WIRE_FRAME_BYTES: usize = 512 * 1024;
+
+/// Low-risk namespaces permitted for selective Loro CRDT synchronization.
+pub const ALLOWED_SYNC_NAMESPACES: &[&str] = &[
+    "user_notes",
+    "conversation_metadata",
+    "mission_summaries",
+    "episodic_memory",
+    "nonprivileged_knowledge",
+];
+
+/// Privileged namespaces explicitly forbidden from CRDT synchronization.
+pub const FORBIDDEN_SYNC_NAMESPACES: &[&str] = &[
+    "vault_secrets",
+    "shield_policies",
+    "execution_authority",
+    "unapproved_instructions",
+    "trusted_harness",
+    "active_mission_leases",
+];
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum PeerMessage {
+    ChatPrompt {
+        request_id: String,
+        prompt: String,
+    },
+    MissionCreate {
+        request_id: String,
+        objective: String,
+    },
+    MissionCancel {
+        request_id: String,
+        reason: String,
+    },
+    ObservatoryPing {
+        request_id: String,
+    },
+    CrdtSync {
+        envelope: SignedSyncEnvelope,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum PeerReply {
+    Accepted {
+        request_id: String,
+        detail: String,
+    },
+    Cancelled {
+        request_id: String,
+        reason: String,
+    },
+    Denied {
+        request_id: Option<String>,
+        code: String,
+        reason: String,
+    },
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PeerRegistry {
+    peers: HashMap<String, DeviceIdentity>,
+    revoked_ids: HashSet<String>,
+}
+
+impl PeerRegistry {
+    pub fn pair_device(&mut self, identity: DeviceIdentity) {
+        self.revoked_ids.remove(&identity.device_id);
+        self.peers.insert(identity.device_id.clone(), identity);
+    }
+
+    pub fn revoke_device(&mut self, device_id: &str) -> bool {
+        self.revoked_ids.insert(device_id.to_string());
+        if let Some(dev) = self.peers.get_mut(device_id) {
+            dev.revoked = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn is_authorized(&self, device_id: &str, required_capability: &str) -> Result<(), String> {
+        if self.revoked_ids.contains(device_id) {
+            return Err(format!("Device '{}' is revoked", device_id));
+        }
+        let Some(dev) = self.peers.get(device_id) else {
+            return Err(format!("Device '{}' is not paired", device_id));
+        };
+        if dev.revoked {
+            return Err(format!("Device '{}' is revoked", device_id));
+        }
+        if !dev.capabilities.iter().any(|c| c == required_capability) {
+            return Err(format!(
+                "Device '{}' lacks required capability '{}'",
+                device_id, required_capability
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignedSyncEnvelope {
+    pub protocol_version: String,
+    pub namespace: String,
+    pub device_id: String,
+    pub sequence: u64,
+    pub timestamp_ms: u64,
+    pub payload_bytes: Vec<u8>,
+    pub signature_bytes: Vec<u8>,
+}
+
+impl SignedSyncEnvelope {
+    fn signing_payload(
+        protocol_version: &str,
+        namespace: &str,
+        device_id: &str,
+        sequence: u64,
+        timestamp_ms: u64,
+        payload_bytes: &[u8],
+    ) -> Vec<u8> {
+        let mut buf = Vec::with_capacity(128 + payload_bytes.len());
+        buf.extend_from_slice(protocol_version.as_bytes());
+        buf.push(0);
+        buf.extend_from_slice(namespace.as_bytes());
+        buf.push(0);
+        buf.extend_from_slice(device_id.as_bytes());
+        buf.push(0);
+        buf.extend_from_slice(&sequence.to_le_bytes());
+        buf.extend_from_slice(&timestamp_ms.to_le_bytes());
+        buf.extend_from_slice(payload_bytes);
+        buf
+    }
+
+    pub fn sign(
+        signing_key: &SigningKey,
+        namespace: &str,
+        device_id: &str,
+        sequence: u64,
+        timestamp_ms: u64,
+        payload_bytes: Vec<u8>,
+    ) -> Result<Self, String> {
+        validate_sync_namespace(namespace)?;
+        if payload_bytes.len() > MAX_SYNC_PAYLOAD_BYTES {
+            return Err(format!(
+                "Sync payload {} bytes exceeds max {}",
+                payload_bytes.len(),
+                MAX_SYNC_PAYLOAD_BYTES
+            ));
+        }
+        let msg = Self::signing_payload(
+            PROTOCOL_VERSION,
+            namespace,
+            device_id,
+            sequence,
+            timestamp_ms,
+            &payload_bytes,
+        );
+        let sig = signing_key.sign(&msg);
+        Ok(Self {
+            protocol_version: PROTOCOL_VERSION.to_string(),
+            namespace: namespace.to_string(),
+            device_id: device_id.to_string(),
+            sequence,
+            timestamp_ms,
+            payload_bytes,
+            signature_bytes: sig.to_bytes().to_vec(),
+        })
+    }
+
+    pub fn verify(&self, verifying_key: &VerifyingKey) -> Result<(), String> {
+        validate_sync_namespace(&self.namespace)?;
+        if self.payload_bytes.len() > MAX_SYNC_PAYLOAD_BYTES {
+            return Err("Sync payload exceeds maximum allowed size".to_string());
+        }
+        let sig_arr: [u8; 64] = self
+            .signature_bytes
+            .as_slice()
+            .try_into()
+            .map_err(|_| "Invalid Ed25519 signature length".to_string())?;
+        let sig = Signature::from_bytes(&sig_arr);
+        let msg = Self::signing_payload(
+            &self.protocol_version,
+            &self.namespace,
+            &self.device_id,
+            self.sequence,
+            self.timestamp_ms,
+            &self.payload_bytes,
+        );
+        verifying_key
+            .verify(&msg, &sig)
+            .map_err(|e| format!("Ed25519 signature verification failed: {}", e))
+    }
+}
+
+pub fn validate_sync_namespace(namespace: &str) -> Result<(), String> {
+    if FORBIDDEN_SYNC_NAMESPACES.contains(&namespace) {
+        return Err(format!(
+            "Namespace '{}' is privileged and strictly forbidden from CRDT sync",
+            namespace
+        ));
+    }
+    if !ALLOWED_SYNC_NAMESPACES.contains(&namespace) {
+        return Err(format!(
+            "Namespace '{}' is not in the allowlisted low-risk sync namespaces",
+            namespace
+        ));
+    }
+    Ok(())
+}
+
+/// Manages selective local-first Loro CRDT synchronization with Ed25519 verification,
+/// replay protection (monotonic sequence tracking), revocation, and bounded imports.
+pub struct LoroSyncManager {
+    doc: LoroDoc,
+    trusted_keys: HashMap<String, VerifyingKey>,
+    revoked_devices: HashSet<String>,
+    last_sequence: HashMap<String, u64>,
+}
+
+impl Default for LoroSyncManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LoroSyncManager {
+    pub fn new() -> Self {
+        Self {
+            doc: LoroDoc::new(),
+            trusted_keys: HashMap::new(),
+            revoked_devices: HashSet::new(),
+            last_sequence: HashMap::new(),
+        }
+    }
+
+    pub fn doc(&self) -> &LoroDoc {
+        &self.doc
+    }
+
+    pub fn register_device_key(&mut self, device_id: &str, key: VerifyingKey) {
+        self.revoked_devices.remove(device_id);
+        self.trusted_keys.insert(device_id.to_string(), key);
+    }
+
+    pub fn revoke_device(&mut self, device_id: &str) {
+        self.revoked_devices.insert(device_id.to_string());
+    }
+
+    pub fn export_signed_snapshot(
+        &self,
+        signing_key: &SigningKey,
+        namespace: &str,
+        device_id: &str,
+        sequence: u64,
+        timestamp_ms: u64,
+    ) -> Result<SignedSyncEnvelope, String> {
+        validate_sync_namespace(namespace)?;
+        let bytes = self
+            .doc
+            .export(ExportMode::Snapshot)
+            .map_err(|e| format!("Loro snapshot export failed: {:?}", e))?;
+        SignedSyncEnvelope::sign(signing_key, namespace, device_id, sequence, timestamp_ms, bytes)
+    }
+
+    pub fn import_signed_envelope(&mut self, envelope: &SignedSyncEnvelope) -> Result<(), String> {
+        validate_sync_namespace(&envelope.namespace)?;
+        if self.revoked_devices.contains(&envelope.device_id) {
+            return Err(format!("Sync rejected: device '{}' is revoked", envelope.device_id));
+        }
+        let Some(vk) = self.trusted_keys.get(&envelope.device_id) else {
+            return Err(format!(
+                "Sync rejected: unknown device '{}'",
+                envelope.device_id
+            ));
+        };
+        envelope.verify(vk)?;
+
+        let prev_seq = self.last_sequence.get(&envelope.device_id).copied().unwrap_or(0);
+        if envelope.sequence <= prev_seq {
+            return Err(format!(
+                "Replay/duplicate rejected: sequence {} <= last seen {}",
+                envelope.sequence, prev_seq
+            ));
+        }
+
+        self.doc
+            .import(&envelope.payload_bytes)
+            .map_err(|e| format!("Malformed Loro CRDT payload rejected: {:?}", e))?;
+        self.last_sequence
+            .insert(envelope.device_id.clone(), envelope.sequence);
+        Ok(())
+    }
+}
+
+/// Binds a local-only iroh 0.98.2 QUIC endpoint using `presets::Minimal`
+/// (zero external relay or DNS traffic unless explicitly configured).
+pub async fn bind_local_iroh_endpoint() -> Result<Endpoint, String> {
+    Endpoint::builder(presets::Minimal)
+        .alpns(vec![ORCHESTRA_ALPN.to_vec()])
+        .bind()
+        .await
+        .map_err(|e| format!("iroh bind failed: {}", e))
+}
+
+/// Sends one framed `PeerMessage` over an encrypted iroh QUIC bidirectional stream
+/// and reads back the structured `PeerReply`.
+pub async fn send_peer_message(
+    endpoint: &Endpoint,
+    remote_addr: EndpointAddr,
+    msg: &PeerMessage,
+) -> Result<PeerReply, String> {
+    let conn = endpoint
+        .connect(remote_addr, ORCHESTRA_ALPN)
+        .await
+        .map_err(|e| format!("iroh connect failed: {}", e))?;
+    let (mut send, mut recv) = conn
+        .open_bi()
+        .await
+        .map_err(|e| format!("iroh open_bi failed: {}", e))?;
+
+    let encoded = serde_json::to_vec(msg).map_err(|e| format!("encode PeerMessage: {}", e))?;
+    if encoded.len() > MAX_WIRE_FRAME_BYTES {
+        return Err("Outbound PeerMessage exceeds frame limit".to_string());
+    }
+    send.write_all(&encoded)
+        .await
+        .map_err(|e| format!("iroh write failed: {}", e))?;
+    send.finish()
+        .map_err(|e| format!("iroh finish failed: {}", e))?;
+
+    let reply_bytes = recv
+        .read_to_end(MAX_WIRE_FRAME_BYTES)
+        .await
+        .map_err(|e| format!("iroh read reply failed: {}", e))?;
+    let reply: PeerReply =
+        serde_json::from_slice(&reply_bytes).map_err(|e| format!("decode PeerReply: {}", e))?;
+    conn.close(0u32.into(), b"done");
+    Ok(reply)
+}
+
+/// Handles a single incoming iroh QUIC connection against the `PeerRegistry`
+/// and optional `LoroSyncManager`.
+pub async fn handle_single_incoming(
+    endpoint: &Endpoint,
+    registry: Arc<Mutex<PeerRegistry>>,
+    sync_mgr: Option<Arc<Mutex<LoroSyncManager>>>,
+) -> Result<PeerReply, String> {
+    let Some(incoming) = endpoint.accept().await else {
+        return Err("iroh endpoint closed".to_string());
+    };
+    let conn = incoming
+        .await
+        .map_err(|e| format!("iroh accept handshake failed: {}", e))?;
+    let remote_id: EndpointId = conn.remote_id();
+    let remote_id_str = remote_id.to_string();
+
+    let (mut send, mut recv) = conn
+        .accept_bi()
+        .await
+        .map_err(|e| format!("iroh accept_bi failed: {}", e))?;
+    let req_bytes = recv
+        .read_to_end(MAX_WIRE_FRAME_BYTES)
+        .await
+        .map_err(|e| format!("iroh read request failed: {}", e))?;
+    let msg: PeerMessage =
+        serde_json::from_slice(&req_bytes).map_err(|e| format!("decode PeerMessage: {}", e))?;
+
+    let required_cap = match &msg {
+        PeerMessage::ChatPrompt { .. } => "chat",
+        PeerMessage::MissionCreate { .. } => "mission_create",
+        PeerMessage::MissionCancel { .. } => "mission_cancel",
+        PeerMessage::ObservatoryPing { .. } => "observatory_read",
+        PeerMessage::CrdtSync { .. } => "crdt_sync",
+    };
+
+    let auth_res = {
+        let guard = registry.lock().unwrap_or_else(|e| e.into_inner());
+        guard.is_authorized(&remote_id_str, required_cap)
+    };
+
+    let reply = match auth_res {
+        Err(reason) => PeerReply::Denied {
+            request_id: match &msg {
+                PeerMessage::ChatPrompt { request_id, .. }
+                | PeerMessage::MissionCreate { request_id, .. }
+                | PeerMessage::MissionCancel { request_id, .. }
+                | PeerMessage::ObservatoryPing { request_id } => Some(request_id.clone()),
+                PeerMessage::CrdtSync { .. } => None,
+            },
+            code: "PEER_UNAUTHORIZED".to_string(),
+            reason,
+        },
+        Ok(()) => match msg {
+            PeerMessage::ChatPrompt { request_id, prompt } => PeerReply::Accepted {
+                request_id,
+                detail: format!("Chat prompt accepted ({} bytes) over encrypted QUIC", prompt.len()),
+            },
+            PeerMessage::MissionCreate {
+                request_id,
+                objective,
+            } => PeerReply::Accepted {
+                request_id,
+                detail: format!("Mission queued: {}", objective),
+            },
+            PeerMessage::MissionCancel { request_id, reason } => {
+                PeerReply::Cancelled { request_id, reason }
+            }
+            PeerMessage::ObservatoryPing { request_id } => PeerReply::Accepted {
+                request_id,
+                detail: format!("Observatory alive (protocol {})", PROTOCOL_VERSION),
+            },
+            PeerMessage::CrdtSync { envelope } => {
+                if let Some(mgr) = sync_mgr {
+                    let res = mgr
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .import_signed_envelope(&envelope);
+                    match res {
+                        Ok(()) => PeerReply::Accepted {
+                            request_id: format!("sync-seq-{}", envelope.sequence),
+                            detail: format!("Imported Loro CRDT namespace '{}'", envelope.namespace),
+                        },
+                        Err(e) => PeerReply::Denied {
+                            request_id: Some(format!("sync-seq-{}", envelope.sequence)),
+                            code: "CRDT_SYNC_REJECTED".to_string(),
+                            reason: e,
+                        },
+                    }
+                } else {
+                    PeerReply::Denied {
+                        request_id: None,
+                        code: "CRDT_SYNC_DISABLED".to_string(),
+                        reason: "CRDT sync manager not configured".to_string(),
+                    }
+                }
+            }
+        },
+    };
+
+    let reply_bytes = serde_json::to_vec(&reply).map_err(|e| format!("encode PeerReply: {}", e))?;
+    send.write_all(&reply_bytes)
+        .await
+        .map_err(|e| format!("iroh send reply failed: {}", e))?;
+    send.finish()
+        .map_err(|e| format!("iroh finish reply failed: {}", e))?;
+    let _ = conn.closed().await;
+    Ok(reply)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loro_crdt_sync_enforces_signatures_replay_revocation_and_namespace_isolation() {
+        let key_a = SigningKey::from_bytes(&[7u8; 32]);
+        let key_b = SigningKey::from_bytes(&[9u8; 32]);
+
+        let mut peer_a = LoroSyncManager::new();
+        let mut peer_b = LoroSyncManager::new();
+        peer_a.register_device_key("pixel-10", key_b.verifying_key());
+        peer_b.register_device_key("laptop-host", key_a.verifying_key());
+
+        // Offline concurrent edits on both devices
+        let notes_a = peer_a.doc().get_map("user_notes");
+        notes_a.insert("laptop_note", "Prepared Phase 7C.3 bundle").unwrap();
+        peer_a.doc().commit();
+
+        let notes_b = peer_b.doc().get_map("user_notes");
+        notes_b.insert("phone_note", "Offline Pixel 10 memo").unwrap();
+        peer_b.doc().commit();
+
+        // Signed export from laptop -> Pixel 10
+        let env1 = peer_a
+            .export_signed_snapshot(&key_a, "user_notes", "laptop-host", 1, 1_700_000_001)
+            .expect("export signed snapshot");
+        peer_b
+            .import_signed_envelope(&env1)
+            .expect("valid signed snapshot must import");
+
+        // Verify CRDT merge preserved both offline edits
+        let merged = peer_b.doc().get_deep_value();
+        let merged_json = serde_json::to_string(&merged).unwrap();
+        assert!(merged_json.contains("Prepared Phase 7C.3 bundle"));
+        assert!(merged_json.contains("Offline Pixel 10 memo"));
+
+        // Duplicate / replay rejected
+        let replay_err = peer_b.import_signed_envelope(&env1).unwrap_err();
+        assert!(replay_err.contains("Replay/duplicate rejected"));
+
+        // Privileged namespace strictly forbidden
+        let priv_err = peer_a
+            .export_signed_snapshot(&key_a, "vault_secrets", "laptop-host", 2, 1_700_000_002)
+            .unwrap_err();
+        assert!(priv_err.contains("strictly forbidden"));
+
+        // Malformed payload rejected even with valid signature
+        let bad_env = SignedSyncEnvelope::sign(
+            &key_a,
+            "user_notes",
+            "laptop-host",
+            2,
+            1_700_000_003,
+            b"not-valid-loro-bytes".to_vec(),
+        )
+        .unwrap();
+        let malformed_err = peer_b.import_signed_envelope(&bad_env).unwrap_err();
+        assert!(malformed_err.contains("Malformed Loro CRDT payload"));
+
+        // Revoked device immediately rejected
+        peer_b.revoke_device("laptop-host");
+        let env3 = peer_a
+            .export_signed_snapshot(&key_a, "user_notes", "laptop-host", 3, 1_700_000_004)
+            .unwrap();
+        let rev_err = peer_b.import_signed_envelope(&env3).unwrap_err();
+        assert!(rev_err.contains("revoked"));
+    }
+
+    #[tokio::test]
+    async fn iroh_two_local_peers_encrypted_quic_pairing_stream_cancel_and_revocation() {
+        let server_ep = bind_local_iroh_endpoint().await.expect("bind server iroh");
+        let client_ep = bind_local_iroh_endpoint().await.expect("bind client iroh");
+
+        let client_id = client_ep.id().to_string();
+        let server_addr = server_ep.addr();
+
+        let registry = Arc::new(Mutex::new(PeerRegistry::default()));
+        registry.lock().unwrap().pair_device(DeviceIdentity {
+            device_id: client_id.clone(),
+            display_name: "Pixel 10 Test Peer".into(),
+            platform: "android".into(),
+            public_key_hex: client_id.clone(),
+            capabilities: vec![
+                "chat".into(),
+                "mission_cancel".into(),
+                "observatory_read".into(),
+                "crdt_sync".into(),
+            ],
+            revoked: false,
+        });
+
+        // 1. Authenticated ChatPrompt over encrypted local QUIC
+        let reg1 = Arc::clone(&registry);
+        let srv_ep1 = server_ep.clone();
+        let srv1 = tokio::spawn(async move { handle_single_incoming(&srv_ep1, reg1, None).await });
+        let reply1 = send_peer_message(
+            &client_ep,
+            server_addr.clone(),
+            &PeerMessage::ChatPrompt {
+                request_id: "quic-chat-1".into(),
+                prompt: "Status check over iroh QUIC".into(),
+            },
+        )
+        .await
+        .expect("send chat over QUIC");
+        let _ = srv1.await.expect("srv1 join").expect("srv1 ok");
+        assert!(matches!(reply1, PeerReply::Accepted { ref request_id, .. } if request_id == "quic-chat-1"));
+
+        // 2. Live Cancellation over encrypted local QUIC
+        let reg2 = Arc::clone(&registry);
+        let srv_ep2 = server_ep.clone();
+        let srv2 = tokio::spawn(async move { handle_single_incoming(&srv_ep2, reg2, None).await });
+        let reply2 = send_peer_message(
+            &client_ep,
+            server_addr.clone(),
+            &PeerMessage::MissionCancel {
+                request_id: "quic-chat-1".into(),
+                reason: "user_interrupt".into(),
+            },
+        )
+        .await
+        .expect("send cancel over QUIC");
+        let _ = srv2.await.expect("srv2 join").expect("srv2 ok");
+        assert!(matches!(reply2, PeerReply::Cancelled { ref request_id, .. } if request_id == "quic-chat-1"));
+
+        // 3. Revoke client device -> next QUIC request MUST be denied
+        assert!(registry.lock().unwrap().revoke_device(&client_id));
+        let reg3 = Arc::clone(&registry);
+        let srv_ep3 = server_ep.clone();
+        let srv3 = tokio::spawn(async move { handle_single_incoming(&srv_ep3, reg3, None).await });
+        let reply3 = send_peer_message(
+            &client_ep,
+            server_addr,
+            &PeerMessage::ObservatoryPing {
+                request_id: "quic-revoked-1".into(),
+            },
+        )
+        .await
+        .expect("send revoked ping over QUIC");
+        let _ = srv3.await.expect("srv3 join").expect("srv3 ok");
+        assert!(matches!(reply3, PeerReply::Denied { ref code, .. } if code == "PEER_UNAUTHORIZED"));
+
+        client_ep.close().await;
+        server_ep.close().await;
+    }
+}

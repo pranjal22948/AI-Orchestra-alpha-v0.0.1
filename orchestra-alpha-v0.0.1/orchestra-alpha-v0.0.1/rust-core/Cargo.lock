@@ -2211,6 +2211,7 @@ dependencies = [
  "ctrlc",
  "fs2",
  "libloading",
+ "orchestra-protocol",
  "regex",
  "reqwest",
  "rmcp",
@@ -2223,6 +2224,14 @@ dependencies = [
  "tree-sitter",
  "tree-sitter-rust",
  "yara-x",
+]
+
+[[package]]
+name = "orchestra-protocol"
+version = "2.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

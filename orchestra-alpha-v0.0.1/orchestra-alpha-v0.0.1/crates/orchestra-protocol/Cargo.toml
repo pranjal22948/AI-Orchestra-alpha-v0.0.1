@@ -1,0 +1,11 @@
+[package]
+name = "orchestra-protocol"
+version = "2.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "Apache-2.0"
+description = "Single-source versioned protocol schemas and bounded UI event batcher shared by Orchestra Desktop and Android"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
