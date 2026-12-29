@@ -41,6 +41,86 @@ export interface ProcessTelemetryView {
   note: string;
 }
 
+export interface ObservatoryLiveSnapshot {
+  available: boolean;
+  loading: boolean;
+  sandboxAvailable: boolean | null;
+  sandboxVersion: string | null;
+  basaltAvailable: boolean | null;
+  basaltHardwareVerified: boolean | null;
+  cpuDetected: boolean | null;
+  vulkanDetected: boolean | null;
+  npuDetected: boolean | null;
+  cudaDetected: boolean | null;
+  unavailableMetrics: string[];
+  note: string;
+}
+
+export function createUnavailableObservatoryLive(
+  note = 'Unavailable (requires native Tauri IPC get_observatory_live)'
+): ObservatoryLiveSnapshot {
+  return {
+    available: false,
+    loading: false,
+    sandboxAvailable: null,
+    sandboxVersion: null,
+    basaltAvailable: null,
+    basaltHardwareVerified: null,
+    cpuDetected: null,
+    vulkanDetected: null,
+    npuDetected: null,
+    cudaDetected: null,
+    unavailableMetrics: [
+      'dflash2_acceptance_rate',
+      'gpu_wattage_watts',
+      'cpu_package_power_watts',
+      'npu_utilization_pct'
+    ],
+    note
+  };
+}
+
+export function normalizeObservatoryLive(
+  raw: Record<string, unknown> | null | undefined
+): ObservatoryLiveSnapshot {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return createUnavailableObservatoryLive('Unavailable (malformed get_observatory_live payload)');
+  }
+  const adapters = (raw.adapters && typeof raw.adapters === 'object' ? raw.adapters : {}) as Record<string, unknown>;
+  const sandbox = (raw.sandbox && typeof raw.sandbox === 'object' ? raw.sandbox : {}) as Record<string, unknown>;
+  const basalt = (adapters.basalt_adapter && typeof adapters.basalt_adapter === 'object' ? adapters.basalt_adapter : {}) as Record<string, unknown>;
+  const basaltProfiles = (adapters.basalt_profiles && typeof adapters.basalt_profiles === 'object' ? adapters.basalt_profiles : {}) as Record<string, unknown>;
+  const hetero = (adapters.heterogeneous && typeof adapters.heterogeneous === 'object' ? adapters.heterogeneous : {}) as Record<string, unknown>;
+  const flag = (obj: unknown, key: string): boolean | null => {
+    if (!obj || typeof obj !== 'object') return null;
+    const v = (obj as Record<string, unknown>)[key];
+    return typeof v === 'boolean' ? v : null;
+  };
+  const unavailableMetrics = [
+    'dflash2_acceptance_rate',
+    'gpu_wattage_watts',
+    'cpu_package_power_watts',
+    'npu_utilization_pct'
+  ];
+  if (flag(basaltProfiles, 'hardware_verified') !== true) {
+    unavailableMetrics.push('basalt_kv_cache_consumption', 'basalt_prefill_decode_tps');
+  }
+  return {
+    available: true,
+    loading: false,
+    sandboxAvailable: typeof sandbox.available === 'boolean' ? sandbox.available : null,
+    sandboxVersion: typeof sandbox.version === 'string' ? sandbox.version : null,
+    basaltAvailable: typeof basalt.available === 'boolean' ? basalt.available : null,
+    basaltHardwareVerified: flag(basaltProfiles, 'hardware_verified'),
+    cpuDetected: flag(hetero.cpu, 'detected'),
+    vulkanDetected: flag(hetero.vulkan, 'detected'),
+    npuDetected: flag(hetero.npu, 'detected'),
+    cudaDetected: flag(hetero.cuda, 'detected'),
+    unavailableMetrics,
+    note: 'Live via Tauri IPC get_observatory_live'
+  };
+}
+
 export interface TelemetryPoint {
   label: string;
   cpu: number | null;

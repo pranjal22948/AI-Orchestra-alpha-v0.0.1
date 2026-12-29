@@ -10,9 +10,12 @@
   import { getHardware } from '../lib/services/backend';
   import { measureWorkloadFrames } from '../lib/utils/frame-probe';
   import {
+    createUnavailableObservatoryLive,
     createUnavailableProcessTelemetry,
+    normalizeObservatoryLive,
     normalizeProcessTelemetry,
     OBSERVATORY_MAX_EXPORT_BYTES,
+    type ObservatoryLiveSnapshot,
     type ProcessTelemetryView
   } from '../lib/utils/observatory-controller';
 
@@ -27,8 +30,28 @@
   let timer: ReturnType<typeof setInterval> | null = null;
   let probeAbort: AbortController | null = null;
   let disposed = false;
+  let liveRuntime = $state<ObservatoryLiveSnapshot>(
+    createUnavailableObservatoryLive('Loading runtime & accelerator telemetry...')
+  );
 
   const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+
+  async function fetchObservatoryLive(): Promise<ObservatoryLiveSnapshot> {
+    if (!isTauri()) {
+      return createUnavailableObservatoryLive(
+        'Unavailable (browser preview mode — requires native Tauri IPC get_observatory_live)'
+      );
+    }
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const raw = await invoke<Record<string, unknown>>('get_observatory_live');
+      return normalizeObservatoryLive(raw);
+    } catch (e) {
+      return createUnavailableObservatoryLive(
+        `Unavailable (${e instanceof Error ? e.message : String(e)})`
+      );
+    }
+  }
 
   async function fetchProcessTelemetry(): Promise<ProcessTelemetryView> {
     if (!isTauri()) {
@@ -166,9 +189,14 @@
 
   async function sampleOnce() {
     if (disposed || !observatoryStore.canPoll) return;
-    const [hw, proc] = await Promise.all([getHardware(), fetchProcessTelemetry()]);
+    const [hw, proc, live] = await Promise.all([
+      getHardware(),
+      fetchProcessTelemetry(),
+      fetchObservatoryLive()
+    ]);
     if (disposed) return;
     appStore.hardware = hw;
+    liveRuntime = live;
     observatoryStore.recordSample(hw, proc);
     renderCharts();
   }
@@ -393,6 +421,40 @@
           <div class="text-[12px] mono text-[var(--text-secondary)] mt-1">
             RSS: {coreProc?.rssMib != null ? `${coreProc.rssMib.toFixed(1)} MiB` : observatoryStore.processTelemetry.available ? 'Idle / not active' : 'Unavailable'} ·
             PSS: {coreProc?.pssMib != null ? `${coreProc.pssMib.toFixed(1)} MiB` : observatoryStore.processTelemetry.available ? 'Idle' : 'Unavailable'}
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Live Runtime, Sandbox & Accelerator Status (get_observatory_live IPC) -->
+    <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] space-y-2.5" data-testid="observatory-live-runtime">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="text-[13.5px] font-semibold">Live Runtime, Sandbox & Accelerator Status</div>
+        <span class="text-[11.5px] mono text-[var(--text-muted)]">{liveRuntime.note}</span>
+      </div>
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-[12px] mono">
+        <div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)]">
+          <div class="text-[var(--text-muted)]">OS Sandbox (bwrap)</div>
+          <div class="text-[var(--text)] mt-0.5">
+            {liveRuntime.sandboxAvailable === true ? (liveRuntime.sandboxVersion ?? 'Available') : liveRuntime.sandboxAvailable === false ? 'Unavailable' : 'Unknown'}
+          </div>
+        </div>
+        <div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)]">
+          <div class="text-[var(--text-muted)]">Basalt (Blackwell)</div>
+          <div class="text-[var(--text)] mt-0.5">
+            {liveRuntime.basaltHardwareVerified === true ? 'Verified' : liveRuntime.basaltAvailable === false ? 'Not present (non-Blackwell)' : 'Unavailable'}
+          </div>
+        </div>
+        <div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)]">
+          <div class="text-[var(--text-muted)]">Accelerators</div>
+          <div class="text-[var(--text)] mt-0.5">
+            Vulkan: {liveRuntime.vulkanDetected ? 'Yes' : 'No'} · CUDA: {liveRuntime.cudaDetected ? 'Yes' : 'No'} · NPU: {liveRuntime.npuDetected ? 'Yes' : 'No'}
+          </div>
+        </div>
+        <div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)]">
+          <div class="text-[var(--text-muted)]">Unavailable Metrics</div>
+          <div class="text-[var(--text-secondary)] mt-0.5 truncate" title={liveRuntime.unavailableMetrics.join(', ')}>
+            {liveRuntime.unavailableMetrics.length} explicitly unavailable
           </div>
         </div>
       </div>
