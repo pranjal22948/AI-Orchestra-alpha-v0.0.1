@@ -20,6 +20,7 @@
 | **Intel `i5-1235U` (`15 GiB RAM`, CachyOS)** | `singularity_e2e_acceptance.py` (`fb3c90a`) | **`732.4 ms`** non-mocked worktree E2E | Disposable Git repo, real compile/verify |
 | **Intel `i5-1235U` (`15 GiB RAM`, CachyOS)** | `asg017/sqlite-vec` (`04d28bd217`, `v0.1.10-alpha.4`) | **`188,088` B** `vec0.so`; **`31.16 ms`** (`1,000 × 384-d` insert); **`0.988 ms`** top-5 KNN | Compiled locally via `gcc -O2 -shared`; in-memory Python `sqlite3` `load_extension` |
 | **Intel `i5-1235U` (`15 GiB RAM`, CachyOS)** | `rust-core` Wave 0 (`shield exec --sandbox`) | **`251/251` PASS**, `0` warnings, `0` new deps | Live `bwrap 0.13.1` OS isolation in `shield_exec_sandbox_enforces_bwrap_os_isolation` |
+| **Intel `i5-1235U` (`15 GiB RAM`, CachyOS)** | `rust-core` Release (`4bd3cce`, 5 native crates) | **`35,671,504` B (`34.02 MiB`)** stripped (`44,592,072` B unstripped); **`2.85 ms`** median startup | `cargo build --release --locked -j 1` (`820s`); includes `sqlite-vec`, `yara-x`+`wasmtime`, `cedar`, `tree-sitter`, `rmcp` |
 
 ## 2. External Published & Developer Evidence (Require Orchestra Reproduction on Target Hardware)
 
