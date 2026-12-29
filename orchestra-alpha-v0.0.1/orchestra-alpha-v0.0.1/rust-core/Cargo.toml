@@ -16,6 +16,8 @@ yara-x = "=1.15.0"
 cedar-policy = "=4.16.0"
 tree-sitter = "=0.26.13"
 tree-sitter-rust = "=0.24.2"
+rmcp = { version = "=3.17.1", default-features = false, features = ["client", "transport-child-process"] }
+tokio = { version = "1", features = ["rt", "process", "time"] }
 sha2 = "0.10"
 fs2 = "0.4"
 regex = "1"
