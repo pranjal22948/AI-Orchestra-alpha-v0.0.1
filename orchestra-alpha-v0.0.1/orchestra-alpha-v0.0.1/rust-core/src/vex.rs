@@ -260,6 +260,7 @@ fn ensure_column(
 }
 
 pub fn open(path: &Path) -> std::result::Result<Connection, String> {
+    init_sqlite_vec_extension();
     if path.as_os_str().is_empty() {
         return Err("database path must not be empty".into());
     }
@@ -1848,8 +1849,104 @@ mod tests {
         assert_eq!(hits.len(), 2);
         assert_eq!(hits[0].0, r1.id);
         assert!(hits[0].1 > hits[1].1);
+
+        // Verify ACTUAL native sqlite-vec C extension execution (vec_version + vec0 KNN)
+        let ver = sqlite_vec_version(&conn).expect("native sqlite-vec must be active");
+        assert!(ver.starts_with("v0."), "unexpected sqlite-vec version: {ver}");
+        native_vec0_upsert(&conn, r1.id, &[0.95, 0.05, 0.0]).unwrap();
+        native_vec0_upsert(&conn, r2.id, &[0.05, 0.95, 0.0]).unwrap();
+        let vec0_hits = native_vec0_search(&conn, &[1.0, 0.0, 0.0], 2).unwrap();
+        assert_eq!(vec0_hits.len(), 2);
+        assert_eq!(vec0_hits[0].0, r1.id);
+        assert!(vec0_hits[0].1 < vec0_hits[1].1); // L2/cosine distance: smaller is closer
+
         let _ = fs::remove_dir_all(db.parent().unwrap());
     }
+}
+
+static SQLITE_VEC_ONCE: std::sync::Once = std::sync::Once::new();
+
+/// Register the native `asg017/sqlite-vec` C extension (`sqlite3_vec_init`) with
+/// SQLite's auto-extension list so every `rusqlite::Connection` supports `vec0`.
+pub fn init_sqlite_vec_extension() {
+    SQLITE_VEC_ONCE.call_once(|| unsafe {
+        type AutoExtFn = unsafe extern "C" fn(
+            *mut rusqlite::ffi::sqlite3,
+            *mut *mut std::os::raw::c_char,
+            *const rusqlite::ffi::sqlite3_api_routines,
+        ) -> std::os::raw::c_int;
+        let func: AutoExtFn =
+            std::mem::transmute(sqlite_vec::sqlite3_vec_init as *const ());
+        rusqlite::ffi::sqlite3_auto_extension(Some(func));
+    });
+}
+
+/// Query the live native `sqlite-vec` C extension version (`SELECT vec_version()`).
+pub fn sqlite_vec_version(conn: &Connection) -> std::result::Result<String, String> {
+    conn.query_row("SELECT vec_version()", [], |r| r.get::<_, String>(0))
+        .map_err(|e| format!("sqlite-vec extension query failed: {e}"))
+}
+
+fn ensure_vec0_table(conn: &Connection, dims: usize) -> std::result::Result<String, String> {
+    if dims == 0 || dims > 8192 {
+        return Err("vec0 dimensions must be between 1 and 8192".into());
+    }
+    let tbl = format!("experience_vec0_{dims}");
+    conn.execute_batch(&format!(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS {tbl} USING vec0(experience_id integer primary key, embedding float[{dims}]);"
+    ))
+    .map_err(|e| format!("cannot initialize native vec0 table {tbl}: {e}"))?;
+    Ok(tbl)
+}
+
+/// Insert or replace an f32 vector into the native `sqlite-vec` `vec0` virtual table.
+pub fn native_vec0_upsert(
+    conn: &Connection,
+    experience_id: i64,
+    vector: &[f32],
+) -> std::result::Result<(), String> {
+    if vector.iter().any(|v| !v.is_finite()) {
+        return Err("vec0 vector contains NaN or infinite values".into());
+    }
+    let tbl = ensure_vec0_table(conn, vector.len())?;
+    let blob = encode_f32_le(vector);
+    conn.execute(
+        &format!("DELETE FROM {tbl} WHERE experience_id = ?1"),
+        params![experience_id],
+    )
+    .map_err(|e| format!("vec0 delete prior failed: {e}"))?;
+    conn.execute(
+        &format!("INSERT INTO {tbl}(experience_id, embedding) VALUES (?1, ?2)"),
+        params![experience_id, blob],
+    )
+    .map_err(|e| format!("vec0 insert failed: {e}"))?;
+    Ok(())
+}
+
+/// Execute a native `sqlite-vec` `vec0` KNN query (`MATCH ? AND k = ?`), returning
+/// `(experience_id, distance)` ordered by ascending distance.
+pub fn native_vec0_search(
+    conn: &Connection,
+    query: &[f32],
+    limit: usize,
+) -> std::result::Result<Vec<(i64, f64)>, String> {
+    if query.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tbl = ensure_vec0_table(conn, query.len())?;
+    let blob = encode_f32_le(query);
+    let k = limit.clamp(1, 100) as i64;
+    let mut stmt = conn
+        .prepare(&format!(
+            "SELECT experience_id, distance FROM {tbl} WHERE embedding MATCH ?1 AND k = ?2 ORDER BY distance"
+        ))
+        .map_err(|e| format!("vec0 prepare failed: {e}"))?;
+    let rows = stmt
+        .query_map(params![blob, k], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))
+        })
+        .map_err(|e| format!("vec0 query failed: {e}"))?;
+    Ok(rows.flatten().collect())
 }
 
 /// Encode an f32 vector into the exact little-endian binary BLOB layout used by
