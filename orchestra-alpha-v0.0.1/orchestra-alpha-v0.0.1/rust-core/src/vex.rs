@@ -305,7 +305,13 @@ pub fn open(path: &Path) -> std::result::Result<Connection, String> {
             actor TEXT NOT NULL DEFAULT ''
         );
         CREATE INDEX IF NOT EXISTS idx_experiences_task_hash ON experiences(task_hash);
-        CREATE INDEX IF NOT EXISTS idx_experiences_outcome ON experiences(outcome);",
+        CREATE INDEX IF NOT EXISTS idx_experiences_outcome ON experiences(outcome);
+        CREATE TABLE IF NOT EXISTS experience_vectors (
+            experience_id INTEGER PRIMARY KEY REFERENCES experiences(id) ON DELETE CASCADE,
+            dims INTEGER NOT NULL,
+            model TEXT NOT NULL,
+            vector_blob BLOB NOT NULL
+        );",
     )
     .map_err(|e| format!("cannot initialize experience schema: {e}"))?;
 
@@ -1798,4 +1804,149 @@ mod tests {
 
         let _ = fs::remove_dir_all(db.parent().unwrap());
     }
+
+    #[test]
+    fn vex_persistent_vectors_rank_by_cosine_similarity() {
+        let db = std::env::temp_dir()
+            .join(format!("orch-vex-vec-{}", std::process::id()))
+            .join("vex.db");
+        let _ = fs::remove_dir_all(db.parent().unwrap());
+        let conn = open(&db).unwrap();
+        let r1 = add_experience(
+            &conn,
+            &NewExperience {
+                task: "fix rust borrow checker lifetime".into(),
+                model: "qwen2.5:0.5b".into(),
+                strategy: "explicit lifetime".into(),
+                outcome: "verified_success".into(),
+                verifier: "cargo-test".into(),
+                evidence: "ok".into(),
+                tokens: Some(120),
+                latency_ms: Some(300),
+            },
+        )
+        .unwrap();
+        let r2 = add_experience(
+            &conn,
+            &NewExperience {
+                task: "configure android gradle ndk".into(),
+                model: "qwen2.5:0.5b".into(),
+                strategy: "ndk r27c".into(),
+                outcome: "verified_success".into(),
+                verifier: "gradle-test".into(),
+                evidence: "ok".into(),
+                tokens: Some(140),
+                latency_ms: Some(400),
+            },
+        )
+        .unwrap();
+        upsert_embedding(&conn, r1.id, "sqlite-vec-f32", &[0.95, 0.05, 0.0]).unwrap();
+        upsert_embedding(&conn, r2.id, "sqlite-vec-f32", &[0.05, 0.95, 0.0]).unwrap();
+        assert!(upsert_embedding(&conn, r1.id, "sqlite-vec-f32", &[]).is_err());
+
+        let hits = vector_search(&conn, &[1.0, 0.0, 0.0], 2).unwrap();
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].0, r1.id);
+        assert!(hits[0].1 > hits[1].1);
+        let _ = fs::remove_dir_all(db.parent().unwrap());
+    }
+}
+
+/// Encode an f32 vector into the exact little-endian binary BLOB layout used by
+/// `asg017/sqlite-vec` (`vec0` float[N]), allowing seamless migration or extension loading.
+pub fn encode_f32_le(vec: &[f32]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(vec.len() * 4);
+    for &v in vec {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out
+}
+
+pub fn decode_f32_le(blob: &[u8]) -> Option<Vec<f32>> {
+    if blob.len() % 4 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(blob.len() / 4);
+    for chunk in blob.chunks_exact(4) {
+        out.push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+    }
+    Some(out)
+}
+
+pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
+    if a.len() != b.len() || a.is_empty() {
+        return 0.0;
+    }
+    let (mut dot, mut na, mut nb) = (0.0f32, 0.0f32, 0.0f32);
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        dot += x * y;
+        na += x * x;
+        nb += y * y;
+    }
+    let denom = na.sqrt() * nb.sqrt();
+    if denom == 0.0 {
+        0.0
+    } else {
+        dot / denom
+    }
+}
+
+/// Persist an f32 embedding for an experience row in `sqlite-vec`-compatible binary layout.
+pub fn upsert_embedding(
+    conn: &Connection,
+    experience_id: i64,
+    model: &str,
+    vector: &[f32],
+) -> std::result::Result<(), String> {
+    if vector.is_empty() || vector.len() > 8192 {
+        return Err("embedding vector dimensions must be between 1 and 8192".into());
+    }
+    if vector.iter().any(|v| !v.is_finite()) {
+        return Err("embedding vector contains NaN or infinite values".into());
+    }
+    let blob = encode_f32_le(vector);
+    conn.execute(
+        "INSERT INTO experience_vectors (experience_id, dims, model, vector_blob)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(experience_id) DO UPDATE SET
+           dims = excluded.dims,
+           model = excluded.model,
+           vector_blob = excluded.vector_blob",
+        params![experience_id, vector.len() as i64, model, blob],
+    )
+    .map_err(|e| format!("cannot store experience embedding: {e}"))?;
+    Ok(())
+}
+
+/// Search persisted `verified_success` active experience vectors by cosine similarity.
+pub fn vector_search(
+    conn: &Connection,
+    query: &[f32],
+    limit: usize,
+) -> std::result::Result<Vec<(i64, f32)>, String> {
+    if query.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn
+        .prepare(
+            "SELECT v.experience_id, v.vector_blob
+             FROM experience_vectors v
+             JOIN experiences e ON e.id = v.experience_id
+             WHERE e.status = 'active' AND e.outcome = 'verified_success' AND v.dims = ?1",
+        )
+        .map_err(|e| format!("cannot query experience vectors: {e}"))?;
+    let rows = stmt
+        .query_map(params![query.len() as i64], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })
+        .map_err(|e| format!("cannot iterate experience vectors: {e}"))?;
+    let mut scored: Vec<(i64, f32)> = Vec::new();
+    for row in rows.flatten() {
+        if let Some(vec) = decode_f32_le(&row.1) {
+            scored.push((row.0, cosine_similarity(query, &vec)));
+        }
+    }
+    scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    scored.truncate(limit.clamp(1, 100));
+    Ok(scored)
 }

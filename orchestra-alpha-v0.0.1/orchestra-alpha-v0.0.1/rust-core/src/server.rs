@@ -600,6 +600,82 @@ fn handle_request(
                 Err(e) => (400, "Bad Request", json!({"error": e})),
             }
         }
+        ("POST", p) if p.starts_with("/api/missions/") && p.ends_with("/execute-worktree") => {
+            drop(guard);
+            let id = &p["/api/missions/".len()..p.len() - "/execute-worktree".len()];
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(e) => return (400, "Bad Request", json!({"error": format!("invalid JSON: {e}")})),
+            };
+            let Some(repo_root) = parsed.get("repo_root").and_then(Value::as_str) else {
+                return (400, "Bad Request", json!({"error": "missing 'repo_root'"}));
+            };
+            let Some(objective) = parsed.get("objective").and_then(Value::as_str) else {
+                return (400, "Bad Request", json!({"error": "missing 'objective'"}));
+            };
+            let compile_prog = parsed
+                .get("compile_program")
+                .and_then(Value::as_str)
+                .unwrap_or("/usr/bin/true");
+            let compile_args: Vec<String> = parsed
+                .get("compile_args")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+                .unwrap_or_default();
+            let test_prog = parsed
+                .get("test_program")
+                .and_then(Value::as_str)
+                .unwrap_or("/usr/bin/true");
+            let test_args: Vec<String> = parsed
+                .get("test_args")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+                .unwrap_or_default();
+            let use_sandbox = parsed
+                .get("use_sandbox")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let worktree_dir = parsed
+                .get("worktree_dir")
+                .and_then(Value::as_str)
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| std::env::temp_dir().join(format!("orch-http-wt-{id}")));
+            let db = storage::StorageConfig::default_platform()
+                .data_root
+                .join("missions.db");
+            let spec = crate::singularity::SingularityMissionSpec {
+                mission_id: id.to_string(),
+                objective: objective.to_string(),
+                repo_root: std::path::PathBuf::from(repo_root),
+                worktree_dir,
+                compile_cmd: (compile_prog.to_string(), compile_args),
+                test_cmd: (test_prog.to_string(), test_args),
+                immutable_test_files: Vec::new(),
+                max_attempts: 1,
+                use_sandbox,
+            };
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            let mut provider = crate::singularity::VerifyOnlyPatchProvider;
+            match mission::open_db(&db).and_then(|c| {
+                crate::singularity::run_worktree_mission(&c, &spec, &mut provider, Some(&cancel))
+            }) {
+                Ok(rep) => (
+                    200,
+                    "OK",
+                    json!({
+                        "ok": rep.ok,
+                        "mission_state": rep.mission_state,
+                        "attempts": rep.attempts,
+                        "llm_driven": rep.llm_driven,
+                        "sandboxed": spec.use_sandbox,
+                        "diagnostics": rep.diagnostics,
+                        "final_output": rep.final_output,
+                        "checkpoint": rep.checkpoint
+                    }),
+                ),
+                Err(e) => (400, "Bad Request", json!({"error": e})),
+            }
+        }
         ("GET", "/api/chat/models") => {
             drop(guard);
             let ollama_url = std::env::var("ORCHESTRA_OLLAMA_URL")

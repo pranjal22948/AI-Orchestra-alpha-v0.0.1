@@ -26,6 +26,12 @@ pub(crate) fn run_shield_cli(a: &[String]) -> Result<CliOutcome, String> {
             let _ = parse_cli_flags(&a[2..], &[], &[])?;
             Ok(CliOutcome::ok(crate::sandbox::probe_bwrap(Path::new("bwrap"))))
         }
+        "inspect-skill" if a.len() >= 3 => {
+            let _ = parse_cli_flags(&a[3..], &[], &[])?;
+            let report = shield::inspect_skill_path(Path::new(&a[2]))?;
+            let safe = report["safe"].as_bool().unwrap_or(false);
+            Ok(CliOutcome::with_exit(report, if safe { 0 } else { 2 }))
+        }
         "lint" if a.len() >= 3 => {
             let _ = parse_cli_flags(&a[3..], &[], &[])?;
             let policy = shield::Policy::load(Path::new(&a[2]))?;

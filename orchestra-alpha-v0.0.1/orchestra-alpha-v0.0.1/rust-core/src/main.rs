@@ -2912,13 +2912,31 @@ fn main() -> Result<()> {
                 "get" if a.len() >= 3 => (&a[3..], &["--db"]),
                 "transition" if a.len() >= 4 => (&a[4..], &["--db", "--reason"]),
                 "checkpoint" if a.len() >= 4 => (&a[4..], &["--db"]),
+                "execute-worktree" => (
+                    &a[2..],
+                    &[
+                        "--db",
+                        "--id",
+                        "--repo",
+                        "--worktree",
+                        "--objective",
+                        "--compile",
+                        "--test",
+                        "--max-attempts",
+                    ],
+                ),
                 _ => {
                     return Err(err(
-                        "usage: mission create --id ID --objective OBJ [--scope S] [--priority P] [--db PATH] | mission list [--limit N] [--db PATH] | mission get ID [--db PATH] | mission transition ID STATE [--reason R] [--db PATH] | mission checkpoint ID NOTE [--db PATH]",
+                        "usage: mission create --id ID --objective OBJ [--scope S] [--priority P] [--db PATH] | mission list [--limit N] [--db PATH] | mission get ID [--db PATH] | mission transition ID STATE [--reason R] [--db PATH] | mission checkpoint ID NOTE [--db PATH] | mission execute-worktree --id ID --repo DIR --objective OBJ --compile CMD --test CMD [--worktree DIR] [--max-attempts N] [--no-sandbox] [--db PATH]",
                     ));
                 }
             };
-            let parsed = parse_cli_flags(opt_slice, allowed, &[]).map_err(|e| err(&e))?;
+            let bool_flags: &[&str] = if a[1] == "execute-worktree" {
+                &["--no-sandbox"]
+            } else {
+                &[]
+            };
+            let parsed = parse_cli_flags(opt_slice, allowed, bool_flags).map_err(|e| err(&e))?;
             let flag = |name: &str| parsed.get(name);
             let db = flag("--db")
                 .map(PathBuf::from)
@@ -2971,6 +2989,68 @@ fn main() -> Result<()> {
                     let out = mission::checkpoint_mission(&conn, &a[2], &a[3])
                         .map_err(|e| err(&e))?;
                     println!("{}", serde_json::to_string_pretty(&out)?);
+                }
+                "execute-worktree" => {
+                    let id = flag("--id").ok_or_else(|| err("mission execute-worktree requires --id"))?;
+                    let repo_root = PathBuf::from(
+                        flag("--repo").ok_or_else(|| err("mission execute-worktree requires --repo"))?,
+                    );
+                    let objective = flag("--objective")
+                        .ok_or_else(|| err("mission execute-worktree requires --objective"))?;
+                    let compile_raw = flag("--compile")
+                        .ok_or_else(|| err("mission execute-worktree requires --compile"))?;
+                    let test_raw = flag("--test")
+                        .ok_or_else(|| err("mission execute-worktree requires --test"))?;
+                    let split_cmd = |raw: &str| -> Result<(String, Vec<String>)> {
+                        let parts: Vec<String> =
+                            raw.split_whitespace().map(String::from).collect();
+                        if parts.is_empty() {
+                            return Err(err("command string must not be empty"));
+                        }
+                        Ok((parts[0].clone(), parts[1..].to_vec()))
+                    };
+                    let worktree_dir = flag("--worktree")
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| {
+                            std::env::temp_dir().join(format!("orch-wt-{id}"))
+                        });
+                    let max_attempts = flag("--max-attempts")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(1);
+                    let spec = singularity::SingularityMissionSpec {
+                        mission_id: id,
+                        objective,
+                        repo_root,
+                        worktree_dir,
+                        compile_cmd: split_cmd(&compile_raw)?,
+                        test_cmd: split_cmd(&test_raw)?,
+                        immutable_test_files: Vec::new(),
+                        max_attempts,
+                        use_sandbox: !parsed.has("--no-sandbox"),
+                    };
+                    let cancel = std::sync::atomic::AtomicBool::new(false);
+                    let mut provider = singularity::VerifyOnlyPatchProvider;
+                    let rep = singularity::run_worktree_mission(
+                        &conn,
+                        &spec,
+                        &mut provider,
+                        Some(&cancel),
+                    )
+                    .map_err(|e| err(&e))?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&json!({
+                            "ok": rep.ok,
+                            "mission_state": rep.mission_state,
+                            "attempts": rep.attempts,
+                            "llm_driven": rep.llm_driven,
+                            "sandboxed": spec.use_sandbox,
+                            "modified_files": rep.modified_files,
+                            "diagnostics": rep.diagnostics,
+                            "final_output": rep.final_output,
+                            "checkpoint": rep.checkpoint
+                        }))?
+                    );
                 }
                 _ => {
                     return Err(err(

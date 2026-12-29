@@ -45,6 +45,26 @@ pub trait PatchProvider {
     ) -> Result<PatchProposal, String>;
 }
 
+/// Deterministic verify-only provider used when CLI/HTTP callers run a worktree
+/// mission verification pass without an attached live LLM backend (`llm_driven = false`).
+pub struct VerifyOnlyPatchProvider;
+
+impl PatchProvider for VerifyOnlyPatchProvider {
+    fn propose_patch(
+        &mut self,
+        _worktree: &Path,
+        objective: &str,
+        attempt: usize,
+        _last_diagnostic: Option<&str>,
+    ) -> Result<PatchProposal, String> {
+        Ok(PatchProposal {
+            summary: format!("verify-only pass {attempt} for: {objective}"),
+            edits: Vec::new(),
+            llm_driven: false,
+        })
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SingularityMissionSpec {
     pub mission_id: String,

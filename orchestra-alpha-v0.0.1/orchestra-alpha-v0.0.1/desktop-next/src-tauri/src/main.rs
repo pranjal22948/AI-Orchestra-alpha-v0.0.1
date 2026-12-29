@@ -2820,6 +2820,21 @@ async fn cancel_request(
     .map_err(|e| format!("cancel_request task failed: {e}"))
 }
 
+#[tauri::command]
+async fn get_observatory_live() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let adapters = run_core_json(&["adapters", "status"])?;
+        let sandbox = run_core_json(&["shield", "sandbox-probe"])?;
+        Ok(json!({
+            "observatory": "orchestra-observatory/2.0",
+            "adapters": adapters,
+            "sandbox": sandbox
+        }))
+    })
+    .await
+    .map_err(|e| format!("get_observatory_live task failed: {e}"))?
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(ActiveRequests::new())
@@ -2861,7 +2876,8 @@ fn main() {
             get_echo_lens_capabilities,
             submit_chat,
             execute_workflow,
-            cancel_request
+            cancel_request,
+            get_observatory_live
         ])
         .run(tauri::generate_context!())
         .expect("error while running AI Orchestra Tauri app");
