@@ -2012,10 +2012,13 @@ pub fn upsert_embedding(
         params![experience_id, vector.len() as i64, model, blob],
     )
     .map_err(|e| format!("cannot store experience embedding: {e}"))?;
+    // Mirror into native sqlite-vec vec0 virtual table for C-accelerated KNN retrieval.
+    let _ = native_vec0_upsert(conn, experience_id, vector);
     Ok(())
 }
 
-/// Search persisted `verified_success` active experience vectors by cosine similarity.
+/// Search persisted `verified_success` active experience vectors, preferring the
+/// native `sqlite-vec` `vec0` C extension and falling back to pure-Rust cosine scan.
 pub fn vector_search(
     conn: &Connection,
     query: &[f32],
@@ -2023,6 +2026,29 @@ pub fn vector_search(
 ) -> std::result::Result<Vec<(i64, f32)>, String> {
     if query.is_empty() {
         return Ok(Vec::new());
+    }
+    let k = limit.clamp(1, 100);
+    if let Ok(vec0_hits) = native_vec0_search(conn, query, k) {
+        if !vec0_hits.is_empty() {
+            // Convert L2 distance to monotonic similarity score (1 / (1 + d))
+            // while filtering to active verified_success rows.
+            let mut out = Vec::with_capacity(vec0_hits.len());
+            for (eid, dist) in vec0_hits {
+                let ok: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM experiences WHERE id = ?1 AND status = 'active' AND outcome = 'verified_success'",
+                        params![eid],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0);
+                if ok > 0 {
+                    out.push((eid, (1.0 / (1.0 + dist.max(0.0))) as f32));
+                }
+            }
+            if !out.is_empty() {
+                return Ok(out);
+            }
+        }
     }
     let mut stmt = conn
         .prepare(

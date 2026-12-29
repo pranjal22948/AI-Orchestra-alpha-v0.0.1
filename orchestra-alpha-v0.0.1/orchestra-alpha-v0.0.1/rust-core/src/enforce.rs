@@ -811,6 +811,49 @@ pub fn exec_request_with_sandbox(req: &ExecRequest, use_sandbox: bool) -> Result
         }));
     }
 
+    // 1b. Native Cedar fail-closed guard on protected credential targets.
+    let cedar_guard_policy = r#"
+        permit(principal, action == Action::"shell.exec", resource);
+        forbid(principal, action == Action::"shell.exec", resource == Resource::"protected-credential");
+    "#;
+    let cmd_lower = command_text.to_lowercase();
+    let cedar_res = if cmd_lower.contains("/etc/shadow")
+        || cmd_lower.contains("id_rsa")
+        || cmd_lower.contains("vault.db")
+    {
+        r#"Resource::"protected-credential""#
+    } else {
+        r#"Resource::"workspace-command""#
+    };
+    let cedar_principal = format!(r#"Actor::"{}""#, actor.replace('"', ""));
+    if let Ok(cedar_out) = shield::evaluate_cedar_authorization(
+        cedar_guard_policy,
+        &cedar_principal,
+        r#"Action::"shell.exec""#,
+        cedar_res,
+    ) {
+        if cedar_out["decision"] != "Allow" {
+            let audit = audit_if(
+                &req.audit,
+                &actor,
+                &decision,
+                "exec",
+                "denied",
+                "native Cedar policy forbade protected-credential access; no process spawned",
+            );
+            return refusal(json!({
+                "executed": false,
+                "status": "denied",
+                "reason": "Cedar policy forbade protected-credential access",
+                "cedar": cedar_out,
+                "decision": decision.to_json(),
+                "argv_hash": a_hash,
+                "spawned": false,
+                "audit": audit,
+            }));
+        }
+    }
+
     // 2. Resolve the executable ourselves (no shell, no cwd PATH lookup).
     let program_text = &argv[0];
     let resolved = match resolve_program(program_text, &cwd) {

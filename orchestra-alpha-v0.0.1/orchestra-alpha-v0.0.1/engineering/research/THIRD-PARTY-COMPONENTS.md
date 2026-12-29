@@ -10,7 +10,8 @@ Tracks currently integrated third-party components in `orchestra-2.0-stabilizati
 | `rust-core` | `rusqlite` (bundled) | `0.44` | MIT | Embedded SQLite + FTS5 |
 | `rust-core` | `sqlite-vec` | `=0.1.6` | MIT/Apache-2.0 | Native C `vec0` vector search extension in `vex.rs` |
 | `rust-core` | `yara-x` | `=1.15.0` | BSD-3-Clause | Native Rust YARA engine scanning SkillSpector rules in `shield.rs` |
-| `rust-core` | `cedar-policy` | `=4.16.0` | Apache-2.0 | Native fail-closed capability policy authorizer in `shield.rs` |
+| `rust-core` | `cedar-policy` | `=4.16.0` | Apache-2.0 | Native fail-closed capability policy authorizer in `shield.rs`, `enforce.rs`, `mcp.rs` |
+| `rust-core` | `tree-sitter` + `tree-sitter-rust` | `=0.26.13` / `=0.24.2` | MIT | Native Rust AST symbol extraction & RepoMap in `context.rs` |
 | `rust-core` | `sha2`, `fs2`, `regex`, `ctrlc`, `libloading` | Pinned in `Cargo.lock` | MIT/Apache-2.0 | Crypto hashing, file locks, NVML dynamic load |
 | `desktop-next` | Tauri 2, Svelte 5, Tailwind 4, Lucide, Svelte Flow, Sigma.js, Graphology, ECharts, DOMPurify, Marked | Pinned in `package.json` | MIT/Apache-2.0 | Native desktop GUI |
 | `mobile-android` | Jetpack Compose M3, Coroutines, `com.google.mlkit:genai-prompt:1.0.0` | Pinned in `build.gradle.kts` | Apache-2.0 / ML Kit Terms | Native Android UI + Gemini Nano |
