@@ -43,6 +43,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.aiorchestra.mobile.data.*
+import dev.aiorchestra.mobile.protocol.ExecutionMode
+import dev.aiorchestra.mobile.protocol.OrchestraRustCore
 import dev.aiorchestra.mobile.ui.JarvisVoiceScreen
 import dev.aiorchestra.mobile.ui.theme.OrchestraTheme
 import kotlinx.coroutines.launch
@@ -76,6 +78,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         OrchestraNotifications.ensureChannels(this)
+        OrchestraRustCore.initCore(ExecutionMode.STRICT_OFFLINE)
         sharedTextState.value = extractSharedText(intent)
         setContent {
             val context = LocalContext.current

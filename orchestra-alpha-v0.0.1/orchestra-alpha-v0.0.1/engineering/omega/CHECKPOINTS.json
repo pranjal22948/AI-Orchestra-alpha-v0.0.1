@@ -1,53 +1,45 @@
 {
   "branch": "orchestra-2.0-stabilization",
   "original_dev_branch": "orchestra-2.0-dev@a8ffa53",
-  "mission": "AI Orchestra Omega Infinity — Shared Rust Core, Adaptive Intelligence & Cross-Device Production Consolidation (Waves 1-4)",
-  "status": "WAVES_1_TO_4_SHARED_CORE_VERTICAL_SLICE_IROH_LORO_MUSEDIVE_VERIFIED",
-  "durable_workspace": "/home/rd/.gemini/antigravity/scratch/orchestra-work",
+  "mission": "AI Orchestra Omega Infinity — NDK r27c ARM64 Rust Linking, Persistent Loro+iroh, Tool Compiler/Code Mode & Web Intelligence",
+  "status": "STAGES_A_B_C_E_VERIFIED_8LIB_ANDROID_APK_BUILT",
+  "durable_workspace": "/home/rd/.gemini/antigravity/scratch/orchestra-work/orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1",
   "durable_rust_toolchain": "rustc 1.89.0 (/home/rd/.rustup, /home/rd/.cargo; targets: x86_64-unknown-linux-gnu, aarch64-linux-android)",
-  "latest_code_commits": [
-    "a1032dc"
-  ],
+  "android_ndk_installed": "ndk;27.2.12479018 (r27c, 2.0 GiB at /home/rd/Android/Sdk/ndk/27.2.12479018)",
   "verified_baselines": {
-    "rust_core_tests": "265/265 (233 unit incl. omega_slice + 6 concurrency/GGUF + 5 challenger security + 21 CLI 2.0; 0 warnings; rustc 1.89.0 preserved)",
-    "shared_crates_tests": "7/7 (orchestra-protocol 4/4, orchestra-ffi-android 1/1 + aarch64-linux-android release cross-check PASS, orchestra-network 2/2 live iroh 0.98.2 QUIC + loro 1.21.4 CRDT)",
-    "tauri_native_tests": "26/26 (Phase 7B.3)",
-    "desktop_frontend_vitest": "191/191 across 23 suites + tsc --noEmit 0 errors (incl. protocol_schema.test.ts)",
-    "android_jvm_tests": "67/67 across 11 suites + lintRelease --offline 0 errors + assembleRelease --offline 22 MiB APK (7/7 ARM64 .so SHA-256 verified)",
-    "total_verified_passing_tests": 530
+    "rust_core_tests": "270/270 (238 unit incl. omega_slice, tool_compiler, web_intel + 6 concurrency/GGUF + 5 challenger security + 21 CLI 2.0; 0 warnings)",
+    "shared_crates_tests": "7/7 (orchestra-protocol 4/4, orchestra-ffi-android 1/1 + NDK r27c ARM64 ELF 596,784 B stripped, orchestra-network 2/2 persistent Loro CRDT + live iroh 0.98.2 QUIC)",
+    "desktop_frontend_vitest": "191/191 across 23 suites + tsc --noEmit 0 errors",
+    "android_jvm_tests": "67/67 across 11 suites + lintRelease --offline 0 errors + assembleRelease --offline 23,008,064 B (21.94 MiB) APK (8/8 Orchestra ARM64 .so SHA-256 verified)",
+    "total_verified_passing_tests": 535
+  },
+  "android_arm64_rust_library": {
+    "path": "mobile-android/app/src/main/jniLibs/arm64-v8a/liborchestra_core_android.so",
+    "elf_machine": "AArch64",
+    "unstripped_bytes": 855024,
+    "stripped_bytes": 596784,
+    "needed_deps": ["libdl.so", "libc.so"],
+    "exported_jni_symbols": 9,
+    "sha256": "593e478313ae92e2d07d2318607c54eef545f7624cb6889aaa28cf2750415371"
   },
   "active_blockers": [
-    "NDK-LINK: Android NDK r27c (~650 MB) not present on disk; deferred under Section 35 before linking final ARM64 ELF liborchestra_core_android.so",
-    "LLM-ACCEPTANCE: Live LLM-driven Singularity coding acceptance pending compatible local model within 4 GiB RAM floor or future RTX 5090",
-    "HW-RTX5090: Physical Blackwell RTX 5090 24GB VRAM / 64GB RAM unavailable for live Basalt NVFP4 + HyperFlare benchmarks",
-    "HW-PIXEL10: Physical Pixel 10 disconnected (JNI runtime, live MuseDive a11y, airplane-mode voice, iroh mobile pairing DEFERRED)",
+    "LLM-ACCEPTANCE: Local qwen3.5:latest (6.6 GB) breaches 4 GiB available-RAM floor on 10 GiB available RAM host; awaiting authorized ~1 GB qwen2.5-coder:1.5b download or RTX 5090",
+    "HW-PIXEL10: Physical Pixel 10 disconnected (live ARM64 Rust JNI, MuseDive a11y, iroh mobile pairing, airplane-mode voice DEFERRED)",
+    "HW-RTX5090: Physical RTX 5090 24GB VRAM / 64GB RAM unavailable for live Basalt NVFP4 + HyperFlare benchmarks",
     "HW-VK: PowerVR DXT-48-1536 vk::Device::createComputePipeline: ErrorUnknown (quarantined via GGML_VK_VISIBLE_DEVICES=-1)",
-    "HW-TPU: Direct Tensor G5 TPU GGUF execution UNSUPPORTED via public Android APIs",
-    "NET-REMOTE: Tailscale / Colab L4 / remote Devstral unavailable (BLOCKED)"
+    "NET-REMOTE: Tailscale / Colab L4 / remote Devstral unavailable"
   ],
-  "native_crates_integrated": {
-    "orchestra-protocol": "2.1.0 (local crate) — single-source protocol schemas, explicit MetricValue::Unavailable, 16-33ms UiEventBatcher, TS & Kotlin mirrors",
-    "orchestra-ffi-android": "2.1.0 (local crate, jni 0.21.1) — minimal Android Rust FFI slice (761 KiB host cdylib, zero desktop engines), aarch64-linux-android cross-check PASS",
-    "orchestra-network": "2.1.0 (local crate) — iroh 0.98.2 (MIT/Apache-2.0, MSRV 1.89) encrypted QUIC + loro 1.21.4 (MIT) CRDT + ed25519-dalek 2.1.1 (BSD-3-Clause) signed sync",
-    "sqlite-vec": "0.1.6 (MIT/Apache-2.0) — live vec_version() & vec0 KNN in vex.rs",
-    "yara-x": "1.15.0 (BSD-3-Clause) — live Compiler+Scanner over SkillSpector rules in shield.rs",
-    "cedar-policy": "4.16.0 (Apache-2.0) — live default-deny Authorizer in shield.rs",
-    "tree-sitter": "0.26.13 + tree-sitter-rust 0.24.2 (MIT) — live Rust AST RepoMap in context.rs",
-    "rmcp": "3.17.1 (Apache-2.0) — live stdio MCP client bridge wrapped with YARA-X quarantine & Cedar auth in mcp.rs"
-  },
   "weighted_completion_audit": {
     "matrix_path": "engineering/omega/COMPLETION-MATRIX.md",
-    "weighted_score_pct": 64.7,
-    "software_verified_core_pct": 73.4
+    "overall_weighted_pct": 67.4,
+    "software_implementation_pct": 74.8,
+    "intelligence_acceptance_pct": 52.5,
+    "physical_hardware_acceptance_pct": 0.0
   },
-  "dependency_overhead_audit": {
-    "rust_core_release_stripped_mib": 34.02,
-    "rust_core_release_startup_ms_median": 2.85,
-    "android_ffi_host_release_cdylib_kib": 761,
-    "android_release_apk_mib": 22,
-    "wasmtime_instances": "1 (wasmtime v40.0.4 via yara-x v1.15.0; zero duplicates)",
+  "resources": {
     "host_available_ram_gib": 10.0,
-    "home_free_storage_gib": 22.0
+    "home_free_storage_gib": 21.0,
+    "tmp_free_storage_gib": 7.7
   },
   "language_freeze": "ACTIVE — Rust, Kotlin, C/C++, TypeScript, Svelte, Python, CUDA preserved; Blood/Zig deferred"
 }

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package dev.aiorchestra.mobile.data
 
+import dev.aiorchestra.mobile.protocol.ExecutionMode
+import dev.aiorchestra.mobile.protocol.MissionRequestDto
+import dev.aiorchestra.mobile.protocol.OrchestraRustCore
 import kotlinx.coroutines.CancellationException
 import java.util.Locale
 import java.util.UUID
@@ -153,6 +156,8 @@ class ChatInferenceCoordinator(
     private val activeRequestSeq = AtomicLong(0L)
     @Volatile
     private var activeCancelFlag: AtomicBoolean? = null
+    @Volatile
+    private var activeRustRequestId: String? = null
 
     /**
      * Invalidates the active request generation immediately so late callbacks cannot
@@ -167,6 +172,8 @@ class ChatInferenceCoordinator(
         activeRequestSeq.incrementAndGet()
         cancelFlag.set(true)
         activeCancelFlag?.set(true)
+        activeRustRequestId?.let { OrchestraRustCore.cancelRequest(it, "user_stop") }
+        activeRustRequestId = null
         backends.cancelJni()
         if (privacyMode.allowLaptop) {
             backends.cancelLaptop(pairingToken)
@@ -179,6 +186,24 @@ class ChatInferenceCoordinator(
 
         val requestSeq = activeRequestSeq.incrementAndGet()
         activeCancelFlag = req.cancelFlag
+
+        val rustMode = when (req.jarvisSettings.privacyMode) {
+            OperatingPrivacyMode.STRICT_OFFLINE -> ExecutionMode.STRICT_OFFLINE
+            OperatingPrivacyMode.PHONE_ONLY -> ExecutionMode.PHONE_ONLY
+            OperatingPrivacyMode.LAPTOP_ASSISTED -> ExecutionMode.DESKTOP_ASSISTED
+            else -> ExecutionMode.HYBRID
+        }
+        val rustReqId = "mob-chat-$requestSeq"
+        activeRustRequestId = rustReqId
+        OrchestraRustCore.setPrivacyMode(rustMode)
+        OrchestraRustCore.submitRequest(
+            MissionRequestDto(
+                requestId = rustReqId,
+                objective = clean,
+                executionMode = rustMode,
+                requiresRemote = req.routingMode == "Laptop"
+            )
+        )
 
         fun isSuperseded(): Boolean = activeRequestSeq.get() != requestSeq
         fun isCancelled(): Boolean = req.cancelFlag.get()

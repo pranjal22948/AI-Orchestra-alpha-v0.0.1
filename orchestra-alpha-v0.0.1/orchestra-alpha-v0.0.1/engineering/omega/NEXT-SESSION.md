@@ -1,17 +1,16 @@
-# Project Omega — Next Session Handoff (Post-Waves 1–4 Consolidation)
+# Project Omega — Next Session Handoff (Post-NDK r27c ARM64 Linking & Stages A/B/C/E)
 
 - **Durable Workspace:** `/home/rd/.gemini/antigravity/scratch/orchestra-work/orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1` (`orchestra-2.0-stabilization`, `orchestra-2.0-dev` @ `a8ffa53` untouched).
-- **Language Freeze Policy (Active):** Rust, Kotlin, C/C++, TypeScript, Svelte, Python, CUDA ONLY. Blood, Zig, and new assembly remain deferred.
-- **Verified Baselines (`530/530` PASS, `0` warnings, `rustc 1.89.0` preserved):**
-  - `rust-core`: **`265/265` PASS** (including `omega_slice` 4-tier Governor + E2E vertical slice over Tree-sitter, native `sqlite-vec`, Cedar, YARA-X, Harness², Jcode, and Singularity worktrees).
-  - `crates/orchestra-protocol`: **`4/4` PASS** (single-source v2.1.0 schemas, explicit `Unavailable` telemetry, 16–33 ms `UiEventBatcher`, v2.0→v2.1 migration).
-  - `crates/orchestra-ffi-android`: **`1/1` PASS** + `aarch64-linux-android` release cross-check PASS (`761 KiB` host release cdylib, zero desktop engines).
-  - `crates/orchestra-network`: **`2/2` PASS** (live two-local-peer `iroh 0.98.2` encrypted QUIC pairing/chat/cancel/revocation + `loro 1.21.4` CRDT + `ed25519-dalek 2.1.1` signed non-privileged sync).
-  - `desktop-next`: **`191/191` Vitest (`23` suites)** + **`tsc --noEmit` 0 errors** (including `protocol_schema.test.ts`).
-  - `mobile-android`: **`67/67` JVM tests (`11` suites)** + **`lintRelease --offline` 0 errors** + **`assembleRelease --offline` 22 MiB APK** (7/7 ARM64 `.so` SHA-256 bit-for-bit verified, `OrchestraAccessibilityService.kt` + `OrchestraProtocol.kt` wired).
-- **Audited Weighted Completion Matrix:** `engineering/omega/COMPLETION-MATRIX.md` (**64.7%** weighted overall / **73.4%** software-verified core).
+- **Android NDK r27c:** Installed at `/home/rd/Android/Sdk/ndk/27.2.12479018` (`2.0 GiB`).
+- **Verified Baselines (`535/535` PASS, `0` warnings, `rustc 1.89.0` preserved):**
+  - `rust-core`: **`270/270` PASS** (including `omega_slice`, `tool_compiler`, `web_intel`).
+  - `crates/`: **`7/7` PASS** (`orchestra-protocol` 4/4, `orchestra-ffi-android` 1/1 + stripped ARM64 `liborchestra_core_android.so` `596,784` B, `orchestra-network` 2/2 persistent Loro CRDT + live two-peer `iroh 0.98.2` QUIC).
+  - `desktop-next`: **`191/191` Vitest (`23` suites)** + **`tsc --noEmit` 0 errors**.
+  - `mobile-android`: **`67/67` JVM tests (`11` suites)** + **`lintRelease --offline` 0 errors** + **`assembleRelease --offline` `23,008,064` B (`21.94 MiB`) APK** with all **8 Orchestra ARM64 `.so` libraries** SHA-256 verified (`MainActivity` & `ChatInferenceCoordinator` wired to `OrchestraRustCore`).
+- **Audited Completion Matrix (`engineering/omega/COMPLETION-MATRIX.md`):**
+  - Overall Weighted: **`67.4%`** | Software Implementation: **`74.8%`** | Intelligence Acceptance: **`52.5%`** | Physical Hardware Acceptance: **`0.0%`**.
 - **Exact Next Implementation Steps:**
-  1. Authorize Android NDK r27c installation (`sdkmanager "ndk;27.2.12479018"`) to link the ARM64 ELF `liborchestra_core_android.so` and bundle it alongside the 7 preserved JNI libraries.
-  2. Wave 5: Expand `rmcp 3.17.1` interoperability to independent reviewed MCP servers and wire WASI/Monty restricted Code Mode with per-callback Cedar authorization.
-  3. Wave 6–7: Build operational Web Intelligence extraction pipeline and offline streaming voice (`sherpa-onnx` + `Kokoro` + `Moonshine`).
-  4. Physical Hardware Acceptance (when available): Pixel 10 (`OrchestraAccessibilityService`, JNI, iroh peer sync, airplane-mode voice) and RTX 5090 Laptop (Basalt NVFP4 + live `LoopbackLlmPatchProvider`).
+  1. **Authorize small local coding model (`qwen2.5-coder:1.5b`, ~`1.0 GB`, Apache-2.0)** for live `LoopbackLlmPatchProvider` coding acceptance within the `4 GiB` RAM floor (existing `qwen3.5:latest` is `6.6 GB` and would breach the `4 GiB` floor).
+  2. **Stage F (Offline JARVIS Voice):** Integrate `sherpa-onnx` + `Kokoro` + `Moonshine` streaming STT/TTS/barge-in.
+  3. **Independent Third-Party MCP Interop & Wasmtime 40.0.4 WASI Code Mode:** Test reviewed independent MCP servers and wire WASI component execution reusing the single `wasmtime 40.0.4` instance.
+  4. **Physical Hardware Acceptance (when connected):** Pixel 10 live test of the 8-library APK (`liborchestra_core_android.so` JNI, `OrchestraAccessibilityService`, `iroh` sync) and RTX 5090 Laptop Basalt NVFP4 benchmarks.

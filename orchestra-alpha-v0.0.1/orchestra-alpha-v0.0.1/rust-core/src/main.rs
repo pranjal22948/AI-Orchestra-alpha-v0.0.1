@@ -59,10 +59,12 @@ mod singularity;
 mod state_machine;
 mod storage;
 mod storage_cli;
+mod tool_compiler;
 mod vault;
 mod vault_cli;
 mod vex;
 mod vex_cli;
+mod web_intel;
 
 use fs2::FileExt;
 use rusqlite::{params, Connection};

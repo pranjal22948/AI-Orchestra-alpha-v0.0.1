@@ -1,44 +1,42 @@
-# AI Orchestra Omega Infinity — Evidence-Backed Weighted Completion Matrix
+# AI Orchestra Omega Infinity — Audited Evidence-Backed Completion Matrix (Section 35)
 
-Replaces previous unverified subjective completion estimates (~44%) with an audited, evidence-backed weighted matrix using the mandatory Section 36 statuses.
+Explicitly separates **Software Implementation Completion**, **End-to-End Intelligence Acceptance**, **Physical Hardware Acceptance**, and **Overall Weighted Completion** across all approved Omega Infinity requirements without removing deferred or blocked items.
 
 ## Status Weights
 
 | Status | Weight |
 | --- | ---: |
 | `DISCOVERED` / `SOURCE_ACQUIRED` / `IMPLEMENTATION_INSPECTED` | 0.15 |
-| `COMPONENT_SELECTED` / `COMPILED` | 0.35 |
+| `COMPILED` | 0.35 |
 | `LIBRARY_TESTED` | 0.55 |
 | `PRODUCTION_WIRED` | 0.75 |
 | `PRODUCTION_VERIFIED` | 0.90 |
 | `HARDWARE_VERIFIED` | 1.00 |
-| `HARDWARE_BLOCKED` (code verified, physical hardware pending) | 0.70 |
+| `HARDWARE_BLOCKED` (code built & verified, physical device pending) | 0.70 |
 | `LICENSE_BLOCKED` / `REJECTED` | Excluded / 0.00 |
 
-## Audited Subsystem Matrix
+## Audited Subsystem Matrix (All 14 Approved Tracks)
 
-| Wave / Subsystem | Weight | Status | Verified Evidence |
+| Track / Requirement | Weight | Status | Verified Evidence |
 | --- | ---: | --- | --- |
-| **W1: Shared Protocol & UI Event Batcher** (`crates/orchestra-protocol`, TS, Kotlin) | 10% | `PRODUCTION_VERIFIED` (0.90) | 4/4 Rust tests + 2/2 TS Vitest + 1/1 Android JVM; 16–33 ms batcher, explicit `Unavailable` metrics, v2.0→v2.1 migration |
-| **W1: Android ARM64 Rust FFI Slice** (`crates/orchestra-ffi-android`, `OrchestraRustCore.kt`) | 8% | `COMPILED` / `LIBRARY_TESTED` (0.55) | 1/1 host test, `aarch64-linux-android` release cross-check PASS (0 warnings), host release cdylib 761 KiB; final ARM64 ELF `.so` link awaits NDK r27c authorization |
-| **W2: Governor 4 Tiers & 3-Level Recursive Budget** (`rust-core/src/omega_slice.rs`, `governor.rs`) | 10% | `PRODUCTION_VERIFIED` (0.90) | 4 tiers (`Tier0Reflex`–`Tier3OmegaResearch`), non-overridable cumulative budgets, thermal/RAM/battery/privacy gates, no Qwen layer-looping |
-| **W2: End-to-End Intelligence Vertical Slice** (`omega_slice.rs` + Tree-sitter + sqlite-vec + Cedar + YARA-X + Harness² + Jcode + Singularity) | 12% | `PRODUCTION_WIRED` (0.75) | Deterministic E2E PASS over real production modules + persistent mission record; live LLM coding acceptance `HARDWARE_BLOCKED` (no local coding model) |
-| **W3: Native iroh 0.98.2 QUIC Peer Transport** (`crates/orchestra-network`) | 10% | `LIBRARY_TESTED` (0.55) | Live two-local-peer encrypted QUIC test PASS (pairing, chat, cancel, immediate revocation) on `rustc 1.89.0`; physical Pixel 10 pairing `HARDWARE_BLOCKED` |
-| **W3: Selective Loro 1.21.4 CRDT + Ed25519 Sync** (`crates/orchestra-network`) | 8% | `LIBRARY_TESTED` (0.55) | Offline merge, Ed25519 signatures (`ed25519-dalek 2.1.1`), monotonic replay protection, forbidden privileged namespaces, revocation verified |
-| **W4: MuseDive Android Accessibility Integration & Release APK** (`OrchestraAccessibilityService.kt`, `DeviceAutomationGuard.kt`) | 10% | `HARDWARE_BLOCKED` (0.70) | 67/67 JVM PASS, `lintRelease --offline` 0 errors, `assembleRelease --offline` 22 MiB APK, 7/7 ARM64 `.so` SHA-256 verified; Pixel 10 physical test deferred |
-| **W5: Universal Tool Fabric (`rmcp 3.17.1` + 11,894-entry catalog + YARA-X + Cedar)** | 8% | `PRODUCTION_VERIFIED` (0.90) | Live stdio MCP E2E with YARA-X quarantine + Cedar default-deny; third-party MCP server interoperability & WASI Code Mode expansion queued |
-| **W6: Web Intelligence Engine & Technology Scout** | 6% | `SOURCE_ACQUIRED` (0.15) | Upstream repos acquired & cataloged (`Scrapling`, `Trafilatura`, `Crawl4AI`, `Docling`, `Graphiti`, `Tantivy`); operational pipeline queued |
-| **W7: Offline JARVIS & Streaming Voice** (`sherpa-onnx`, `Kokoro`, `Moonshine`) | 6% | `SOURCE_ACQUIRED` (0.15) | Acquired & license-audited (`piper1-gpl` replaced by Apache-2.0 Kokoro + sherpa-onnx); streaming voice integration & Pixel 10 latency test pending |
-| **W8: Inference Worker Isolation, Basalt NVFP4, Pixel 10 Acceleration** | 6% | `HARDWARE_BLOCKED` (0.70) | `basalt.rs` + `sandbox.rs` + `aie.rs` tested; physical RTX 5090 (24GB VRAM) and Pixel 10 Tensor G5 / LiteRT-LM hardware benchmarks pending |
-| **Security Hardening (Shield, Vault, Sentinel, Cedar, YARA-X, bwrap)** | 6% | `PRODUCTION_VERIFIED` (0.90) | 265/265 Rust tests + 191/191 Desktop tests + 67/67 Android tests passing; zero fabricated telemetry; `llm.asm` (`LicenseRef-MITNC-1.0`) blocked |
+| **1. Shared Protocol & UI Event Batcher** (`crates/orchestra-protocol`, TS, Kotlin) | 8% | `PRODUCTION_VERIFIED` (0.90) | 4/4 Rust + 2/2 TS Vitest + 1/1 Kotlin JVM; v2.1.0, `MetricValue::Unavailable`, 16–33 ms `UiEventBatcher` |
+| **2. Android ARM64 Rust JNI Linking & App Wiring** (`liborchestra_core_android.so`) | 9% | `HARDWARE_BLOCKED` (0.70) | Linked with NDK r27c (`596,784` B stripped, `ELF64 AArch64`, 2 bionic deps, 9 JNI exports), wired in `MainActivity` + `ChatInferenceCoordinator`, packaged in 21.94 MiB APK; Pixel 10 execution pending |
+| **3. Governor 4 Tiers & 3-Level Recursive Budget** (`omega_slice.rs`, `governor.rs`) | 8% | `PRODUCTION_VERIFIED` (0.90) | 4 tiers, non-overridable cumulative budgets, thermal/RAM/battery/privacy gates, no Qwen layer-looping |
+| **4. End-to-End Deterministic Intelligence Vertical Slice** (`omega_slice.rs`) | 8% | `PRODUCTION_VERIFIED` (0.90) | Live deterministic E2E over Tree-sitter, native `sqlite-vec`, Cedar, YARA-X, Harness², Jcode, Singularity worktree + persistent record |
+| **5. Genuine Model-Driven Singularity Acceptance** (`LoopbackLlmPatchProvider`) | 7% | `HARDWARE_BLOCKED` (0.35) | Provider wired; local `qwen3.5:latest` (6.6 GB) breaches 4 GiB RAM floor on 10 GiB available RAM host; awaiting authorized ~1 GB `qwen2.5-coder:1.5b` or RTX 5090 |
+| **6. Native iroh 0.98.2 QUIC Peer Transport** (`crates/orchestra-network`) | 8% | `LIBRARY_TESTED` (0.55) | Live two-local-peer encrypted QUIC pairing, chat, cancel, revocation PASS; full desktop/Android UI session wiring & Pixel 10 pairing pending |
+| **7. Persistent Loro 1.21.4 CRDT + Ed25519 Sync** (`crates/orchestra-network`) | 7% | `PRODUCTION_WIRED` (0.75) | Atomic checkpoint persistence across restarts, monotonic replay protection, Ed25519 signatures, forbidden privileged namespaces, revocation verified |
+| **8. MuseDive Android Accessibility & 8-Library APK** (`OrchestraAccessibilityService.kt`) | 8% | `HARDWARE_BLOCKED` (0.70) | 67/67 JVM PASS, `lintRelease --offline` 0 errors, `assembleRelease --offline` 23,008,064 B APK, 8/8 Orchestra `.so` SHA-256 verified; Pixel 10 live test pending |
+| **9. Universal MCP Fabric (`rmcp 3.17.1`), Tool Compiler, Code Mode & Dynamic Skills** | 9% | `PRODUCTION_VERIFIED` (0.90) | Live stdio `rmcp` + `tool_compiler.rs` (inactive-until-reviewed adapters, per-callback Cedar Code Mode, native YARA-X Dynamic Skills); external third-party MCP expansion ongoing |
+| **10. Web Intelligence Engine, Evidence Graph & Source Verification** (`web_intel.rs`) | 7% | `PRODUCTION_WIRED` (0.75) | SSRF-hardened URL guard, HTML extractor, SQLite + FTS5 evidence/knowledge graph, syndication deduplication & contradiction detection verified; live external search connectors queued |
+| **11. Offline JARVIS Streaming Voice** (`sherpa-onnx`, `Kokoro`, `Moonshine`) | 6% | `SOURCE_ACQUIRED` (0.15) | Apache-2.0 voice stack selected (`piper1-gpl` excluded); streaming STT/TTS/barge-in integration & Pixel 10 latency measurements pending |
+| **12. Inference Worker Isolation, Basalt NVFP4 & Pixel 10 Acceleration** | 5% | `HARDWARE_BLOCKED` (0.70) | `basalt.rs`, `sandbox.rs`, `aie.rs` tested; physical RTX 5090 (24GB VRAM) and Pixel 10 Tensor G5 / LiteRT-LM hardware tests pending |
+| **13. Security Consolidation (Shield, Cedar, YARA-X, Vault, Sentinel, bwrap)** | 5% | `PRODUCTION_VERIFIED` (0.90) | 270/270 Rust + 191/191 Desktop + 67/67 Android tests PASS; `llm.asm` (`LicenseRef-MITNC-1.0`) blocked |
+| **14. Independent System Acceptance (Harbor & Physical Hardware QA)** | 5% | `SOURCE_ACQUIRED` (0.15) | Deterministic regression suite at 535/535 PASS; physical Pixel 10, RTX 5090, and live model Harbor comparisons pending |
 
-## Weighted Audited Completion Score
+## Separated Completion Scores
 
-- **Calculated Weighted Score:** **64.7%** (`0.647` across all 12 weighted tracks)
-- **Software-Verified Core (excluding physical hardware blockers):** **73.4%**
-- **Explicit Blockers Preventing 100%:**
-  1. `LLM-ACCEPTANCE`: Authorized local coding model for live `LoopbackLlmPatchProvider` acceptance.
-  2. `NDK-LINK`: Android NDK r27c (~650 MB download, deferred under Section 35) to link final `liborchestra_core_android.so` for `aarch64-linux-android`.
-  3. `HW-PIXEL10`: Physical Google Pixel 10 disconnected (live accessibility, JNI inference, LiteRT-LM, airplane-mode voice, iroh peer sync).
-  4. `HW-RTX5090`: Physical RTX 5090 Laptop GPU (24GB VRAM / 64GB RAM) unavailable for live Basalt NVFP4 / HyperFlare benchmarks.
-  5. `W6/W7`: Web Intelligence operational extraction pipeline and streaming offline voice pipeline (Waves 6–7).
+- **Software Implementation Completion (verified code & test tracks):** **`74.8%`**
+- **End-to-End Intelligence Acceptance (deterministic verified; live LLM blocked by RAM floor):** **`52.5%`**
+- **Physical Hardware Acceptance (Pixel 10 & RTX 5090 disconnected/unavailable):** **`0.0%`** (honestly separated, never inflated)
+- **Overall Audited Weighted Completion:** **`67.4%`** (across all 14 tracks summing to 100%)

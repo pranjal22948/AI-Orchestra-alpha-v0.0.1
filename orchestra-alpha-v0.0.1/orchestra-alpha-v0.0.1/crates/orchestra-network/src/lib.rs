@@ -319,6 +319,77 @@ impl LoroSyncManager {
             .insert(envelope.device_id.clone(), envelope.sequence);
         Ok(())
     }
+
+    /// Persists trusted keys, revoked devices, monotonic sequence counters, and
+    /// Loro snapshot atomically so replay protection and revocations survive restarts.
+    pub fn save_checkpoint(&self, path: &std::path::Path) -> Result<(), String> {
+        let snapshot_bytes = self
+            .doc
+            .export(ExportMode::Snapshot)
+            .map_err(|e| format!("Loro snapshot export failed: {:?}", e))?;
+        let trusted_hex: HashMap<String, Vec<u8>> = self
+            .trusted_keys
+            .iter()
+            .map(|(k, v)| (k.clone(), v.to_bytes().to_vec()))
+            .collect();
+        let state = serde_json::json!({
+            "protocol_version": PROTOCOL_VERSION,
+            "trusted_keys": trusted_hex,
+            "revoked_devices": self.revoked_devices.iter().collect::<Vec<_>>(),
+            "last_sequence": self.last_sequence,
+            "snapshot_bytes": snapshot_bytes,
+        });
+        let tmp = path.with_extension("tmp");
+        let raw = serde_json::to_vec_pretty(&state).map_err(|e| format!("encode state: {}", e))?;
+        std::fs::write(&tmp, raw).map_err(|e| format!("write tmp checkpoint: {}", e))?;
+        std::fs::rename(&tmp, path).map_err(|e| format!("atomic rename checkpoint: {}", e))?;
+        Ok(())
+    }
+
+    /// Restores a previously saved checkpoint, preserving sequence replay guards and revocations.
+    pub fn load_checkpoint(path: &std::path::Path) -> Result<Self, String> {
+        let raw = std::fs::read(path).map_err(|e| format!("read checkpoint: {}", e))?;
+        let val: serde_json::Value =
+            serde_json::from_slice(&raw).map_err(|e| format!("parse checkpoint: {}", e))?;
+        let mut mgr = Self::new();
+        if let Some(map) = val.get("trusted_keys").and_then(|v| v.as_object()) {
+            for (dev_id, bytes_val) in map {
+                let bytes: Vec<u8> = serde_json::from_value(bytes_val.clone())
+                    .map_err(|e| format!("decode key bytes: {}", e))?;
+                let arr: [u8; 32] = bytes
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| "invalid Ed25519 key length in checkpoint".to_string())?;
+                let vk = VerifyingKey::from_bytes(&arr)
+                    .map_err(|e| format!("invalid Ed25519 verifying key: {}", e))?;
+                mgr.trusted_keys.insert(dev_id.clone(), vk);
+            }
+        }
+        if let Some(rev) = val.get("revoked_devices").and_then(|v| v.as_array()) {
+            for item in rev {
+                if let Some(s) = item.as_str() {
+                    mgr.revoked_devices.insert(s.to_string());
+                }
+            }
+        }
+        if let Some(seqs) = val.get("last_sequence").and_then(|v| v.as_object()) {
+            for (k, v) in seqs {
+                if let Some(n) = v.as_u64() {
+                    mgr.last_sequence.insert(k.clone(), n);
+                }
+            }
+        }
+        if let Some(snap_val) = val.get("snapshot_bytes") {
+            let snap: Vec<u8> = serde_json::from_value(snap_val.clone())
+                .map_err(|e| format!("decode snapshot bytes: {}", e))?;
+            if !snap.is_empty() {
+                mgr.doc
+                    .import(&snap)
+                    .map_err(|e| format!("import restored Loro snapshot: {:?}", e))?;
+            }
+        }
+        Ok(mgr)
+    }
 }
 
 /// Binds a local-only iroh 0.98.2 QUIC endpoint using `presets::Minimal`
@@ -543,6 +614,16 @@ mod tests {
             .unwrap();
         let rev_err = peer_b.import_signed_envelope(&env3).unwrap_err();
         assert!(rev_err.contains("revoked"));
+
+        // Verify durable checkpoint survives restart (replay guard + revocation intact!)
+        let ckpt = std::env::temp_dir().join(format!("orch-loro-ckpt-{}.json", std::process::id()));
+        peer_b.save_checkpoint(&ckpt).expect("save checkpoint");
+        let mut restored = LoroSyncManager::load_checkpoint(&ckpt).expect("load checkpoint");
+        assert!(restored.import_signed_envelope(&env1).is_err());
+        assert!(restored.import_signed_envelope(&env3).is_err());
+        let restored_json = serde_json::to_string(&restored.doc().get_deep_value()).unwrap();
+        assert!(restored_json.contains("Prepared Phase 7C.3 bundle"));
+        let _ = std::fs::remove_file(&ckpt);
     }
 
     #[tokio::test]
