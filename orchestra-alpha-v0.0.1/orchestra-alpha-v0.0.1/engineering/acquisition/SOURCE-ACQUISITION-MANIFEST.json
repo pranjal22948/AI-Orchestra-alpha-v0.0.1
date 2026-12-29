@@ -1,10 +1,10 @@
 {
-  "generated_at": "2026-12-28T17:38:32.781701+00:00",
+  "generated_at": "2026-12-29T16:35:36.546755+00:00",
   "workspace_root": "/home/rd/.gemini/antigravity/scratch/orchestra-acquisition",
   "orchestra_branch": "orchestra-2.0-stabilization",
-  "total_acquired_repositories": 20,
-  "newly_acquired_count": 18,
-  "newly_acquired_bytes": 353125706,
+  "total_acquired_repositories": 27,
+  "newly_acquired_count": 25,
+  "newly_acquired_bytes": 1068305339,
   "entries": [
     {
       "id": "sqlite-vec",
@@ -99,8 +99,8 @@
       ],
       "target_subsystem": "rust-core/src/shield.rs (Skill Shield)",
       "security_review_status": "PRELIMINARY_LICENSE_AND_SCOPE_REVIEWED",
-      "compatibility_test": "4 YARA rule files extracted & staged",
-      "status": "COMPONENT_SELECTED",
+      "compatibility_test": "Adapted rules live in shield::inspect_skill_text + CLI shield inspect-skill (254/254 PASS)",
+      "status": "INTEGRATED",
       "summary": "Pre-install static + YARA + OSV skill scanner"
     },
     {
@@ -481,6 +481,169 @@
       "compatibility_test": "Production verified: 65.94 tok/s on Pixel 10 CPU (6t), 22.4 MB APK 7/7 .so SHA-256 match",
       "status": "PRODUCTION_VERIFIED",
       "summary": "Pinned b13712 ARM64 JNI CPU inference; PowerVR Vulkan quarantined"
+    },
+    {
+      "id": "recurrent-pretraining",
+      "domain": "wave7-recurrent",
+      "repository": "seal-rg/recurrent-pretraining",
+      "upstream_url": "https://github.com/seal-rg/recurrent-pretraining",
+      "commit_sha": "1ea7220ec7eb42d13e89db0663df254d0bcdc28e",
+      "acquired_at": "2026-12-29T16:27:59.736194+00:00",
+      "acquisition_mode": "shallow",
+      "license": "Apache-2.0",
+      "license_notice_file": "recurrent-pretraining.LICENSE",
+      "source_bytes": 1473656,
+      "file_count": 82,
+      "source_tree_sha256": "74b51e13b3fd5aafcc00dd0c344f8c0767f58e4d2ee5a2c10f64157267af666c",
+      "local_upstream_path": "/home/rd/.gemini/antigravity/scratch/orchestra-acquisition/01-upstream-source/wave7-recurrent/recurrent-pretraining",
+      "selected_files": [
+        "recpre/",
+        "evaluate_raven/"
+      ],
+      "target_subsystem": "Recurrent-depth research & Looped Model Tournament",
+      "security_review_status": "LICENSE_AND_SCOPE_REVIEWED",
+      "compatibility_test": "Apache-2.0 verified; Raven/Huginn-0125 reference",
+      "status": "IMPLEMENTATION_INSPECTED",
+      "summary": "Apache-2.0 verified; Raven/Huginn-0125 reference"
+    },
+    {
+      "id": "llm-asm",
+      "domain": "wave8-microruntime",
+      "repository": "alesha-pro/llm.asm",
+      "upstream_url": "https://github.com/alesha-pro/llm.asm",
+      "commit_sha": "72a441e5455cf550f8181857dd8a07b3710f3742",
+      "acquired_at": "2026-12-29T16:28:04.581855+00:00",
+      "acquisition_mode": "shallow",
+      "license": "LicenseRef-MITNC-1.0 (NON-OSI: MIT + NO CLAUDE)",
+      "license_notice_file": "llm-asm.LICENSE",
+      "source_bytes": 23931461,
+      "file_count": 1359,
+      "source_tree_sha256": "34932e080f12e2fcaba97acffce08cc6b511836d8f1da555b467e39459b29827",
+      "local_upstream_path": "/home/rd/.gemini/antigravity/scratch/orchestra-acquisition/01-upstream-source/wave8-microruntime/llm-asm",
+      "selected_files": [
+        "01-qwen3-inference/"
+      ],
+      "target_subsystem": "LICENSE_BLOCKED (study public SIMD concepts only)",
+      "security_review_status": "LICENSE_AND_SCOPE_REVIEWED",
+      "compatibility_test": "Custom Excluded-Party license blocks copying/vendoring into Apache-2.0 Orchestra",
+      "status": "LICENSE_BLOCKED",
+      "summary": "Custom Excluded-Party license blocks copying/vendoring into Apache-2.0 Orchestra"
+    },
+    {
+      "id": "serena",
+      "domain": "wave1-core",
+      "repository": "oraios/serena",
+      "upstream_url": "https://github.com/oraios/serena",
+      "commit_sha": "8fbaa08f2eb668316f7e9261fb595fe8f255561e",
+      "acquired_at": "2026-12-29T16:28:07.174242+00:00",
+      "acquisition_mode": "shallow",
+      "license": "MIT",
+      "license_notice_file": "serena.LICENSE",
+      "source_bytes": 9788028,
+      "file_count": 1229,
+      "source_tree_sha256": "518cff859d5132014b533cb8192d8e5cf98a2b432b53c8ca22bf5756c02f4dff",
+      "local_upstream_path": "/home/rd/.gemini/antigravity/scratch/orchestra-acquisition/01-upstream-source/wave1-core/serena",
+      "selected_files": [
+        "src/serena/"
+      ],
+      "target_subsystem": "Cortex / Forge LSP symbol intelligence",
+      "security_review_status": "LICENSE_AND_SCOPE_REVIEWED",
+      "compatibility_test": "LSP IDE agent toolkit (MIT)",
+      "status": "SOURCE_ACQUIRED",
+      "summary": "LSP IDE agent toolkit (MIT)"
+    },
+    {
+      "id": "fastmcp",
+      "domain": "wave3-mcp",
+      "repository": "jlowin/fastmcp",
+      "upstream_url": "https://github.com/jlowin/fastmcp",
+      "commit_sha": "edbc6e37cb2f2a6d8a896889b4d043ef40c7afd9",
+      "acquired_at": "2026-12-29T16:28:12.561471+00:00",
+      "acquisition_mode": "shallow",
+      "license": "Apache-2.0",
+      "license_notice_file": "fastmcp.LICENSE",
+      "source_bytes": 72308553,
+      "file_count": 2866,
+      "source_tree_sha256": "05dab9595f2308f0d15c333c0ad79c5d91af9f2c7240dc05b26c6e76dd123004",
+      "local_upstream_path": "/home/rd/.gemini/antigravity/scratch/orchestra-acquisition/01-upstream-source/wave3-mcp/fastmcp",
+      "selected_files": [
+        "src/fastmcp/"
+      ],
+      "target_subsystem": "Nexus Python MCP sidecar SDK",
+      "security_review_status": "LICENSE_AND_SCOPE_REVIEWED",
+      "compatibility_test": "Python MCP framework",
+      "status": "SOURCE_ACQUIRED",
+      "summary": "Python MCP framework"
+    },
+    {
+      "id": "harbor",
+      "domain": "wave2-harness",
+      "repository": "harbor-framework/harbor",
+      "upstream_url": "https://github.com/harbor-framework/harbor",
+      "commit_sha": "421c5f123bf34be9ed7f2611e11c5d6d361144d1",
+      "acquired_at": "2026-12-29T16:28:20.647808+00:00",
+      "acquisition_mode": "shallow",
+      "license": "Apache-2.0",
+      "license_notice_file": "harbor.LICENSE",
+      "source_bytes": 103540584,
+      "file_count": 3904,
+      "source_tree_sha256": "90e860ad01a0f006d4ebeb448d258f718fe6b7794bd7eff06ca70677158a3705",
+      "local_upstream_path": "/home/rd/.gemini/antigravity/scratch/orchestra-acquisition/01-upstream-source/wave2-harness/harbor",
+      "selected_files": [
+        "src/harbor/"
+      ],
+      "target_subsystem": "Singularity independent agent benchmark suite",
+      "security_review_status": "LICENSE_AND_SCOPE_REVIEWED",
+      "compatibility_test": "Terminal-Bench / SWE sandboxed evaluation",
+      "status": "SOURCE_ACQUIRED",
+      "summary": "Terminal-Bench / SWE sandboxed evaluation"
+    },
+    {
+      "id": "litert-lm",
+      "domain": "wave5-android-voice",
+      "repository": "google-ai-edge/LiteRT-LM",
+      "upstream_url": "https://github.com/google-ai-edge/LiteRT-LM",
+      "commit_sha": "fc17a81321127fa4c75e377980af1991c6f475a2",
+      "acquired_at": "2026-12-29T16:28:45.304144+00:00",
+      "acquisition_mode": "sparse",
+      "license": "Apache-2.0",
+      "license_notice_file": "litert-lm.LICENSE",
+      "source_bytes": 503186801,
+      "file_count": 863,
+      "source_tree_sha256": "f15f1a444bbfd0a145289d379d3ed276888a2e0dd3c1537a5b0073dd8fcce792",
+      "local_upstream_path": "/home/rd/.gemini/antigravity/scratch/orchestra-acquisition/01-upstream-source/wave5-android-voice/litert-lm",
+      "selected_files": [
+        "Cargo.toml",
+        "runtime/"
+      ],
+      "target_subsystem": "mobile-android NanoFusionEngine GPU/NPU delegate",
+      "security_review_status": "LICENSE_AND_SCOPE_REVIEWED",
+      "compatibility_test": "Physical Pixel 10 required for delegate test",
+      "status": "HARDWARE_BLOCKED",
+      "summary": "Physical Pixel 10 required for delegate test"
+    },
+    {
+      "id": "sherpa-onnx",
+      "domain": "wave5-android-voice",
+      "repository": "k2-fsa/sherpa-onnx",
+      "upstream_url": "https://github.com/k2-fsa/sherpa-onnx",
+      "commit_sha": "46cd86d3a925ef7b6e7acad0a12832d5f933615b",
+      "acquired_at": "2026-12-29T16:28:48.508921+00:00",
+      "acquisition_mode": "sparse",
+      "license": "Apache-2.0",
+      "license_notice_file": "sherpa-onnx.LICENSE",
+      "source_bytes": 950550,
+      "file_count": 104,
+      "source_tree_sha256": "1a25eb789c9fa3ae57c497105779d79468ee5e57be364ea6e1f485379d9ee24b",
+      "local_upstream_path": "/home/rd/.gemini/antigravity/scratch/orchestra-acquisition/01-upstream-source/wave5-android-voice/sherpa-onnx",
+      "selected_files": [
+        "sherpa-onnx/c-api/"
+      ],
+      "target_subsystem": "Desktop + Android offline JARVIS voice",
+      "security_review_status": "LICENSE_AND_SCOPE_REVIEWED",
+      "compatibility_test": "Unified offline STT/TTS/VAD/KWS C-API",
+      "status": "SOURCE_ACQUIRED",
+      "summary": "Unified offline STT/TTS/VAD/KWS C-API"
     }
   ]
 }
