@@ -32,6 +32,27 @@ pub(crate) fn run_shield_cli(a: &[String]) -> Result<CliOutcome, String> {
             let safe = report["safe"].as_bool().unwrap_or(false);
             Ok(CliOutcome::with_exit(report, if safe { 0 } else { 2 }))
         }
+        "cedar-eval" => {
+            let parsed = parse_cli_flags(
+                &a[2..],
+                &["--policy", "--principal", "--action", "--resource"],
+                &[],
+            )?;
+            let policy_path = parsed.require("--policy", "cedar-eval")?;
+            let policy_src = std::fs::read_to_string(&policy_path)
+                .map_err(|e| format!("cannot read cedar policy {policy_path}: {e}"))?;
+            let principal = parsed.require("--principal", "cedar-eval")?;
+            let action = parsed.require("--action", "cedar-eval")?;
+            let resource = parsed.require("--resource", "cedar-eval")?;
+            let out = shield::evaluate_cedar_authorization(
+                &policy_src,
+                &principal,
+                &action,
+                &resource,
+            )?;
+            let allow = out["decision"] == "Allow";
+            Ok(CliOutcome::with_exit(out, if allow { 0 } else { 2 }))
+        }
         "lint" if a.len() >= 3 => {
             let _ = parse_cli_flags(&a[3..], &[], &[])?;
             let policy = shield::Policy::load(Path::new(&a[2]))?;
