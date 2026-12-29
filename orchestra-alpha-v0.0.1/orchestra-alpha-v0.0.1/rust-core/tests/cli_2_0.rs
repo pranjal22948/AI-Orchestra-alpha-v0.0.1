@@ -1321,4 +1321,31 @@ fn wave0_mission_execute_worktree_and_skill_shield_cli_work_end_to_end() {
     assert_eq!(rep["sandboxed"], true);
     assert_eq!(rep["llm_driven"], false);
     assert_eq!(rep["final_output"], "ok-wt");
+
+    // Verify catalog search CLI against live engineering/research JSON catalogs
+    let research_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("engineering/research");
+    if research_dir.join("MCP-SERVER-REGISTRY.json").is_file() {
+        let cat_out = run_cli(&[
+            "catalog",
+            "search",
+            "sqlite",
+            "--dir",
+            research_dir.to_str().unwrap(),
+            "--kind",
+            "all",
+            "--limit",
+            "5",
+        ]);
+        assert!(
+            cat_out.status.success(),
+            "catalog search failed: {}",
+            String::from_utf8_lossy(&cat_out.stderr)
+        );
+        let cat_json = parse_stdout_json(&cat_out);
+        assert!(cat_json["entries_scanned"].as_u64().unwrap_or(0) > 10_000);
+        assert_eq!(cat_json["returned"].as_u64(), Some(5));
+    }
 }

@@ -1,8 +1,8 @@
 {
   "branch": "orchestra-2.0-stabilization",
   "original_dev_branch": "orchestra-2.0-dev@a8ffa53",
-  "mission": "AI Orchestra Omega Infinity \u2014 Wave 0 Closure, Stage 1 Integrations & Expansion",
-  "status": "WAVE0_CLOSED_STAGE1_INTEGRATED",
+  "mission": "AI Orchestra Omega Infinity \u2014 Phase A/C/D Production Integrations (Zero Cargo.lock Drift)",
+  "status": "PHASE_A_OBSERVATORY_AND_PHASE_CD_RUST_VERIFIED",
   "durable_workspace": "/home/rd/.gemini/antigravity/scratch/orchestra-work",
   "durable_rust_toolchain": "rustc 1.89.0 (/home/rd/.rustup, /home/rd/.cargo)",
   "latest_code_commits": [
@@ -12,9 +12,9 @@
     "5296a8e"
   ],
   "verified_baselines": {
-    "rust_core_tests": "254/254 (222 unit + 6 concurrency/GGUF + 5 challenger security + 21 CLI 2.0; 0 warnings; 0 new deps)",
+    "rust_core_tests": "258/258 (226 unit + 6 concurrency/GGUF + 5 challenger security + 21 CLI 2.0; 0 warnings; 0 Cargo.lock changes)",
     "tauri_native_tests": "26/26 (Phase 7B.3)",
-    "desktop_frontend_vitest": "187/187 (Phase 7B.3)",
+    "desktop_frontend_vitest": "189/189 across 22 suites + tsc --noEmit 0 errors (incl. Observatory.svelte get_observatory_live)",
     "android_jvm_tests": "62/62 across 9 suites (Phase 7C.3)",
     "android_host_cpp_tests": "PASS (g++ -Werror, Phase 7C.3)",
     "android_lint_release_offline": "PASS (0 errors, Phase 7C.3)"
@@ -50,6 +50,25 @@
     "stage1_integrated": [
       "shield::inspect_skill_text (SkillSpector rules + CLI)",
       "vex::experience_vectors (sqlite-vec f32 BLOB + cosine search)"
+    ]
+  },
+  "honest_status_boundaries": {
+    "live_verified": [
+      "Observatory.svelte <-> get_observatory_live Tauri IPC (189/189 Vitest + tsc 0 errors)",
+      "jcode_runtime.rs InterruptSignal (epoch-safe cancel) & SoftInterruptQueue (1jehuang/jcode@3cfcccca63 MIT)",
+      "harness2.rs frozen-weight Propose-Probe-Compose & GEPA Pareto ledger (protected security paths enforced)",
+      "catalog.rs + CLI catalog search over 11,894 MCP/Tool/Skill/App entries",
+      "singularity.rs LoopbackLlmPatchProvider (wired, awaiting live local coding model) + VerifyOnlyPatchProvider",
+      "shield.rs SkillSpector-adapted static/Unicode-tag scanner + shield exec --sandbox (bwrap)",
+      "vex.rs sqlite-vec-compatible f32 BLOB vector storage + cosine search"
+    ],
+    "pending_cargo_lock_approval": [
+      "Native sqlite-vec C extension linking in rusqlite (isolated vec0.so benchmarked at 0.988ms)",
+      "Native yara-x, cedar-policy, rmcp, iroh, tree-sitter, ast-grep, monty Cargo crates"
+    ],
+    "hardware_blocked": [
+      "Physical Pixel 10 (MuseDive live a11y, LiteRT-LM delegate, airplane-mode offline voice)",
+      "Physical RTX 5090 Laptop (Basalt vs HyperFlare live benchmark)"
     ]
   }
 }

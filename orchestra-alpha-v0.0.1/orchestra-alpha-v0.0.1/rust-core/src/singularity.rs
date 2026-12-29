@@ -65,6 +65,96 @@ impl PatchProvider for VerifyOnlyPatchProvider {
     }
 }
 
+/// Loopback OpenAI-compatible LLM patch provider (`http://127.0.0.1:<port>/v1/chat/completions`)
+/// supporting Basalt, Ollama, or llama-server with strict loopback enforcement and cooperative
+/// cancellation via `jcode_runtime::InterruptSignal`.
+pub struct LoopbackLlmPatchProvider {
+    pub endpoint_url: String,
+    pub model: String,
+    pub timeout_secs: u64,
+    pub interrupt: crate::jcode_runtime::InterruptSignal,
+}
+
+impl LoopbackLlmPatchProvider {
+    pub fn new(endpoint_url: String, model: String, timeout_secs: u64) -> Result<Self, String> {
+        let lower = endpoint_url.to_lowercase();
+        if !(lower.starts_with("http://127.0.0.1:")
+            || lower.starts_with("http://localhost:")
+            || lower.starts_with("http://[::1]:"))
+        {
+            return Err(format!(
+                "LoopbackLlmPatchProvider rejects non-loopback endpoint: {endpoint_url}"
+            ));
+        }
+        Ok(Self {
+            endpoint_url,
+            model,
+            timeout_secs: timeout_secs.clamp(5, 300),
+            interrupt: crate::jcode_runtime::InterruptSignal::new(),
+        })
+    }
+}
+
+impl PatchProvider for LoopbackLlmPatchProvider {
+    fn propose_patch(
+        &mut self,
+        _worktree: &Path,
+        objective: &str,
+        attempt: usize,
+        last_diagnostic: Option<&str>,
+    ) -> Result<PatchProposal, String> {
+        if self.interrupt.is_set() {
+            return Err("patch generation cancelled before request".into());
+        }
+        let body = json!({
+            "model": self.model,
+            "temperature": 0.0,
+            "messages": [
+                {"role": "system", "content": "Return strict JSON: {\"summary\":\"...\",\"edits\":[{\"rel_path\":\"...\",\"content\":\"...\"}]}"},
+                {"role": "user", "content": format!("Objective: {objective}\nAttempt: {attempt}\nDiagnostic: {}", last_diagnostic.unwrap_or("none"))}
+            ]
+        });
+        let cancel = self.interrupt.as_atomic();
+        let resp = crate::http_transport::send_cancelable_post(
+            &self.endpoint_url,
+            &body,
+            self.timeout_secs,
+            cancel.as_ref(),
+        )
+        .map_err(|e| format!("LLM loopback POST failed: {}", e.message))?;
+        if resp.status < 200 || resp.status >= 300 {
+            return Err(format!("LLM endpoint returned HTTP {}", resp.status));
+        }
+        let parsed: Value = serde_json::from_slice(&resp.body)
+            .map_err(|e| format!("invalid LLM response JSON: {e}"))?;
+        let content = parsed["choices"][0]["message"]["content"]
+            .as_str()
+            .ok_or_else(|| "missing choices[0].message.content in LLM response".to_string())?;
+        let patch_json: Value = serde_json::from_str(content.trim())
+            .map_err(|e| format!("LLM content is not valid patch JSON: {e}"))?;
+        let summary = patch_json["summary"]
+            .as_str()
+            .unwrap_or("llm patch")
+            .to_string();
+        let edits = patch_json["edits"]
+            .as_array()
+            .ok_or_else(|| "missing edits array in LLM patch JSON".to_string())?
+            .iter()
+            .filter_map(|e| {
+                Some(FileEdit {
+                    rel_path: e.get("rel_path")?.as_str()?.to_string(),
+                    content: e.get("content")?.as_str()?.to_string(),
+                })
+            })
+            .collect();
+        Ok(PatchProposal {
+            summary,
+            edits,
+            llm_driven: true,
+        })
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SingularityMissionSpec {
     pub mission_id: String,

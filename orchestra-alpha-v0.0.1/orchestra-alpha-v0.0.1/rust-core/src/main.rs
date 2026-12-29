@@ -8,8 +8,11 @@ mod automation;
 mod basalt;
 mod calibration;
 mod cascade;
+mod catalog;
 mod cli_args;
+mod harness2;
 mod http_transport;
+mod jcode_runtime;
 use cli_args::{parse_cli_flags, parse_cli_flags_multi};
 #[cfg(test)]
 use http_transport::{decode_chunked_body, parse_http_headers};
@@ -2890,6 +2893,21 @@ fn main() -> Result<()> {
                 "{}",
                 serde_json::to_string_pretty(&guardian::collect_health_snapshot())?
             );
+        }
+        Some("catalog") if a.len() >= 3 && a[1] == "search" => {
+            let parsed = parse_cli_flags(&a[3..], &["--dir", "--kind", "--limit"], &[])
+                .map_err(|e| err(&e))?;
+            let dir = parsed
+                .get("--dir")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("engineering/research"));
+            let kind = parsed.get("--kind").unwrap_or_else(|| "all".into());
+            let limit = parsed
+                .get("--limit")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(10);
+            let out = catalog::search_catalogs(&dir, &a[2], &kind, limit).map_err(|e| err(&e))?;
+            println!("{}", serde_json::to_string_pretty(&out)?);
         }
         Some("mission") if a.len() >= 2 => {
             let (opt_slice, allowed): (&[String], &[&str]) = match a[1].as_str() {
