@@ -16,6 +16,7 @@
 use orchestra_protocol::ExecutionMode;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::net::{IpAddr, ToSocketAddrs};
@@ -126,6 +127,72 @@ pub struct TechScoutFinding {
     pub default_branch: String,
     pub description: String,
     pub trust_tier: String,
+}
+
+/// Performs a live public Hugging Face model discovery lookup over DNS-pinned HTTPS.
+pub fn scout_public_huggingface_model(
+    model_id: &str,
+    mode: ExecutionMode,
+    store: &EvidenceStore,
+    now_ms: u64,
+) -> Result<Value, String> {
+    let trimmed = model_id.trim();
+    if trimmed.is_empty() || trimmed.contains("..") || !trimmed.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.')) {
+        return Err("Invalid Hugging Face model_id".into());
+    }
+    let url = format!("https://huggingface.co/api/models/{trimmed}");
+    let (dom, raw_json) = fetch_raw_live_https(&url, mode, Some("application/json"))?;
+    let val: Value = serde_json::from_str(&raw_json).map_err(|e| format!("parse HF JSON: {e}"))?;
+    let _ = store.record_source(
+        &url,
+        &dom,
+        now_ms,
+        &raw_json[..raw_json.len().min(4096)],
+    );
+    Ok(json!({
+        "source": "huggingface",
+        "model_id": val["id"].as_str().unwrap_or(trimmed),
+        "pipeline_tag": val["pipeline_tag"].as_str().unwrap_or("unknown"),
+        "downloads": val["downloads"].as_u64().unwrap_or(0),
+        "likes": val["likes"].as_u64().unwrap_or(0),
+        "library_name": val["library_name"].as_str().unwrap_or("unknown"),
+        "private": val["private"].as_bool().unwrap_or(false),
+        "url": format!("https://huggingface.co/{trimmed}")
+    }))
+}
+
+/// Performs a live public arXiv paper metadata lookup over DNS-pinned HTTPS.
+pub fn scout_public_arxiv_paper(
+    arxiv_id: &str,
+    mode: ExecutionMode,
+    store: &EvidenceStore,
+    now_ms: u64,
+) -> Result<Value, String> {
+    let trimmed = arxiv_id.trim();
+    if trimmed.is_empty() || !trimmed.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | 'v')) {
+        return Err("Invalid arXiv ID".into());
+    }
+    let url = format!("https://export.arxiv.org/api/query?id_list={trimmed}");
+    let (dom, xml) = fetch_raw_live_https(&url, mode, Some("application/atom+xml"))?;
+    let _ = store.record_source(&url, &dom, now_ms, &xml[..xml.len().min(4096)]);
+    let extract_tag = |tag: &str| -> String {
+        let open = format!("<{tag}>");
+        let close = format!("</{tag}>");
+        xml.split("<entry>")
+            .nth(1)
+            .and_then(|e| e.split(&open).nth(1))
+            .and_then(|r| r.split(&close).next())
+            .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+            .unwrap_or_default()
+    };
+    Ok(json!({
+        "source": "arxiv",
+        "arxiv_id": trimmed,
+        "title": extract_tag("title"),
+        "published": extract_tag("published"),
+        "summary_preview": extract_tag("summary").chars().take(240).collect::<String>(),
+        "url": format!("https://arxiv.org/abs/{trimmed}")
+    }))
 }
 
 /// Performs a live public GitHub Technology Scout lookup over DNS-pinned HTTPS

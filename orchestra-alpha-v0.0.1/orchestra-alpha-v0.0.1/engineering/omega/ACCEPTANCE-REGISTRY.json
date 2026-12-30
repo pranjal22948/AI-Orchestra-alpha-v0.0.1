@@ -1,0 +1,89 @@
+{
+  "schema_version": "2.0.0-v7",
+  "generated_utc": "2026-12-31T00:25:00Z",
+  "branch": "orchestra-2.0-stabilization",
+  "preserved_dev_branch_commit": "a8ffa53",
+  "honesty_policy": "Hardware-dependent items are never marked verified without live physical execution evidence.",
+  "gates": [
+    {
+      "id": "V7-SEC-01",
+      "category": "security",
+      "name": "Integer Overflow Protection Across All 6 Cargo Roots",
+      "status": "VERIFIED",
+      "evidence": "overflow-checks = true in [profile.release] & [profile.dev]; release binary trap proven; ARM64 JNI UBSan PASS"
+    },
+    {
+      "id": "V7-GOV-01",
+      "category": "governor",
+      "name": "Live Mission Admission Consumes Persisted Governor Config",
+      "status": "VERIFIED",
+      "evidence": "omega_api::governor_admit_mission tested in Rust Core (279/279 PASS) & wired into Tauri IPC + OmegaSystemsPanel.svelte"
+    },
+    {
+      "id": "V7-CLD-01",
+      "category": "cloud_security",
+      "name": "Cryptographic Challenge-Response Pairing & Immediate Session Revocation",
+      "status": "VERIFIED",
+      "evidence": "sha256-challenge-response-v1 single-use invites, replay rejection, active session check, SESSION_TERMINATED_BY_REVOCATION verified (279/279 PASS)"
+    },
+    {
+      "id": "V7-WASM-01",
+      "category": "code_mode",
+      "name": "General-Purpose Dynamic Wasm Workflow Synthesis, WASI 0.2 WIT & Per-Callback Cedar",
+      "status": "VERIFIED",
+      "evidence": "omega_api::synthesize_workflow_wasm + codemode_execute_workflow verified in Wasmtime 40.0.4 + Cedar 4.16.0; rust-core/wit/orchestra-codemode.wit added"
+    },
+    {
+      "id": "V7-WIKI-01",
+      "category": "knowledge",
+      "name": "Strict 8-Level Evidence Policy & Independent Source Family Enforcement",
+      "status": "VERIFIED",
+      "evidence": "wiki.rs VerificationStatus 8 levels; single web URL blocked from VerifiedProceduralResult; same source_family blocked from IndependentlyCorroborated"
+    },
+    {
+      "id": "V7-SCOUT-01",
+      "category": "web_intelligence",
+      "name": "Multi-Source Technology Scout (GitHub, Hugging Face, arXiv)",
+      "status": "VERIFIED",
+      "evidence": "web_intel.rs DNS-pinned HTTPS scouting for GitHub, Hugging Face, and arXiv persisted in EvidenceStore; wired into Tauri IPC & UI"
+    },
+    {
+      "id": "V7-VOICE-01",
+      "category": "desktop_jarvis",
+      "name": "End-to-End Offline Desktop JARVIS Voice Pipeline",
+      "status": "VERIFIED",
+      "evidence": "scripts/desktop_jarvis_voice.py verified live: pw-record mic + Silero VAD (35.7ms) + Moonshine Tiny INT8 (656.9ms) + Ollama qwen2.5-coder:1.5b (71.5ms TTFT) + Kokoro INT8 TTS (5280.9ms) = 6831.2ms cold voice-to-first-audio"
+    },
+    {
+      "id": "V7-BENCH-01",
+      "category": "intelligence_tournament",
+      "name": "12-Task Held-Out Local Intelligence Tournament (qwen2.5-coder:1.5b)",
+      "status": "VERIFIED",
+      "evidence": "wiki_assisted_collective 10/12 (83.3%, 3281 tok, 62.74s) vs harness2_gepa_adaptive 9/12 (75.0%, 3954 tok, 78.72s) vs static_single 5/12 (41.7%, 3996 tok, 74.28s)"
+    },
+    {
+      "id": "V7-HW-PIXEL10",
+      "category": "physical_hardware",
+      "name": "Google Pixel 10 (Tensor G5) Physical Acceptance",
+      "status": "PARTIALLY_VERIFIED_USB_DISCONNECTED",
+      "completion_pct": 62,
+      "evidence": "Prior physical verification of ARM64 JNI, Gemini Nano, llama.cpp CPU, STRICT_OFFLINE; currently USB-disconnected"
+    },
+    {
+      "id": "V7-HW-RTX5050",
+      "category": "physical_hardware",
+      "name": "NVIDIA RTX 5050 Blackwell Acceleration Acceptance",
+      "status": "DEFERRED_FUTURE_HARDWARE_TESTING",
+      "completion_pct": 0,
+      "evidence": "Basalt conservative admission profile & scripts/rtx5050_preflight.sh ready; reserved for future hardware testing per owner directive"
+    },
+    {
+      "id": "V7-HW-RTX5090",
+      "category": "physical_hardware",
+      "name": "NVIDIA RTX 5090 Blackwell Workstation Acceptance",
+      "status": "DEFERRED_FUTURE_HARDWARE_TESTING",
+      "completion_pct": 0,
+      "evidence": "Separate RTX 5090 profile defined in basalt.rs; hardware not yet acquired"
+    }
+  ]
+}

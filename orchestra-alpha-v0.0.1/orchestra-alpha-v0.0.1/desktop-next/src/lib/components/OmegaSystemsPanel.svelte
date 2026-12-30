@@ -1,15 +1,22 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<!-- Omega Systems Command Panel: Live Tauri IPC controls for Governor, Wasmtime Code Mode, Technology Scout & Personal Orchestra Cloud. -->
+<!-- Omega Systems Command Panel (V7): Live Tauri IPC controls for Governor & Mission Admission,
+     Wasmtime 40.0.4 General-Purpose Code Mode, Multi-Source Technology Scout (GitHub/HF/arXiv),
+     and Cryptographic Personal Orchestra Cloud. -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import {
     omegaCloudPair,
     omegaCloudRevoke,
     omegaCloudStatus,
+    omegaCloudVerifySession,
     omegaCodeModeRun,
+    omegaCodeModeWorkflow,
+    omegaGovernorAdmit,
     omegaGovernorGet,
     omegaGovernorSet,
+    omegaScoutArxiv,
     omegaScoutGithub,
+    omegaScoutHuggingface,
     type OmegaCloudStatus,
     type PersistedGovernorConfig,
   } from '../services/backend';
@@ -17,7 +24,7 @@
   type OmegaTab = 'governor' | 'codemode' | 'scout' | 'cloud';
   let activeTab = $state<OmegaTab>('governor');
 
-  // 1. Live Governor state (persisted & clamped by Rust Core)
+  // 1. Live Governor state + live mission admission test
   let govConfig = $state<PersistedGovernorConfig | null>(null);
   let govError = $state<string | null>(null);
   let govBusy = $state(false);
@@ -25,25 +32,58 @@
   let reqTokens = $state(8192);
   let reqWallMs = $state(60000);
   let reqAgents = $state(1);
+  let admitObjective = $state('Refactor Rust core module');
+  let admitTokens = $state(4096);
+  let admitWallMs = $state(15000);
+  let admitAgents = $state(1);
+  let admitResult = $state<Record<string, unknown> | null>(null);
 
-  // 2. Live Wasmtime 40.0.4 Code Mode state
+  // 2. Live Wasmtime 40.0.4 Code Mode (preset + arbitrary user-submitted JSON workflow)
   let cmScenario = $state<'authorized' | 'denied' | 'fuel-trap'>('authorized');
+  let cmWorkflowJson = $state(
+    JSON.stringify(
+      {
+        fuel_limit: 50000,
+        steps: [
+          {
+            step_id: 'step_1_read',
+            action: 'Action::"repo_read"',
+            resource: 'OrchestraResource::"workspace/src"',
+            tool_name: 'read_file',
+            arguments: { path: 'src/main.rs' },
+          },
+          {
+            step_id: 'step_2_wiki',
+            action: 'Action::"wiki_query"',
+            resource: 'OrchestraResource::"wiki/pages"',
+            tool_name: 'wiki_search',
+            arguments: { q: 'basalt' },
+          },
+        ],
+      },
+      null,
+      2
+    )
+  );
   let cmResult = $state<Record<string, unknown> | null>(null);
   let cmError = $state<string | null>(null);
   let cmBusy = $state(false);
 
-  // 3. Live Technology Scout (DNS-pinned GitHub discovery via web_intel.rs)
-  let scoutRepo = $state('kepano/defuddle');
+  // 3. Live Multi-Source Technology Scout (GitHub, Hugging Face, arXiv)
+  let scoutSource = $state<'github' | 'huggingface' | 'arxiv'>('github');
+  let scoutQuery = $state('kepano/defuddle');
   let scoutResult = $state<Record<string, unknown> | null>(null);
   let scoutError = $state<string | null>(null);
   let scoutBusy = $state(false);
 
-  // 4. Live Personal Orchestra Cloud (persistent device registry)
+  // 4. Live Personal Orchestra Cloud (cryptographic challenge-response + active session revocation)
   let cloud = $state<OmegaCloudStatus | null>(null);
   let cloudError = $state<string | null>(null);
   let cloudBusy = $state(false);
   let pairDeviceId = $state('pixel10-frankel');
   let pairDisplayName = $state('Google Pixel 10');
+  let sessionCheckId = $state('');
+  let sessionCheckResult = $state<Record<string, unknown> | null>(null);
 
   // Explicitly labeled historical benchmark evidence (not live telemetry)
   const HISTORICAL_BENCHMARKS = [
@@ -86,6 +126,18 @@
     }
   }
 
+  async function testMissionAdmission() {
+    govBusy = true;
+    govError = null;
+    try {
+      admitResult = await omegaGovernorAdmit(admitObjective, admitTokens, admitWallMs, admitAgents);
+    } catch (e) {
+      govError = String(e);
+    } finally {
+      govBusy = false;
+    }
+  }
+
   async function runCodeMode() {
     cmBusy = true;
     cmError = null;
@@ -98,11 +150,29 @@
     }
   }
 
+  async function runCustomWorkflow() {
+    cmBusy = true;
+    cmError = null;
+    try {
+      cmResult = await omegaCodeModeWorkflow(cmWorkflowJson);
+    } catch (e) {
+      cmError = String(e);
+    } finally {
+      cmBusy = false;
+    }
+  }
+
   async function runScout() {
     scoutBusy = true;
     scoutError = null;
     try {
-      scoutResult = await omegaScoutGithub(scoutRepo);
+      if (scoutSource === 'github') {
+        scoutResult = await omegaScoutGithub(scoutQuery);
+      } else if (scoutSource === 'huggingface') {
+        scoutResult = await omegaScoutHuggingface(scoutQuery);
+      } else {
+        scoutResult = await omegaScoutArxiv(scoutQuery);
+      }
     } catch (e) {
       scoutError = String(e);
     } finally {
@@ -126,7 +196,13 @@
     cloudBusy = true;
     cloudError = null;
     try {
-      cloud = await omegaCloudPair(pairDeviceId, pairDisplayName);
+      const res = (await omegaCloudPair(pairDeviceId, pairDisplayName)) as OmegaCloudStatus & {
+        issued_session?: { session_id?: string };
+      };
+      cloud = res;
+      if (res.issued_session?.session_id) {
+        sessionCheckId = res.issued_session.session_id;
+      }
     } catch (e) {
       cloudError = String(e);
     } finally {
@@ -146,6 +222,19 @@
     }
   }
 
+  async function handleVerifySession() {
+    if (!sessionCheckId.trim()) return;
+    cloudBusy = true;
+    cloudError = null;
+    try {
+      sessionCheckResult = await omegaCloudVerifySession(sessionCheckId.trim());
+    } catch (e) {
+      cloudError = String(e);
+    } finally {
+      cloudBusy = false;
+    }
+  }
+
   onMount(() => {
     refreshGovernor();
     refreshCloud();
@@ -155,13 +244,13 @@
 <section class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] space-y-3" data-testid="omega-systems-panel">
   <div class="flex flex-wrap items-center justify-between gap-2">
     <div>
-      <h2 class="text-[14.5px] font-semibold">Omega Infinity Live Backend Controls</h2>
+      <h2 class="text-[14.5px] font-semibold">Omega Infinity V7 Live Backend Controls</h2>
       <p class="text-[11.5px] text-[var(--text-secondary)]">
-        Authoritative Rust Core IPC · Zero hardcoded live state · All policies enforced in backend
+        Authoritative Rust Core IPC · Live Governor admission · Dynamic Wasm synthesis · Crypto pairing & revocation
       </p>
     </div>
     <div class="flex rounded-lg border border-[var(--border)] bg-[var(--bg)] p-0.5 text-[11.5px] mono">
-      {#each [['governor', 'Governor & Harness'], ['codemode', 'Wasmtime Code Mode'], ['scout', 'Tech Scout'], ['cloud', 'Orchestra Cloud']] as [id, label]}
+      {#each [['governor', 'Governor & Admission'], ['codemode', 'Wasmtime Code Mode'], ['scout', 'Tech Scout'], ['cloud', 'Orchestra Cloud']] as [id, label]}
         <button
           type="button"
           onclick={() => (activeTab = id as OmegaTab)}
@@ -198,12 +287,15 @@
           <input type="number" bind:value={reqAgents} class="w-full px-2 py-1 rounded border border-[var(--border)] bg-[var(--bg)]" />
         </label>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         <button type="button" disabled={govBusy} onclick={applyGovernor} class="px-3 py-1 rounded-lg bg-[var(--accent)] text-white text-[12px] cursor-pointer">
           {govBusy ? 'Applying...' : 'Persist & Enforce in Rust Core'}
         </button>
         <button type="button" disabled={govBusy} onclick={refreshGovernor} class="px-3 py-1 rounded-lg border border-[var(--border)] bg-[var(--bg)] text-[12px] cursor-pointer">
           Reload from Disk
+        </button>
+        <button type="button" disabled={govBusy} onclick={testMissionAdmission} class="px-3 py-1 rounded-lg border border-[var(--accent)] text-[var(--accent)] text-[12px] cursor-pointer">
+          Test Live Mission Admission ({admitTokens} tok)
         </button>
       </div>
       {#if govError}
@@ -212,6 +304,11 @@
         <div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] mono text-[11px] space-y-1">
           <div>Authoritative Backend State: <span class="text-[var(--success)]">{govConfig.active_tier}</span> (clamped_by_backend: {String(govConfig.clamped_by_backend)})</div>
           <div>tokens={govConfig.budget.max_cumulative_tokens} · wall={govConfig.budget.max_wall_clock_ms}ms · agents={govConfig.budget.max_concurrent_agents} · min_ram={govConfig.budget.min_available_ram_mb} MiB</div>
+        </div>
+      {/if}
+      {#if admitResult}
+        <div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] mono text-[11px]">
+          Admission Decision: <span class={admitResult.admitted ? 'text-[var(--success)]' : 'text-[var(--warning)]'}>{admitResult.admitted ? 'ADMITTED' : 'REJECTED'}</span> ({String(admitResult.reason_code)}) — {String(admitResult.reason)}
         </div>
       {/if}
       <div class="pt-2 border-t border-[var(--border)] space-y-1">
@@ -235,9 +332,17 @@
           <option value="fuel-trap">fuel-trap (infinite Wasm loop trapped by fuel)</option>
         </select>
         <button type="button" disabled={cmBusy} onclick={runCodeMode} class="px-3 py-1 rounded-lg bg-[var(--accent)] text-white cursor-pointer">
-          {cmBusy ? 'Executing Wasmtime...' : 'Execute in Wasmtime 40.0.4'}
+          {cmBusy ? 'Executing...' : 'Run Preset'}
+        </button>
+        <button type="button" disabled={cmBusy} onclick={runCustomWorkflow} class="px-3 py-1 rounded-lg border border-[var(--accent)] text-[var(--accent)] cursor-pointer">
+          Synthesize & Run Custom Workflow
         </button>
       </div>
+      <textarea
+        bind:value={cmWorkflowJson}
+        rows="6"
+        class="w-full p-2 rounded-lg border border-[var(--border)] bg-[var(--bg)] mono text-[11px]"
+      ></textarea>
       {#if cmError}
         <div class="p-2 rounded border border-[var(--border)] bg-[var(--bg)] mono text-[11px] text-[var(--warning)]">{cmError}</div>
       {/if}
@@ -248,9 +353,14 @@
   {:else if activeTab === 'scout'}
     <div class="space-y-2.5">
       <div class="flex flex-wrap items-center gap-2 mono text-[12px]">
-        <input type="text" bind:value={scoutRepo} placeholder="owner/repo" class="flex-1 min-w-[200px] px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--bg)]" />
+        <select bind:value={scoutSource} class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--bg)]">
+          <option value="github">GitHub (owner/repo)</option>
+          <option value="huggingface">Hugging Face (org/model)</option>
+          <option value="arxiv">arXiv (paper id)</option>
+        </select>
+        <input type="text" bind:value={scoutQuery} placeholder="owner/repo or org/model or 2402.01234" class="flex-1 min-w-[200px] px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--bg)]" />
         <button type="button" disabled={scoutBusy} onclick={runScout} class="px-3 py-1 rounded-lg bg-[var(--accent)] text-white cursor-pointer">
-          {scoutBusy ? 'Scouting (DNS-pinned)...' : 'Run Live GitHub Scout'}
+          {scoutBusy ? 'Scouting (DNS-pinned)...' : 'Run Live Scout'}
         </button>
       </div>
       {#if scoutError}
@@ -266,12 +376,23 @@
         <input type="text" bind:value={pairDeviceId} placeholder="device-id" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--bg)]" />
         <input type="text" bind:value={pairDisplayName} placeholder="Display Name" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--bg)]" />
         <button type="button" disabled={cloudBusy} onclick={handlePair} class="px-3 py-1 rounded-lg bg-[var(--accent)] text-white cursor-pointer">
-          Pair Device
+          Crypto Pair Device
         </button>
         <button type="button" disabled={cloudBusy} onclick={refreshCloud} class="px-3 py-1 rounded-lg border border-[var(--border)] bg-[var(--bg)] cursor-pointer">
           Refresh
         </button>
       </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <input type="text" bind:value={sessionCheckId} placeholder="sess-... to verify" class="flex-1 min-w-[200px] px-2 py-1 rounded border border-[var(--border)] bg-[var(--bg)]" />
+        <button type="button" disabled={cloudBusy} onclick={handleVerifySession} class="px-3 py-1 rounded-lg border border-[var(--accent)] text-[var(--accent)] cursor-pointer">
+          Verify Active Session
+        </button>
+      </div>
+      {#if sessionCheckResult}
+        <div class="p-2 rounded border border-[var(--border)] bg-[var(--bg)]">
+          Session Check: <span class={sessionCheckResult.valid ? 'text-[var(--success)]' : 'text-[var(--warning)]'}>{sessionCheckResult.valid ? 'VALID' : 'INVALID'}</span> ({String(sessionCheckResult.reason_code)})
+        </div>
+      {/if}
       {#if cloudError}
         <div class="p-2 rounded border border-[var(--border)] bg-[var(--bg)] text-[var(--warning)]">{cloudError}</div>
       {:else if cloud}
@@ -283,7 +404,7 @@
               <span>{dev.display_name} ({dev.device_id}) · {dev.revoked ? 'REVOKED' : 'ACTIVE'}</span>
               {#if !dev.revoked}
                 <button type="button" onclick={() => handleRevoke(dev.device_id)} class="px-2 py-0.5 rounded bg-[var(--elevated)] text-[var(--warning)] cursor-pointer">
-                  Revoke
+                  Revoke & Kill Sessions
                 </button>
               {/if}
             </div>

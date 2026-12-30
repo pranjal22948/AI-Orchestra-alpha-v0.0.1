@@ -2944,6 +2944,148 @@ async fn omega_cloud_pair(device_id: String, display_name: String) -> Result<ser
 }
 
 #[tauri::command]
+async fn omega_governor_admit(
+    objective: String,
+    req_tokens: u64,
+    req_wall_ms: u64,
+    req_agents: u32,
+) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let args = vec![
+            "omega".to_string(),
+            "governor-admit".to_string(),
+            objective,
+            req_tokens.to_string(),
+            req_wall_ms.to_string(),
+            req_agents.to_string(),
+        ];
+        run_core_json(&args, "omega-governor-admit")
+    })
+    .await
+    .map_err(|e| format!("omega_governor_admit failed: {e}"))?
+}
+
+#[tauri::command]
+async fn omega_scout_huggingface(model_id: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_core_json(
+            &["omega".to_string(), "scout-huggingface".to_string(), model_id],
+            "omega-scout-huggingface",
+        )
+    })
+    .await
+    .map_err(|e| format!("omega_scout_huggingface failed: {e}"))?
+}
+
+#[tauri::command]
+async fn omega_scout_arxiv(arxiv_id: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_core_json(
+            &["omega".to_string(), "scout-arxiv".to_string(), arxiv_id],
+            "omega-scout-arxiv",
+        )
+    })
+    .await
+    .map_err(|e| format!("omega_scout_arxiv failed: {e}"))?
+}
+
+#[tauri::command]
+async fn omega_codemode_workflow(workflow_json: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_core_json(
+            &["omega".to_string(), "codemode-workflow".to_string(), workflow_json],
+            "omega-codemode-workflow",
+        )
+    })
+    .await
+    .map_err(|e| format!("omega_codemode_workflow failed: {e}"))?
+}
+
+#[tauri::command]
+async fn omega_cloud_invite(
+    device_id: String,
+    display_name: String,
+    ttl_ms: Option<u64>,
+) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut args = vec![
+            "omega".to_string(),
+            "cloud-invite".to_string(),
+            device_id,
+            display_name,
+        ];
+        if let Some(ttl) = ttl_ms {
+            args.push(ttl.to_string());
+        }
+        run_core_json(&args, "omega-cloud-invite")
+    })
+    .await
+    .map_err(|e| format!("omega_cloud_invite failed: {e}"))?
+}
+
+#[tauri::command]
+async fn omega_cloud_complete_pair(
+    challenge_id: String,
+    device_id: String,
+    display_name: String,
+    proof_hex: String,
+) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_core_json(
+            &[
+                "omega".to_string(),
+                "cloud-complete-pair".to_string(),
+                challenge_id,
+                device_id,
+                display_name,
+                proof_hex,
+            ],
+            "omega-cloud-complete-pair",
+        )
+    })
+    .await
+    .map_err(|e| format!("omega_cloud_complete_pair failed: {e}"))?
+}
+
+#[tauri::command]
+async fn omega_cloud_verify_session(session_id: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_core_json(
+            &["omega".to_string(), "cloud-verify-session".to_string(), session_id],
+            "omega-cloud-verify-session",
+        )
+    })
+    .await
+    .map_err(|e| format!("omega_cloud_verify_session failed: {e}"))?
+}
+
+#[tauri::command]
+async fn omega_blackwell_admit(
+    gpu_name: String,
+    probed_vram_mib: u64,
+    probed_ram_mib: u64,
+    model_mib: u64,
+    kv_cache_mib: u64,
+) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_core_json(
+            &[
+                "omega".to_string(),
+                "blackwell-admit".to_string(),
+                gpu_name,
+                probed_vram_mib.to_string(),
+                probed_ram_mib.to_string(),
+                model_mib.to_string(),
+                kv_cache_mib.to_string(),
+            ],
+            "omega-blackwell-admit",
+        )
+    })
+    .await
+    .map_err(|e| format!("omega_blackwell_admit failed: {e}"))?
+}
+
+#[tauri::command]
 async fn omega_cloud_revoke(device_id: String) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         run_core_json(&["omega".to_string(), "cloud-revoke".to_string(), device_id], "omega-cloud-revoke")
@@ -2997,14 +3139,22 @@ fn main() {
             get_observatory_live,
             omega_governor_get,
             omega_governor_set,
+            omega_governor_admit,
             omega_wiki_upsert,
             omega_wiki_search,
             omega_wiki_canvas,
             omega_scout_github,
+            omega_scout_huggingface,
+            omega_scout_arxiv,
             omega_codemode_run,
+            omega_codemode_workflow,
             omega_cloud_status,
+            omega_cloud_invite,
+            omega_cloud_complete_pair,
+            omega_cloud_verify_session,
             omega_cloud_pair,
-            omega_cloud_revoke
+            omega_cloud_revoke,
+            omega_blackwell_admit
         ])
         .run(tauri::generate_context!())
         .expect("error while running AI Orchestra Tauri app");

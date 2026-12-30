@@ -59,17 +59,93 @@ impl BasaltOperatingProfile {
 
 pub fn operating_profiles_json() -> Value {
     json!({
-        "target_hardware": "RTX 5090 Laptop (24GB GDDR7 VRAM, 64GB DDR5 RAM, native Linux)",
+        "supported_blackwell_targets": [
+            {
+                "id": "rtx_5050_blackwell",
+                "target_hardware": "NVIDIA GeForce RTX 5050 (Blackwell, sm_120, VRAM probed at runtime)",
+                "default_concurrency": 1,
+                "primary_model_candidate": "qwen2.5-coder:7b (Ollama CUDA baseline; Basalt NVFP4 gated on probed VRAM)",
+                "fallback_backend": "ollama_cuda_or_llamacpp",
+                "hardware_verified": false
+            },
+            {
+                "id": "rtx_5090_laptop",
+                "target_hardware": "RTX 5090 Laptop (24GB GDDR7 VRAM, 64GB DDR5 RAM, native Linux)",
+                "default_concurrency": 4,
+                "primary_model_candidate": "Qwen4-35B-A3B-NVFP4.basalt",
+                "fallback_backend": "ollama_cuda_or_llamacpp",
+                "hardware_verified": false
+            }
+        ],
+        "target_hardware": "Blackwell Heterogeneous (RTX 5050 conservative 1-req + RTX 5090 24GB target)",
         "primary_model_candidate": "Qwen4-35B-A3B-NVFP4.basalt",
-        "registered_agents_target": "32-64 (shared single resident model)",
+        "registered_agents_target": "hardware-admitted (1 on RTX 5050 baseline; up to 32-64 on RTX 5090)",
         "hardware_verified": false,
         "profiles": [
-            {"id": "eco", "active_inference_requests": 1, "status": "design_target"},
-            {"id": "balanced", "active_inference_requests": 2, "status": "design_target"},
-            {"id": "performance", "active_inference_requests": 4, "status": "design_target"},
-            {"id": "turbo", "active_inference_requests": 8, "status": "experimental_target"},
-            {"id": "experimental", "active_inference_requests": 16, "status": "extended_benchmark_target"}
+            {"id": "eco", "active_inference_requests": 1, "status": "rtx5050_and_rtx5090_default"},
+            {"id": "balanced", "active_inference_requests": 2, "status": "vram_headroom_gated"},
+            {"id": "performance", "active_inference_requests": 4, "status": "rtx5090_design_target"},
+            {"id": "turbo", "active_inference_requests": 8, "status": "rtx5090_experimental_target"},
+            {"id": "experimental", "active_inference_requests": 16, "status": "rtx5090_extended_target"}
         ]
+    })
+}
+
+/// Hardware-aware Blackwell admission for RTX 5050 and RTX 5090.
+/// Never assumes VRAM capacity before probing; starts RTX 5050 at concurrency 1
+/// and falls back to Ollama/llama.cpp when VRAM headroom is insufficient for Basalt.
+pub fn evaluate_blackwell_admission(
+    gpu_name: &str,
+    probed_vram_mib: Option<u64>,
+    probed_ram_mib: u64,
+    model_mib: u64,
+    kv_cache_mib: u64,
+) -> Value {
+    let is_5050 = gpu_name.to_ascii_lowercase().contains("5050");
+    let is_5090 = gpu_name.to_ascii_lowercase().contains("5090");
+    let Some(vram) = probed_vram_mib else {
+        return json!({
+            "gpu": gpu_name,
+            "admitted": false,
+            "recommended_backend": "cpu_fallback",
+            "max_concurrency": 1,
+            "reason": "VRAM not probed; refusing to assume capacity"
+        });
+    };
+    let reserve_mib = 1024u64;
+    let Some(required) = model_mib
+        .checked_add(kv_cache_mib)
+        .and_then(|v| v.checked_add(reserve_mib))
+    else {
+        return json!({
+            "gpu": gpu_name,
+            "admitted": false,
+            "recommended_backend": "rejected_overflow",
+            "max_concurrency": 0,
+            "reason": "Memory admission arithmetic overflow"
+        });
+    };
+    let fits_vram = vram >= required;
+    let max_conc = if !fits_vram {
+        1
+    } else if is_5050 {
+        // Conservative RTX 5050 profile: begin at 1 active request; only scale with verified headroom
+        1
+    } else if is_5090 && vram.saturating_sub(required) >= 6144 {
+        4
+    } else {
+        1
+    };
+    json!({
+        "gpu": gpu_name,
+        "target_class": if is_5050 { "rtx_5050_blackwell" } else if is_5090 { "rtx_5090_blackwell" } else { "generic_gpu" },
+        "probed_vram_mib": vram,
+        "probed_ram_mib": probed_ram_mib,
+        "required_vram_mib": required,
+        "fits_vram": fits_vram,
+        "admitted": fits_vram || probed_ram_mib >= required.saturating_add(4096),
+        "recommended_backend": if fits_vram { "ollama_cuda_or_basalt" } else { "ollama_hybrid_offload_fallback" },
+        "max_concurrency": max_conc
     })
 }
 

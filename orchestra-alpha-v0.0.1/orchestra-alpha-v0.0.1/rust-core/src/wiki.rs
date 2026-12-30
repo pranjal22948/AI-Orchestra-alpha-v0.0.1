@@ -44,6 +44,15 @@ pub const WIKI_CATEGORIES: &[&str] = &[
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VerificationStatus {
+    UnverifiedObservation,
+    ReportedClaim,
+    SupportedClaim,
+    IndependentlyCorroborated,
+    VerifiedProceduralResult,
+    Inference,
+    ContradictedClaim,
+    Unknown,
+    // Backward-compatible aliases
     Unverified,
     Corroborated,
     Verified,
@@ -54,21 +63,27 @@ pub enum VerificationStatus {
 impl VerificationStatus {
     pub fn as_str(&self) -> &'static str {
         match self {
-            Self::Unverified => "unverified",
-            Self::Corroborated => "corroborated",
-            Self::Verified => "verified",
-            Self::Contradicted => "contradicted",
-            Self::Invalidated => "invalidated",
+            Self::UnverifiedObservation | Self::Unverified => "unverified_observation",
+            Self::ReportedClaim => "reported_claim",
+            Self::SupportedClaim => "supported_claim",
+            Self::IndependentlyCorroborated | Self::Corroborated => "independently_corroborated",
+            Self::VerifiedProceduralResult | Self::Verified => "verified_procedural_result",
+            Self::Inference => "inference",
+            Self::ContradictedClaim | Self::Contradicted => "contradicted_claim",
+            Self::Unknown | Self::Invalidated => "unknown",
         }
     }
 
     pub fn from_str(s: &str) -> Self {
         match s {
-            "corroborated" => Self::Corroborated,
-            "verified" => Self::Verified,
-            "contradicted" => Self::Contradicted,
-            "invalidated" => Self::Invalidated,
-            _ => Self::Unverified,
+            "reported_claim" => Self::ReportedClaim,
+            "supported_claim" => Self::SupportedClaim,
+            "independently_corroborated" | "corroborated" => Self::IndependentlyCorroborated,
+            "verified_procedural_result" | "verified" => Self::VerifiedProceduralResult,
+            "inference" => Self::Inference,
+            "contradicted_claim" | "contradicted" => Self::ContradictedClaim,
+            "unknown" | "invalidated" => Self::Unknown,
+            _ => Self::UnverifiedObservation,
         }
     }
 }
@@ -78,6 +93,8 @@ pub struct EvidenceCitation {
     pub source_uri: String,
     pub supporting_passage: String,
     pub retrieved_ms: u64,
+    #[serde(default)]
+    pub source_family: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -226,21 +243,79 @@ impl OrchestraWiki {
         }
     }
 
-    /// Verifies that `Verified` status is only granted when at least one citation
-    /// carries an actual non-empty supporting passage (never domain-only claims).
+    fn canonical_host(uri: &str) -> String {
+        let trimmed = uri.trim();
+        let after_scheme = trimmed.split_once("://").map(|(_, rest)| rest).unwrap_or(trimmed);
+        after_scheme
+            .split('/')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+    }
+
+    /// Strict V7 evidence-classification gate:
+    /// - Single arbitrary URL + passage can ONLY reach `ReportedClaim` or `SupportedClaim`.
+    /// - `IndependentlyCorroborated` requires >= 2 citations with distinct canonical hosts
+    ///   AND distinct non-empty `source_family` (different domains alone do NOT prove independence).
+    /// - `VerifiedProceduralResult` requires an independent local verifier URI
+    ///   (`verifier://`, `local-test://`, `adb://`, `mission://`, `engineering/`) + passage.
     fn validate_verification(
         status: &VerificationStatus,
         citations: &[EvidenceCitation],
     ) -> Result<(), String> {
-        if *status == VerificationStatus::Verified {
-            let has_passage = citations
-                .iter()
-                .any(|c| !c.source_uri.trim().is_empty() && c.supporting_passage.trim().len() >= 12);
-            if !has_passage {
-                return Err(
-                    "Wiki verification denied: Verified status requires at least one citation with an actual supporting passage (>= 12 chars)".into()
-                );
+        match status {
+            VerificationStatus::ReportedClaim => {
+                let ok = citations.iter().any(|c| {
+                    !c.source_uri.trim().is_empty() && c.supporting_passage.trim().len() >= 12
+                });
+                if !ok {
+                    return Err("ReportedClaim requires at least 1 citation with passage >= 12 chars".into());
+                }
             }
+            VerificationStatus::SupportedClaim => {
+                let ok = citations.iter().any(|c| {
+                    !c.source_uri.trim().is_empty() && c.supporting_passage.trim().len() >= 24
+                });
+                if !ok {
+                    return Err("SupportedClaim requires at least 1 citation with passage >= 24 chars".into());
+                }
+            }
+            VerificationStatus::IndependentlyCorroborated | VerificationStatus::Corroborated => {
+                let mut hosts = BTreeSet::new();
+                let mut families = BTreeSet::new();
+                for c in citations {
+                    if c.supporting_passage.trim().len() >= 12 {
+                        let h = Self::canonical_host(&c.source_uri);
+                        let f = c.source_family.trim().to_ascii_lowercase();
+                        if !h.is_empty() && !f.is_empty() {
+                            hosts.insert(h);
+                            families.insert(f);
+                        }
+                    }
+                }
+                if hosts.len() < 2 || families.len() < 2 {
+                    return Err(
+                        "IndependentlyCorroborated denied: requires >= 2 citations with distinct hosts AND distinct non-empty source_family (different domains alone do not establish independence)".into()
+                    );
+                }
+            }
+            VerificationStatus::VerifiedProceduralResult | VerificationStatus::Verified => {
+                let ok = citations.iter().any(|c| {
+                    let u = c.source_uri.trim().to_ascii_lowercase();
+                    let trusted_verifier = u.starts_with("verifier://")
+                        || u.starts_with("local-test://")
+                        || u.starts_with("adb://")
+                        || u.starts_with("mission://")
+                        || u.starts_with("engineering/");
+                    trusted_verifier && c.supporting_passage.trim().len() >= 12
+                });
+                if !ok {
+                    return Err(
+                        "VerifiedProceduralResult denied: requires independent verifier artifact URI (verifier://, local-test://, adb://, mission://) with passage >= 12 chars; arbitrary web/user text cannot self-verify".into()
+                    );
+                }
+            }
+            _ => {}
         }
         Ok(())
     }
@@ -681,17 +756,64 @@ mod tests {
             "failures",
             "PowerVR Vulkan compute pipeline failed with ErrorUnknown.",
             90,
-            VerificationStatus::Verified,
+            VerificationStatus::VerifiedProceduralResult,
             "local_verified",
             vec![EvidenceCitation {
                 source_uri: "adb://pixel10".into(),
                 supporting_passage: "short".into(),
                 retrieved_ms: 1000,
+                source_family: "local_adb".into(),
             }],
             1000,
             86_400_000,
         );
         assert!(no_passage.is_err());
+
+        // 1b. Arbitrary web URL + long passage MUST NOT self-promote to VerifiedProceduralResult
+        let web_self_verify = wiki.compile_and_consolidate(
+            "Unverified Web Claim",
+            "research",
+            "Claim from a single blog post.",
+            80,
+            VerificationStatus::VerifiedProceduralResult,
+            "untrusted_markdown",
+            vec![EvidenceCitation {
+                source_uri: "https://random-blog.example/post".into(),
+                supporting_passage: "A sufficiently long passage from a single blog post.".into(),
+                retrieved_ms: 1000,
+                source_family: "random-blog".into(),
+            }],
+            1000,
+            86_400_000,
+        );
+        assert!(web_self_verify.is_err());
+
+        // 1c. Two domains with the SAME source_family MUST NOT qualify as IndependentlyCorroborated
+        let same_org = wiki.compile_and_consolidate(
+            "Same Org Domains",
+            "research",
+            "Two domains operated by the same org.",
+            80,
+            VerificationStatus::IndependentlyCorroborated,
+            "untrusted_markdown",
+            vec![
+                EvidenceCitation {
+                    source_uri: "https://a.vendor.example/doc".into(),
+                    supporting_passage: "Supporting passage from domain A.".into(),
+                    retrieved_ms: 1000,
+                    source_family: "vendor_corp".into(),
+                },
+                EvidenceCitation {
+                    source_uri: "https://b.vendor.example/doc".into(),
+                    supporting_passage: "Supporting passage from domain B.".into(),
+                    retrieved_ms: 1000,
+                    source_family: "vendor_corp".into(),
+                },
+            ],
+            1000,
+            86_400_000,
+        );
+        assert!(same_org.is_err());
 
         // 2. Valid passage-backed Verified page with wikilink + trust clamping
         let c1 = wiki
@@ -700,12 +822,13 @@ mod tests {
                 "failures",
                 "PowerVR DXT-48-1536 fails createComputePipeline; see [[Qwen2.5 CPU Fallback]].",
                 95,
-                VerificationStatus::Verified,
+                VerificationStatus::VerifiedProceduralResult,
                 "admin_root_policy", // MUST be clamped to untrusted_markdown!
                 vec![EvidenceCitation {
                     source_uri: "adb://58051FDCR00A4Z".into(),
                     supporting_passage: "vk::Device::createComputePipeline: ErrorUnknown on PowerVR".into(),
                     retrieved_ms: 1000,
+                    source_family: "local_adb".into(),
                 }],
                 1000,
                 10_000,
@@ -725,12 +848,13 @@ mod tests {
                 "failures",
                 "Mitigation: set GGML_VK_VISIBLE_DEVICES=-1 for CPU isolation.",
                 98,
-                VerificationStatus::Verified,
+                VerificationStatus::VerifiedProceduralResult,
                 "local_verified",
                 vec![EvidenceCitation {
                     source_uri: "engineering/omega/DEFECT-REGISTER.md".into(),
                     supporting_passage: "GGML_VK_VISIBLE_DEVICES=-1 verified 386 ms inference".into(),
                     retrieved_ms: 2000,
+                    source_family: "local_engineering".into(),
                 }],
                 2000,
                 10_000,
@@ -746,12 +870,13 @@ mod tests {
                 "verified_solutions",
                 "Native ARM64 CPU JNI runs qwen2.5-0.5b-q4.gguf in 386 ms offline.",
                 95,
-                VerificationStatus::Verified,
+                VerificationStatus::VerifiedProceduralResult,
                 "local_verified",
                 vec![EvidenceCitation {
                     source_uri: "adb://58051FDCR00A4Z".into(),
                     supporting_passage: "LLAMA_INFER ok=true ttftMs=358 durMs=386 unload=91ms".into(),
                     retrieved_ms: 2100,
+                    source_family: "local_adb".into(),
                 }],
                 2100,
                 50_000,
@@ -768,7 +893,7 @@ mod tests {
         assert!(cid > 0);
         assert_eq!(
             wiki.get_page(&c1.slug).unwrap().unwrap().verification_status,
-            VerificationStatus::Contradicted
+            VerificationStatus::ContradictedClaim
         );
 
         // Rollback to v1 restores v1 body & increments version to 3

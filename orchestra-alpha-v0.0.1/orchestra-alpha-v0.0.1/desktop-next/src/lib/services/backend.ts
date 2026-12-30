@@ -716,3 +716,54 @@ export async function omegaCloudRevoke(deviceId: string): Promise<OmegaCloudStat
   if (isTauri()) return tauriInvoke<OmegaCloudStatus>('omega_cloud_revoke', { deviceId });
   throw new Error('Device revocation requires native Tauri IPC');
 }
+
+export async function omegaGovernorAdmit(
+  objective: string,
+  reqTokens: number,
+  reqWallMs: number,
+  reqAgents: number
+): Promise<Record<string, unknown>> {
+  if (isTauri()) {
+    return tauriInvoke('omega_governor_admit', { objective, reqTokens, reqWallMs, reqAgents });
+  }
+  throw new Error('Governor mission admission requires native Tauri IPC');
+}
+
+export async function omegaScoutHuggingface(modelId: string): Promise<Record<string, unknown>> {
+  if (isTauri()) return tauriInvoke('omega_scout_huggingface', { modelId });
+  throw new Error('Hugging Face discovery requires native Tauri IPC');
+}
+
+export async function omegaScoutArxiv(arxivId: string): Promise<Record<string, unknown>> {
+  if (isTauri()) return tauriInvoke('omega_scout_arxiv', { arxivId });
+  throw new Error('arXiv discovery requires native Tauri IPC');
+}
+
+export async function omegaCodeModeWorkflow(workflowJson: string): Promise<Record<string, unknown>> {
+  if (isTauri()) return tauriInvoke('omega_codemode_workflow', { workflowJson });
+  throw new Error('Custom Wasmtime Code Mode workflow requires native Tauri IPC');
+}
+
+export async function omegaCloudVerifySession(sessionId: string): Promise<Record<string, unknown>> {
+  if (isTauri()) return tauriInvoke('omega_cloud_verify_session', { sessionId });
+  throw new Error('Cloud session verification requires native Tauri IPC');
+}
+
+export async function omegaBlackwellAdmit(
+  gpuName: string,
+  probedVramMib: number,
+  probedRamMib: number,
+  modelMib: number,
+  kvCacheMib: number
+): Promise<Record<string, unknown>> {
+  if (isTauri()) {
+    return tauriInvoke('omega_blackwell_admit', {
+      gpuName,
+      probedVramMib,
+      probedRamMib,
+      modelMib,
+      kvCacheMib,
+    });
+  }
+  throw new Error('Blackwell admission check requires native Tauri IPC');
+}

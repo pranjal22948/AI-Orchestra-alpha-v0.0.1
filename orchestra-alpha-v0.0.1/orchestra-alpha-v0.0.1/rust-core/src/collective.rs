@@ -515,9 +515,9 @@ impl CollectiveEngine {
                     .join("\n")
             );
             let status = if handoff.test_evidence.trim().len() >= 12 {
-                crate::wiki::VerificationStatus::Verified
+                crate::wiki::VerificationStatus::VerifiedProceduralResult
             } else {
-                crate::wiki::VerificationStatus::Corroborated
+                crate::wiki::VerificationStatus::ReportedClaim
             };
             let out = wiki.compile_and_consolidate(
                 &handoff.objective,
@@ -530,6 +530,7 @@ impl CollectiveEngine {
                     source_uri: format!("mission://{}/{}", handoff.mission_id, handoff.task_id),
                     supporting_passage: handoff.test_evidence.clone(),
                     retrieved_ms: now_ms,
+                    source_family: "local_independent_verifier".into(),
                 }],
                 now_ms,
                 7 * 86_400_000,
@@ -552,9 +553,14 @@ impl CollectiveEngine {
                 "failures",
                 &body,
                 85,
-                crate::wiki::VerificationStatus::Corroborated,
+                crate::wiki::VerificationStatus::ReportedClaim,
                 "local_verified",
-                vec![],
+                vec![crate::wiki::EvidenceCitation {
+                    source_uri: format!("mission://{}/{}", handoff.mission_id, handoff.task_id),
+                    supporting_passage: format!("Observed failed approaches: {}", handoff.failed_approaches.join("; ")),
+                    retrieved_ms: now_ms,
+                    source_family: "local_execution".into(),
+                }],
                 now_ms,
                 30 * 86_400_000,
             )?;
