@@ -41,8 +41,9 @@
     type VexStatsReport
   } from '../lib/types/memory';
   import { appStore } from '../lib/stores/app.svelte';
+  import WikiDefuddlePanel from '../lib/components/WikiDefuddlePanel.svelte';
 
-  let mode = $state<'graph' | 'chronicle'>('graph');
+  let mode = $state<'graph' | 'chronicle' | 'wiki'>('graph');
   let chronicleView = $state<'cards' | 'raw'>('cards');
 
   // VEX Knowledge state
@@ -973,6 +974,14 @@
           >
             VEX & Chronicle
           </button>
+          <button
+            type="button"
+            data-testid="atlas-wiki-tab"
+            onclick={() => (mode = 'wiki')}
+            class="px-2.5 h-6 rounded-md cursor-pointer {mode === 'wiki' ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--text-secondary)]'}"
+          >
+            Wiki & Defuddle
+          </button>
         </div>
         <span class="text-[11px] px-2 py-0.5 rounded bg-[var(--elevated)] border border-[var(--border)] text-[var(--text-muted)] mono">
           {visibleNodeCount}/{totalGraphNodes} nodes{liveObservedCount > 0 ? ` · +${liveObservedCount} live` : ''}
@@ -1123,6 +1132,10 @@
             </div>
           </div>
         {/if}
+      </div>
+    {:else if mode === 'wiki'}
+      <div class="flex-1 min-h-0 overflow-y-auto bg-[var(--bg)]">
+        <WikiDefuddlePanel />
       </div>
     {:else}
       <div class="flex-1 min-h-0 overflow-y-auto p-6 space-y-5 bg-[var(--bg)]">
