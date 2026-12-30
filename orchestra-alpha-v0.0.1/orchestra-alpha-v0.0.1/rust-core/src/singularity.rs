@@ -140,51 +140,58 @@ impl PatchProvider for LoopbackLlmPatchProvider {
         let content = parsed["choices"][0]["message"]["content"]
             .as_str()
             .ok_or_else(|| "missing choices[0].message.content in LLM response".to_string())?;
-        let trimmed = content.trim();
-        let stripped = trimmed
-            .strip_prefix("```json")
-            .or_else(|| trimmed.strip_prefix("```"))
-            .unwrap_or(trimmed)
-            .trim()
-            .strip_suffix("```")
-            .unwrap_or(trimmed)
-            .trim();
-        let patch_json: Value = serde_json::from_str(stripped)
-            .map_err(|e| format!("LLM content is not valid patch JSON: {e}"))?;
-        let summary = patch_json["summary"]
-            .as_str()
-            .unwrap_or("llm patch")
-            .to_string();
-        let edits: Vec<FileEdit> = patch_json
-            .get("edits")
-            .and_then(|v| v.as_array())
-            .ok_or_else(|| format!("missing edits array in LLM patch JSON: {stripped}"))?
-            .iter()
-            .filter_map(|e| {
-                let rel_path = e
-                    .get("rel_path")
-                    .or_else(|| e.get("path"))
-                    .or_else(|| e.get("file"))?
-                    .as_str()?
-                    .to_string();
-                let content = e
-                    .get("content")
-                    .or_else(|| e.get("new_content"))
-                    .or_else(|| e.get("code"))?
-                    .as_str()?
-                    .to_string();
-                Some(FileEdit { rel_path, content })
-            })
-            .collect();
-        if edits.is_empty() {
-            return Err(format!("LLM returned empty/unparseable edits array: {stripped}"));
-        }
-        Ok(PatchProposal {
-            summary,
-            edits,
-            llm_driven: true,
-        })
+        parse_llm_patch_json(content)
     }
+}
+
+/// Parses and validates strict JSON patch responses from a loopback LLM,
+/// stripping optional markdown fences, supporting standard key aliases, and
+/// rejecting empty or malformed edit arrays.
+pub fn parse_llm_patch_json(content: &str) -> Result<PatchProposal, String> {
+    let trimmed = content.trim();
+    let stripped = trimmed
+        .strip_prefix("```json")
+        .or_else(|| trimmed.strip_prefix("```"))
+        .unwrap_or(trimmed)
+        .trim()
+        .strip_suffix("```")
+        .unwrap_or(trimmed)
+        .trim();
+    let patch_json: Value = serde_json::from_str(stripped)
+        .map_err(|e| format!("LLM content is not valid patch JSON: {e}"))?;
+    let summary = patch_json["summary"]
+        .as_str()
+        .unwrap_or("llm patch")
+        .to_string();
+    let edits: Vec<FileEdit> = patch_json
+        .get("edits")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| format!("missing edits array in LLM patch JSON: {stripped}"))?
+        .iter()
+        .filter_map(|e| {
+            let rel_path = e
+                .get("rel_path")
+                .or_else(|| e.get("path"))
+                .or_else(|| e.get("file"))?
+                .as_str()?
+                .to_string();
+            let content = e
+                .get("content")
+                .or_else(|| e.get("new_content"))
+                .or_else(|| e.get("code"))?
+                .as_str()?
+                .to_string();
+            Some(FileEdit { rel_path, content })
+        })
+        .collect();
+    if edits.is_empty() {
+        return Err(format!("LLM returned empty/unparseable edits array: {stripped}"));
+    }
+    Ok(PatchProposal {
+        summary,
+        edits,
+        llm_driven: true,
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -642,6 +649,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    #[test]
+    fn loopback_patch_parser_strips_fences_accepts_aliases_and_rejects_empty_edits() {
+        let fenced = "```json\n{\"summary\":\"fix clamp\",\"edits\":[{\"path\":\"math_ops.hpp\",\"code\":\"inline int clamp(){return 0;}\"}]}\n```";
+        let parsed = parse_llm_patch_json(fenced).expect("fenced alias JSON must parse");
+        assert!(parsed.llm_driven);
+        assert_eq!(parsed.edits.len(), 1);
+        assert_eq!(parsed.edits[0].rel_path, "math_ops.hpp");
+
+        let empty = r#"{"summary":"no-op","edits":[]}"#;
+        assert!(parse_llm_patch_json(empty).is_err());
+
+        let missing_keys = r#"{"summary":"bad","edits":[{"unknown":"x"}]}"#;
+        assert!(parse_llm_patch_json(missing_keys).is_err());
+    }
+
     struct TamperingPatcher;
     impl PatchProvider for TamperingPatcher {
         fn propose_patch(
@@ -754,6 +776,62 @@ mod tests {
         );
         assert!(rep.llm_driven, "Mission must be genuinely LLM-driven");
         assert!(rep.ok, "qwen2.5-coder:1.5b failed to fix math.cpp within 3 attempts: {}", rep.final_output);
+        assert_eq!(rep.mission_state, "completed");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    #[ignore = "Live model-driven Singularity acceptance using authorized local qwen2.5-coder:3b via Ollama loopback"]
+    fn live_qwen25_coder_3b_singularity_worktree_mission() {
+        let base = temp_dir("live-qwen25-3b");
+        let repo = base.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        init_buggy_cpp_repo(&repo);
+
+        let buggy_src = std::fs::read_to_string(repo.join("math_ops.hpp")).unwrap();
+        let objective = format!(
+            "Fix the bug in math_ops.hpp: clamp_pct(int64_t v) must return 0 when v < 0, \
+             100 when v > 100, and v otherwise, so test_math.cpp passes. Do NOT modify test_math.cpp.\n\
+             Current buggy math_ops.hpp:\n{}\n\
+             Return strict JSON with rel_path \"math_ops.hpp\" and the complete fixed C++ header content.",
+            buggy_src
+        );
+
+        let conn = mission::open_db(&base.join("missions.db")).expect("open mission db");
+        let spec = SingularityMissionSpec {
+            mission_id: "sing-live-qwen25-3b-001".into(),
+            objective,
+            repo_root: repo.clone(),
+            worktree_dir: base.join("wt-live-3b"),
+            compile_cmd: (
+                "g++".into(),
+                vec![
+                    "-std=c++17".into(),
+                    "test_math.cpp".into(),
+                    "-o".into(),
+                    "test_bin".into(),
+                ],
+            ),
+            test_cmd: ("./test_bin".into(), vec![]),
+            immutable_test_files: vec!["test_math.cpp".into()],
+            max_attempts: 3,
+            use_sandbox: false,
+        };
+        let mut provider = LoopbackLlmPatchProvider::new(
+            "http://127.0.0.1:11434/v1/chat/completions".into(),
+            "qwen2.5-coder:3b".into(),
+            180,
+        )
+        .expect("init LoopbackLlmPatchProvider 3b");
+
+        let rep = run_worktree_mission(&conn, &spec, &mut provider, None).expect("run live 3b mission");
+        println!(
+            "LIVE_SINGULARITY_3B_RESULT: ok={}, state={}, attempts={}, llm_driven={}, modified={:?}\ndiagnostics={:?}\nfinal_output={}",
+            rep.ok, rep.mission_state, rep.attempts, rep.llm_driven, rep.modified_files, rep.diagnostics, rep.final_output
+        );
+        assert!(rep.llm_driven, "Mission must be genuinely LLM-driven");
+        assert!(rep.ok, "qwen2.5-coder:3b failed to fix math_ops.hpp within 3 attempts: {}", rep.final_output);
         assert_eq!(rep.mission_state, "completed");
 
         let _ = std::fs::remove_dir_all(&base);

@@ -134,6 +134,31 @@ pub fn validate_adapter_arguments(
     Ok(())
 }
 
+/// Executes a reviewed, active `CompiledToolAdapter` after strict schema
+/// validation and native Cedar authorization.
+pub fn execute_compiled_adapter<F>(
+    adapter: &CompiledToolAdapter,
+    cedar_policy: &str,
+    principal: &str,
+    action: &str,
+    resource: &str,
+    input: &Value,
+    executor: F,
+) -> Result<Value, String>
+where
+    F: FnOnce(&Value) -> Result<Value, String>,
+{
+    validate_adapter_arguments(adapter, input)?;
+    let auth = evaluate_cedar_authorization(cedar_policy, principal, action, resource)?;
+    if auth["decision"].as_str() != Some("Allow") {
+        return Err(format!(
+            "Cedar denied compiled adapter '{}' execution ({} on {})",
+            adapter.adapter_id, action, resource
+        ));
+    }
+    executor(input)
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DynamicSkillRecord {
     pub skill_id: String,
@@ -344,6 +369,37 @@ mod tests {
         approve_and_activate_adapter(&mut adapter, "owner-review").unwrap();
         assert!(validate_adapter_arguments(&adapter, &json!({"path": "src/lib.rs"})).is_ok());
         assert!(validate_adapter_arguments(&adapter, &json!({"path": 42})).is_err());
+
+        let policy = r#"
+permit(
+  principal == OrchestraAgent::"tool-runner",
+  action == Action::"inspect_ast",
+  resource == OrchestraResource::"workspace/src/lib.rs"
+);
+"#;
+        let out = execute_compiled_adapter(
+            &adapter,
+            policy,
+            r#"OrchestraAgent::"tool-runner""#,
+            r#"Action::"inspect_ast""#,
+            r#"OrchestraResource::"workspace/src/lib.rs""#,
+            &json!({"path": "src/lib.rs"}),
+            |args| Ok(json!({"inspected": args["path"], "symbols": 4})),
+        )
+        .expect("reviewed & Cedar-authorized adapter executes");
+        assert_eq!(out["symbols"], 4);
+
+        // Unauthorized target denied by Cedar even for an active adapter
+        assert!(execute_compiled_adapter(
+            &adapter,
+            policy,
+            r#"OrchestraAgent::"tool-runner""#,
+            r#"Action::"inspect_ast""#,
+            r#"OrchestraResource::"vault/secrets""#,
+            &json!({"path": "secrets"}),
+            |_| Ok(json!({})),
+        )
+        .is_err());
     }
 
     #[test]

@@ -23,6 +23,157 @@ use std::path::Path;
 use std::process::Command;
 
 pub const MAX_RESEARCH_BODY_BYTES: usize = 512 * 1024;
+pub const MAX_VALIDATED_REDIRECTS: usize = 3;
+
+/// Adapted from `Panniantong/Agent-Reach` (commit `6b0b283ef9`, MIT):
+/// recognizes Cloudflare/CAPTCHA/network-block pages so Orchestra stops cleanly
+/// and NEVER attempts CAPTCHA or anti-bot bypass.
+pub fn detect_platform_access_block(body: &str) -> Option<&'static str> {
+    let sample: String = body.chars().take(4096).collect::<String>().to_ascii_lowercase();
+    if sample.contains("attention required! | cloudflare")
+        || sample.contains("/cdn-cgi/challenge-platform/")
+        || sample.contains("just a moment...")
+        || sample.contains("performing security verification")
+    {
+        return Some("PLATFORM_BLOCKED_CHALLENGE");
+    }
+    if sample.contains("you've been blocked by network security")
+        || sample.contains("whoa there, pardner!")
+    {
+        return Some("PLATFORM_BLOCKED_REDDIT");
+    }
+    None
+}
+
+/// Validates a GitHub `owner/repo` target, rejecting dot-only path traversal
+/// segments (`../zen`), adapted from `Agent-Reach` `channels/github.py`.
+pub fn parse_github_target(target: &str) -> Result<(String, String), String> {
+    let trimmed = target
+        .trim()
+        .trim_start_matches("https://github.com/")
+        .trim_start_matches("https://www.github.com/")
+        .trim_end_matches('/')
+        .trim_end_matches(".git");
+    let parts: Vec<&str> = trimmed.split('/').collect();
+    if parts.len() != 2 {
+        return Err("GitHub target must be 'owner/repo' or a github.com repo URL".into());
+    }
+    let (owner, repo) = (parts[0], parts[1]);
+    let valid_seg = |s: &str| {
+        !s.is_empty()
+            && !s.trim_matches('.').is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+    };
+    if !valid_seg(owner) || !valid_seg(repo) {
+        return Err(format!("Invalid GitHub owner/repo segment: '{}/{}'", owner, repo));
+    }
+    Ok((owner.to_string(), repo.to_string()))
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ChannelDiagnostic {
+    pub channel: String,
+    pub public_access: bool,
+    pub status: String,
+    pub note: String,
+}
+
+/// Agent-Reach-inspired channel capability diagnostics distinguishing working
+/// public channels from auth-gated or excluded channels.
+pub fn diagnose_reach_channels(mode: ExecutionMode) -> Vec<ChannelDiagnostic> {
+    let net = mode.allows_network();
+    vec![
+        ChannelDiagnostic {
+            channel: "public_web".into(),
+            public_access: true,
+            status: if net { "available".into() } else { "blocked_by_privacy_mode".into() },
+            note: "DNS-pinned HTTPS with validated redirects, --noproxy '*', and challenge detection".into(),
+        },
+        ChannelDiagnostic {
+            channel: "public_github".into(),
+            public_access: true,
+            status: if net { "available".into() } else { "blocked_by_privacy_mode".into() },
+            note: "Public GitHub REST API metadata & license inspection (no cookie harvesting)".into(),
+        },
+        ChannelDiagnostic {
+            channel: "public_reddit".into(),
+            public_access: true,
+            status: if net { "available_rate_limited".into() } else { "blocked_by_privacy_mode".into() },
+            note: "Public JSON endpoints only; stops cleanly on PLATFORM_BLOCKED".into(),
+        },
+        ChannelDiagnostic {
+            channel: "youtube_transcripts".into(),
+            public_access: true,
+            status: "optional_sidecar_not_enabled".into(),
+            note: "Requires reviewed yt-dlp/transcript sidecar; no login bypass".into(),
+        },
+        ChannelDiagnostic {
+            channel: "authenticated_social_or_cookies".into(),
+            public_access: false,
+            status: "disabled_by_security_policy".into(),
+            note: "Browser cookie import, cloak.py anti-bot bypass, and credential scraping strictly excluded".into(),
+        },
+    ]
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TechScoutFinding {
+    pub repo_full_name: String,
+    pub html_url: String,
+    pub license_spdx: String,
+    pub stars: u64,
+    pub default_branch: String,
+    pub description: String,
+    pub trust_tier: String,
+}
+
+/// Performs a live public GitHub Technology Scout lookup over DNS-pinned HTTPS
+/// and records the untrusted external evidence in `EvidenceStore`.
+pub fn scout_public_github_repo(
+    target: &str,
+    mode: ExecutionMode,
+    store: &EvidenceStore,
+    now_ms: u64,
+) -> Result<TechScoutFinding, String> {
+    let (owner, repo) = parse_github_target(target)?;
+    let api_url = format!("https://api.github.com/repos/{}/{}", owner, repo);
+    let (dom, raw_json) = fetch_raw_live_https(&api_url, mode, Some("application/vnd.github+json"))?;
+    let val: serde_json::Value =
+        serde_json::from_str(&raw_json).map_err(|e| format!("parse GitHub JSON: {}", e))?;
+    let full_name = val["full_name"]
+        .as_str()
+        .unwrap_or(&format!("{owner}/{repo}"))
+        .to_string();
+    let html_url = val["html_url"]
+        .as_str()
+        .unwrap_or(&format!("https://github.com/{owner}/{repo}"))
+        .to_string();
+    let license_spdx = val["license"]["spdx_id"]
+        .as_str()
+        .unwrap_or("UNKNOWN")
+        .to_string();
+    let stars = val["stargazers_count"].as_u64().unwrap_or(0);
+    let default_branch = val["default_branch"].as_str().unwrap_or("main").to_string();
+    let description = val["description"].as_str().unwrap_or("").to_string();
+
+    let summary_text = format!(
+        "GitHub repo {} ({}): license={}, stars={}, branch={}",
+        full_name, description, license_spdx, stars, default_branch
+    );
+    let _ = store.record_source(&api_url, &dom, now_ms, &summary_text)?;
+    let _ = store.add_graph_edge(&full_name, "has_license", &license_spdx, &api_url, now_ms)?;
+
+    Ok(TechScoutFinding {
+        repo_full_name: full_name,
+        html_url,
+        license_spdx,
+        stars,
+        default_branch,
+        description,
+        trust_tier: "untrusted_external_evidence".to_string(),
+    })
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -106,57 +257,105 @@ pub fn validate_resolved_destination(host: &str) -> Result<Vec<IpAddr>, String> 
     Ok(addrs)
 }
 
-/// Performs a live, SSRF-hardened, DNS-pinned HTTPS GET with strict byte,
-/// redirect, and timeout caps, returning clean extracted text tagged untrusted.
-/// Pinning the validated public IP via `--resolve` eliminates DNS-rebinding TOCTOU.
+/// Internal DNS-pinned, `--noproxy '*'` HTTPS fetcher that explicitly re-validates
+/// up to `MAX_VALIDATED_REDIRECTS` hops (never allowing unvalidated redirects to
+/// private/loopback/metadata endpoints).
+pub fn fetch_raw_live_https(
+    initial_url: &str,
+    mode: ExecutionMode,
+    accept_header: Option<&str>,
+) -> Result<(String, String), String> {
+    let mut current_url = initial_url.to_string();
+    for _hop in 0..=MAX_VALIDATED_REDIRECTS {
+        let host = validate_research_url(&current_url, mode)?;
+        let resolved = validate_resolved_destination(&host)?;
+        let pinned_ip = resolved
+            .iter()
+            .find(|ip| ip.is_ipv4())
+            .copied()
+            .unwrap_or(resolved[0]);
+        let resolve_arg = match pinned_ip {
+            IpAddr::V4(v4) => format!("{}:443:{}", host, v4),
+            IpAddr::V6(v6) => format!("{}:443:[{}]", host, v6),
+        };
+        let mut args: Vec<String> = vec![
+            "--silent".into(),
+            "--show-error".into(),
+            "--noproxy".into(),
+            "*".into(),
+            "--proto".into(),
+            "=https".into(),
+            "--max-redirs".into(),
+            "0".into(),
+            "--max-time".into(),
+            "12".into(),
+            "--max-filesize".into(),
+            MAX_RESEARCH_BODY_BYTES.to_string(),
+            "--user-agent".into(),
+            "AI-Orchestra-WebIntel/2.1".into(),
+            "--resolve".into(),
+            resolve_arg,
+            "--write-out".into(),
+            "\n__ORCH_META__:%{http_code}|%{redirect_url}".into(),
+        ];
+        if let Some(acc) = accept_header {
+            args.push("-H".into());
+            args.push(format!("Accept: {}", acc));
+        }
+        args.push("--".into());
+        args.push(current_url.clone());
+
+        let out = Command::new("curl")
+            .args(&args)
+            .output()
+            .map_err(|e| format!("live https curl exec failed: {}", e))?;
+        if !out.status.success() {
+            return Err(format!(
+                "live https fetch failed (exit {:?}): {}",
+                out.status.code(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        if out.stdout.len() > MAX_RESEARCH_BODY_BYTES + 256 {
+            return Err("Response exceeded safe extraction ceiling".into());
+        }
+        let full = String::from_utf8_lossy(&out.stdout);
+        let (body, meta) = full
+            .rsplit_once("\n__ORCH_META__:")
+            .ok_or_else(|| "missing HTTP metadata trailer".to_string())?;
+        let mut parts = meta.trim().splitn(2, '|');
+        let code: u16 = parts
+            .next()
+            .unwrap_or("0")
+            .parse()
+            .unwrap_or(0);
+        let redir = parts.next().unwrap_or("").trim();
+
+        if (300..400).contains(&code) && !redir.is_empty() {
+            current_url = redir.to_string();
+            continue;
+        }
+        if !(200..300).contains(&code) {
+            return Err(format!("HTTP status {} for {}", code, current_url));
+        }
+        if let Some(block_code) = detect_platform_access_block(body) {
+            return Err(format!("{}: access refused by {}", block_code, host));
+        }
+        return Ok((host, body.to_string()));
+    }
+    Err(format!(
+        "Exceeded maximum validated redirects ({})",
+        MAX_VALIDATED_REDIRECTS
+    ))
+}
+
+/// Performs a live, SSRF-hardened, DNS-pinned HTTPS GET with validated redirects,
+/// returning clean extracted text tagged untrusted.
 pub fn fetch_and_extract_live_https(
     url: &str,
     mode: ExecutionMode,
 ) -> Result<(String, String), String> {
-    let host = validate_research_url(url, mode)?;
-    let resolved = validate_resolved_destination(&host)?;
-    let pinned_ip = resolved
-        .iter()
-        .find(|ip| ip.is_ipv4())
-        .copied()
-        .unwrap_or(resolved[0]);
-    let resolve_arg = match pinned_ip {
-        IpAddr::V4(v4) => format!("{}:443:{}", host, v4),
-        IpAddr::V6(v6) => format!("{}:443:[{}]", host, v6),
-    };
-    let out = Command::new("curl")
-        .args([
-            "--silent",
-            "--show-error",
-            "--fail",
-            "--proto",
-            "=https",
-            "--max-redirs",
-            "0",
-            "--max-time",
-            "12",
-            "--max-filesize",
-            &MAX_RESEARCH_BODY_BYTES.to_string(),
-            "--user-agent",
-            "AI-Orchestra-WebIntel/2.1",
-            "--resolve",
-            &resolve_arg,
-            "--",
-            url,
-        ])
-        .output()
-        .map_err(|e| format!("live https curl exec failed: {}", e))?;
-    if !out.status.success() {
-        return Err(format!(
-            "live https fetch failed (exit {:?}): {}",
-            out.status.code(),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    if out.stdout.len() > MAX_RESEARCH_BODY_BYTES {
-        return Err("Response exceeded safe extraction ceiling".into());
-    }
-    let body = String::from_utf8_lossy(&out.stdout);
+    let (host, body) = fetch_raw_live_https(url, mode, None)?;
     Ok((host, extract_clean_text(&body)))
 }
 
@@ -427,6 +626,18 @@ mod tests {
             validate_research_url("https://docs.rs/iroh/0.98.2", ExecutionMode::Hybrid).unwrap(),
             "docs.rs"
         );
+        // Agent-Reach adapted GitHub traversal guard & challenge detection
+        assert!(parse_github_target("../zen").is_err());
+        assert_eq!(
+            parse_github_target("https://github.com/Panniantong/Agent-Reach.git").unwrap(),
+            ("Panniantong".to_string(), "Agent-Reach".to_string())
+        );
+        assert_eq!(
+            detect_platform_access_block("<title>Attention Required! | Cloudflare</title>"),
+            Some("PLATFORM_BLOCKED_CHALLENGE")
+        );
+        let diags = diagnose_reach_channels(ExecutionMode::StrictOffline);
+        assert!(diags.iter().all(|d| d.status != "available"));
     }
 
     #[test]
@@ -549,17 +760,30 @@ mod tests {
                 },
             ],
         );
+        // Also run a real live Technology Scout query against Panniantong/Agent-Reach
+        let scout = scout_public_github_repo(
+            "Panniantong/Agent-Reach",
+            ExecutionMode::Hybrid,
+            &store,
+            1_700_000_102,
+        )
+        .expect("live GitHub scout for Agent-Reach");
         println!(
-            "LIVE_WEB_INTEL: dom1={} ({} chars), dom2={} ({} chars), classification={:?}, independent_domains={}",
+            "LIVE_WEB_INTEL: dom1={} ({} chars), dom2={} ({} chars), classification={:?}, independent_domains={}, scout={} license={} stars={}",
             r1.canonical_domain,
             r1.extracted_text.len(),
             r2.canonical_domain,
             r2.extracted_text.len(),
             syn.classification,
-            syn.independent_supporting_domains
+            syn.independent_supporting_domains,
+            scout.repo_full_name,
+            scout.license_spdx,
+            scout.stars
         );
+        assert!(r1.extracted_text.len() > 200, "rust-lang.org redirect must yield real page text, not 49-char 301");
         assert_eq!(syn.classification, ClaimClassification::VerifiedFact);
         assert_eq!(syn.independent_supporting_domains, 2);
+        assert_eq!(scout.license_spdx, "MIT");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
