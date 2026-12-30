@@ -83,6 +83,49 @@ class MainActivity : ComponentActivity() {
             val res = OrchestraRustCore.runPhysicalJniSelfTest()
             android.util.Log.i("OrchestraRustSelfTest", "JNI_9_FUNC_SELFTEST=$res")
         }
+        if (intent?.getBooleanExtra("orchestra_offline_infer_selftest", false) == true) {
+            val modelFile = java.io.File(getExternalFilesDir("models"), "qwen2.5-0.5b-q4.gguf")
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                val gnProbe = GeminiNanoProvider.probe()
+                android.util.Log.i(
+                    "OrchestraOfflineTest",
+                    "GEMINI_NANO_PROBE=status:${gnProbe.statusLabel},model:${gnProbe.baseModelName},tokLimit:${gnProbe.tokenLimit},err:${gnProbe.error}"
+                )
+                if (gnProbe.statusLabel == "AVAILABLE") {
+                    val gnRes = GeminiNanoProvider.generateStream("Reply with only the word OK.") {}
+                    android.util.Log.i(
+                        "OrchestraOfflineTest",
+                        "GEMINI_NANO_INFER=ok:${gnRes.ok},ttftMs:${gnRes.ttftMs},durMs:${gnRes.durationMs},chunks:${gnRes.chunkCount},len:${gnRes.text.length},err:${gnRes.error}"
+                    )
+                }
+                val tLoad0 = System.currentTimeMillis()
+                val loaded = modelFile.exists() && LlamaNativeEngine.loadModel(
+                    path = modelFile.absolutePath,
+                    nCtx = 512,
+                    nThreads = 6,
+                    nGpuLayers = 0
+                )
+                val loadMs = System.currentTimeMillis() - tLoad0
+                android.util.Log.i(
+                    "OrchestraOfflineTest",
+                    "LLAMA_LOAD=exists:${modelFile.exists()},libs:${LlamaNativeEngine.librariesLoaded},loaded:$loaded,loadMs:$loadMs"
+                )
+                if (loaded) {
+                    val lmRes = LlamaNativeEngine.generateStream(
+                        userPrompt = "Reply with only OK.",
+                        systemPrompt = "Be concise.",
+                        maxTokens = 16
+                    ) {}
+                    android.util.Log.i(
+                        "OrchestraOfflineTest",
+                        "LLAMA_INFER=ok:${lmRes.ok},ttftMs:${lmRes.ttftMs},durMs:${lmRes.durationMs},chunks:${lmRes.chunkCount},len:${lmRes.text.length},err:${lmRes.error}"
+                    )
+                    LlamaNativeEngine.cancel()
+                    LlamaNativeEngine.unload()
+                    android.util.Log.i("OrchestraOfflineTest", "LLAMA_UNLOAD=done")
+                }
+            }
+        }
         sharedTextState.value = extractSharedText(intent)
         setContent {
             val context = LocalContext.current

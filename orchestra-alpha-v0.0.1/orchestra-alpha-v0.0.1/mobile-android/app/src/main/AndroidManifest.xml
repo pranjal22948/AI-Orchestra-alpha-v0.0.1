@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- Loopback ADB-reverse bridge only (enforced by network_security_config.xml). -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Optional push-to-talk voice input (requested only when user taps the orb). -->
@@ -111,5 +112,13 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/orchestra_accessibility_service" />
         </service>
+        <!-- PRIV-MLKIT-01: Disable transitive Google DataTransport background telemetry uploaders
+             bundled by ML Kit so STRICT_OFFLINE never schedules uploads to firebaselogging.googleapis.com. -->
+        <service
+            android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.JobInfoSchedulerService"
+            tools:node="remove" />
+        <receiver
+            android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.AlarmManagerSchedulerBroadcastReceiver"
+            tools:node="remove" />
     </application>
 </manifest>

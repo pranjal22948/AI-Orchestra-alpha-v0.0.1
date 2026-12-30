@@ -1,55 +1,35 @@
 {
   "branch": "orchestra-2.0-stabilization",
   "original_dev_branch": "orchestra-2.0-dev@a8ffa53",
-  "mission": "AI Orchestra Omega Infinity — Physical Pixel 10 ARM64 Rust JNI Verification (All 9 Functions, 16 KiB Aligned) & Threadwall Mission Control",
-  "status": "PHYSICAL_PIXEL10_RUST_JNI_9_FUNCS_AND_THREADWALL_VERIFIED",
+  "mission": "AI Orchestra Omega Infinity — Physical Pixel 10 Airplane-Mode STRICT_OFFLINE Acceptance & PRIV-MLKIT-01 Telemetry Fix",
+  "status": "PHYSICAL_PIXEL10_AIRPLANE_MODE_STRICT_OFFLINE_AND_PRIV_MLKIT_01_VERIFIED",
   "durable_workspace": "/home/rd/.gemini/antigravity/scratch/orchestra-work/orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1",
-  "physical_pixel10_verification": {
+  "physical_pixel10_airplane_mode_verification": {
     "serial": "58051FDCR00A4Z",
     "model": "Google Pixel 10 (frankel_beta)",
     "android_release": "17 (SDK 37, build DP21.261204.009)",
-    "abi": "arm64-v8a",
-    "page_size_bytes": 4096,
-    "elf_load_alignment": "0x4000 (16 KiB aligned)",
-    "apk_bytes": 23008064,
-    "apk_sha256": "6fc2bb29c843d21aa98e2cc232bcb7226125e99cd9c9b3b3140c5765fc4cc108",
-    "rust_so_bytes": 596784,
-    "rust_so_sha256": "5e8a149f839ac124d8b8d019136d4e84335f6915e66a28f95824b53f29f5aeca",
-    "install_mode": "adb install -r (app data preserved; firstInstallTime=2026-12-25)",
-    "cold_launch_ms": 195,
+    "radios_verified": "airplane_mode_on=1, wifi=disabled, bluetooth_on=0, ip_route=empty (preserved untouched)",
+    "app_uid": 10516,
+    "active_sockets_uid_10516": 0,
+    "priv_mlkit_01_defect_found_and_fixed": "Transitive ML Kit Google DataTransport JobInfoSchedulerService & AlarmManagerSchedulerBroadcastReceiver removed via tools:node=remove in AndroidManifest.xml; verified 0 datatransport services in dumpsys package",
+    "jni_9_func_selftest_airplane_mode": "PASS (ok=true, native_loaded=true, elapsed_us=192-460, arch_aarch64=true, privacy_blocked=true, cancel_ok=true, trust_clamped=true, unavailable_vram=true)",
+    "cold_launch_ms": 189,
     "warm_resume_ms": 40,
-    "total_pss_kib": 109280,
-    "native_heap_pss_kib": 8616,
-    "swap_pss_kib": 44,
-    "jni_9_func_selftest": "PASS (ok=true, native_loaded=true, elapsed_us=358, arch_aarch64=true, privacy_blocked=true, cancel_ok=true, trust_clamped=true, unavailable_vram=true)",
-    "aicore_detected": "26.11.12.6.thirdpartyexperimental.ffdf_aicore_20261112.00_RC06 (versionCode 565355)",
-    "vulkan_detected": "1.4.0 (version 4210688; compute advertised; createComputePipeline quarantined)",
-    "accessibility_service": "Registered (OrchestraAccessibilityService, not auto-enabled; awaits manual owner consent)",
-    "crashes_or_anrs": 0,
-    "battery_pct": 44,
-    "battery_temp_c": 34.5,
-    "mem_available_kib": 1976396
-  },
-  "threadwall_acquisition": {
-    "repo": "https://github.com/carlosrudriguez/threadwall.git",
-    "commit": "fb70da84eb9b00ae581be75581faa68226c979d1",
-    "license": "MIT",
-    "adapted_target": "desktop-next/src/lib/threadwall_board.ts (pure TS/Svelte, zero React/T3 dependency)"
-  },
-  "verified_baselines": {
-    "rust_core_tests": "272/272 deterministic PASS + 2/2 live PASS (3B Singularity + live Web Intel/Scout)",
-    "shared_crates_tests": "7/7",
-    "desktop_frontend_vitest": "193/193 across 24 suites + tsc --noEmit 0 errors",
-    "android_jvm_tests": "67/67 across 11 suites + lintRelease --offline 0 errors + physical Pixel 10 9-func JNI PASS",
-    "total_verified_passing_tests": 542
+    "idle_pss_kib": 102767,
+    "gemini_nano_airplane_probe": "AVAILABLE (nano-v4-full, tokenLimit=32768); generation returned ErrorCode 30 (Background usage blocked) while screen locked — foreground unlock required for live generation",
+    "llama_cpp_airplane_load": "PASS (qwen2.5-0.5b-q4.gguf, ctx=512, threads=6, gpu_layers=0, loadMs=3400, PSS=678 MiB, 0 sockets)",
+    "apk_sha256": "21b712719678953c35d6323e704792ca037383faa91be35dc8c14d984582c1cc",
+    "battery_pct": 45,
+    "battery_temp_c": 28.6,
+    "mem_available_kib": 1915272
   },
   "weighted_completion_audit": {
     "matrix_path": "engineering/omega/COMPLETION-MATRIX.md",
     "denominator_tracks": 15,
-    "overall_weighted_pct": 77.2,
-    "software_implementation_pct": 81.2,
+    "overall_weighted_pct": 78.6,
+    "software_implementation_pct": 81.8,
     "intelligence_acceptance_pct": 76.0,
-    "physical_hardware_acceptance_pct": 31.0
+    "physical_hardware_acceptance_pct": 44.0
   },
   "language_freeze": "ACTIVE — Rust, Kotlin, C/C++, TypeScript, Svelte, Python, CUDA preserved; React/Blood/Zig excluded"
 }
