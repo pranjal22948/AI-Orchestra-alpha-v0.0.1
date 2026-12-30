@@ -14,6 +14,8 @@
   import { missionStore } from '../../stores/mission.svelte';
   import { createSupervisedDryRunExecutor } from '../../utils/mission-controller';
   import type { RunnerTaskRecord } from '../../utils/mission-runner';
+  import MissionBoard from '../MissionBoard.svelte';
+  import { deriveAuthoritativeLane, type MissionBoardCard } from '../../threadwall_board';
 
   const dryRunExecutor = createSupervisedDryRunExecutor();
 
@@ -35,6 +37,26 @@
   let snapshotKb = $derived((missionStore.snapshotBytes / 1024).toFixed(1));
   let maxSnapshotMb = $derived((missionStore.maxSnapshotBytes / (1024 * 1024)).toFixed(1));
   let recentEvents = $derived(missionStore.events.slice(-8).reverse());
+  let boardCards = $derived<MissionBoardCard[]>(
+    missionStore.tasks.map((t) => {
+      const pendingApprovals = t.state === 'waiting_approval' ? 1 : 0;
+      const lane = deriveAuthoritativeLane(t.state, pendingApprovals, t.verified);
+      return {
+        task_id: t.id,
+        mission_id: active?.id ?? 'default',
+        title: t.title,
+        owner_agent: t.assigned_agent ?? null,
+        lane,
+        dependencies: [...t.depends_on],
+        discoveries_count: 0,
+        pending_approvals: pendingApprovals,
+        verified: t.verified,
+        worktree_diff_summary: t.output_preview ? t.output_preview.slice(0, 120) : null,
+        updated_ms: t.updated_at_unix * 1000,
+        urgent: pendingApprovals > 0 || t.state === 'failed'
+      };
+    })
+  );
 
   function stateBadgeClass(state: string): string {
     switch (state) {
@@ -495,6 +517,15 @@
       </div>
     {/if}
   </div>
+
+  {#if boardCards.length > 0}
+    <div class="pt-3 border-t border-[var(--border)] space-y-2" data-testid="mission-threadwall-board">
+      <div class="text-[11px] text-[var(--text-muted)] mono">
+        Threadwall Mission Board (authoritative Rust/Mission state; reordering is presentation-only)
+      </div>
+      <MissionBoard cards={boardCards} />
+    </div>
+  {/if}
 
   {#if recentEvents.length > 0}
     <div class="pt-2 border-t border-[var(--border)] space-y-1">

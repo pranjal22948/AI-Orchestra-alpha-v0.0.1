@@ -342,6 +342,229 @@ where
     }
 }
 
+/// Executes untrusted guest WebAssembly bytecode inside an isolated Wasmtime 40.0.4
+/// sandbox with fuel metering, zero ambient capabilities (no filesystem/network/env),
+/// and independent native Cedar authorization on EVERY host callback (`env::orchestra_call`).
+pub fn execute_wasm_code_mode<F>(
+    wasm_bytes: &[u8],
+    cedar_policy: &str,
+    principal: &str,
+    steps: &[CodeModeStep],
+    fuel_limit: u64,
+    max_output_bytes: usize,
+    host_dispatch: F,
+) -> CodeModeReport
+where
+    F: FnMut(&CodeModeStep) -> Result<Value, String> + Send + 'static,
+{
+    let started = Instant::now();
+    let mut cfg = wasmtime::Config::new();
+    cfg.consume_fuel(true);
+    let engine = match wasmtime::Engine::new(&cfg) {
+        Ok(e) => e,
+        Err(e) => {
+            return CodeModeReport {
+                ok: false,
+                steps_executed: 0,
+                llm_calls_code_mode: 1,
+                llm_calls_naive_equivalent: steps.len(),
+                duration_ms: started.elapsed().as_millis() as u64,
+                outputs: HashMap::new(),
+                denied_step: None,
+                error: Some(format!("Wasmtime engine init failed: {e}")),
+            };
+        }
+    };
+    let module = match wasmtime::Module::new(&engine, wasm_bytes) {
+        Ok(m) => m,
+        Err(e) => {
+            return CodeModeReport {
+                ok: false,
+                steps_executed: 0,
+                llm_calls_code_mode: 1,
+                llm_calls_naive_equivalent: steps.len(),
+                duration_ms: started.elapsed().as_millis() as u64,
+                outputs: HashMap::new(),
+                denied_step: None,
+                error: Some(format!("Wasm module validation failed: {e}")),
+            };
+        }
+    };
+
+    struct WasmHostState<F> {
+        policy: String,
+        principal: String,
+        steps: Vec<CodeModeStep>,
+        max_output_bytes: usize,
+        total_bytes: usize,
+        outputs: HashMap<String, Value>,
+        denied_step: Option<String>,
+        last_error: Option<String>,
+        dispatch: F,
+    }
+
+    let mut store = wasmtime::Store::new(
+        &engine,
+        WasmHostState {
+            policy: cedar_policy.to_string(),
+            principal: principal.to_string(),
+            steps: steps.to_vec(),
+            max_output_bytes,
+            total_bytes: 0,
+            outputs: HashMap::new(),
+            denied_step: None,
+            last_error: None,
+            dispatch: host_dispatch,
+        },
+    );
+    if let Err(e) = store.set_fuel(fuel_limit) {
+        return CodeModeReport {
+            ok: false,
+            steps_executed: 0,
+            llm_calls_code_mode: 1,
+            llm_calls_naive_equivalent: steps.len(),
+            duration_ms: started.elapsed().as_millis() as u64,
+            outputs: HashMap::new(),
+            denied_step: None,
+            error: Some(format!("Wasmtime set_fuel failed: {e}")),
+        };
+    }
+
+    let mut linker = wasmtime::Linker::new(&engine);
+    if let Err(e) = linker.func_wrap(
+        "env",
+        "orchestra_call",
+        |mut caller: wasmtime::Caller<'_, WasmHostState<F>>, step_idx: i32| -> i32 {
+            let st = caller.data_mut();
+            let Ok(idx) = usize::try_from(step_idx) else {
+                st.last_error = Some(format!("Invalid negative step index {step_idx}"));
+                return -2;
+            };
+            let Some(step) = st.steps.get(idx).cloned() else {
+                st.last_error = Some(format!("Step index {idx} out of bounds"));
+                return -2;
+            };
+            let auth = evaluate_cedar_authorization(
+                &st.policy,
+                &st.principal,
+                &step.action,
+                &step.resource,
+            );
+            let allowed = match auth {
+                Ok(v) => v["decision"].as_str() == Some("Allow"),
+                Err(_) => false,
+            };
+            if !allowed {
+                st.denied_step = Some(step.step_id.clone());
+                st.last_error = Some(format!(
+                    "Cedar denied Wasm Code Mode callback '{}' ({} on {})",
+                    step.step_id, step.action, step.resource
+                ));
+                return -1;
+            }
+            match (st.dispatch)(&step) {
+                Ok(val) => {
+                    let sz = serde_json::to_vec(&val).map(|b| b.len()).unwrap_or(0);
+                    st.total_bytes += sz;
+                    if st.total_bytes > st.max_output_bytes {
+                        st.denied_step = Some(step.step_id.clone());
+                        st.last_error = Some("Wasm Code Mode output byte budget exceeded".into());
+                        return -3;
+                    }
+                    st.outputs.insert(step.step_id, val);
+                    0
+                }
+                Err(e) => {
+                    st.denied_step = Some(step.step_id);
+                    st.last_error = Some(e);
+                    -4
+                }
+            }
+        },
+    ) {
+        return CodeModeReport {
+            ok: false,
+            steps_executed: 0,
+            llm_calls_code_mode: 1,
+            llm_calls_naive_equivalent: steps.len(),
+            duration_ms: started.elapsed().as_millis() as u64,
+            outputs: HashMap::new(),
+            denied_step: None,
+            error: Some(format!("Wasmtime linker failed: {e}")),
+        };
+    }
+
+    let instance = match linker.instantiate(&mut store, &module) {
+        Ok(i) => i,
+        Err(e) => {
+            return CodeModeReport {
+                ok: false,
+                steps_executed: 0,
+                llm_calls_code_mode: 1,
+                llm_calls_naive_equivalent: steps.len(),
+                duration_ms: started.elapsed().as_millis() as u64,
+                outputs: HashMap::new(),
+                denied_step: None,
+                error: Some(format!("Wasmtime instantiate failed: {e}")),
+            };
+        }
+    };
+
+    let run_fn = match instance.get_typed_func::<(), i32>(&mut store, "run") {
+        Ok(f) => f,
+        Err(e) => {
+            return CodeModeReport {
+                ok: false,
+                steps_executed: 0,
+                llm_calls_code_mode: 1,
+                llm_calls_naive_equivalent: steps.len(),
+                duration_ms: started.elapsed().as_millis() as u64,
+                outputs: HashMap::new(),
+                denied_step: None,
+                error: Some(format!("Wasmtime missing export 'run() -> i32': {e}")),
+            };
+        }
+    };
+
+    let call_res = run_fn.call(&mut store, ());
+    let st = store.data();
+    match call_res {
+        Ok(0) if st.denied_step.is_none() && st.last_error.is_none() => CodeModeReport {
+            ok: true,
+            steps_executed: st.outputs.len(),
+            llm_calls_code_mode: 1,
+            llm_calls_naive_equivalent: steps.len(),
+            duration_ms: started.elapsed().as_millis() as u64,
+            outputs: st.outputs.clone(),
+            denied_step: None,
+            error: None,
+        },
+        Ok(code) => CodeModeReport {
+            ok: false,
+            steps_executed: st.outputs.len(),
+            llm_calls_code_mode: 1,
+            llm_calls_naive_equivalent: steps.len(),
+            duration_ms: started.elapsed().as_millis() as u64,
+            outputs: st.outputs.clone(),
+            denied_step: st.denied_step.clone(),
+            error: st
+                .last_error
+                .clone()
+                .or_else(|| Some(format!("Wasm guest returned non-zero status {code}"))),
+        },
+        Err(trap) => CodeModeReport {
+            ok: false,
+            steps_executed: st.outputs.len(),
+            llm_calls_code_mode: 1,
+            llm_calls_naive_equivalent: steps.len(),
+            duration_ms: started.elapsed().as_millis() as u64,
+            outputs: st.outputs.clone(),
+            denied_step: st.denied_step.clone(),
+            error: Some(format!("Wasmtime trap: {trap:#}")),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -495,5 +718,125 @@ permit(
         );
         assert!(!denied_rep.ok);
         assert_eq!(denied_rep.denied_step.as_deref(), Some("s3_exfil"));
+    }
+
+    #[test]
+    fn wasmtime_code_mode_enforces_per_callback_cedar_and_fuel_limits() {
+        // Minimal valid Wasm binary:
+        // (import "env" "orchestra_call" (func (param i32) (result i32)))
+        // (func (export "run") (result i32) (drop (call 0 (i32.const 0))) (call 0 (i32.const 1)))
+        let wasm_two_calls: Vec<u8> = vec![
+            0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, // magic + v1
+            // Type section (id=1): 2 types: (i32)->(i32) and ()->(i32)
+            0x01, 0x0a, 0x02,
+            0x60, 0x01, 0x7f, 0x01, 0x7f,
+            0x60, 0x00, 0x01, 0x7f,
+            // Import section (id=2): "env"."orchestra_call" func type 0
+            0x02, 0x16, 0x01,
+            0x03, b'e', b'n', b'v',
+            0x0e, b'o', b'r', b'c', b'h', b'e', b's', b't', b'r', b'a', b'_', b'c', b'a', b'l', b'l',
+            0x00, 0x00,
+            // Function section (id=3): 1 func of type 1
+            0x03, 0x02, 0x01, 0x01,
+            // Export section (id=7): "run" -> func 1
+            0x07, 0x07, 0x01, 0x03, b'r', b'u', b'n', 0x00, 0x01,
+            // Code section (id=10): i32.const 0; call 0; drop; i32.const 1; call 0; end
+            0x0a, 0x0d, 0x01,
+            0x0b, 0x00,
+            0x41, 0x00, 0x10, 0x00, 0x1a,
+            0x41, 0x01, 0x10, 0x00,
+            0x0b,
+        ];
+
+        let policy = r#"
+permit(
+  principal == OrchestraAgent::"wasm-agent",
+  action == Action::"repo_read",
+  resource == OrchestraResource::"workspace/src"
+);
+permit(
+  principal == OrchestraAgent::"wasm-agent",
+  action == Action::"math_eval",
+  resource == OrchestraResource::"tool/math"
+);
+"#;
+        let allowed_steps = vec![
+            CodeModeStep {
+                step_id: "w1".into(),
+                action: r#"Action::"repo_read""#.into(),
+                resource: r#"OrchestraResource::"workspace/src""#.into(),
+                tool_name: "read".into(),
+                arguments: json!({}),
+            },
+            CodeModeStep {
+                step_id: "w2".into(),
+                action: r#"Action::"math_eval""#.into(),
+                resource: r#"OrchestraResource::"tool/math""#.into(),
+                tool_name: "mul".into(),
+                arguments: json!({}),
+            },
+        ];
+        let ok = execute_wasm_code_mode(
+            &wasm_two_calls,
+            policy,
+            r#"OrchestraAgent::"wasm-agent""#,
+            &allowed_steps,
+            50_000,
+            16_384,
+            |s| Ok(json!({"step": s.step_id, "ok": true})),
+        );
+        assert!(ok.ok, "Wasm Code Mode authorized calls must pass: {:?}", ok.error);
+        assert_eq!(ok.steps_executed, 2);
+
+        // Second callback attempts unauthorized vault read -> Cedar denies inside Wasm host!
+        let hostile_steps = vec![
+            allowed_steps[0].clone(),
+            CodeModeStep {
+                step_id: "w2_exfil".into(),
+                action: r#"Action::"read_secret""#.into(),
+                resource: r#"OrchestraResource::"vault/key""#.into(),
+                tool_name: "vault".into(),
+                arguments: json!({}),
+            },
+        ];
+        let denied = execute_wasm_code_mode(
+            &wasm_two_calls,
+            policy,
+            r#"OrchestraAgent::"wasm-agent""#,
+            &hostile_steps,
+            50_000,
+            16_384,
+            |s| Ok(json!({"step": s.step_id})),
+        );
+        assert!(!denied.ok);
+        assert_eq!(denied.denied_step.as_deref(), Some("w2_exfil"));
+        assert_eq!(denied.steps_executed, 1);
+
+        // Infinite-loop Wasm binary must trap on Wasmtime fuel exhaustion!
+        let wasm_inf_loop: Vec<u8> = vec![
+            0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+            0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7f,
+            0x03, 0x02, 0x01, 0x00,
+            0x07, 0x07, 0x01, 0x03, b'r', b'u', b'n', 0x00, 0x00,
+            // body: loop (void); br 0; end; i32.const 0; end
+            0x0a, 0x0b, 0x01,
+            0x09, 0x00,
+            0x03, 0x40, 0x0c, 0x00, 0x0b, 0x41, 0x00, 0x0b,
+        ];
+        let trapped = execute_wasm_code_mode(
+            &wasm_inf_loop,
+            policy,
+            r#"OrchestraAgent::"wasm-agent""#,
+            &[],
+            500,
+            16_384,
+            |_| Ok(json!({})),
+        );
+        assert!(!trapped.ok);
+        assert!(
+            trapped.error.as_deref().unwrap_or("").contains("fuel"),
+            "Expected fuel exhaustion trap, got: {:?}",
+            trapped.error
+        );
     }
 }

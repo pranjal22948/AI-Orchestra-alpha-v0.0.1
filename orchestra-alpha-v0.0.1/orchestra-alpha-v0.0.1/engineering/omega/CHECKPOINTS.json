@@ -1,35 +1,62 @@
 {
   "branch": "orchestra-2.0-stabilization",
   "original_dev_branch": "orchestra-2.0-dev@a8ffa53",
-  "mission": "AI Orchestra Omega Infinity — Physical Pixel 10 Airplane-Mode STRICT_OFFLINE Acceptance & PRIV-MLKIT-01 Telemetry Fix",
-  "status": "PHYSICAL_PIXEL10_AIRPLANE_MODE_STRICT_OFFLINE_AND_PRIV_MLKIT_01_VERIFIED",
+  "mission": "AI Orchestra Omega Infinity — Foreground Pixel 10 Offline Generation, Offline JARVIS Voice, Wasmtime 40.0.4 Code Mode, Independent MCP, Threadwall UI & Live Collective Benchmark",
+  "status": "FOREGROUND_OFFLINE_GEN_VOICE_WASM_MCP_COLLECTIVE_VERIFIED_AWAITING_WIFI_FOR_IROH",
   "durable_workspace": "/home/rd/.gemini/antigravity/scratch/orchestra-work/orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1",
-  "physical_pixel10_airplane_mode_verification": {
+  "physical_pixel10_foreground_airplane_mode": {
     "serial": "58051FDCR00A4Z",
     "model": "Google Pixel 10 (frankel_beta)",
     "android_release": "17 (SDK 37, build DP21.261204.009)",
-    "radios_verified": "airplane_mode_on=1, wifi=disabled, bluetooth_on=0, ip_route=empty (preserved untouched)",
+    "radios_verified": "airplane_mode_on=1, wifi=disabled, bluetooth_on=0 (preserved untouched)",
     "app_uid": 10516,
     "active_sockets_uid_10516": 0,
-    "priv_mlkit_01_defect_found_and_fixed": "Transitive ML Kit Google DataTransport JobInfoSchedulerService & AlarmManagerSchedulerBroadcastReceiver removed via tools:node=remove in AndroidManifest.xml; verified 0 datatransport services in dumpsys package",
-    "jni_9_func_selftest_airplane_mode": "PASS (ok=true, native_loaded=true, elapsed_us=192-460, arch_aarch64=true, privacy_blocked=true, cancel_ok=true, trust_clamped=true, unavailable_vram=true)",
-    "cold_launch_ms": 189,
+    "cold_launch_ms": 167,
     "warm_resume_ms": 40,
-    "idle_pss_kib": 102767,
-    "gemini_nano_airplane_probe": "AVAILABLE (nano-v4-full, tokenLimit=32768); generation returned ErrorCode 30 (Background usage blocked) while screen locked — foreground unlock required for live generation",
-    "llama_cpp_airplane_load": "PASS (qwen2.5-0.5b-q4.gguf, ctx=512, threads=6, gpu_layers=0, loadMs=3400, PSS=678 MiB, 0 sockets)",
-    "apk_sha256": "21b712719678953c35d6323e704792ca037383faa91be35dc8c14d984582c1cc",
-    "battery_pct": 45,
-    "battery_temp_c": 28.6,
-    "mem_available_kib": 1915272
+    "jni_9_func_selftest": "PASS (252 us)",
+    "gemini_nano_offline_generation": "PASS (nano-v4-full, ok=true, ttftMs=299, durMs=309, chunks=1, err=null)",
+    "llama_cpp_offline_generation": "PASS (qwen2.5-0.5b-q4.gguf, loadMs=820, ok=true, ttftMs=358, durMs=386, chunks=1, unload=done 91ms)",
+    "peak_pss_mib": 643.1,
+    "post_unload_pss_mib": 121.3,
+    "reclaimed_pss_mib": 521.8,
+    "mem_available_kib": 1993160,
+    "battery_pct": 46,
+    "battery_temp_c": 28.0
+  },
+  "offline_jarvis_voice_desktop": {
+    "runtime": "sherpa-onnx 2.0.4 (offline-only, zero cloud fallback)",
+    "silero_vad_sha256": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+    "moonshine_tiny_en_int8_sha256": "d5fe6ec4334fef36255b2a4010412cad4c007e33103fec62fb5d17cad88086f2",
+    "kokoro_int8_en_v0_19_sha256": "c9f0dd393615805b0bab050c340834d5e684e732aec91c0e860cd30e982c08bd",
+    "vad_ms": 35.34,
+    "stt_infer_ms": 168.44,
+    "tts_infer_ms": 2980.98,
+    "barge_in_stopped_early": true,
+    "roundtrip_kokoro_to_moonshine": "Hello world, Orchestra voice systems are ready."
+  },
+  "live_collective_benchmark_qwen3b": {
+    "model": "qwen2.5-coder:3b",
+    "equal_budget_max_calls_per_task": 2,
+    "static_single": "0/2 passed, 1433 tokens, 104.8s",
+    "collective_harness": "2/2 passed, 1399 tokens, 87.6s",
+    "result_path": "/home/rd/.gemini/antigravity/scratch/orchestra-acquisition/07-benchmark-results/live_collective_vs_single_qwen3b.json"
+  },
+  "wasmtime_code_mode_and_external_mcp": {
+    "wasmtime_version": "40.0.4 (zero new crates; reused from yara-x)",
+    "per_callback_cedar_and_fuel_trap": "PASS",
+    "independent_mcp_server": "mcp-server-time 2026.12.25 over rmcp 3.17.1 + Cedar + YARA-X"
+  },
+  "threadwall_frontend": {
+    "component": "desktop-next/src/lib/components/MissionBoard.svelte wired into MissionControlPanel.svelte",
+    "vitest": "193/193 PASS (24/24 suites)",
+    "vite_build": "PASS (0 warnings)"
   },
   "weighted_completion_audit": {
     "matrix_path": "engineering/omega/COMPLETION-MATRIX.md",
     "denominator_tracks": 15,
-    "overall_weighted_pct": 78.6,
-    "software_implementation_pct": 81.8,
-    "intelligence_acceptance_pct": 76.0,
-    "physical_hardware_acceptance_pct": 44.0
-  },
-  "language_freeze": "ACTIVE — Rust, Kotlin, C/C++, TypeScript, Svelte, Python, CUDA preserved; React/Blood/Zig excluded"
+    "overall_weighted_pct": 85.8,
+    "software_implementation_pct": 89.5,
+    "intelligence_acceptance_pct": 86.0,
+    "physical_hardware_acceptance_pct": 62.0
+  }
 }

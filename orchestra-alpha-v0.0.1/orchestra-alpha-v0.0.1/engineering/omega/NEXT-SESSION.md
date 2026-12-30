@@ -1,12 +1,21 @@
-# Project Omega — Next Session Handoff (Post-Physical Pixel 10 Airplane-Mode `STRICT_OFFLINE` Acceptance)
+# Project Omega — Next Session Handoff (Awaiting Owner Wi-Fi Restore on Pixel 10)
 
-- **Physical Pixel 10 (`58051FDCR00A4Z`, Android 17 / SDK 37, `DP21.261204.009`) Airplane-Mode `STRICT_OFFLINE` VERIFIED:**
-  - Radios verified untouched: `airplane_mode_on=1`, `Wifi is disabled`, `bluetooth_on=0`, `ip route` empty.
-  - **Defect Found & Fixed (`PRIV-MLKIT-01`):** Transitive ML Kit Google DataTransport (`JobInfoSchedulerService` / `AlarmManagerSchedulerBroadcastReceiver`) queued `FIREBASE_ML_SDK` telemetry for `firebaselogging.googleapis.com`; stripped via `tools:node="remove"` in `AndroidManifest.xml` and verified `0 datatransport services` on the Pixel 10.
-  - **All 9 ARM64 Rust JNI Functions:** PASS in Airplane Mode (`192–460 µs`), `189 ms` cold launch, `40 ms` warm resume, `100.4 MiB` idle PSS, `0` active sockets for UID `10516`, `0` crashes/ANRs.
-  - **Offline AI Backends in Airplane Mode:** Gemini Nano probed `AVAILABLE` (`nano-v4-full`, `32768` tok; generation requires foreground unlocked screen due to AICore ErrorCode 30); `llama.cpp` ARM64 CPU loaded `qwen2.5-0.5b-q4.gguf` (`3,400 ms`, `678 MiB` PSS, `0` sockets).
-- **Audited Completion Matrix (15-track denominator):** Overall **`78.6%`** | Software **`81.8%`** | Intelligence **`76.0%`** | Physical Hardware **`44.0%`** (up from `31.0%`).
-- **Exact Next Steps:**
-  1. Keep screen unlocked on Pixel 10 in Airplane Mode to complete foreground Gemini Nano + `llama.cpp` streaming token generation test; then re-enable Wi-Fi for live phone-to-laptop `iroh` QUIC pairing.
-  2. Download & verify official hashes for authorized ~`189 MB` offline JARVIS speech weights (`moonshine-tiny-en-int8` + `silero_vad.onnx` + `kokoro-int8`) and test with recorded audio on desktop & Pixel 10.
-  3. External read-only MCP server interoperability (`rmcp 3.17.1`), Wasmtime 40.0.4 WASI Code Mode, and multi-task live `qwen2.5-coder:3b` collective benchmark.
+- **Physical Pixel 10 Foreground Airplane-Mode `STRICT_OFFLINE` VERIFIED (`58051FDCR00A4Z`):**
+  - Radios preserved untouched (`airplane_mode_on=1`, Wi-Fi disabled, BT disabled, `0` active sockets for UID `10516`).
+  - All 9 ARM64 Rust JNI functions PASS (`252 µs`), cold launch `167 ms`, warm resume `40 ms`, `0` crashes/ANRs.
+  - **Gemini Nano (`nano-v4-full`) offline generation PASS:** `ttftMs=299`, `durMs=309`.
+  - **`llama.cpp` ARM64 CPU (`qwen2.5-0.5b-q4.gguf`) offline generation + unload PASS:** `loadMs=820`, `ttftMs=358`, `durMs=386`, unload `91 ms` (PSS `643.1 MiB` → `121.3 MiB`, reclaiming `521.8 MiB`, `28.0°C`).
+- **Offline JARVIS Voice (`sherpa-onnx 2.0.4`, zero cloud fallback) VERIFIED:**
+  - Silero VAD `35.34 ms`, Moonshine Tiny EN int8 STT `168.44 ms`, Kokoro EN v0.19 int8 TTS `2.98 s` (`24 kHz`), barge-in early cancel (`1` callback), 100% word-perfect Kokoro→Moonshine round-trip.
+- **Wasmtime 40.0.4 Sandboxed Code Mode & Independent MCP (`rmcp 3.17.1`) VERIFIED:**
+  - Reused `wasmtime 40.0.4` (zero duplicate crates) with fuel metering, zero ambient capabilities, and per-callback Cedar authorization.
+  - Verified live interoperability with independent `mcp-server-time` (`modelcontextprotocol/servers`) over `rmcp 3.17.1` with Cedar allow/deny & YARA-X.
+- **Live Collective Intelligence Benchmark (`qwen2.5-coder:3b`, equal 2-call budget) VERIFIED:**
+  - `collective_harness`: **2/2 passed** (`1,399` tokens, `87.6 s`) vs `static_single`: **0/2 passed** (`1,433` tokens, `104.8 s`).
+- **Threadwall Frontend Integrated:** `MissionBoard.svelte` wired into `MissionControlPanel.svelte` (`193/193` Vitest, `vite build` 0 warnings).
+- **Audited Completion Matrix (15-track denominator):** Overall **`85.8%`** | Software **`89.5%`** | Intelligence **`86.0%`** | Physical Hardware **`62.0%`**.
+- **Exact Next Steps (Owner Action Required):**
+  1. Restore Wi-Fi / disable Airplane Mode on Pixel 10 so we can:
+     - Re-verify `STRICT_OFFLINE` application-level network enforcement WITH internet connectivity available (zero private data transmitted).
+     - Execute live Pixel 10 ↔ laptop `iroh 0.98.2` encrypted QUIC pairing & `Loro 1.21.4` CRDT sync.
+  2. Optional: owner manually toggles Accessibility consent for live MuseDive gesture acceptance.

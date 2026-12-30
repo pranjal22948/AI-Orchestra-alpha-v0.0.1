@@ -1014,6 +1014,46 @@ for line in sys.stdin:
         assert!(ok["result"].to_string().contains("42"));
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn rmcp_interoperates_with_independent_mcp_server_time() {
+        let srv = Path::new("/tmp/orch-verify-venv/bin/mcp-server-time");
+        if !srv.is_file() {
+            // Skip cleanly when optional external venv is absent in offline CI
+            return;
+        }
+        let cedar = r#"permit(principal == Agent::"time-agent", action == Action::"mcp.call", resource == Tool::"get_current_time");"#;
+        // Unauthorized principal must be denied by Cedar before calling external MCP server
+        let denied = rmcp_stdio_call_authorized(
+            srv.to_str().unwrap(),
+            &["--local-timezone".into(), "UTC".into()],
+            cedar,
+            r#"Agent::"untrusted""#,
+            "get_current_time",
+            json!({"timezone": "UTC"}),
+            8_000,
+        );
+        assert!(denied.is_err(), "Cedar must deny unauthorized external MCP call");
+
+        // Authorized principal interoperates live with independent modelcontextprotocol/servers mcp-server-time
+        let ok = rmcp_stdio_call_authorized(
+            srv.to_str().unwrap(),
+            &["--local-timezone".into(), "UTC".into()],
+            cedar,
+            r#"Agent::"time-agent""#,
+            "get_current_time",
+            json!({"timezone": "UTC"}),
+            8_000,
+        )
+        .expect("live rmcp call to independent mcp-server-time must succeed");
+        assert_eq!(ok["sdk"], "rmcp/3.17.1");
+        assert_eq!(ok["cedar_authorization"]["decision"], "Allow");
+        let body = ok["result"].to_string();
+        assert!(
+            body.contains("UTC") && body.contains("datetime"),
+            "Expected UTC datetime from independent mcp-server-time, got: {body}"
+        );
+    }
 }
 
 /// Wave A1: Official `modelcontextprotocol/rust-sdk` (`rmcp 3.17.1`, Apache-2.0)
