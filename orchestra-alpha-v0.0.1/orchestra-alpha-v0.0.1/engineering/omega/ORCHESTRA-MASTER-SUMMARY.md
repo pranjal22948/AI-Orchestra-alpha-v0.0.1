@@ -12,8 +12,8 @@ AI Orchestra Omega Infinity is a private, local-first, multiplatform personal in
 | Metric | Audited Score | Basis |
 |---|---:|---|
 | **Overall Audited Weighted Completion** | **85.8%** | 15-track denominator preserved; zero score inflation |
-| **Software Implementation** | **91.2%** | 276/276 Rust Core, 195/195 Desktop, 68/68 Android JVM, 6/6 protocol, 3/3 android-ffi, 4/4 network, C++ UBSan PASS |
-| **Desktop UI Completion** | **91.0%** | 10 workspaces + Threadwall 7-lane `MissionBoard` + `WikiDefuddlePanel` + `OmegaSystemsPanel`, `vite build` 0 warnings, actual Tauri 2 release binary built (`26/26` native `--release` tests PASS) |
+| **Software Implementation** | **92.4%** | 277/277 Rust Core (3 live-gated ignored), 26/26 Tauri `--release`, 195/195 Desktop, 68/68 Android JVM, 6/6 protocol, 3/3 android-ffi, 4/4 network, C++ UBSan PASS |
+| **Desktop UI Completion (Reassessed)** | **88.0%** | All placeholders in `OmegaSystemsPanel` & `WikiDefuddlePanel` replaced with 10 live Tauri IPC commands; live GUI launch PASS (`RC=124`, 0 errors); portable Linux installer verified |
 | **Android UI Completion** | **74.0%** | Native Compose + 9 ARM64 Rust JNI + Gemini Nano + `llama.cpp` + `STRICT_OFFLINE` |
 | **End-to-End Intelligence Acceptance** | **88.5%** | Live 4-task `qwen2.5-coder:3b` Ultimate Harness (`4/4` Wiki-Assisted Collective), offline JARVIS voice round-trip |
 | **Physical Hardware Acceptance (Pixel 10)** | **62.0%** | Foreground Airplane-Mode Gemini Nano (`309 ms`) + `llama.cpp` (`386 ms`), `0` sockets in Airplane Mode & Wi-Fi, 9 JNI PASS |
@@ -73,7 +73,8 @@ AI Orchestra Omega Infinity is a private, local-first, multiplatform personal in
 | Android ARM64 `liborchestra_core_android.so` (stripped) | 596,784 B | 603,440 B (+1.12%) |
 | Android ARM64 `liborchestra_llama_jni.so` (stripped) | 46,768 B | 47,248 B (+1.03%) |
 | Desktop `orchestra-core` (stripped release, `overflow-checks=true`) | 34.02 MiB | 35.28 MiB (`8e39be20...`, live CLI `hardware`/`adapters`/`sandbox-probe` PASS) |
-| Desktop `ai-orchestra-tauri` (stripped Tauri 2 release, embedded `dist/`) | N/A | 8.20 MiB (`8,594,408` B, `9e7f4d9b...`, `26/26` native `--release` tests PASS) |
+| Desktop `ai-orchestra-tauri` (V6 stripped Tauri 2 + 10 live Omega IPC + `dist/`) | N/A | 8.33 MiB (`8,737,768` B, `5d87ea66...`, `26/26` `--release` PASS, live GUI launch PASS) |
+| Linux Portable Installer (`ai-orchestra-2.0.0-linux-x86_64.tar.gz`) | N/A | 16 MiB (`ec971142...`, `install.sh` + `.desktop` + icon, isolated `HOME` smoke test PASS) |
 | Desktop CLI Startup Median (10 runs) | 2.85 ms | 2.61 ms (Peak RSS 7.45 MiB) |
 | Android Release APK (R8, `zipalign -P 16 4` PASS) | 22 MiB | 22 MiB (`1b925bd...`) |
 

@@ -603,3 +603,116 @@ export async function triggerShieldEmergencyStop(reason?: string): Promise<{
     shield: { emergency_stopped: true, revoked_count: 0 }
   };
 }
+
+// --- Omega Infinity Typed Production IPC (zero hardcoded live state) ---
+
+export interface PersistedGovernorConfig {
+  active_tier: string;
+  budget: {
+    max_wall_clock_ms: number;
+    max_cumulative_tokens: number;
+    max_reasoning_iterations: number;
+    max_harness_probes: number;
+    max_model_recurrence_depth: number;
+    max_concurrent_agents: number;
+    min_available_ram_mb: number;
+    thermal_cutoff_celsius: number | null;
+  };
+  clamped_by_backend: boolean;
+  updated_ms: number;
+}
+
+export interface PairedDeviceRecord {
+  device_id: string;
+  display_name: string;
+  capabilities: string[];
+  revoked: boolean;
+  paired_ms: number;
+}
+
+export interface OmegaCloudStatus {
+  transport: string;
+  crdt: string;
+  public_ports_exposed: boolean;
+  paired_devices: PairedDeviceRecord[];
+  allowed_namespaces: string[];
+  forbidden_namespaces: string[];
+}
+
+export async function omegaGovernorGet(): Promise<PersistedGovernorConfig> {
+  if (isTauri()) return tauriInvoke<PersistedGovernorConfig>('omega_governor_get');
+  throw new Error('Governor config requires native Tauri IPC');
+}
+
+export async function omegaGovernorSet(
+  tier: string,
+  maxTokens?: number,
+  maxWallMs?: number,
+  maxAgents?: number
+): Promise<PersistedGovernorConfig> {
+  if (isTauri()) {
+    return tauriInvoke<PersistedGovernorConfig>('omega_governor_set', {
+      tier,
+      maxTokens: maxTokens ?? null,
+      maxWallMs: maxWallMs ?? null,
+      maxAgents: maxAgents ?? null
+    });
+  }
+  throw new Error('Governor update requires native Tauri IPC');
+}
+
+export async function omegaWikiUpsert(
+  title: string,
+  category: string,
+  body: string,
+  citationUri?: string,
+  citationPassage?: string
+): Promise<Record<string, unknown>> {
+  if (isTauri()) {
+    return tauriInvoke('omega_wiki_upsert', {
+      title,
+      category,
+      body,
+      citationUri: citationUri ?? null,
+      citationPassage: citationPassage ?? null
+    });
+  }
+  throw new Error('Orchestra Wiki SQLite upsert requires native Tauri IPC');
+}
+
+export async function omegaWikiSearch(query: string): Promise<Record<string, unknown>> {
+  if (isTauri()) return tauriInvoke('omega_wiki_search', { query });
+  throw new Error('Orchestra Wiki FTS5 search requires native Tauri IPC');
+}
+
+export async function omegaWikiCanvas(): Promise<Record<string, unknown>> {
+  if (isTauri()) return tauriInvoke('omega_wiki_canvas');
+  throw new Error('Orchestra Wiki JSON Canvas export requires native Tauri IPC');
+}
+
+export async function omegaScoutGithub(repoSlug: string): Promise<Record<string, unknown>> {
+  if (isTauri()) return tauriInvoke('omega_scout_github', { repoSlug });
+  throw new Error('Technology Scout live GitHub retrieval requires native Tauri IPC');
+}
+
+export async function omegaCodeModeRun(
+  scenario: 'authorized' | 'denied' | 'fuel-trap'
+): Promise<Record<string, unknown>> {
+  if (isTauri()) return tauriInvoke('omega_codemode_run', { scenario });
+  throw new Error('Wasmtime Code Mode execution requires native Tauri IPC');
+}
+
+export async function omegaCloudStatus(): Promise<OmegaCloudStatus> {
+  if (isTauri()) return tauriInvoke<OmegaCloudStatus>('omega_cloud_status');
+  throw new Error('Personal Orchestra Cloud status requires native Tauri IPC');
+}
+
+export async function omegaCloudPair(deviceId: string, displayName: string): Promise<OmegaCloudStatus> {
+  if (isTauri()) return tauriInvoke<OmegaCloudStatus>('omega_cloud_pair', { deviceId, displayName });
+  throw new Error('Device pairing requires native Tauri IPC');
+}
+
+export async function omegaCloudRevoke(deviceId: string): Promise<OmegaCloudStatus> {
+  if (isTauri()) return tauriInvoke<OmegaCloudStatus>('omega_cloud_revoke', { deviceId });
+  throw new Error('Device revocation requires native Tauri IPC');
+}

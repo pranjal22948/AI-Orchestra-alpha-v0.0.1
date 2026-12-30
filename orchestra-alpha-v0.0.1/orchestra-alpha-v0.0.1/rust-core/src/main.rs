@@ -41,6 +41,7 @@ mod memory_fabric;
 mod mission;
 mod nvml;
 mod ollama;
+mod omega_api;
 mod omega_slice;
 mod openclaw;
 mod optimizer;
@@ -2321,6 +2322,10 @@ fn main() -> Result<()> {
                 }
                 _ => unreachable!(),
             };
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Some("omega") if a.len() >= 2 => {
+            let out = omega_api::dispatch_omega_cli(&a[1..]).map_err(|e| err(&e))?;
             println!("{}", serde_json::to_string_pretty(&out)?);
         }
         Some("adapters") if a.len() == 1 || a.get(1).map(String::as_str) == Some("status") => {

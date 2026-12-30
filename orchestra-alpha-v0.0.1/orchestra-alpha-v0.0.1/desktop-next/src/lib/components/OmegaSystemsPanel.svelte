@@ -1,69 +1,167 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<!-- Omega Systems Command Panel: Ultimate Harness, Universal Tools / Code Mode, Technology Scout & Personal Orchestra Cloud (Svelte 5). -->
+<!-- Omega Systems Command Panel: Live Tauri IPC controls for Governor, Wasmtime Code Mode, Technology Scout & Personal Orchestra Cloud. -->
 <script lang="ts">
-  type OmegaTab = 'harness' | 'tools' | 'scout' | 'cloud';
-  let activeTab = $state<OmegaTab>('harness');
+  import { onMount } from 'svelte';
+  import {
+    omegaCloudPair,
+    omegaCloudRevoke,
+    omegaCloudStatus,
+    omegaCodeModeRun,
+    omegaGovernorGet,
+    omegaGovernorSet,
+    omegaScoutGithub,
+    type OmegaCloudStatus,
+    type PersistedGovernorConfig,
+  } from '../services/backend';
 
-  const TIERS = [
-    { id: 'tier0_reflex', label: 'Tier 0 — Reflex', maxTokens: 1024, maxWallMs: 8000, maxAgents: 1, minRamMb: 512 },
-    { id: 'tier1_reasoning', label: 'Tier 1 — Reasoning', maxTokens: 8192, maxWallMs: 60000, maxAgents: 1, minRamMb: 1024 },
-    { id: 'tier2_deep_mission', label: 'Tier 2 — Deep Mission', maxTokens: 32768, maxWallMs: 300000, maxAgents: 3, minRamMb: 2048 },
-    { id: 'tier3_omega_research', label: 'Tier 3 — Omega Research', maxTokens: 96000, maxWallMs: 900000, maxAgents: 4, minRamMb: 4096 },
-  ] as const;
+  type OmegaTab = 'governor' | 'codemode' | 'scout' | 'cloud';
+  let activeTab = $state<OmegaTab>('governor');
 
-  let selectedTierId = $state<string>('tier1_reasoning');
-  let selectedTier = $derived(TIERS.find((t) => t.id === selectedTierId) ?? TIERS[1]);
+  // 1. Live Governor state (persisted & clamped by Rust Core)
+  let govConfig = $state<PersistedGovernorConfig | null>(null);
+  let govError = $state<string | null>(null);
+  let govBusy = $state(false);
+  let reqTier = $state('tier1_reasoning');
+  let reqTokens = $state(8192);
+  let reqWallMs = $state(60000);
+  let reqAgents = $state(1);
 
-  const BENCHMARK_ROWS = [
+  // 2. Live Wasmtime 40.0.4 Code Mode state
+  let cmScenario = $state<'authorized' | 'denied' | 'fuel-trap'>('authorized');
+  let cmResult = $state<Record<string, unknown> | null>(null);
+  let cmError = $state<string | null>(null);
+  let cmBusy = $state(false);
+
+  // 3. Live Technology Scout (DNS-pinned GitHub discovery via web_intel.rs)
+  let scoutRepo = $state('kepano/defuddle');
+  let scoutResult = $state<Record<string, unknown> | null>(null);
+  let scoutError = $state<string | null>(null);
+  let scoutBusy = $state(false);
+
+  // 4. Live Personal Orchestra Cloud (persistent device registry)
+  let cloud = $state<OmegaCloudStatus | null>(null);
+  let cloudError = $state<string | null>(null);
+  let cloudBusy = $state(false);
+  let pairDeviceId = $state('pixel10-frankel');
+  let pairDisplayName = $state('Google Pixel 10');
+
+  // Explicitly labeled historical benchmark evidence (not live telemetry)
+  const HISTORICAL_BENCHMARKS = [
     { mode: 'wiki_assisted_collective', passed: '4 / 4 (100%)', fails: 1, tokens: 2217, wall: '106.8 s' },
     { mode: 'static_single', passed: '3 / 4 (75%)', fails: 2, tokens: 1805, wall: '107.3 s' },
     { mode: 'structured_handoff', passed: '2 / 4 (50%)', fails: 4, tokens: 2248, wall: '127.1 s' },
     { mode: 'collective_protocol', passed: '2 / 4 (50%)', fails: 4, tokens: 2975, wall: '159.1 s' },
   ] as const;
 
-  const TOOL_STATUS = [
-    { name: 'rmcp 3.17.1 + mcp-server-time', stage: 'operational', auth: 'Cedar + YARA-X', sandbox: 'stdio subprocess' },
-    { name: 'Wasmtime 40.0.4 Code Mode', stage: 'operational', auth: 'Per-callback Cedar', sandbox: 'Fuel-metered Wasm (zero ambient caps)' },
-    { name: 'Dynamic Skill Engine (YARA-X 1.15)', stage: 'operational', auth: 'Explicit review required', sandbox: 'Quarantine on YARA hit' },
-    { name: 'WASI 0.2 Component WIT', stage: 'planned', auth: 'Per-callback Cedar', sandbox: 'Core Wasm verified; WIT queued' },
-  ] as const;
+  async function refreshGovernor() {
+    govBusy = true;
+    govError = null;
+    try {
+      const cfg = await omegaGovernorGet();
+      govConfig = cfg;
+      reqTier = cfg.active_tier;
+      reqTokens = cfg.budget.max_cumulative_tokens;
+      reqWallMs = cfg.budget.max_wall_clock_ms;
+      reqAgents = cfg.budget.max_concurrent_agents;
+    } catch (e) {
+      govError = String(e);
+    } finally {
+      govBusy = false;
+    }
+  }
 
-  const SCOUT_REPOS = [
-    { repo: 'kepano/obsidian-skills', commit: '43d0e1fa', license: 'MIT', status: 'integrated' },
-    { repo: 'kepano/defuddle', commit: 'aabdc315', license: 'MIT', status: 'integrated' },
-    { repo: 'obsidianmd/jsoncanvas', commit: 'd23f60b9', license: 'MIT', status: 'integrated' },
-    { repo: 'carlosrudriguez/threadwall', commit: 'fb70da84', license: 'MIT', status: 'integrated' },
-    { repo: 'Panniantong/Agent-Reach', commit: '6b0b283e', license: 'MIT', status: 'integrated' },
-  ] as const;
+  async function applyGovernor() {
+    govBusy = true;
+    govError = null;
+    try {
+      const cfg = await omegaGovernorSet(reqTier, reqTokens, reqWallMs, reqAgents);
+      govConfig = cfg;
+      reqTokens = cfg.budget.max_cumulative_tokens;
+      reqWallMs = cfg.budget.max_wall_clock_ms;
+      reqAgents = cfg.budget.max_concurrent_agents;
+    } catch (e) {
+      govError = String(e);
+    } finally {
+      govBusy = false;
+    }
+  }
 
-  const ALLOWED_SYNC = [
-    'user_notes',
-    'conversation_metadata',
-    'mission_summaries',
-    'episodic_memory',
-    'nonprivileged_knowledge',
-  ] as const;
+  async function runCodeMode() {
+    cmBusy = true;
+    cmError = null;
+    try {
+      cmResult = await omegaCodeModeRun(cmScenario);
+    } catch (e) {
+      cmError = String(e);
+    } finally {
+      cmBusy = false;
+    }
+  }
 
-  const FORBIDDEN_SYNC = [
-    'vault_secrets',
-    'shield_policies',
-    'execution_authority',
-    'unapproved_instructions',
-    'trusted_harness',
-    'active_mission_leases',
-  ] as const;
+  async function runScout() {
+    scoutBusy = true;
+    scoutError = null;
+    try {
+      scoutResult = await omegaScoutGithub(scoutRepo);
+    } catch (e) {
+      scoutError = String(e);
+    } finally {
+      scoutBusy = false;
+    }
+  }
+
+  async function refreshCloud() {
+    cloudBusy = true;
+    cloudError = null;
+    try {
+      cloud = await omegaCloudStatus();
+    } catch (e) {
+      cloudError = String(e);
+    } finally {
+      cloudBusy = false;
+    }
+  }
+
+  async function handlePair() {
+    cloudBusy = true;
+    cloudError = null;
+    try {
+      cloud = await omegaCloudPair(pairDeviceId, pairDisplayName);
+    } catch (e) {
+      cloudError = String(e);
+    } finally {
+      cloudBusy = false;
+    }
+  }
+
+  async function handleRevoke(deviceId: string) {
+    cloudBusy = true;
+    cloudError = null;
+    try {
+      cloud = await omegaCloudRevoke(deviceId);
+    } catch (e) {
+      cloudError = String(e);
+    } finally {
+      cloudBusy = false;
+    }
+  }
+
+  onMount(() => {
+    refreshGovernor();
+    refreshCloud();
+  });
 </script>
 
 <section class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] space-y-3" data-testid="omega-systems-panel">
   <div class="flex flex-wrap items-center justify-between gap-2">
     <div>
-      <h2 class="text-[14.5px] font-semibold">Omega Infinity Control Surface</h2>
+      <h2 class="text-[14.5px] font-semibold">Omega Infinity Live Backend Controls</h2>
       <p class="text-[11.5px] text-[var(--text-secondary)]">
-        Ultimate Harness · Universal Tools &amp; Code Mode · Technology Scout · Personal Orchestra Cloud (iroh/Loro)
+        Authoritative Rust Core IPC · Zero hardcoded live state · All policies enforced in backend
       </p>
     </div>
     <div class="flex rounded-lg border border-[var(--border)] bg-[var(--bg)] p-0.5 text-[11.5px] mono">
-      {#each [['harness', 'Ultimate Harness'], ['tools', 'Tools & Code Mode'], ['scout', 'Tech Scout'], ['cloud', 'Orchestra Cloud']] as [id, label]}
+      {#each [['governor', 'Governor & Harness'], ['codemode', 'Wasmtime Code Mode'], ['scout', 'Tech Scout'], ['cloud', 'Orchestra Cloud']] as [id, label]}
         <button
           type="button"
           onclick={() => (activeTab = id as OmegaTab)}
@@ -75,97 +173,125 @@
     </div>
   </div>
 
-  {#if activeTab === 'harness'}
+  {#if activeTab === 'governor'}
     <div class="space-y-3">
-      <div class="flex flex-wrap items-center gap-2">
-        <label class="text-[11.5px] text-[var(--text-muted)] mono" for="governor-tier-select">Governor Tier:</label>
-        <select
-          id="governor-tier-select"
-          bind:value={selectedTierId}
-          class="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--bg)] text-[12px] mono"
-        >
-          {#each TIERS as tier}
-            <option value={tier.id}>{tier.label}</option>
-          {/each}
-        </select>
-        <span class="mono text-[11px] text-[var(--text-secondary)]">
-          max_tokens={selectedTier.maxTokens} · max_wall={selectedTier.maxWallMs / 1000}s · max_agents={selectedTier.maxAgents} · min_ram={selectedTier.minRamMb} MiB
-        </span>
+      <div class="grid grid-cols-1 md:grid-cols-4 gap-2 mono text-[11.5px]">
+        <label class="space-y-1">
+          <span class="text-[var(--text-muted)]">Tier</span>
+          <select bind:value={reqTier} class="w-full px-2 py-1 rounded border border-[var(--border)] bg-[var(--bg)]">
+            <option value="tier0_reflex">tier0_reflex</option>
+            <option value="tier1_reasoning">tier1_reasoning</option>
+            <option value="tier2_deep_mission">tier2_deep_mission</option>
+            <option value="tier3_omega_research">tier3_omega_research</option>
+          </select>
+        </label>
+        <label class="space-y-1">
+          <span class="text-[var(--text-muted)]">Max Tokens</span>
+          <input type="number" bind:value={reqTokens} class="w-full px-2 py-1 rounded border border-[var(--border)] bg-[var(--bg)]" />
+        </label>
+        <label class="space-y-1">
+          <span class="text-[var(--text-muted)]">Max Wall (ms)</span>
+          <input type="number" bind:value={reqWallMs} class="w-full px-2 py-1 rounded border border-[var(--border)] bg-[var(--bg)]" />
+        </label>
+        <label class="space-y-1">
+          <span class="text-[var(--text-muted)]">Max Agents</span>
+          <input type="number" bind:value={reqAgents} class="w-full px-2 py-1 rounded border border-[var(--border)] bg-[var(--bg)]" />
+        </label>
       </div>
-      <div class="overflow-x-auto">
-        <table class="w-full text-left border-collapse mono text-[11px]">
-          <thead>
-            <tr class="border-b border-[var(--border)] text-[var(--text-muted)]">
-              <th class="py-1 pr-3">Benchmark Mode (qwen2.5-coder:3b, max 2 calls)</th>
-              <th class="py-1 pr-3">Passed</th>
-              <th class="py-1 pr-3">Verif Fails</th>
-              <th class="py-1 pr-3">Tokens</th>
-              <th class="py-1">Wall</th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each BENCHMARK_ROWS as row}
-              <tr class="border-b border-[var(--border)]/50">
-                <td class="py-1 pr-3 text-[var(--text)]">{row.mode}</td>
-                <td class="py-1 pr-3 text-[var(--success)]">{row.passed}</td>
-                <td class="py-1 pr-3">{row.fails}</td>
-                <td class="py-1 pr-3">{row.tokens}</td>
-                <td class="py-1">{row.wall}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
+      <div class="flex items-center gap-2">
+        <button type="button" disabled={govBusy} onclick={applyGovernor} class="px-3 py-1 rounded-lg bg-[var(--accent)] text-white text-[12px] cursor-pointer">
+          {govBusy ? 'Applying...' : 'Persist & Enforce in Rust Core'}
+        </button>
+        <button type="button" disabled={govBusy} onclick={refreshGovernor} class="px-3 py-1 rounded-lg border border-[var(--border)] bg-[var(--bg)] text-[12px] cursor-pointer">
+          Reload from Disk
+        </button>
+      </div>
+      {#if govError}
+        <div class="p-2 rounded border border-[var(--border)] bg-[var(--bg)] mono text-[11px] text-[var(--warning)]">{govError}</div>
+      {:else if govConfig}
+        <div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] mono text-[11px] space-y-1">
+          <div>Authoritative Backend State: <span class="text-[var(--success)]">{govConfig.active_tier}</span> (clamped_by_backend: {String(govConfig.clamped_by_backend)})</div>
+          <div>tokens={govConfig.budget.max_cumulative_tokens} · wall={govConfig.budget.max_wall_clock_ms}ms · agents={govConfig.budget.max_concurrent_agents} · min_ram={govConfig.budget.min_available_ram_mb} MiB</div>
+        </div>
+      {/if}
+      <div class="pt-2 border-t border-[var(--border)] space-y-1">
+        <div class="mono text-[10.5px] text-[var(--text-muted)]">Historical Evidence Only — 4-Task qwen2.5-coder:3b Benchmark (not live telemetry):</div>
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-1.5 mono text-[10.5px]">
+          {#each HISTORICAL_BENCHMARKS as row}
+            <div class="p-2 rounded border border-[var(--border)] bg-[var(--bg)]">
+              <div class="text-[var(--text)] truncate">{row.mode}</div>
+              <div class="text-[var(--success)]">{row.passed} · {row.wall}</div>
+            </div>
+          {/each}
+        </div>
       </div>
     </div>
-  {:else if activeTab === 'tools'}
-    <div class="space-y-2 mono text-[11.5px]">
-      {#each TOOL_STATUS as tool}
-        <div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <span class="text-[var(--text)] font-medium">{tool.name}</span>
-            <span class="text-[var(--text-muted)]"> · {tool.sandbox}</span>
-          </div>
-          <div class="flex items-center gap-2">
-            <span class="text-[var(--text-secondary)]">{tool.auth}</span>
-            <span class="px-2 py-0.5 rounded bg-[var(--elevated)] {tool.stage === 'operational' ? 'text-[var(--success)]' : 'text-[var(--warning)]'}">
-              {tool.stage}
-            </span>
-          </div>
-        </div>
-      {/each}
+  {:else if activeTab === 'codemode'}
+    <div class="space-y-2.5">
+      <div class="flex flex-wrap items-center gap-2 mono text-[12px]">
+        <select bind:value={cmScenario} class="px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--bg)]">
+          <option value="authorized">authorized (2 Cedar-permitted Wasm callbacks)</option>
+          <option value="denied">denied (inner vault callback blocked by Cedar)</option>
+          <option value="fuel-trap">fuel-trap (infinite Wasm loop trapped by fuel)</option>
+        </select>
+        <button type="button" disabled={cmBusy} onclick={runCodeMode} class="px-3 py-1 rounded-lg bg-[var(--accent)] text-white cursor-pointer">
+          {cmBusy ? 'Executing Wasmtime...' : 'Execute in Wasmtime 40.0.4'}
+        </button>
+      </div>
+      {#if cmError}
+        <div class="p-2 rounded border border-[var(--border)] bg-[var(--bg)] mono text-[11px] text-[var(--warning)]">{cmError}</div>
+      {/if}
+      {#if cmResult}
+        <pre class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] mono text-[11px] overflow-x-auto max-h-48">{JSON.stringify(cmResult, null, 2)}</pre>
+      {/if}
     </div>
   {:else if activeTab === 'scout'}
-    <div class="space-y-2 mono text-[11.5px]">
-      {#each SCOUT_REPOS as item}
-        <div class="p-2 rounded-lg border border-[var(--border)] bg-[var(--bg)] flex flex-wrap items-center justify-between gap-2">
-          <span class="text-[var(--text)]">{item.repo} <span class="text-[var(--text-muted)]">@{item.commit}</span></span>
-          <div class="flex items-center gap-2">
-            <span class="text-[var(--success)]">{item.license}</span>
-            <span class="px-2 py-0.5 rounded bg-[var(--elevated)] text-[var(--accent)]">{item.status}</span>
-          </div>
-        </div>
-      {/each}
+    <div class="space-y-2.5">
+      <div class="flex flex-wrap items-center gap-2 mono text-[12px]">
+        <input type="text" bind:value={scoutRepo} placeholder="owner/repo" class="flex-1 min-w-[200px] px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--bg)]" />
+        <button type="button" disabled={scoutBusy} onclick={runScout} class="px-3 py-1 rounded-lg bg-[var(--accent)] text-white cursor-pointer">
+          {scoutBusy ? 'Scouting (DNS-pinned)...' : 'Run Live GitHub Scout'}
+        </button>
+      </div>
+      {#if scoutError}
+        <div class="p-2 rounded border border-[var(--border)] bg-[var(--bg)] mono text-[11px] text-[var(--warning)]">{scoutError}</div>
+      {/if}
+      {#if scoutResult}
+        <pre class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] mono text-[11px] overflow-x-auto max-h-56">{JSON.stringify(scoutResult, null, 2)}</pre>
+      {/if}
     </div>
   {:else}
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mono text-[11px]">
-      <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--bg)] space-y-1.5">
-        <div class="font-semibold text-[var(--success)]">Allowed Loro CRDT Sync Namespaces (Ed25519 Signed)</div>
-        <div class="flex flex-wrap gap-1.5">
-          {#each ALLOWED_SYNC as ns}
-            <span class="px-2 py-0.5 rounded bg-[var(--elevated)] text-[var(--text)]">{ns}</span>
-          {/each}
-        </div>
-        <div class="text-[var(--text-muted)] pt-1">Transport: iroh 0.98.2 encrypted QUIC (presets::Minimal, local-first, zero public ports).</div>
+    <div class="space-y-2.5 mono text-[11.5px]">
+      <div class="flex flex-wrap items-center gap-2">
+        <input type="text" bind:value={pairDeviceId} placeholder="device-id" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--bg)]" />
+        <input type="text" bind:value={pairDisplayName} placeholder="Display Name" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--bg)]" />
+        <button type="button" disabled={cloudBusy} onclick={handlePair} class="px-3 py-1 rounded-lg bg-[var(--accent)] text-white cursor-pointer">
+          Pair Device
+        </button>
+        <button type="button" disabled={cloudBusy} onclick={refreshCloud} class="px-3 py-1 rounded-lg border border-[var(--border)] bg-[var(--bg)] cursor-pointer">
+          Refresh
+        </button>
       </div>
-      <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--bg)] space-y-1.5">
-        <div class="font-semibold text-[var(--warning)]">Hard-Blocked Privileged Namespaces (Never Synced)</div>
-        <div class="flex flex-wrap gap-1.5">
-          {#each FORBIDDEN_SYNC as ns}
-            <span class="px-2 py-0.5 rounded bg-[var(--elevated)] text-[var(--text-secondary)]">{ns}</span>
+      {#if cloudError}
+        <div class="p-2 rounded border border-[var(--border)] bg-[var(--bg)] text-[var(--warning)]">{cloudError}</div>
+      {:else if cloud}
+        <div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] space-y-2">
+          <div>transport={cloud.transport} · crdt={cloud.crdt} · public_ports={String(cloud.public_ports_exposed)}</div>
+          <div>Paired devices ({cloud.paired_devices.length}):</div>
+          {#each cloud.paired_devices as dev}
+            <div class="flex items-center justify-between gap-2 p-1.5 rounded border border-[var(--border)]">
+              <span>{dev.display_name} ({dev.device_id}) · {dev.revoked ? 'REVOKED' : 'ACTIVE'}</span>
+              {#if !dev.revoked}
+                <button type="button" onclick={() => handleRevoke(dev.device_id)} class="px-2 py-0.5 rounded bg-[var(--elevated)] text-[var(--warning)] cursor-pointer">
+                  Revoke
+                </button>
+              {/if}
+            </div>
           {/each}
+          <div class="text-[var(--success)]">Allowed sync: {cloud.allowed_namespaces.join(', ')}</div>
+          <div class="text-[var(--warning)]">Forbidden sync: {cloud.forbidden_namespaces.join(', ')}</div>
         </div>
-        <div class="text-[var(--text-muted)] pt-1">Replay protection: monotonic u64 sequence + atomic restart persistence + instant revocation.</div>
-      </div>
+      {/if}
     </div>
   {/if}
 </section>

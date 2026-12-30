@@ -2835,6 +2835,123 @@ async fn get_observatory_live() -> Result<serde_json::Value, String> {
     .map_err(|e| format!("get_observatory_live task failed: {e}"))?
 }
 
+#[tauri::command]
+async fn omega_governor_get() -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(|| run_core_json(&["omega", "governor-get"], "omega-governor-get"))
+        .await
+        .map_err(|e| format!("omega_governor_get failed: {e}"))?
+}
+
+#[tauri::command]
+async fn omega_governor_set(
+    tier: String,
+    max_tokens: Option<u64>,
+    max_wall_ms: Option<u64>,
+    max_agents: Option<u32>,
+) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut args = vec!["omega".to_string(), "governor-set".to_string(), tier];
+        if let Some(v) = max_tokens {
+            args.push(v.to_string());
+            if let Some(w) = max_wall_ms {
+                args.push(w.to_string());
+                if let Some(ag) = max_agents {
+                    args.push(ag.to_string());
+                }
+            }
+        }
+        run_core_json(&args, "omega-governor-set")
+    })
+    .await
+    .map_err(|e| format!("omega_governor_set failed: {e}"))?
+}
+
+#[tauri::command]
+async fn omega_wiki_upsert(
+    title: String,
+    category: String,
+    body: String,
+    citation_uri: Option<String>,
+    citation_passage: Option<String>,
+) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let args = vec![
+            "omega".to_string(),
+            "wiki-upsert".to_string(),
+            title,
+            category,
+            body,
+            citation_uri.unwrap_or_default(),
+            citation_passage.unwrap_or_default(),
+        ];
+        run_core_json(&args, "omega-wiki-upsert")
+    })
+    .await
+    .map_err(|e| format!("omega_wiki_upsert failed: {e}"))?
+}
+
+#[tauri::command]
+async fn omega_wiki_search(query: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_core_json(&["omega".to_string(), "wiki-search".to_string(), query], "omega-wiki-search")
+    })
+    .await
+    .map_err(|e| format!("omega_wiki_search failed: {e}"))?
+}
+
+#[tauri::command]
+async fn omega_wiki_canvas() -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(|| run_core_json(&["omega", "wiki-canvas"], "omega-wiki-canvas"))
+        .await
+        .map_err(|e| format!("omega_wiki_canvas failed: {e}"))?
+}
+
+#[tauri::command]
+async fn omega_scout_github(repo_slug: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_core_json(&["omega".to_string(), "scout-github".to_string(), repo_slug], "omega-scout-github")
+    })
+    .await
+    .map_err(|e| format!("omega_scout_github failed: {e}"))?
+}
+
+#[tauri::command]
+async fn omega_codemode_run(scenario: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_core_json(&["omega".to_string(), "codemode-run".to_string(), scenario], "omega-codemode-run")
+    })
+    .await
+    .map_err(|e| format!("omega_codemode_run failed: {e}"))?
+}
+
+#[tauri::command]
+async fn omega_cloud_status() -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(|| run_core_json(&["omega", "cloud-status"], "omega-cloud-status"))
+        .await
+        .map_err(|e| format!("omega_cloud_status failed: {e}"))?
+}
+
+#[tauri::command]
+async fn omega_cloud_pair(device_id: String, display_name: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_core_json(
+            &["omega".to_string(), "cloud-pair".to_string(), device_id, display_name],
+            "omega-cloud-pair",
+        )
+    })
+    .await
+    .map_err(|e| format!("omega_cloud_pair failed: {e}"))?
+}
+
+#[tauri::command]
+async fn omega_cloud_revoke(device_id: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_core_json(&["omega".to_string(), "cloud-revoke".to_string(), device_id], "omega-cloud-revoke")
+    })
+    .await
+    .map_err(|e| format!("omega_cloud_revoke failed: {e}"))?
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(ActiveRequests::new())
@@ -2877,7 +2994,17 @@ fn main() {
             submit_chat,
             execute_workflow,
             cancel_request,
-            get_observatory_live
+            get_observatory_live,
+            omega_governor_get,
+            omega_governor_set,
+            omega_wiki_upsert,
+            omega_wiki_search,
+            omega_wiki_canvas,
+            omega_scout_github,
+            omega_codemode_run,
+            omega_cloud_status,
+            omega_cloud_pair,
+            omega_cloud_revoke
         ])
         .run(tauri::generate_context!())
         .expect("error while running AI Orchestra Tauri app");

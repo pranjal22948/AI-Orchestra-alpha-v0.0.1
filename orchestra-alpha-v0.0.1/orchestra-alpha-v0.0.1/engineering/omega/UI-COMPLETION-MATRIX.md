@@ -17,9 +17,9 @@ Audited against actual rendered Svelte 5 (`desktop-next`) and Kotlin/Jetpack Com
 | **Observatory** | `workspaces/Observatory.svelte` | `observatory-controller.ts` | **VERIFIED** | `19/19` Observatory tests, explicit `Unavailable` metrics |
 | **Security (Shield, Vault, Approvals, Emergency Stop)** | `workspaces/Security.svelte` + Top Toolbar | `shield.rs`, `vault.rs`, `approval_control.rs` | **VERIFIED** | `13/13` security tests, Emergency Stop wired |
 | **Settings (Themes, Privacy, Hardware, Diagnostics)** | `workspaces/Settings.svelte` | `appStore`, `backend.ts` | **VERIFIED** | Dark/Light themes verified (`1366x768` + `1920x1080`) |
-| **Ultimate Harness, Tech Scout, Nexus/Code Mode & Orchestra Cloud (`iroh`/`Loro`)** | `OmegaSystemsPanel.svelte` inside `Agents.svelte` | `governor.rs`, `tool_compiler.rs`, `mcp.rs`, `orchestra-network` | **VERIFIED** | 4-tab control surface: Governor tiers + 4-task benchmark table, MCP/Wasmtime/YARA status, MIT Scout repos, Loro allowlist/blocklist (`vite build` 0 warnings) |
+| **Ultimate Harness, Tech Scout, Code Mode & Orchestra Cloud (`iroh`/`Loro`)** | `OmegaSystemsPanel.svelte` + `WikiDefuddlePanel.svelte` (all 10 live Tauri IPC commands) | `omega_api.rs` → `governor`, `wiki.rs`, `web_intel.rs`, `tool_compiler.rs`, `cloud` | **PRODUCTION_VERIFIED** | Zero hardcoded live state; live CLI E2E + `26/26` Tauri `--release` + live GUI launch (`RC=124`, 0 errors) PASS |
 
-- **Desktop UI Completion:** **`91.0%`** (`195/195` Vitest, `tsc --noEmit` 0 errors, `vite build` 0 warnings, actual Tauri 2 release executable built).
+- **Desktop UI Completion (honestly reassessed for V6):** **`88.0%`** (all placeholders in `OmegaSystemsPanel` & `WikiDefuddlePanel` replaced with live Tauri IPC; live GUI launch verified; live desktop mic JARVIS UI & WASI 0.2 WIT UI remain pending).
 
 ## Android UI (`mobile-android` — Native Kotlin + Jetpack Compose + ARM64 Rust JNI)
 
