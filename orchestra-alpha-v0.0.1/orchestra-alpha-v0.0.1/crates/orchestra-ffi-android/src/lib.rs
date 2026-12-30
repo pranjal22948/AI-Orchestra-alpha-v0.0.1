@@ -378,11 +378,11 @@ pub fn get_resource_status(
             MetricValue::unavailable("thermal sensor unavailable")
         },
         battery_pct: if (0..=100).contains(&battery_pct) {
-            MetricValue::available(battery_pct as u8)
+            MetricValue::available(u8::try_from(battery_pct).unwrap_or(0))
         } else {
             MetricValue::unavailable("battery telemetry unavailable")
         },
-        active_requests: guard.active_requests.len() as u32,
+        active_requests: u32::try_from(guard.active_requests.len()).unwrap_or(u32::MAX),
     };
     serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_string())
 }
@@ -395,6 +395,18 @@ pub fn drain_ui_events(now_ms: u64, force: bool) -> String {
         guard.batcher.flush_if_due(now_ms).unwrap_or_default()
     };
     serde_json::to_string(&events).unwrap_or_else(|_| "[]".to_string())
+}
+
+/// Safely converts a signed JNI `jlong` timestamp into `u64`, clamping negative
+/// values (including `i64::MIN`) to `0` without signed-to-unsigned wraparound.
+pub fn safe_jni_timestamp_ms(raw: i64) -> u64 {
+    u64::try_from(raw).unwrap_or(0)
+}
+
+/// Safely converts a signed JNI `jint` query limit into a bounded `usize` (`1..=32`),
+/// rejecting negative values (including `i32::MIN`) without wraparound.
+pub fn safe_jni_query_limit(raw: i32) -> usize {
+    usize::try_from(raw).unwrap_or(1).clamp(1, 32)
 }
 
 #[cfg(feature = "jni-bridge")]
@@ -452,7 +464,7 @@ pub mod jni_exports {
         now_ms: jlong,
     ) -> jstring {
         let req = read_jstring(&mut env, request_json);
-        return_jstring(&env, submit_request(&req, now_ms.max(0) as u64))
+        return_jstring(&env, submit_request(&req, safe_jni_timestamp_ms(now_ms)))
     }
 
     #[no_mangle]
@@ -465,7 +477,7 @@ pub mod jni_exports {
     ) -> jstring {
         let rid = read_jstring(&mut env, request_id);
         let rsn = read_jstring(&mut env, reason);
-        return_jstring(&env, cancel_request(&rid, &rsn, now_ms.max(0) as u64))
+        return_jstring(&env, cancel_request(&rid, &rsn, safe_jni_timestamp_ms(now_ms)))
     }
 
     #[no_mangle]
@@ -482,7 +494,7 @@ pub mod jni_exports {
         let c = read_jstring(&mut env, content);
         let s = read_jstring(&mut env, source);
         let t = read_jstring(&mut env, trust);
-        return_jstring(&env, record_memory(&k, &c, &s, &t, timestamp_ms.max(0) as u64))
+        return_jstring(&env, record_memory(&k, &c, &s, &t, safe_jni_timestamp_ms(timestamp_ms)))
     }
 
     #[no_mangle]
@@ -493,7 +505,7 @@ pub mod jni_exports {
         limit: jint,
     ) -> jstring {
         let q = read_jstring(&mut env, query);
-        return_jstring(&env, query_memory(&q, limit.max(1) as usize))
+        return_jstring(&env, query_memory(&q, safe_jni_query_limit(limit)))
     }
 
     #[no_mangle]
@@ -513,7 +525,7 @@ pub mod jni_exports {
                 total_ram_mb,
                 thermal_celsius,
                 battery_pct,
-                timestamp_ms.max(0) as u64,
+                safe_jni_timestamp_ms(timestamp_ms),
             ),
         )
     }
@@ -525,7 +537,7 @@ pub mod jni_exports {
         now_ms: jlong,
         force: jboolean,
     ) -> jstring {
-        return_jstring(&env, drain_ui_events(now_ms.max(0) as u64, force != 0))
+        return_jstring(&env, drain_ui_events(safe_jni_timestamp_ms(now_ms), force != 0))
     }
 }
 
@@ -595,5 +607,38 @@ mod tests {
         assert!(res.available_ram_mb.is_available());
         assert!(!res.available_vram_mb.is_available());
         assert!(!res.cpu_utilization_pct.is_available());
+    }
+
+    #[test]
+    fn jni_integer_boundaries_reject_negative_wraparound_and_extremes() {
+        assert_eq!(safe_jni_timestamp_ms(i64::MIN), 0);
+        assert_eq!(safe_jni_timestamp_ms(-1), 0);
+        assert_eq!(safe_jni_timestamp_ms(i64::MAX), i64::MAX as u64);
+
+        assert_eq!(safe_jni_query_limit(i32::MIN), 1);
+        assert_eq!(safe_jni_query_limit(-50), 1);
+        assert_eq!(safe_jni_query_limit(0), 1);
+        assert_eq!(safe_jni_query_limit(i32::MAX), 32);
+
+        let snap: ResourceSnapshot = serde_json::from_str(&get_resource_status(
+            i64::MIN,
+            i64::MIN,
+            f32::NAN,
+            i32::MIN,
+            u64::MAX,
+        ))
+        .unwrap();
+        assert!(!snap.available_ram_mb.is_available());
+        assert!(!snap.total_ram_mb.is_available());
+        assert!(!snap.thermal_celsius.is_available());
+        assert!(!snap.battery_pct.is_available());
+    }
+
+    #[test]
+    #[should_panic]
+    fn android_ffi_release_enforces_overflow_checks() {
+        let a = std::hint::black_box(usize::MAX);
+        let b = std::hint::black_box(1usize);
+        let _ = a + b;
     }
 }

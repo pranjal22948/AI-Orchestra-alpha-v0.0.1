@@ -183,7 +183,15 @@ impl CollectiveEngine {
         if !self.seen_event_ids.insert(event_id.to_string()) {
             return Err(format!("Duplicate event_id '{}' deduplicated", event_id));
         }
-        self.seq_counter += 1;
+        let next_seq = self
+            .seq_counter
+            .checked_add(1)
+            .ok_or_else(|| "Collective event sequence counter exhausted (u64::MAX)".to_string())?;
+        let seq_i64 = i64::try_from(next_seq)
+            .map_err(|_| "Collective event sequence exceeds SQLite i64::MAX".to_string())?;
+        let ts_i64 = i64::try_from(timestamp_ms)
+            .map_err(|_| "Collective event timestamp exceeds SQLite i64::MAX".to_string())?;
+        self.seq_counter = next_seq;
         let ev = CollectiveEvent {
             protocol_version: PROTOCOL_VERSION.to_string(),
             event_id: event_id.to_string(),
@@ -214,8 +222,8 @@ impl CollectiveEngine {
                     ev.task_id,
                     ev.agent_id,
                     kind_str,
-                    ev.timestamp_ms as i64,
-                    ev.sequence as i64,
+                    ts_i64,
+                    seq_i64,
                     ev.provenance,
                     ev.evidence,
                     ev.trust,
@@ -348,15 +356,23 @@ impl CollectiveEngine {
         now_ms: u64,
         lease_ms: u64,
     ) -> Result<Vec<String>, String> {
+        let now_i64 = i64::try_from(now_ms)
+            .map_err(|_| "open_task timestamp now_ms exceeds SQLite i64::MAX".to_string())?;
+        let lease_expires_u64 = now_ms
+            .checked_add(lease_ms)
+            .ok_or_else(|| "Task lease expiration timestamp overflowed u64".to_string())?;
+        let lease_expires_i64 = i64::try_from(lease_expires_u64)
+            .map_err(|_| "Task lease expiration timestamp exceeds SQLite i64::MAX".to_string())?;
+
         let active_count: i64 = self
             .conn
             .query_row(
                 "SELECT COUNT(*) FROM collective_tasks WHERE mission_id = ?1 AND status = 'in_progress' AND lease_expires_ms > ?2",
-                params![mission_id, now_ms as i64],
+                params![mission_id, now_i64],
                 |row| row.get(0),
             )
             .unwrap_or(0);
-        if active_count as usize >= self.max_concurrent_agents {
+        if usize::try_from(active_count).unwrap_or(usize::MAX) >= self.max_concurrent_agents {
             return Err(format!(
                 "Governor concurrency cap reached ({}/{})",
                 active_count, self.max_concurrent_agents
@@ -379,7 +395,10 @@ impl CollectiveEngine {
             )
             .map_err(|e| format!("task {} not found: {}", task_id, e))?;
 
-        if status == "in_progress" && lease_exp as u64 > now_ms && owner.as_deref() != Some(agent_id) {
+        if status == "in_progress"
+            && u64::try_from(lease_exp).unwrap_or(0) > now_ms
+            && owner.as_deref() != Some(agent_id)
+        {
             return Err(format!(
                 "Duplicate claim blocked: task {} already leased by {:?}",
                 task_id, owner
@@ -407,7 +426,7 @@ impl CollectiveEngine {
         self.conn
             .execute(
                 "UPDATE collective_tasks SET owner_agent = ?1, status = 'in_progress', lease_expires_ms = ?2 WHERE task_id = ?3",
-                params![agent_id, (now_ms + lease_ms) as i64, task_id],
+                params![agent_id, lease_expires_i64, task_id],
             )
             .map_err(|e| format!("claim task {}: {}", task_id, e))?;
 
@@ -851,6 +870,28 @@ mod tests {
         let bench = run_collective_comparison_benchmark();
         assert_eq!(bench.len(), 4);
         assert!(bench.iter().all(|b| b.deterministic_fixture));
+
+        // Integer overflow & SQLite i64 boundary regressions
+        let ov_lease = eng.open_task("m1", "t2", "spec-ov", u64::MAX - 10, 100);
+        assert!(ov_lease.is_err(), "u64 lease overflow must fail closed");
+        let i64_lease = eng.open_task("m1", "t2", "spec-ov", (i64::MAX as u64) - 5, 100);
+        assert!(i64_lease.is_err(), "SQLite i64::MAX lease wrap must fail closed");
+
+        eng.seq_counter = u64::MAX;
+        let seq_ex = eng.emit_event(
+            "ev-exhausted",
+            "m1",
+            None,
+            "spec-a",
+            CollectiveEventKind::DecisionRecorded,
+            2000,
+            "test",
+            "ev",
+            "local_verified",
+            vec![],
+            "should fail",
+        );
+        assert!(seq_ex.is_err(), "u64::MAX sequence exhaustion must fail closed");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

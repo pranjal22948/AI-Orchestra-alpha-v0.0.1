@@ -9,3 +9,9 @@ description = "Single-source versioned protocol schemas and bounded UI event bat
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[profile.release]
+overflow-checks = true
+
+[profile.dev]
+overflow-checks = true

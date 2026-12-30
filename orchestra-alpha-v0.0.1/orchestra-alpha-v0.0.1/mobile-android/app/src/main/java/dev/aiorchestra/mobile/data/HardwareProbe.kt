@@ -33,6 +33,7 @@ data class MobileHardwareSnapshot(
 ) {
     /** Honest runtime fit check reserving 512 MiB for Android OS stability. */
     fun canFitModelMb(weightsMb: Int, kvOverheadMb: Int = 180): Boolean {
+        if (weightsMb <= 0 || kvOverheadMb < 0) return false
         val osReserveMib = 512L
         val neededMib = weightsMb.toLong() + kvOverheadMb.toLong() + osReserveMib
         return !lowMemory && memAvailableMib >= neededMib

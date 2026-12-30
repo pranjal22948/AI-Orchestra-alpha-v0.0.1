@@ -54,13 +54,17 @@ std::string token_to_piece(const llama_vocab* vocab, llama_token tok) {
 // AND-02: Convert standard UTF-8 bytes (including 4-byte emoji / supplementary code points)
 // safely to a Java String using String(byte[], "UTF-8") instead of Modified-UTF-8 NewStringUTF.
 jstring utf8_bytes_to_jstring(JNIEnv* env, const std::string& bytes) {
-    jbyteArray arr = env->NewByteArray(static_cast<jsize>(bytes.size()));
+    int32_t safe_len = 0;
+    if (!orchestra_jni::safe_jsize_len(bytes.size(), safe_len)) {
+        return nullptr;
+    }
+    jbyteArray arr = env->NewByteArray(static_cast<jsize>(safe_len));
     if (!arr || env->ExceptionCheck()) {
         env->ExceptionClear();
         return nullptr;
     }
-    if (!bytes.empty()) {
-        env->SetByteArrayRegion(arr, 0, static_cast<jsize>(bytes.size()),
+    if (safe_len > 0) {
+        env->SetByteArrayRegion(arr, 0, static_cast<jsize>(safe_len),
                                 reinterpret_cast<const jbyte*>(bytes.data()));
     }
     jclass strClass = env->FindClass("java/lang/String");
@@ -136,9 +140,10 @@ Java_dev_aiorchestra_mobile_data_LlamaNativeEngine_nativeLoadModel(
     unload_locked();
 
     llama_model_params mparams = llama_model_default_params();
-    mparams.n_gpu_layers = n_gpu_layers;
+    const int32_t safe_gpu_layers = orchestra_jni::clamp_gpu_layers(n_gpu_layers);
+    mparams.n_gpu_layers = safe_gpu_layers;
 
-    LOGI("Loading model: %s (ctx=%d, threads=%d, gpu_layers=%d)", path.c_str(), n_ctx, n_threads, n_gpu_layers);
+    LOGI("Loading model: %s (ctx=%d, threads=%d, gpu_layers=%d)", path.c_str(), n_ctx, n_threads, safe_gpu_layers);
     g_model = llama_model_load_from_file(path.c_str(), mparams);
     if (!g_model) {
         LOGE("Failed to load model: %s", path.c_str());
@@ -146,9 +151,9 @@ Java_dev_aiorchestra_mobile_data_LlamaNativeEngine_nativeLoadModel(
     }
 
     llama_context_params cparams = llama_context_default_params();
-    cparams.n_ctx = static_cast<uint32_t>(n_ctx > 0 ? n_ctx : 2048);
+    cparams.n_ctx = orchestra_jni::clamp_ctx(n_ctx);
     cparams.n_batch = std::min<uint32_t>(cparams.n_ctx, 512u);
-    cparams.n_threads = n_threads > 0 ? n_threads : 4;
+    cparams.n_threads = orchestra_jni::clamp_threads(n_threads);
     cparams.n_threads_batch = cparams.n_threads;
 
     g_ctx = llama_init_from_model(g_model, cparams);
@@ -219,13 +224,22 @@ Java_dev_aiorchestra_mobile_data_LlamaNativeEngine_nativeGenerateStream(
     llama_memory_clear(llama_get_memory(g_ctx), true);
     const llama_vocab* vocab = llama_model_get_vocab(g_model);
 
-    // Tokenize prompt
-    int n_prompt_max = static_cast<int>(prompt.size()) + 16;
-    std::vector<llama_token> tokens(n_prompt_max);
+    // Tokenize prompt (checked bounds against INT32 overflow & oversized allocation)
+    const int32_t n_prompt_max = orchestra_jni::safe_prompt_token_alloc(prompt.size());
+    if (n_prompt_max <= 0) {
+        if (cbClass) env->DeleteLocalRef(cbClass);
+        return utf8_bytes_to_jstring(env, "[error: prompt exceeds safe byte limit]");
+    }
+    std::vector<llama_token> tokens(static_cast<size_t>(n_prompt_max));
     int n_tokens = llama_tokenize(vocab, prompt.c_str(), static_cast<int32_t>(prompt.size()),
                                   tokens.data(), n_prompt_max, true, true);
     if (n_tokens < 0) {
-        tokens.resize(-n_tokens);
+        const size_t needed = orchestra_jni::safe_required_token_capacity(n_tokens);
+        if (needed == 0) {
+            if (cbClass) env->DeleteLocalRef(cbClass);
+            return utf8_bytes_to_jstring(env, "[error: prompt token count exceeds safe limit]");
+        }
+        tokens.resize(needed);
         n_tokens = llama_tokenize(vocab, prompt.c_str(), static_cast<int32_t>(prompt.size()),
                                   tokens.data(), static_cast<int32_t>(tokens.size()), true, true);
     }
@@ -265,7 +279,7 @@ Java_dev_aiorchestra_mobile_data_LlamaNativeEngine_nativeGenerateStream(
 
     std::string out;
     std::string pending_utf8;
-    int limit = max_tokens > 0 ? max_tokens : 128;
+    int limit = orchestra_jni::clamp_max_tokens(max_tokens);
     for (int i = 0; i < limit && !g_cancel.load(std::memory_order_acquire); ++i) {
         llama_token tok = llama_sampler_sample(smpl, g_ctx, -1);
         if (llama_vocab_is_eog(vocab, tok)) break;

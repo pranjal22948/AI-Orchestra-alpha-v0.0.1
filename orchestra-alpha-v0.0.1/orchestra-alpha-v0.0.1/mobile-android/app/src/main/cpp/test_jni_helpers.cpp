@@ -78,9 +78,47 @@ static void test_prompt_batch_planning() {
     assert(clamped.chunks.size() == 3);
 }
 
+static void test_integer_overflow_and_bounds() {
+    // 1. Oversized prompt byte lengths rejected without INT32 overflow
+    assert(orchestra_jni::safe_prompt_token_alloc(0) == 16);
+    assert(orchestra_jni::safe_prompt_token_alloc(1024) == 1040);
+    assert(orchestra_jni::safe_prompt_token_alloc(orchestra_jni::MAX_PROMPT_BYTES + 1) == 0);
+    assert(orchestra_jni::safe_prompt_token_alloc(std::numeric_limits<size_t>::max()) == 0);
+
+    // 2. INT32_MIN negation UB prevented
+    assert(orchestra_jni::safe_required_token_capacity(std::numeric_limits<int32_t>::min()) == 0);
+    assert(orchestra_jni::safe_required_token_capacity(0) == 0);
+    assert(orchestra_jni::safe_required_token_capacity(12) == 0);
+    assert(orchestra_jni::safe_required_token_capacity(-512) == 512);
+    assert(orchestra_jni::safe_required_token_capacity(-(orchestra_jni::MAX_PROMPT_TOKENS + 1)) == 0);
+
+    // 3. JNI jsize truncation prevented
+    int32_t out_len = -1;
+    assert(orchestra_jni::safe_jsize_len(4096, out_len) && out_len == 4096);
+    assert(!orchestra_jni::safe_jsize_len(static_cast<size_t>(std::numeric_limits<int32_t>::max()) + 1u, out_len));
+    assert(!orchestra_jni::safe_jsize_len(std::numeric_limits<size_t>::max(), out_len));
+
+    // 4. Context/thread/GPU/max_token clamping rejects negatives & INT32_MAX
+    assert(orchestra_jni::clamp_ctx(std::numeric_limits<int32_t>::min()) == 2048u);
+    assert(orchestra_jni::clamp_ctx(std::numeric_limits<int32_t>::max()) == orchestra_jni::MAX_CTX_TOKENS);
+    assert(orchestra_jni::clamp_threads(-8) == 4);
+    assert(orchestra_jni::clamp_threads(std::numeric_limits<int32_t>::max()) == orchestra_jni::MAX_THREADS);
+    assert(orchestra_jni::clamp_gpu_layers(-1) == 0);
+    assert(orchestra_jni::clamp_gpu_layers(std::numeric_limits<int32_t>::max()) == orchestra_jni::MAX_GPU_LAYERS);
+    assert(orchestra_jni::clamp_max_tokens(-10) == 128);
+    assert(orchestra_jni::clamp_max_tokens(std::numeric_limits<int32_t>::max()) == orchestra_jni::MAX_GEN_TOKENS);
+
+    // 5. plan_prompt_batches rejects INT32_MAX / negative without signed loop overflow
+    auto huge = plan_prompt_batches(std::numeric_limits<int32_t>::max(), std::numeric_limits<uint32_t>::max(), 512);
+    assert(!huge.ok);
+    auto neg = plan_prompt_batches(std::numeric_limits<int32_t>::min(), 2048, 512);
+    assert(!neg.ok);
+}
+
 int main() {
     test_utf8_streaming_fragments();
     test_prompt_batch_planning();
-    std::cout << "ALL HOST JNI HELPER TESTS PASSED (UTF-8 streaming + prompt batching)\n";
+    test_integer_overflow_and_bounds();
+    std::cout << "ALL HOST JNI HELPER TESTS PASSED (UTF-8 + prompt batching + integer overflow bounds)\n";
     return 0;
 }

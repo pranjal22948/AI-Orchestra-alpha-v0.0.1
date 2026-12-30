@@ -147,7 +147,8 @@ impl SignedSyncEnvelope {
         timestamp_ms: u64,
         payload_bytes: &[u8],
     ) -> Vec<u8> {
-        let mut buf = Vec::with_capacity(128 + payload_bytes.len());
+        let cap = payload_bytes.len().saturating_add(128);
+        let mut buf = Vec::with_capacity(cap);
         buf.extend_from_slice(protocol_version.as_bytes());
         buf.push(0);
         buf.extend_from_slice(namespace.as_bytes());
@@ -266,6 +267,18 @@ impl LoroSyncManager {
         &self.doc
     }
 
+    /// Computes the next monotonic sequence number for a device using checked
+    /// arithmetic so counter exhaustion (`u64::MAX`) returns a structured error.
+    pub fn next_sequence_for(&self, device_id: &str) -> Result<u64, String> {
+        let prev = self.last_sequence.get(device_id).copied().unwrap_or(0);
+        prev.checked_add(1).ok_or_else(|| {
+            format!(
+                "Sequence counter exhausted for device '{}' (reached u64::MAX)",
+                device_id
+            )
+        })
+    }
+
     pub fn register_device_key(&mut self, device_id: &str, key: VerifyingKey) {
         self.revoked_devices.remove(device_id);
         self.trusted_keys.insert(device_id.to_string(), key);
@@ -305,6 +318,15 @@ impl LoroSyncManager {
         envelope.verify(vk)?;
 
         let prev_seq = self.last_sequence.get(&envelope.device_id).copied().unwrap_or(0);
+        if envelope.sequence == 0 {
+            return Err("Sync rejected: sequence 0 is invalid".to_string());
+        }
+        if prev_seq == u64::MAX {
+            return Err(format!(
+                "Sync rejected: monotonic sequence counter exhausted for device '{}'",
+                envelope.device_id
+            ));
+        }
         if envelope.sequence <= prev_seq {
             return Err(format!(
                 "Replay/duplicate rejected: sequence {} <= last seen {}",
@@ -702,5 +724,36 @@ mod tests {
 
         client_ep.close().await;
         server_ep.close().await;
+    }
+
+    #[test]
+    fn sync_sequence_exhaustion_and_oversized_payload_fail_closed() {
+        let key = SigningKey::from_bytes(&[7u8; 32]);
+        let mut mgr = LoroSyncManager::new();
+        mgr.register_device_key("dev-ovf", key.verifying_key());
+
+        // Oversized payload rejected before signing/allocation
+        let big = vec![0u8; MAX_SYNC_PAYLOAD_BYTES + 1];
+        assert!(SignedSyncEnvelope::sign(&key, "user_notes", "dev-ovf", 1, 1000, big).is_err());
+
+        // Sequence 0 rejected
+        let snap = mgr.doc().export(ExportMode::Snapshot).unwrap();
+        let env0 = SignedSyncEnvelope::sign(&key, "user_notes", "dev-ovf", 0, 1000, snap.clone()).unwrap();
+        assert!(mgr.import_signed_envelope(&env0).is_err());
+
+        // Reaching u64::MAX exhausts counter cleanly without wrapping
+        let env_max = SignedSyncEnvelope::sign(&key, "user_notes", "dev-ovf", u64::MAX, 1000, snap.clone()).unwrap();
+        mgr.import_signed_envelope(&env_max).unwrap();
+        assert!(mgr.next_sequence_for("dev-ovf").is_err());
+        let env_after = SignedSyncEnvelope::sign(&key, "user_notes", "dev-ovf", u64::MAX, 1001, snap).unwrap();
+        assert!(mgr.import_signed_envelope(&env_after).is_err());
+    }
+
+    #[test]
+    #[should_panic]
+    fn network_release_enforces_overflow_checks() {
+        let a = std::hint::black_box(u64::MAX);
+        let b = std::hint::black_box(2u64);
+        let _ = a + b;
     }
 }

@@ -300,7 +300,19 @@ where
         match host_dispatch(step, &outputs) {
             Ok(val) => {
                 let sz = serde_json::to_vec(&val).map(|b| b.len()).unwrap_or(0);
-                total_bytes += sz;
+                let Some(next_total) = total_bytes.checked_add(sz) else {
+                    return CodeModeReport {
+                        ok: false,
+                        steps_executed: outputs.len(),
+                        llm_calls_code_mode: 1,
+                        llm_calls_naive_equivalent: steps.len(),
+                        duration_ms: started.elapsed().as_millis() as u64,
+                        outputs,
+                        denied_step: Some(step.step_id.clone()),
+                        error: Some("Code Mode output byte counter overflowed".into()),
+                    };
+                };
+                total_bytes = next_total;
                 if total_bytes > budget.max_output_bytes {
                     return CodeModeReport {
                         ok: false,
@@ -465,7 +477,12 @@ where
             match (st.dispatch)(&step) {
                 Ok(val) => {
                     let sz = serde_json::to_vec(&val).map(|b| b.len()).unwrap_or(0);
-                    st.total_bytes += sz;
+                    let Some(next_total) = st.total_bytes.checked_add(sz) else {
+                        st.denied_step = Some(step.step_id.clone());
+                        st.last_error = Some("Wasm Code Mode output byte counter overflowed".into());
+                        return -3;
+                    };
+                    st.total_bytes = next_total;
                     if st.total_bytes > st.max_output_bytes {
                         st.denied_step = Some(step.step_id.clone());
                         st.last_error = Some("Wasm Code Mode output byte budget exceeded".into());
@@ -838,5 +855,13 @@ permit(
             "Expected fuel exhaustion trap, got: {:?}",
             trapped.error
         );
+    }
+
+    #[test]
+    #[should_panic]
+    fn rust_core_release_enforces_integer_overflow_checks() {
+        let a = std::hint::black_box(u64::MAX);
+        let b = std::hint::black_box(1u64);
+        let _ = a + b;
     }
 }

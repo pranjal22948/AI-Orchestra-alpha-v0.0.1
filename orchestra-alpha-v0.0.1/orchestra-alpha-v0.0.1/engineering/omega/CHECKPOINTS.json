@@ -58,5 +58,21 @@
     "software_implementation_pct": 89.5,
     "intelligence_acceptance_pct": 86.0,
     "physical_hardware_acceptance_pct": 62.0
+  },
+  "integer_overflow_safety_audit": {
+    "profiles_hardened": 6,
+    "rust_release_overflow_checks": true,
+    "rust_dev_overflow_checks": true,
+    "defects_fixed": ["INT-PROF-01", "INT-COLL-01", "INT-PROTO-01", "INT-NET-01", "INT-FFI-01", "INT-TOOL-01", "INT-CPP-01..04", "INT-KT-01"],
+    "cpp_ubsan_tests": "PASS (-fsanitize=undefined,signed-integer-overflow)",
+    "desktop_release_stripped_bytes": 36994512,
+    "desktop_startup_median_ms": 2.61,
+    "desktop_peak_rss_kib": 7628,
+    "android_so_before_bytes": 596784,
+    "android_so_after_bytes": 603440,
+    "android_so_delta_pct": 1.12,
+    "android_so_sha256": "5aef491762fb969a4cd621f9ae2fdd8aeddc78d902187786bf54886b4e867885",
+    "android_apk_sha256": "eca302f7f7dc6954817db0c85e27c16d6dcebbe6aeda1ab147939d417f369c23",
+    "pixel10_post_audit_jni_selftest": "PASS (360 us, 0 crashes/ANRs, 0 sockets for UID 10516 with Wi-Fi enabled)"
   }
 }

@@ -73,4 +73,15 @@ class SlashCommandAndHardwareTest {
         assertTrue(snapshot(memAvailableMib = 1268).canFitModelMb(500, kvOverheadMb = 256))
         assertFalse(snapshot(memAvailableMib = 1267).canFitModelMb(500, kvOverheadMb = 256))
     }
+
+    @Test
+    fun canFitModelMb_rejectsNegativeAndOverflowInputs() {
+        val snap = snapshot(memAvailableMib = 4096)
+        assertFalse(snap.canFitModelMb(0))
+        assertFalse(snap.canFitModelMb(-500))
+        assertFalse(snap.canFitModelMb(Int.MIN_VALUE))
+        assertFalse(snap.canFitModelMb(400, kvOverheadMb = -1000))
+        assertFalse(snap.canFitModelMb(400, kvOverheadMb = Int.MIN_VALUE))
+        assertFalse(snap.canFitModelMb(Int.MAX_VALUE, kvOverheadMb = Int.MAX_VALUE))
+    }
 }

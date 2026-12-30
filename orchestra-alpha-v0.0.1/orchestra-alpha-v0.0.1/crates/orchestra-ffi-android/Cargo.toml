@@ -19,3 +19,9 @@ orchestra-protocol = { path = "../orchestra-protocol" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 jni = { version = "0.21", optional = true }
+
+[profile.release]
+overflow-checks = true
+
+[profile.dev]
+overflow-checks = true

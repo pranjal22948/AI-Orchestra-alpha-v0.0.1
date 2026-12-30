@@ -181,6 +181,60 @@ impl GovernorBudget {
             },
         }
     }
+
+    /// Checked cumulative token and wall-clock budget admission.
+    /// Fails closed with a structured error on integer overflow or budget exhaustion.
+    pub fn checked_admit_usage(
+        &self,
+        used_tokens: u64,
+        additional_tokens: u64,
+        used_wall_ms: u64,
+        additional_wall_ms: u64,
+    ) -> Result<(u64, u64), StructuredError> {
+        let next_tokens = used_tokens
+            .checked_add(additional_tokens)
+            .ok_or_else(|| {
+                StructuredError::new(
+                    "BUDGET_TOKEN_OVERFLOW",
+                    "Cumulative token budget addition overflowed u64",
+                    false,
+                    None,
+                )
+            })?;
+        if next_tokens > self.max_cumulative_tokens {
+            return Err(StructuredError::new(
+                "BUDGET_TOKENS_EXCEEDED",
+                format!(
+                    "Cumulative tokens {} exceed budget {}",
+                    next_tokens, self.max_cumulative_tokens
+                ),
+                false,
+                None,
+            ));
+        }
+        let next_wall = used_wall_ms
+            .checked_add(additional_wall_ms)
+            .ok_or_else(|| {
+                StructuredError::new(
+                    "BUDGET_WALL_OVERFLOW",
+                    "Cumulative wall-clock budget addition overflowed u64",
+                    false,
+                    None,
+                )
+            })?;
+        if next_wall > self.max_wall_clock_ms {
+            return Err(StructuredError::new(
+                "BUDGET_WALL_EXCEEDED",
+                format!(
+                    "Cumulative wall time {} ms exceeds budget {} ms",
+                    next_wall, self.max_wall_clock_ms
+                ),
+                false,
+                None,
+            ));
+        }
+        Ok((next_tokens, next_wall))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -612,17 +666,21 @@ impl UiEventBatcher {
                         sequence: prev_seq,
                         text: prev_text,
                     }) if *prev_req == request_id
-                        && self.pending_text_bytes + added_bytes <= self.max_text_bytes =>
+                        && self
+                            .pending_text_bytes
+                            .checked_add(added_bytes)
+                            .is_some_and(|next| next <= self.max_text_bytes) =>
                     {
                         prev_text.push_str(&text);
                         *prev_seq = sequence;
-                        self.pending_text_bytes += added_bytes;
+                        self.pending_text_bytes =
+                            self.pending_text_bytes.saturating_add(added_bytes);
                         true
                     }
                     _ => false,
                 };
                 if !coalesced {
-                    self.pending_text_bytes += added_bytes;
+                    self.pending_text_bytes = self.pending_text_bytes.saturating_add(added_bytes);
                     self.queue.push_back(MissionEvent::TextDelta {
                         request_id,
                         sequence,
@@ -805,5 +863,25 @@ mod tests {
         assert_eq!(clamped.max_harness_probes, tier1.max_harness_probes);
         assert_eq!(clamped.min_available_ram_mb, tier1.min_available_ram_mb);
         assert_eq!(clamped.thermal_cutoff_celsius, tier1.thermal_cutoff_celsius);
+    }
+
+    #[test]
+    fn governor_budget_checked_admit_rejects_overflow_and_exhaustion() {
+        let b = GovernorBudget::for_tier(ExecutionTier::Tier0Reflex);
+        assert_eq!(b.checked_admit_usage(500, 500, 1000, 2000).unwrap(), (1000, 3000));
+        let tok_ov = b.checked_admit_usage(u64::MAX, 1, 0, 0).unwrap_err();
+        assert_eq!(tok_ov.code, "BUDGET_TOKEN_OVERFLOW");
+        let wall_ov = b.checked_admit_usage(0, 1, u64::MAX - 5, 10).unwrap_err();
+        assert_eq!(wall_ov.code, "BUDGET_WALL_OVERFLOW");
+        let tok_ex = b.checked_admit_usage(1000, 25, 0, 0).unwrap_err();
+        assert_eq!(tok_ex.code, "BUDGET_TOKENS_EXCEEDED");
+    }
+
+    #[test]
+    #[should_panic]
+    fn release_and_dev_profiles_enforce_integer_overflow_checks() {
+        let a = std::hint::black_box(u64::MAX);
+        let b = std::hint::black_box(1u64);
+        let _ = a + b;
     }
 }

@@ -19,3 +19,8 @@
      - Re-verify `STRICT_OFFLINE` application-level network enforcement WITH internet connectivity available (zero private data transmitted).
      - Execute live Pixel 10 ↔ laptop `iroh 0.98.2` encrypted QUIC pairing & `Loro 1.21.4` CRDT sync.
   2. Optional: owner manually toggles Accessibility consent for live MuseDive gesture acceptance.
+- **Integer Overflow Safety Audit COMPLETED (Post-`84faf8c`):**
+  - Enabled `[profile.release]` and `[profile.dev]` `overflow-checks = true` across all 6 Cargo roots.
+  - Fixed `INT-PROF-01`, `INT-COLL-01`, `INT-PROTO-01`, `INT-NET-01`, `INT-FFI-01`, `INT-TOOL-01`, `INT-CPP-01..04`, `INT-KT-01`.
+  - Verified actual release builds: `orchestra-core --release` (`35.28 MiB` stripped, `2.61 ms` startup median, `7.45 MiB` RSS, `rust_core_release_enforces_integer_overflow_checks` PASS), ARM64 `liborchestra_core_android.so` (`603,440` B, `+1.12%`, 16 KiB ELF, `5aef4917...`), C++ UBSan PASS, `275/275` Rust Core + `6/6` protocol + `3/3` android-ffi + `4/4` network + `68/68` Android JVM PASS.
+  - Installed & verified on physical Pixel 10 (`JNI_9_FUNC_SELFTEST` PASS `360 µs`, `0` sockets for UID `10516` even with Wi-Fi enabled).

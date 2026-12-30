@@ -26,3 +26,9 @@ regex = "1"
 ctrlc = "3"
 
 libloading = "0.8"
+
+[profile.release]
+overflow-checks = true
+
+[profile.dev]
+overflow-checks = true
