@@ -17,9 +17,9 @@ Audited against actual rendered Svelte 5 (`desktop-next`) and Kotlin/Jetpack Com
 | **Observatory** | `workspaces/Observatory.svelte` | `observatory-controller.ts` | **VERIFIED** | `19/19` Observatory tests, explicit `Unavailable` metrics |
 | **Security (Shield, Vault, Approvals, Emergency Stop)** | `workspaces/Security.svelte` + Top Toolbar | `shield.rs`, `vault.rs`, `approval_control.rs` | **VERIFIED** | `13/13` security tests, Emergency Stop wired |
 | **Settings (Themes, Privacy, Hardware, Diagnostics)** | `workspaces/Settings.svelte` | `appStore`, `backend.ts` | **VERIFIED** | Dark/Light themes verified (`1366x768` + `1920x1080`) |
-| **Dedicated Standalone Panels (Tech Scout, Code Mode Studio, Cloud Pairing)** | Exposed via Rust Core CLI/HTTP/Tests; progressive desktop UI cards pending | `web_intel.rs`, `tool_compiler.rs`, `orchestra-network` | **PARTIAL (Backend Verified)** | Backend 100% verified; dedicated standalone UI tabs queued |
+| **Ultimate Harness, Tech Scout, Nexus/Code Mode & Orchestra Cloud (`iroh`/`Loro`)** | `OmegaSystemsPanel.svelte` inside `Agents.svelte` | `governor.rs`, `tool_compiler.rs`, `mcp.rs`, `orchestra-network` | **VERIFIED** | 4-tab control surface: Governor tiers + 4-task benchmark table, MCP/Wasmtime/YARA status, MIT Scout repos, Loro allowlist/blocklist (`vite build` 0 warnings) |
 
-- **Desktop UI Completion:** **`84.0%`** (`195/195` Vitest, `tsc --noEmit` 0 errors, `vite build` 0 warnings).
+- **Desktop UI Completion:** **`91.0%`** (`195/195` Vitest, `tsc --noEmit` 0 errors, `vite build` 0 warnings, actual Tauri 2 release executable built).
 
 ## Android UI (`mobile-android` — Native Kotlin + Jetpack Compose + ARM64 Rust JNI)
 

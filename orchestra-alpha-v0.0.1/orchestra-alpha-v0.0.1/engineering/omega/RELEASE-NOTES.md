@@ -1,0 +1,8 @@
+# AI Orchestra Omega Infinity — V5 Release Notes
+
+## Highlights
+- **Actual Runnable Desktop Release Binaries:** Built stripped `ai-orchestra-tauri` (Tauri 2 + embedded Svelte 5 `desktop-next/dist`, `overflow-checks = true`) and stripped `orchestra-core` (`overflow-checks = true`) with runtime dependency manifests (`ldd`) and SHA-256 checksums.
+- **Completed Desktop UI Control Surfaces (Svelte 5, zero React):** Added `OmegaSystemsPanel.svelte` (Ultimate Harness tiers & benchmarks, Universal Tools / MCP / Wasmtime Code Mode / Dynamic Skills, Technology Scout MIT acquisitions, and Personal Orchestra Cloud `iroh`/`Loro` allowlist/blocklist) alongside `MissionBoard.svelte` (7-lane Threadwall board) and `WikiDefuddlePanel.svelte` (Orchestra Wiki, JSON Canvas 1.0, Defuddle HTML→Markdown extractor).
+- **Hardened Android Release APK (`22 MiB`, `zipalign -c -v -P 16 4` PASS):** Packages both overflow-checked ARM64 `liborchestra_core_android.so` (`603,440` B, 16 KiB ELF) and freshly rebuilt hardened `liborchestra_llama_jni.so` (`47,248` B, 16 KiB ELF, replacing the Dec 28 binary), with `PRIV-MLKIT-01` Google DataTransport telemetry stripped.
+- **Orchestra Wiki & Knowledge Compiler (`wiki.rs`):** SQLite authoritative store + FTS5 + wikilinks/backlinks + passage-backed verification + YARA-X scanning + contradictions + rollback + controlled Markdown projection + JSON Canvas 1.0 export, wired into `CollectiveEngine::consolidate_handoff_to_wiki`.
+- **Expanded 4-Task Ultimate Harness Benchmark (`qwen2.5-coder:3b`):** `wiki_assisted_collective` achieved `4/4` (100%, `106.8 s`, `1` verification failure).

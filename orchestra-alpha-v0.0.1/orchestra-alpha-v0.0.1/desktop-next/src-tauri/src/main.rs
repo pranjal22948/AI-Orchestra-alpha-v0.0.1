@@ -2821,11 +2821,11 @@ async fn cancel_request(
 }
 
 #[tauri::command]
-async fn get_observatory_live() -> Result<Value, String> {
+async fn get_observatory_live() -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(|| {
-        let adapters = run_core_json(&["adapters", "status"])?;
-        let sandbox = run_core_json(&["shield", "sandbox-probe"])?;
-        Ok(json!({
+        let adapters = run_core_json(&["adapters", "status"], "adapters-status")?;
+        let sandbox = run_core_json(&["shield", "sandbox-probe"], "shield-sandbox-probe")?;
+        Ok(serde_json::json!({
             "observatory": "orchestra-observatory/2.0",
             "adapters": adapters,
             "sandbox": sandbox

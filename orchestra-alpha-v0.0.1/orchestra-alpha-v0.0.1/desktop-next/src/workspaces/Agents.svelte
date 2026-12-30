@@ -22,6 +22,7 @@
   } from '../lib/types/security';
   import { appStore } from '../lib/stores/app.svelte';
   import MissionControlPanel from '../lib/components/mission/MissionControlPanel.svelte';
+  import OmegaSystemsPanel from '../lib/components/OmegaSystemsPanel.svelte';
 
   let models = $state<DiscoveredModel[]>([]);
   let auditCount = $state(0);
@@ -180,6 +181,8 @@
     </div>
 
     <MissionControlPanel />
+
+    <OmegaSystemsPanel />
 
     <div class="p-6 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-center space-y-2.5">
       <div class="w-10 h-10 rounded-xl mx-auto flex items-center justify-center bg-[var(--accent-soft)] text-[var(--accent)]">
