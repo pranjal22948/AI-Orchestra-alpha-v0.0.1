@@ -424,6 +424,90 @@ pub struct MissionResult {
     pub error: Option<StructuredError>,
 }
 
+/// All 15 Collective Intelligence Protocol event types shared across desktop and mobile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub enum CollectiveEventKind {
+    TaskAssigned,
+    TaskStarted,
+    TaskBlocked,
+    TaskCompleted,
+    TaskCancelled,
+    DiscoveryReported,
+    FailureReported,
+    DecisionRecorded,
+    InterfaceContractPublished,
+    DependencyChanged,
+    ConflictDetected,
+    VerificationRequested,
+    DiscoveryVerified,
+    DiscoveryRejected,
+    LearningPromoted,
+}
+
+impl CollectiveEventKind {
+    pub fn is_critical(self) -> bool {
+        matches!(
+            self,
+            Self::TaskBlocked
+                | Self::TaskCompleted
+                | Self::TaskCancelled
+                | Self::ConflictDetected
+                | Self::VerificationRequested
+                | Self::DiscoveryRejected
+                | Self::LearningPromoted
+        )
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CollectiveEvent {
+    pub protocol_version: String,
+    pub event_id: String,
+    pub mission_id: String,
+    pub task_id: Option<String>,
+    pub agent_id: String,
+    pub kind: CollectiveEventKind,
+    pub timestamp_ms: u64,
+    pub sequence: u64,
+    pub provenance: String,
+    pub evidence: String,
+    pub trust: String,
+    pub affected_tasks: Vec<String>,
+    pub summary: String,
+}
+
+/// Compact structured handoff sharing concise findings instead of raw private reasoning.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StructuredHandoff {
+    pub mission_id: String,
+    pub task_id: String,
+    pub agent_id: String,
+    pub objective: String,
+    pub status: String,
+    pub decisions: Vec<String>,
+    pub findings: Vec<String>,
+    pub failed_approaches: Vec<String>,
+    pub changed_files: Vec<String>,
+    pub contracts: Vec<String>,
+    pub test_evidence: String,
+    pub blockers: Vec<String>,
+    pub next_actions: Vec<String>,
+}
+
+/// Versioned cross-layer interface contract tracked by the Collective Protocol.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InterfaceContract {
+    pub contract_id: String,
+    pub layer: String,
+    pub version: String,
+    pub owner_task: String,
+    pub consumers: Vec<String>,
+    pub schema_hash: String,
+    pub breaking: bool,
+    pub verified: bool,
+}
+
 /// Backward-compatible protocol migration for `2.0.0` -> `2.1.0` JSON envelopes.
 pub fn migrate_protocol_json(mut value: Value) -> Result<Value, StructuredError> {
     let Some(obj) = value.as_object_mut() else {

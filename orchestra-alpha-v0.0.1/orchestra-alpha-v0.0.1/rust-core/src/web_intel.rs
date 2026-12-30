@@ -18,8 +18,9 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
-use std::net::IpAddr;
+use std::net::{IpAddr, ToSocketAddrs};
 use std::path::Path;
+use std::process::Command;
 
 pub const MAX_RESEARCH_BODY_BYTES: usize = 512 * 1024;
 
@@ -63,6 +64,102 @@ pub struct VerificationSynthesis {
     pub citations: Vec<String>,
 }
 
+fn is_blocked_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+        }
+        IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_blocked_ip(IpAddr::V4(mapped));
+            }
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+/// Resolves DNS and verifies every returned IPv4/IPv6 destination is public
+/// (protects against DNS rebinding and IPv4-mapped IPv6 bypasses).
+pub fn validate_resolved_destination(host: &str) -> Result<Vec<IpAddr>, String> {
+    let addrs: Vec<IpAddr> = (host, 443)
+        .to_socket_addrs()
+        .map_err(|e| format!("DNS resolution failed for '{}': {}", host, e))?
+        .map(|sa| sa.ip())
+        .collect();
+    if addrs.is_empty() {
+        return Err(format!("DNS resolution returned no addresses for '{}'", host));
+    }
+    for ip in &addrs {
+        if is_blocked_ip(*ip) {
+            return Err(format!("SSRF/DNS-rebinding blocked: '{}' resolved to non-public IP {}", host, ip));
+        }
+    }
+    Ok(addrs)
+}
+
+/// Performs a live, SSRF-hardened, DNS-pinned HTTPS GET with strict byte,
+/// redirect, and timeout caps, returning clean extracted text tagged untrusted.
+/// Pinning the validated public IP via `--resolve` eliminates DNS-rebinding TOCTOU.
+pub fn fetch_and_extract_live_https(
+    url: &str,
+    mode: ExecutionMode,
+) -> Result<(String, String), String> {
+    let host = validate_research_url(url, mode)?;
+    let resolved = validate_resolved_destination(&host)?;
+    let pinned_ip = resolved
+        .iter()
+        .find(|ip| ip.is_ipv4())
+        .copied()
+        .unwrap_or(resolved[0]);
+    let resolve_arg = match pinned_ip {
+        IpAddr::V4(v4) => format!("{}:443:{}", host, v4),
+        IpAddr::V6(v6) => format!("{}:443:[{}]", host, v6),
+    };
+    let out = Command::new("curl")
+        .args([
+            "--silent",
+            "--show-error",
+            "--fail",
+            "--proto",
+            "=https",
+            "--max-redirs",
+            "0",
+            "--max-time",
+            "12",
+            "--max-filesize",
+            &MAX_RESEARCH_BODY_BYTES.to_string(),
+            "--user-agent",
+            "AI-Orchestra-WebIntel/2.1",
+            "--resolve",
+            &resolve_arg,
+            "--",
+            url,
+        ])
+        .output()
+        .map_err(|e| format!("live https curl exec failed: {}", e))?;
+    if !out.status.success() {
+        return Err(format!(
+            "live https fetch failed (exit {:?}): {}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    if out.stdout.len() > MAX_RESEARCH_BODY_BYTES {
+        return Err("Response exceeded safe extraction ceiling".into());
+    }
+    let body = String::from_utf8_lossy(&out.stdout);
+    Ok((host, extract_clean_text(&body)))
+}
+
 /// Fail-closed SSRF and privacy validator for research URLs.
 pub fn validate_research_url(url: &str, mode: ExecutionMode) -> Result<String, String> {
     if !mode.allows_network() {
@@ -103,22 +200,7 @@ pub fn validate_research_url(url: &str, mode: ExecutionMode) -> Result<String, S
         return Err(format!("SSRF blocked: private/local host '{}'", host));
     }
     if let Ok(ip) = host.parse::<IpAddr>() {
-        let blocked = match ip {
-            IpAddr::V4(v4) => {
-                v4.is_loopback()
-                    || v4.is_private()
-                    || v4.is_link_local()
-                    || v4.is_unspecified()
-                    || v4.is_broadcast()
-            }
-            IpAddr::V6(v6) => {
-                v6.is_loopback()
-                    || v6.is_unspecified()
-                    || (v6.segments()[0] & 0xfe00) == 0xfc00
-                    || (v6.segments()[0] & 0xffc0) == 0xfe80
-            }
-        };
-        if blocked {
+        if is_blocked_ip(ip) {
             return Err(format!("SSRF blocked: non-public IP '{}'", ip));
         }
     }
@@ -340,6 +422,7 @@ mod tests {
         assert!(validate_research_url("https://127.0.0.1/admin", ExecutionMode::Hybrid).is_err());
         assert!(validate_research_url("https://169.254.169.254/latest/meta-data", ExecutionMode::Hybrid).is_err());
         assert!(validate_research_url("https://10.0.0.1/internal", ExecutionMode::Hybrid).is_err());
+        assert!(validate_research_url("https://[::ffff:127.0.0.1]/admin", ExecutionMode::Hybrid).is_err());
         assert_eq!(
             validate_research_url("https://docs.rs/iroh/0.98.2", ExecutionMode::Hybrid).unwrap(),
             "docs.rs"
@@ -420,6 +503,63 @@ mod tests {
             ],
         );
         assert_eq!(conflict.classification, ClaimClassification::UnresolvedContradiction);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    #[ignore = "Live HTTPS web intelligence verification against two independent primary sources"]
+    fn live_https_web_intel_two_independent_sources() {
+        let tmp = std::env::temp_dir().join(format!("orch-web-live-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let store = EvidenceStore::open(&tmp.join("live_evidence.sqlite")).unwrap();
+
+        let (dom1, txt1) = fetch_and_extract_live_https("https://www.rust-lang.org/", ExecutionMode::Hybrid)
+            .expect("live fetch rust-lang.org");
+        assert!(!txt1.is_empty());
+        let r1 = store.record_source("https://www.rust-lang.org/", &dom1, 1_700_000_100, &txt1).unwrap();
+
+        let (dom2, txt2) = fetch_and_extract_live_https("https://docs.rs/", ExecutionMode::Hybrid)
+            .expect("live fetch docs.rs");
+        assert!(!txt2.is_empty());
+        let r2 = store.record_source("https://docs.rs/", &dom2, 1_700_000_101, &txt2).unwrap();
+
+        assert_ne!(r1.canonical_domain, r2.canonical_domain);
+        assert_ne!(r1.content_sha256, r2.content_sha256);
+
+        let syn = verify_claims(
+            "rust-ecosystem-online",
+            &[
+                ExtractedClaim {
+                    topic: "rust-ecosystem-online".into(),
+                    statement: "Rust primary documentation and crate registry reachable over HTTPS".into(),
+                    stance: "supports".into(),
+                    source_url: r1.url.clone(),
+                    canonical_domain: r1.canonical_domain.clone(),
+                    content_sha256: r1.content_sha256.clone(),
+                },
+                ExtractedClaim {
+                    topic: "rust-ecosystem-online".into(),
+                    statement: "Rust primary documentation and crate registry reachable over HTTPS".into(),
+                    stance: "supports".into(),
+                    source_url: r2.url.clone(),
+                    canonical_domain: r2.canonical_domain.clone(),
+                    content_sha256: r2.content_sha256.clone(),
+                },
+            ],
+        );
+        println!(
+            "LIVE_WEB_INTEL: dom1={} ({} chars), dom2={} ({} chars), classification={:?}, independent_domains={}",
+            r1.canonical_domain,
+            r1.extracted_text.len(),
+            r2.canonical_domain,
+            r2.extracted_text.len(),
+            syn.classification,
+            syn.independent_supporting_domains
+        );
+        assert_eq!(syn.classification, ClaimClassification::VerifiedFact);
+        assert_eq!(syn.independent_supporting_domains, 2);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

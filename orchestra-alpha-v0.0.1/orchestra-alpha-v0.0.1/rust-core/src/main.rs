@@ -10,6 +10,7 @@ mod calibration;
 mod cascade;
 mod catalog;
 mod cli_args;
+mod collective;
 mod harness2;
 mod http_transport;
 mod jcode_runtime;
