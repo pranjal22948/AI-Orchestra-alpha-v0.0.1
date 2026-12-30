@@ -486,7 +486,7 @@ fn handle_request(
             } else {
                 for (_sid, flag) in std::mem::take(&mut guard.active_streams) {
                     flag.store(true, Ordering::SeqCst);
-                    cancelled_streams += 1;
+                    cancelled_streams = cancelled_streams.saturating_add(1);
                 }
             }
             let mut cancelled_jobs = 0usize;
@@ -496,7 +496,7 @@ fn handle_request(
                         job.status = "cancelled".to_string();
                         job.cancelled = true;
                         job.updated_unix_ms = now_unix_ms();
-                        cancelled_jobs += 1;
+                        cancelled_jobs = cancelled_jobs.saturating_add(1);
                     }
                 }
             }

@@ -503,7 +503,8 @@ pub fn validate_and_sort_layers(wf: &WorkflowGraph) -> Result<WorkflowLayers, Ve
         adj.entry(e.from_node.as_str())
             .or_default()
             .push(e.to_node.as_str());
-        *in_deg.entry(e.to_node.as_str()).or_insert(0) += 1;
+        let entry = in_deg.entry(e.to_node.as_str()).or_insert(0usize);
+        *entry = entry.saturating_add(1);
     }
 
     if !errors.is_empty() {
@@ -527,7 +528,7 @@ pub fn validate_and_sort_layers(wf: &WorkflowGraph) -> Result<WorkflowLayers, Ve
             if let Some(nexts) = adj.get(u) {
                 for &v in nexts {
                     if let Some(d) = in_deg.get_mut(v) {
-                        *d -= 1;
+                        *d = d.saturating_sub(1);
                         if *d == 0 {
                             q.push_back(v);
                         }

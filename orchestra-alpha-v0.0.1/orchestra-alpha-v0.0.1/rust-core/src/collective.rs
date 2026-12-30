@@ -493,6 +493,76 @@ impl CollectiveEngine {
         Ok(())
     }
 
+    /// Knowledge Compiler bridge: consolidates verified handoff findings into
+    /// Orchestra Wiki (`agent_discoveries` / `failures`) without creating duplicate notes.
+    pub fn consolidate_handoff_to_wiki(
+        &self,
+        wiki: &mut crate::wiki::OrchestraWiki,
+        handoff: &StructuredHandoff,
+        now_ms: u64,
+    ) -> Result<Vec<crate::wiki::ConsolidationOutcome>, String> {
+        let mut outcomes = Vec::new();
+        if !handoff.findings.is_empty() {
+            let body = format!(
+                "Mission `{}` task `{}` findings:\n{}",
+                handoff.mission_id,
+                handoff.task_id,
+                handoff
+                    .findings
+                    .iter()
+                    .map(|f| format!("- {f}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            );
+            let status = if handoff.test_evidence.trim().len() >= 12 {
+                crate::wiki::VerificationStatus::Verified
+            } else {
+                crate::wiki::VerificationStatus::Corroborated
+            };
+            let out = wiki.compile_and_consolidate(
+                &handoff.objective,
+                "agent_discoveries",
+                &body,
+                90,
+                status,
+                "local_verified",
+                vec![crate::wiki::EvidenceCitation {
+                    source_uri: format!("mission://{}/{}", handoff.mission_id, handoff.task_id),
+                    supporting_passage: handoff.test_evidence.clone(),
+                    retrieved_ms: now_ms,
+                }],
+                now_ms,
+                7 * 86_400_000,
+            )?;
+            outcomes.push(out);
+        }
+        if !handoff.failed_approaches.is_empty() {
+            let body = format!(
+                "Failed approaches preserved for `{}`:\n{}",
+                handoff.objective,
+                handoff
+                    .failed_approaches
+                    .iter()
+                    .map(|f| format!("- {f}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            );
+            let out = wiki.compile_and_consolidate(
+                &format!("{} Failures", handoff.objective),
+                "failures",
+                &body,
+                85,
+                crate::wiki::VerificationStatus::Corroborated,
+                "local_verified",
+                vec![],
+                now_ms,
+                30 * 86_400_000,
+            )?;
+            outcomes.push(out);
+        }
+        Ok(outcomes)
+    }
+
     /// Skill 4: `broadcast-discovery` — records unverified observation and routes to affected tasks.
     pub fn broadcast_discovery(
         &mut self,
@@ -852,15 +922,22 @@ mod tests {
             status: "completed".into(),
             decisions: vec!["Keep MetricValue tagged".into()],
             findings: vec!["4/4 protocol tests pass".into()],
-            failed_approaches: vec![],
+            failed_approaches: vec!["org.json.JSONObject not mocked on JVM".into()],
             changed_files: vec!["crates/orchestra-protocol/src/lib.rs".into()],
             contracts: vec!["orchestra-protocol-v2.1".into()],
-            test_evidence: "4/4 PASS".into(),
+            test_evidence: "cargo test orchestra-protocol 6/6 PASS".into(),
             blockers: vec![],
             next_actions: vec!["Proceed to t2".into()],
         };
         assert!(eng.close_task(&handoff, false, 1060).is_err());
         eng.close_task(&handoff, true, 1070).unwrap();
+
+        // Consolidate verified handoff + failed approach into Orchestra Wiki
+        let mut wiki = crate::wiki::OrchestraWiki::open(&tmp.join("collective_wiki.db")).unwrap();
+        let wiki_out = eng.consolidate_handoff_to_wiki(&mut wiki, &handoff, 1075).unwrap();
+        assert_eq!(wiki_out.len(), 2);
+        assert!(wiki.get_page("inspect-protocol-schema").unwrap().is_some());
+        assert!(wiki.get_page("inspect-protocol-schema-failures").unwrap().is_some());
 
         // Now t2 opens and receives prior verified discovery!
         let ctx = eng.open_task("m1", "t2", "spec-b", 1080, 5000).unwrap();

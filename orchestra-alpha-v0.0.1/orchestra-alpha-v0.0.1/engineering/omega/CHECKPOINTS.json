@@ -72,7 +72,25 @@
     "android_so_after_bytes": 603440,
     "android_so_delta_pct": 1.12,
     "android_so_sha256": "5aef491762fb969a4cd621f9ae2fdd8aeddc78d902187786bf54886b4e867885",
-    "android_apk_sha256": "eca302f7f7dc6954817db0c85e27c16d6dcebbe6aeda1ab147939d417f369c23",
+    "android_apk_sha256": "1b925bd143351d7649eb54be98a989d1f338b622fde16e2c39c7a275bba6131d",
+    "hardened_llama_jni_so_sha256": "aace86fa8d2934eace2d8d3a7d3307060a5d78f7c22b4a915fe620bd0afaf05e",
+    "zipalign_16k_4": "PASS",
     "pixel10_post_audit_jni_selftest": "PASS (360 us, 0 crashes/ANRs, 0 sockets for UID 10516 with Wi-Fi enabled)"
+  },
+  "orchestra_wiki_and_obsidian_consolidation": {
+    "upstream_mit_commits": {
+      "obsidian_skills": "43d0e1faa2c671b07264cfd5e2406d6f5745eba5",
+      "defuddle": "aabdc3156a69a45a14fce20b9e4d6c6f571dfb0d",
+      "jsoncanvas": "d23f60b99a33ae194711658d0750dd1bf066eaaa",
+      "obsidian_api": "3dd534d82a0bba0cc383657c95d83fa351646d72"
+    },
+    "rust_core_tests": "276/276 PASS (0 warnings)",
+    "desktop_vitest": "195/195 PASS (25/25 suites, tsc 0 errors)",
+    "expanded_ultimate_harness_4tasks_qwen3b": {
+      "static_single": "3/4 (1805 tok, 107.3s, 2 verif fails)",
+      "structured_handoff": "2/4 (2248 tok, 127.1s, 4 verif fails)",
+      "collective_protocol": "2/4 (2975 tok, 159.1s, 4 verif fails)",
+      "wiki_assisted_collective": "4/4 (2217 tok, 106.8s, 1 verif fail)"
+    }
   }
 }

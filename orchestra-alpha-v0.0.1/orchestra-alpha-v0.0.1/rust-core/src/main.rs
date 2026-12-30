@@ -53,6 +53,7 @@ mod sandbox;
 mod scheduler;
 mod self_correct;
 mod sentinel;
+mod wiki;
 mod server;
 mod shield;
 mod shield_cli;

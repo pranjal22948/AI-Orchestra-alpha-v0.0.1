@@ -24,3 +24,9 @@
   - Fixed `INT-PROF-01`, `INT-COLL-01`, `INT-PROTO-01`, `INT-NET-01`, `INT-FFI-01`, `INT-TOOL-01`, `INT-CPP-01..04`, `INT-KT-01`.
   - Verified actual release builds: `orchestra-core --release` (`35.28 MiB` stripped, `2.61 ms` startup median, `7.45 MiB` RSS, `rust_core_release_enforces_integer_overflow_checks` PASS), ARM64 `liborchestra_core_android.so` (`603,440` B, `+1.12%`, 16 KiB ELF, `5aef4917...`), C++ UBSan PASS, `275/275` Rust Core + `6/6` protocol + `3/3` android-ffi + `4/4` network + `68/68` Android JVM PASS.
   - Installed & verified on physical Pixel 10 (`JNI_9_FUNC_SELFTEST` PASS `360 µs`, `0` sockets for UID `10516` even with Wi-Fi enabled).
+- **Final Production Consolidation (Post-`b7788fb`):**
+  - Rebuilt hardened ARM64 `liborchestra_llama_jni.so` (`47,248` B, 16 KiB ELF `0x4000`, SHA-256 `aace86fa...`) and packaged into zipaligned release APK (`1b925bd...`, `zipalign -c -P 16 4` PASS).
+  - Hardened remaining unchecked arithmetic in `graph_studio.rs` and `server.rs`.
+  - Acquired all 4 MIT Obsidian repos (`obsidian-skills`, `defuddle`, `jsoncanvas`, `obsidian-api`), implemented **Orchestra Wiki & Knowledge Compiler** (`rust-core/src/wiki.rs`) wired into `CollectiveEngine::consolidate_handoff_to_wiki`, and integrated **Defuddle** (`desktop-next/src/lib/utils/defuddle-extractor.ts`).
+  - Expanded 4-task × 4-mode Ultimate Harness benchmark (`qwen2.5-coder:3b`): **`wiki_assisted_collective` 4/4 (100%, 106.8 s, 1 fail)** vs `static_single` 3/4, `structured_handoff` 2/4, `collective_protocol` 2/4.
+  - **Blocked on USB Reconnection:** Pixel 10 was disconnected from ADB (`adb devices` empty) during this batch; reconnect Pixel 10 via USB to install APK `1b925bd...`, run sustained multi-token inference, live `iroh`/`Loro` pairing, on-device JARVIS voice, and (with owner consent) MuseDive.
