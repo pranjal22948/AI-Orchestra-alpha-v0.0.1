@@ -169,6 +169,69 @@ object OrchestraRustCore {
 
     fun isNativeLoaded(): Boolean = nativeLoaded
 
+    /**
+     * Exercises all 9 native ARM64 Rust JNI entrypoints with synthetic test fixtures
+     * (never touches personal chats or credentials) and returns a summary map.
+     */
+    fun runPhysicalJniSelfTest(): Map<String, Any> {
+        val t0 = System.nanoTime()
+        if (!nativeLoaded) {
+            return mapOf("ok" to false, "native_loaded" to false, "reason" to "UnsatisfiedLinkError")
+        }
+        val initRes = nativeInitCore("{\"privacy_mode\":\"STRICT_OFFLINE\",\"batch_interval_ms\":20}")
+        val capsRes = nativeGetCapabilities()
+        val modeRes = nativeSetPrivacyMode("STRICT_OFFLINE")
+        val blockedReq = MissionRequestDto(
+            requestId = "px10-selftest-blocked",
+            objective = "remote ping",
+            executionMode = ExecutionMode.DESKTOP_ASSISTED,
+            requiresRemote = true,
+        ).toJson()
+        val blockedRes = nativeSubmitRequest(blockedReq, 1000L)
+        val localReq = MissionRequestDto(
+            requestId = "px10-selftest-local",
+            objective = "reflex check",
+            executionMode = ExecutionMode.STRICT_OFFLINE,
+            requestedTier = ExecutionTier.TIER0_REFLEX,
+        ).toJson()
+        val localRes = nativeSubmitRequest(localReq, 1010L)
+        val cancelRes = nativeCancelRequest("px10-selftest-local", "selftest_cancel", 1015L)
+        val memRecRes = nativeRecordMemory(
+            "px10-selftest-key",
+            "synthetic test fixture",
+            "selftest",
+            "procedural_trusted",
+            1020L,
+        )
+        val memQueryRes = nativeQueryMemory("synthetic test", 4)
+        val resSnap = nativeGetResourceStatus(2000L, 11544L, 33.2f, 45, 1025L)
+        val drained = nativeDrainUiEvents(1050L, true)
+        val elapsedUs = (System.nanoTime() - t0) / 1000L
+
+        val allOk = initRes.contains("\"protocol_version\":\"2.1.0\"") &&
+            capsRes.contains("\"target_arch\":\"aarch64\"") &&
+            modeRes.contains("\"ok\":true") &&
+            blockedRes.contains("PRIVACY_MODE_BLOCKED") &&
+            localRes.contains("\"ok\":true") &&
+            cancelRes.contains("\"was_active\":true") &&
+            memRecRes.contains("\"trust\":\"untrusted_external\"") &&
+            memQueryRes.contains("px10-selftest-key") &&
+            resSnap.contains("\"status\":\"unavailable\"") &&
+            drained.startsWith("[")
+
+        return mapOf(
+            "ok" to allOk,
+            "native_loaded" to true,
+            "elapsed_us" to elapsedUs,
+            "jni_functions_tested" to 9,
+            "arch_aarch64" to capsRes.contains("\"target_arch\":\"aarch64\""),
+            "privacy_blocked" to blockedRes.contains("PRIVACY_MODE_BLOCKED"),
+            "cancel_ok" to cancelRes.contains("\"was_active\":true"),
+            "trust_clamped" to memRecRes.contains("\"trust\":\"untrusted_external\""),
+            "unavailable_vram" to resSnap.contains("\"status\":\"unavailable\""),
+        )
+    }
+
     @JvmStatic
     private external fun nativeInitCore(configJson: String): String
 

@@ -79,6 +79,10 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         OrchestraNotifications.ensureChannels(this)
         OrchestraRustCore.initCore(ExecutionMode.STRICT_OFFLINE)
+        if (intent?.getBooleanExtra("orchestra_jni_selftest", false) == true) {
+            val res = OrchestraRustCore.runPhysicalJniSelfTest()
+            android.util.Log.i("OrchestraRustSelfTest", "JNI_9_FUNC_SELFTEST=$res")
+        }
         sharedTextState.value = extractSharedText(intent)
         setContent {
             val context = LocalContext.current

@@ -1,15 +1,12 @@
-# Project Omega — Next Session Handoff (Post-Live 3B Singularity PASS & Agent-Reach Scout)
+# Project Omega — Next Session Handoff (Post-Physical Pixel 10 Rust JNI Verification)
 
-- **Durable Workspace:** `/home/rd/.gemini/antigravity/scratch/orchestra-work/orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1` (`orchestra-2.0-stabilization`, `orchestra-2.0-dev` @ `a8ffa53` untouched).
-- **Local Models Installed:** `qwen2.5-coder:3b` (`1.9 GB`, Qwen Research License, `2.2 GB` RAM — **PASSED live Singularity coding mission on Attempt 1 in 18.87s**), `qwen2.5-coder:1.5b` (`986 MB`, Apache-2.0), `qwen3.5:latest` (`6.6 GB`).
-- **Verified Baselines (`539` passing: `537` deterministic + `2` live PASS, `0` warnings, `rustc 1.89.0`):**
-  - `rust-core`: **`272/272` deterministic PASS** + **`1/1` live 3B Singularity PASS** (`ALL_PASS`, attempt 1) + **`1/1` live Web Intel & Agent-Reach GitHub Scout PASS** (`rust-lang.org` 3,565 chars + `docs.rs` 1,905 chars + `Panniantong/Agent-Reach` MIT / 131k stars).
-  - `crates/`: **`7/7` PASS** (`orchestra-protocol` 4/4, `orchestra-ffi-android` 1/1 + `596,784` B ARM64 `.so`, `orchestra-network` 2/2).
-  - `desktop-next`: **`191/191` Vitest** + **`tsc --noEmit` 0 errors**.
-  - `mobile-android`: **`67/67` JVM** + **`lintRelease --offline` 0 errors** + **`23,008,064` B APK** (8/8 Orchestra `.so` SHA-256 verified).
-- **Audited Completion Matrix (15-track denominator):** Overall **`73.8%`** | Software **`79.8%`** | Intelligence **`76.0%`** | Physical Hardware **`0.0%`**.
-- **Exact Next Implementation Steps:**
-  1. Authorize minimal ~`189 MB` offline JARVIS speech weights (`sherpa-onnx-moonshine-tiny-en-int8` ~105 MB + `silero_vad.onnx` 1.8 MB + `kokoro-int8-en-v0_19` ~82 MB) for recorded-audio offline voice verification.
-  2. Test an independently maintained external read-only MCP server over `rmcp 3.17.1` and wire Wasmtime 40.0.4 WASI Code Mode component execution.
-  3. Run live held-out multi-task static vs collective benchmark using `qwen2.5-coder:3b` (`8.3 GiB` RAM safe).
-  4. Execute physical Pixel 10 & RTX 5090 hardware acceptance when connected.
+- **Physical Pixel 10 (`58051FDCR00A4Z`, Android 17 / SDK 37, `DP21.261204.009`) VERIFIED:**
+  - Installed 16 KiB-aligned (`0x4000`) `app-release.apk` (`23,008,064` B, `adb install -r`, all app data preserved).
+  - `liborchestra_core_android.so` (`596,784` B, SHA-256 `5e8a149f...`) loaded cleanly by `nativeloader: ok` and **passed ALL 9 native ARM64 Rust JNI functions in `358 µs`** (`arch_aarch64=true`, `privacy_blocked=true`, `cancel_ok=true`, `trust_clamped=true`, `unavailable_vram=true`).
+  - Cold start: **`195 ms`**, warm resume: **`40 ms`**, `TOTAL PSS: 106.7 MiB`, `Native Heap: 8.4 MiB`, `0` crashes/ANRs.
+- **Threadwall Mission Control:** Acquired `carlosrudriguez/threadwall` (`fb70da84eb`, MIT) and adapted pure TypeScript 7-lane authoritative board model into `desktop-next/src/lib/threadwall_board.ts` (`193/193` Vitest PASS + `tsc` 0 errors).
+- **Audited Completion Matrix (15-track denominator):** Overall **`77.2%`** | Software **`81.2%`** | Intelligence **`76.0%`** | Physical Hardware **`31.0%`** (up from `0.0%`!).
+- **Exact Next Steps:**
+  1. Owner interactive Pixel 10 tests: toggle Airplane Mode to verify zero network activity under `STRICT_OFFLINE`; manually enable `OrchestraAccessibilityService` in Settings for live MuseDive non-sensitive screen test; test live phone-to-laptop `iroh` QUIC pairing.
+  2. Download and verify exact hashes for the authorized ~`189 MB` offline JARVIS speech stack (`moonshine-tiny-en-int8` + `silero_vad` + `kokoro-int8`) and test with recorded audio on desktop & Pixel 10.
+  3. Test an independently maintained external read-only MCP server over `rmcp 3.17.1` + Wasmtime 40.0.4 WASI Code Mode + multi-task live `qwen2.5-coder:3b` collective benchmark.
