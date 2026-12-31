@@ -1128,6 +1128,15 @@ pub fn dispatch_omega_cli(args: &[String]) -> Result<Value, String> {
             tool_execute_plan(&state_dir, plan_json)
         }
         "tool-stats" => tool_stats(&state_dir),
+        "chat-turn" => {
+            let req_json = args
+                .get(1)
+                .ok_or("usage: omega chat-turn <chat_turn_request_json>")?;
+            let req: crate::omega_chat::ChatTurnRequest =
+                serde_json::from_str(req_json).map_err(|e| format!("parse chat-turn JSON: {e}"))?;
+            let resp = crate::omega_chat::execute_chat_turn(&state_dir, &req)?;
+            serde_json::to_value(resp).map_err(|e| format!("encode chat-turn response: {e}"))
+        }
         other => Err(format!("Unknown omega subcommand '{other}'")),
     }
 }

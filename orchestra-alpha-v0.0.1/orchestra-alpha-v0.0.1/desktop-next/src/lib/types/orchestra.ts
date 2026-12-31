@@ -19,6 +19,21 @@ export type RoutingMode =
   | 'cloud_only'
   | 'cloud_supervised';
 
+export interface ChatToolCallRecord {
+  tool: string;
+  status: string;
+  detail: string;
+  duration_ms?: number;
+}
+
+export interface ChatSourceCitation {
+  title: string;
+  url: string;
+  snippet?: string;
+  provider?: string;
+  verified?: boolean;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -30,6 +45,19 @@ export interface ChatMessage {
   tokensUsed?: number | null;
   verification?: string;
   shieldEffect?: string | null;
+  intent?: string;
+  tokenBudget?: number;
+  truncated?: boolean;
+  toolCalls?: ChatToolCallRecord[];
+  sources?: ChatSourceCitation[];
+  admission?: {
+    admitted?: boolean;
+    workload_class?: string;
+    available_ram_mib?: number;
+    required_floor_mib?: number;
+    reason?: string;
+  };
+  memoriesUsed?: string[];
 }
 
 export interface Conversation {

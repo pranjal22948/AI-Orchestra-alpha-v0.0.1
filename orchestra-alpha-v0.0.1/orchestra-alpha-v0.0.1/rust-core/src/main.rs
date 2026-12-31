@@ -42,6 +42,7 @@ mod mission;
 mod nvml;
 mod ollama;
 mod omega_api;
+mod omega_chat;
 mod omega_slice;
 mod openclaw;
 mod optimizer;

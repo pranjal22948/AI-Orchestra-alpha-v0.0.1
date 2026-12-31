@@ -27,7 +27,7 @@ use process_control::{
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -65,6 +65,20 @@ struct ChatResponse {
     shield_effect: Option<String>,
     request_id: String,
     conversation_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    intent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    token_budget: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    truncated: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool_calls: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sources: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    admission: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    memories_used: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1708,6 +1722,7 @@ fn persist_chat_response_if_settled(
     let _ = append_chat_history_jsonl(&resolve_data_dir(), &rec);
 }
 
+#[allow(dead_code)]
 fn drain_bounded_stderr<R: Read>(mut stderr: R, cap_bytes: usize) -> String {
     let mut collected = Vec::new();
     let mut buf = [0u8; 4096];
@@ -1738,6 +1753,7 @@ async fn submit_chat(
     profile: String,
     request_id: Option<String>,
     conversation_id: Option<String>,
+    history: Option<Vec<serde_json::Value>>,
 ) -> Result<ChatResponse, String> {
     if prompt.len() > 32 * 1024 {
         return Err("prompt exceeds 32 KiB safety bound".into());
@@ -1751,248 +1767,140 @@ async fn submit_chat(
             .filter(|s| !s.is_empty())
             .map(|s| s.chars().take(128).collect::<String>());
         let started = std::time::Instant::now();
-        let is_local_stream = routing_mode == "local_only" || routing_mode == "local_first";
+        let url = resolve_loopback_ollama_url();
+        let strict_offline = routing_mode == "local_only"
+            || std::env::var("ORCHESTRA_STRICT_OFFLINE")
+                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                .unwrap_or(false);
+
+        let chat_req_payload = serde_json::json!({
+            "prompt": prompt.trim(),
+            "routing_mode": routing_mode.trim(),
+            "model": model.trim(),
+            "profile": profile.trim(),
+            "ollama_url": url,
+            "strict_offline": strict_offline,
+            "history": history.unwrap_or_default(),
+        });
+        let req_str = serde_json::to_string(&chat_req_payload)
+            .map_err(|e| format!("encode chat-turn request: {e}"))?;
+
         let mut cmd = core_command();
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        cmd.args(["omega", "chat-turn", &req_str]);
 
-        if is_local_stream {
-            let url = resolve_loopback_ollama_url();
-            let audit_path = resolve_audit_path();
-            if let Some(parent) = audit_path.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            cmd.args([
-                "ollama-stream",
-                model.trim(),
-                prompt.trim(),
-                "--url",
-                &url,
-                "--num-ctx",
-                "2048",
-                "--num-predict",
-                "256",
-                "--audit",
-                &audit_path.to_string_lossy(),
-            ]);
-        } else {
-            cmd.args(["governor-run", prompt.trim(), "--profile", profile.trim()]);
-        }
-
-        let mut child = cmd
+        let child = cmd
             .spawn()
-            .map_err(|e| format!("failed to spawn orchestra-core: {e}"))?;
+            .map_err(|e| format!("failed to spawn orchestra-core omega chat-turn: {e}"))?;
         let pid = child.id();
         let guard = ActiveRequestGuard::register(&requests, req_id.clone(), pid);
-
-        if is_local_stream {
-            let mut final_env: Option<serde_json::Value> = None;
-            let mut streamed_text = String::new();
-            let stdout = child.stdout.take();
-            let stderr = child.stderr.take();
-
-            let stderr_text = std::thread::scope(|s| {
-                let stderr_handle = s.spawn(move || match stderr {
-                    Some(err_pipe) => drain_bounded_stderr(err_pipe, 64 * 1024),
-                    None => String::new(),
-                });
-
-                if let Some(out_pipe) = stdout {
-                    let reader = BufReader::new(out_pipe);
-                    for line_res in reader.lines() {
-                        let Ok(line) = line_res else { break };
-                        if let Ok(ev) = serde_json::from_str::<serde_json::Value>(&line) {
-                            match ev["type"].as_str() {
-                                Some("delta") => {
-                                    if let Some(txt) = ev["text"].as_str() {
-                                        streamed_text.push_str(txt);
-                                        let _ = window.emit(
-                                            "chat-token",
-                                            serde_json::json!({
-                                                "requestId": req_id,
-                                                "conversationId": conv_id,
-                                                "text": txt
-                                            }),
-                                        );
-                                    }
-                                }
-                                Some("done") => {
-                                    final_env = Some(ev["envelope"].clone());
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
-                }
-
-                stderr_handle.join().unwrap_or_default()
-            });
-
-            let exit_status = child.wait().ok();
-            let still_registered = guard.disarm();
-            let was_cancelled = !still_registered
-                || final_env
-                    .as_ref()
-                    .and_then(|v| v["status"].as_str())
-                    .map(|s| s == "cancelled")
-                    .unwrap_or(false);
-
-            let resp = if let Some(v) = final_env {
-                let raw_status = v["status"].as_str().unwrap_or("completed");
-                let status = if was_cancelled {
-                    "cancelled".to_string()
-                } else {
-                    raw_status.to_string()
-                };
-                let answer = v["answer"]
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(&streamed_text)
-                    .to_string();
-                ChatResponse {
-                    status,
-                    answer,
-                    backend: v["plan"]["execution"]["mode"]
-                        .as_str()
-                        .unwrap_or("local_ollama_stream")
-                        .to_string(),
-                    duration_ms: started.elapsed().as_millis() as u64,
-                    tokens_used: v["ollama"]["eval_count"].as_u64(),
-                    verification: v["verification"]["method"]
-                        .as_str()
-                        .map(|m| {
-                            let ok = v["verification"]["verified"].as_bool().unwrap_or(false);
-                            format!("{} ({m})", if ok { "verified" } else { "unverified" })
-                        })
-                        .unwrap_or_else(|| "unverified (unverified-local-llm)".into()),
-                    shield_effect: v["shield_decision"]["effect"].as_str().map(String::from),
-                    request_id: req_id,
-                    conversation_id: conv_id,
-                }
-            } else {
-                let exit_ok = exit_status.map(|s| s.success()).unwrap_or(false);
-                let status = if was_cancelled {
-                    "cancelled".to_string()
-                } else if exit_ok {
-                    "completed".to_string()
-                } else {
-                    "error".to_string()
-                };
-                let answer = if !streamed_text.is_empty() {
-                    if !was_cancelled && !exit_ok && !stderr_text.is_empty() {
-                        format!("{streamed_text}\n\n[stderr: {stderr_text}]")
-                    } else {
-                        streamed_text
-                    }
-                } else if !stderr_text.is_empty() && !was_cancelled {
-                    stderr_text
-                } else if was_cancelled {
-                    "Generation stopped by user.".into()
-                } else {
-                    "Local stream unavailable or exited without output.".into()
-                };
-                ChatResponse {
-                    status,
-                    answer,
-                    backend: format!("local_ollama_stream:{model}"),
-                    duration_ms: started.elapsed().as_millis() as u64,
-                    tokens_used: None,
-                    verification: if was_cancelled {
-                        "unverified (cancelled mid-stream)".into()
-                    } else {
-                        "not performed".into()
-                    },
-                    shield_effect: None,
-                    request_id: req_id,
-                    conversation_id: conv_id,
-                }
-            };
-
-            persist_chat_response_if_settled(
-                &resp,
-                prompt.trim(),
-                &routing_mode,
-                model.trim(),
-                profile.trim(),
-            );
-            return Ok(resp);
-        }
-
         let out = child
             .wait_with_output()
-            .map_err(|e| format!("failed to wait on orchestra-core: {e}"))?;
+            .map_err(|e| format!("orchestra-core omega chat-turn failed: {e}"))?;
         let still_registered = guard.disarm();
         let was_cancelled = !still_registered;
 
-        if out.stdout.is_empty() {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if was_cancelled {
             let resp = ChatResponse {
-                status: if was_cancelled { "cancelled" } else { "error" }.into(),
-                answer: if was_cancelled {
-                    "Generation stopped by user.".into()
-                } else if stderr.is_empty() {
-                    "Backend returned no output or was cancelled.".into()
-                } else {
-                    stderr
-                },
-                backend: routing_mode.clone(),
+                status: "cancelled".into(),
+                answer: "Generation stopped by user.".into(),
+                backend: "omega_chat_cancelled".into(),
                 duration_ms: started.elapsed().as_millis() as u64,
-                tokens_used: None,
-                verification: "not performed".into(),
+                tokens_used: Some(0),
+                verification: "unverified (cancelled)".into(),
                 shield_effect: None,
                 request_id: req_id,
                 conversation_id: conv_id,
+                intent: None,
+                token_budget: None,
+                truncated: Some(false),
+                tool_calls: None,
+                sources: None,
+                admission: None,
+                memories_used: None,
             };
-            persist_chat_response_if_settled(
-                &resp,
-                prompt.trim(),
-                &routing_mode,
-                model.trim(),
-                profile.trim(),
-            );
             return Ok(resp);
         }
 
-        let v: serde_json::Value =
-            serde_json::from_slice(&out.stdout).map_err(|e| format!("invalid core JSON: {e}"))?;
-        let answer = v["answer"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .or_else(|| v["reason"].as_str())
-            .unwrap_or("")
-            .to_string();
-        let backend = v["plan"]["execution"]["mode"]
-            .as_str()
-            .unwrap_or("unknown")
-            .to_string();
-        let status = if was_cancelled {
-            "cancelled".to_string()
-        } else {
-            v["status"].as_str().unwrap_or("error").to_string()
-        };
-        let tokens_used = if backend == "deterministic_zero_llm"
-            || status == "blocked"
-            || status == "refused_runtime_unavailable"
-        {
-            Some(0)
-        } else {
-            v["ollama"]["eval_count"].as_u64()
-        };
+        if !out.status.success() {
+            let stderr_txt = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let resp = ChatResponse {
+                status: "error".into(),
+                answer: if stderr_txt.is_empty() {
+                    "Orchestra chat-turn exited with an error.".into()
+                } else {
+                    stderr_txt
+                },
+                backend: "omega_chat_error".into(),
+                duration_ms: started.elapsed().as_millis() as u64,
+                tokens_used: None,
+                verification: "unverified (execution error)".into(),
+                shield_effect: None,
+                request_id: req_id,
+                conversation_id: conv_id,
+                intent: None,
+                token_budget: None,
+                truncated: Some(false),
+                tool_calls: None,
+                sources: None,
+                admission: None,
+                memories_used: None,
+            };
+            return Ok(resp);
+        }
+
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout)
+            .map_err(|e| format!("invalid omega chat-turn JSON: {e}"))?;
+        let answer = v["answer"].as_str().unwrap_or("").to_string();
+        if !answer.is_empty() {
+            let _ = window.emit(
+                "chat-token",
+                serde_json::json!({
+                    "requestId": req_id,
+                    "conversationId": conv_id,
+                    "text": answer
+                }),
+            );
+        }
+        let memories_used: Option<Vec<String>> = v["memories_used"].as_array().map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        });
         let resp = ChatResponse {
-            status,
+            status: v["status"].as_str().unwrap_or("completed").to_string(),
             answer,
-            backend,
-            duration_ms: started.elapsed().as_millis() as u64,
-            tokens_used,
-            verification: v["verification"]["method"]
+            backend: v["backend"].as_str().unwrap_or("omega_chat").to_string(),
+            duration_ms: v["duration_ms"]
+                .as_u64()
+                .unwrap_or_else(|| started.elapsed().as_millis() as u64),
+            tokens_used: v["tokens_used"].as_u64(),
+            verification: v["verification"]
                 .as_str()
-                .map(|m| {
-                    let ok = v["verification"]["verified"].as_bool().unwrap_or(false);
-                    format!("{} ({m})", if ok { "verified" } else { "unverified" })
-                })
-                .unwrap_or_else(|| "unverified".into()),
-            shield_effect: v["shield_decision"]["effect"].as_str().map(String::from),
+                .unwrap_or("unverified")
+                .to_string(),
+            shield_effect: v["shield_effect"].as_str().map(String::from),
             request_id: req_id,
             conversation_id: conv_id,
+            intent: v["intent"].as_str().map(String::from),
+            token_budget: v["token_budget"].as_u64().map(|n| n as u32),
+            truncated: v["truncated"].as_bool(),
+            tool_calls: if v["tool_calls"].is_array() {
+                Some(v["tool_calls"].clone())
+            } else {
+                None
+            },
+            sources: if v["sources"].is_array() {
+                Some(v["sources"].clone())
+            } else {
+                None
+            },
+            admission: if v["admission"].is_object() {
+                Some(v["admission"].clone())
+            } else {
+                None
+            },
+            memories_used,
         };
         persist_chat_response_if_settled(
             &resp,
@@ -2004,7 +1912,7 @@ async fn submit_chat(
         Ok(resp)
     })
     .await
-    .map_err(|e| format!("submit_chat task failed: {e}"))?
+    .map_err(|e| format!("chat task failed: {e}"))?
 }
 
 #[tauri::command]

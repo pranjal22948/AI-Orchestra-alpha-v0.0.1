@@ -30,6 +30,19 @@ export interface ChatResponse {
   shieldEffect: string | null;
   requestId?: string;
   conversationId?: string | null;
+  intent?: string;
+  tokenBudget?: number;
+  truncated?: boolean;
+  toolCalls?: Array<{ tool: string; status: string; detail: string; duration_ms?: number }>;
+  sources?: Array<{ title: string; url: string; snippet?: string; provider?: string; verified?: boolean }>;
+  admission?: {
+    admitted?: boolean;
+    workload_class?: string;
+    available_ram_mib?: number;
+    required_floor_mib?: number;
+    reason?: string;
+  };
+  memoriesUsed?: string[];
 }
 
 export interface CancelRequestResult {
@@ -76,7 +89,11 @@ export async function submitChat(
   routingMode: RoutingMode,
   model: string,
   profile: string,
-  options?: { requestId?: string; conversationId?: string }
+  options?: {
+    requestId?: string;
+    conversationId?: string;
+    history?: Array<{ role: string; content: string }>;
+  }
 ): Promise<ChatResponse> {
   if (isTauri()) {
     return tauriInvoke<ChatResponse>('submit_chat', {
@@ -85,7 +102,8 @@ export async function submitChat(
       model,
       profile,
       ...(options?.requestId ? { requestId: options.requestId } : {}),
-      ...(options?.conversationId ? { conversationId: options.conversationId } : {})
+      ...(options?.conversationId ? { conversationId: options.conversationId } : {}),
+      ...(options?.history ? { history: options.history } : {})
     });
   }
   // Honest deterministic preview fallback when running standalone in Vite/browser without Tauri IPC.

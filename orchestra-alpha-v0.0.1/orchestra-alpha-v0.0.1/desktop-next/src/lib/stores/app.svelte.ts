@@ -45,6 +45,24 @@ const DEFAULT_CONVERSATIONS: Conversation[] = [
 ];
 
 export type MotionMode = 'full' | 'balanced' | 'reduced' | 'off';
+export type UiMode = 'simple' | 'professional' | 'engineering';
+
+function loadInitialUiMode(): UiMode {
+  if (typeof localStorage !== 'undefined') {
+    const saved = localStorage.getItem('orchestra.uiMode');
+    if (saved === 'simple' || saved === 'professional' || saved === 'engineering') {
+      return saved;
+    }
+  }
+  return 'simple';
+}
+
+function loadFirstRunDone(): boolean {
+  if (typeof localStorage !== 'undefined') {
+    return localStorage.getItem('orchestra.firstRunDone') === '1';
+  }
+  return true;
+}
 
 function loadInitialMotion(): MotionMode {
   if (typeof localStorage !== 'undefined') {
@@ -138,7 +156,9 @@ export function createAppStore() {
   const initialTheme = loadInitialTheme();
   applyThemeToDocument(initialTheme);
 
-  let workspace = $state<WorkspaceId>('home');
+  let workspace = $state<WorkspaceId>('chat');
+  let uiMode = $state<UiMode>(loadInitialUiMode());
+  let firstRunDone = $state<boolean>(loadFirstRunDone());
   let theme = $state<ThemeMode>(initialTheme);
   let motionMode = $state<MotionMode>(loadInitialMotion());
   let paletteOpen = $state(false);
@@ -199,6 +219,32 @@ export function createAppStore() {
     },
     set workspace(v: WorkspaceId) {
       workspace = v;
+    },
+    get uiMode() {
+      return uiMode;
+    },
+    setUiMode(mode: UiMode) {
+      uiMode = mode;
+      if (typeof localStorage !== 'undefined') {
+        try {
+          localStorage.setItem('orchestra.uiMode', mode);
+        } catch {
+          // ignore
+        }
+      }
+    },
+    get firstRunDone() {
+      return firstRunDone;
+    },
+    completeFirstRun() {
+      firstRunDone = true;
+      if (typeof localStorage !== 'undefined') {
+        try {
+          localStorage.setItem('orchestra.firstRunDone', '1');
+        } catch {
+          // ignore
+        }
+      }
     },
     get theme() {
       return theme;

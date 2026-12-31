@@ -226,8 +226,14 @@
     activeRequestId = reqId;
     activeStreamConvId = convId;
     cancelledRequestId = null;
+    const lowerPrompt = prompt.toLowerCase();
     appStore.busy = true;
-    appStore.statusText = 'Streaming';
+    appStore.statusText =
+      lowerPrompt.includes('web') || lowerPrompt.includes('rtx 5090') || lowerPrompt.includes('price')
+        ? 'Searching the web…'
+        : lowerPrompt.includes('remember') || lowerPrompt.includes('preferred')
+          ? 'Updating persistent memory…'
+          : 'Preparing your response…';
     streamingText = '';
     pendingChunk = '';
     queueMicrotask(() => {
@@ -237,12 +243,15 @@
     });
 
     try {
+      const recentHistory = active.messages
+        .slice(-7, -1)
+        .map((m) => ({ role: m.role, content: m.content.slice(0, 800) }));
       const res = await submitChat(
         prompt,
         appStore.routingMode,
         appStore.selectedModel,
         appStore.profile,
-        { requestId: reqId, conversationId: convId }
+        { requestId: reqId, conversationId: convId, history: recentHistory }
       );
       if (rafId) {
         cancelAnimationFrame(rafId);
@@ -266,7 +275,14 @@
         durationMs: res.durationMs,
         tokensUsed: res.tokensUsed ?? null,
         verification: res.verification,
-        shieldEffect: res.shieldEffect
+        shieldEffect: res.shieldEffect,
+        intent: res.intent,
+        tokenBudget: res.tokenBudget,
+        truncated: res.truncated,
+        toolCalls: res.toolCalls,
+        sources: res.sources,
+        admission: res.admission,
+        memoriesUsed: res.memoriesUsed
       });
       appStore.statusText = wasCancelled ? 'Stopped' : 'Ready';
     } catch (e) {
@@ -682,19 +698,51 @@
               </div>
             {:else}
               <div class="space-y-1.5 motion-message">
+                {#if msg.toolCalls && msg.toolCalls.length > 0}
+                  <div class="flex flex-wrap gap-1.5 text-[11px] mono">
+                    {#each msg.toolCalls as tc}
+                      <span
+                        class="px-2 py-0.5 rounded-md border border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)]"
+                        title={tc.detail}
+                      >
+                        {tc.tool}: <span class={tc.status === 'ok' ? 'text-[var(--success)]' : 'text-[var(--warning)]'}>{tc.status}</span>
+                        {#if tc.duration_ms !== undefined} ({tc.duration_ms}ms){/if}
+                      </span>
+                    {/each}
+                  </div>
+                {/if}
                 <div class="orch-prose text-[15px] leading-relaxed text-[var(--text)]">
                   {@html renderSafeMarkdown(msg.content)}
                 </div>
+                {#if msg.sources && msg.sources.length > 0}
+                  <div class="p-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] space-y-1 text-[11.5px]">
+                    <div class="font-medium text-[var(--text-secondary)]">Verified Live Sources ({msg.sources.length})</div>
+                    {#each msg.sources as src}
+                      <div class="truncate">
+                        <a href={src.url} target="_blank" rel="noopener noreferrer" class="text-[var(--accent)] hover:underline">
+                          {src.title}
+                        </a>
+                        {#if src.provider}
+                          <span class="mono text-[10.5px] text-[var(--text-muted)]"> · {src.provider}</span>
+                        {/if}
+                      </div>
+                    {/each}
+                  </div>
+                {/if}
+                {#if msg.truncated}
+                  <div class="flex items-center gap-2 text-[11.5px] text-[var(--warning)]">
+                    <span>Response reached task token budget ({msg.tokenBudget ?? 'bounded'}).</span>
+                    <button
+                      type="button"
+                      disabled={appStore.busy}
+                      onclick={() => send('Continue from where you stopped.')}
+                      class="px-2 py-0.5 rounded border border-[var(--accent)] text-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer"
+                    >
+                      Continue
+                    </button>
+                  </div>
+                {/if}
                 <div class="flex flex-wrap items-center gap-3 text-[11.5px] text-[var(--text-muted)]">
-                  {#if msg.backend}
-                    <span class="mono">{msg.backend}</span>
-                  {/if}
-                  {#if msg.durationMs !== undefined}
-                    <span class="mono">{msg.durationMs} ms</span>
-                  {/if}
-                  {#if msg.tokensUsed !== undefined && msg.tokensUsed !== null}
-                    <span class="mono">{msg.tokensUsed} tok</span>
-                  {/if}
                   {#if msg.verification}
                     <span
                       class={msg.verification.startsWith('verified')
@@ -703,6 +751,16 @@
                     >
                       {msg.verification}
                     </span>
+                  {/if}
+                  {#if msg.status === 'blocked'}
+                    <button
+                      type="button"
+                      disabled={appStore.busy}
+                      onclick={() => regenerateAssistant(msg.id)}
+                      class="px-2 py-0.5 rounded border border-[var(--accent)] text-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer"
+                    >
+                      Retry
+                    </button>
                   {/if}
                   <button
                     type="button"

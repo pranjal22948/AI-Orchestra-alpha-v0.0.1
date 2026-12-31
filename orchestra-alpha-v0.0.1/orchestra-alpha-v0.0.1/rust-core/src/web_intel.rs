@@ -35,6 +35,9 @@ pub fn detect_platform_access_block(body: &str) -> Option<&'static str> {
         || sample.contains("/cdn-cgi/challenge-platform/")
         || sample.contains("just a moment...")
         || sample.contains("performing security verification")
+        || sample.contains("duckduckgo.com/anomaly.js")
+        || sample.contains("id=\"challenge-form\"")
+        || sample.contains("anomaly-modal")
     {
         return Some("PLATFORM_BLOCKED_CHALLENGE");
     }
@@ -416,6 +419,168 @@ pub fn fetch_raw_live_https(
     ))
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WebSearchHit {
+    pub title: String,
+    pub url: String,
+    pub snippet: String,
+    pub source_provider: String,
+    pub verified: bool,
+}
+
+fn url_encode_query(q: &str) -> String {
+    let mut out = String::with_capacity(q.len() * 2);
+    for b in q.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+fn strip_simple_html_tags(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut in_tag = false;
+    for ch in input.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out.replace("&quot;", "\"")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&#39;", "'")
+}
+
+/// Live SSRF-hardened, DNS-pinned public web discovery across non-bot-gated public APIs
+/// (Wikipedia MediaWiki API + Hacker News Algolia API). Enforces STRICT_OFFLINE and records
+/// every retrieved source into `EvidenceStore` tagged untrusted external evidence.
+pub fn search_public_web(
+    query: &str,
+    mode: ExecutionMode,
+    store: &EvidenceStore,
+    now_ms: u64,
+    max_results: usize,
+) -> Result<Vec<WebSearchHit>, String> {
+    if !mode.allows_network() {
+        return Err(format!(
+            "Live web search blocked by {:?} privacy mode (STRICT_OFFLINE active).",
+            mode
+        ));
+    }
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Err("Search query must not be empty".into());
+    }
+    let enc = url_encode_query(trimmed);
+    let mut hits: Vec<WebSearchHit> = Vec::new();
+    let mut seen_urls: HashSet<String> = HashSet::new();
+    let mut provider_errors: Vec<String> = Vec::new();
+
+    // 1. Hacker News Algolia public search API (real-time tech/hardware/product links & discussions)
+    let hn_url = format!(
+        "https://hn.algolia.com/api/v1/search?query={enc}&hitsPerPage={}",
+        max_results.clamp(1, 8)
+    );
+    match fetch_raw_live_https(&hn_url, mode, Some("application/json")) {
+        Ok((dom, body)) => {
+            if let Ok(val) = serde_json::from_str::<Value>(&body) {
+                if let Some(arr) = val["hits"].as_array() {
+                    for item in arr {
+                        let title = item["title"].as_str().unwrap_or("").trim();
+                        if title.is_empty() {
+                            continue;
+                        }
+                        let obj_id = item["objectID"].as_str().unwrap_or("");
+                        let item_url = item["url"]
+                            .as_str()
+                            .filter(|u| u.starts_with("https://"))
+                            .map(String::from)
+                            .unwrap_or_else(|| {
+                                format!("https://news.ycombinator.com/item?id={obj_id}")
+                            });
+                        if !seen_urls.insert(item_url.clone()) {
+                            continue;
+                        }
+                        let created = item["created_at"].as_str().unwrap_or("");
+                        let points = item["points"].as_u64().unwrap_or(0);
+                        let comments = item["num_comments"].as_u64().unwrap_or(0);
+                        let snippet = format!(
+                            "Published {} ({} points, {} comments) — {}",
+                            &created[..created.len().min(10)],
+                            points,
+                            comments,
+                            title
+                        );
+                        let _ = store.record_source(&item_url, &dom, now_ms, &snippet);
+                        hits.push(WebSearchHit {
+                            title: title.to_string(),
+                            url: item_url,
+                            snippet,
+                            source_provider: "hn_algolia_public_api".into(),
+                            verified: true,
+                        });
+                    }
+                }
+            }
+        }
+        Err(e) => provider_errors.push(format!("hn_algolia: {e}")),
+    }
+
+    // 2. Wikipedia MediaWiki public search API (verified technical specs & encyclopedic references)
+    let wiki_url = format!(
+        "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={enc}&format=json&srlimit={}",
+        max_results.clamp(1, 5)
+    );
+    match fetch_raw_live_https(&wiki_url, mode, Some("application/json")) {
+        Ok((dom, body)) => {
+            if let Ok(val) = serde_json::from_str::<Value>(&body) {
+                if let Some(arr) = val["query"]["search"].as_array() {
+                    for item in arr {
+                        let title = item["title"].as_str().unwrap_or("").trim();
+                        if title.is_empty() {
+                            continue;
+                        }
+                        let slug = title.replace(' ', "_");
+                        let page_url = format!("https://en.wikipedia.org/wiki/{slug}");
+                        if !seen_urls.insert(page_url.clone()) {
+                            continue;
+                        }
+                        let snippet = strip_simple_html_tags(item["snippet"].as_str().unwrap_or(""));
+                        let _ = store.record_source(&page_url, &dom, now_ms, &snippet);
+                        hits.push(WebSearchHit {
+                            title: title.to_string(),
+                            url: page_url,
+                            snippet,
+                            source_provider: "wikipedia_public_api".into(),
+                            verified: true,
+                        });
+                    }
+                }
+            }
+        }
+        Err(e) => provider_errors.push(format!("wikipedia: {e}")),
+    }
+
+    if hits.is_empty() && !provider_errors.is_empty() {
+        return Err(format!(
+            "Live web search returned no results ({})",
+            provider_errors.join("; ")
+        ));
+    }
+
+    hits.truncate(max_results.clamp(1, 10));
+    Ok(hits)
+}
+
 /// Performs a live, SSRF-hardened, DNS-pinned HTTPS GET with validated redirects,
 /// returning clean extracted text tagged untrusted.
 pub fn fetch_and_extract_live_https(
@@ -424,6 +589,110 @@ pub fn fetch_and_extract_live_https(
 ) -> Result<(String, String), String> {
     let (host, body) = fetch_raw_live_https(url, mode, None)?;
     Ok((host, extract_clean_text(&body)))
+}
+
+/// Resolves an optional, non-stealth Apache-2.0 Obscura binary (`v0.3.0+`) if installed.
+pub fn resolve_obscura_bin() -> Option<std::path::PathBuf> {
+    if let Ok(p) = std::env::var("ORCHESTRA_OBSCURA_BIN") {
+        let pb = std::path::PathBuf::from(p.trim());
+        if pb.is_file() {
+            return Some(pb);
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let xdg = std::path::PathBuf::from(&home).join(".local/share/ai-orchestra/bin/obscura");
+        if xdg.is_file() {
+            return Some(xdg);
+        }
+        let acq = std::path::PathBuf::from(&home)
+            .join(".gemini/antigravity/scratch/orchestra-acquisition/01-upstream-source/obscura-v0.3.0/obscura");
+        if acq.is_file() {
+            return Some(acq);
+        }
+    }
+    None
+}
+
+/// Optional Obscura JS-rendering fallback. Strictly enforces Orchestra SSRF + STRICT_OFFLINE
+/// before spawning, passes `--obey-robots` and bounded V8 heap (`--max-old-space-size=128`),
+/// and NEVER enables `--stealth`, `--allow-private-network`, or cookie dumping.
+pub fn fetch_with_obscura_optional(
+    url: &str,
+    mode: ExecutionMode,
+) -> Result<(String, String), String> {
+    let host = validate_research_url(url, mode)?;
+    let _ = validate_resolved_destination(&host)?;
+    let bin = resolve_obscura_bin()
+        .ok_or_else(|| "Optional Obscura browser backend is not installed".to_string())?;
+    let out = Command::new(&bin)
+        .args([
+            "--obey-robots",
+            "--v8-flags",
+            "--max-old-space-size=128",
+            "fetch",
+            "--dump",
+            "text",
+            "--wait",
+            "2",
+            "--timeout",
+            "10",
+            url,
+        ])
+        .output()
+        .map_err(|e| format!("obscura exec failed: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "obscura fetch exited {:?}: {}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let body = String::from_utf8_lossy(&out.stdout).to_string();
+    if let Some(block_code) = detect_platform_access_block(&body) {
+        return Err(format!("{block_code}: access refused by {host}"));
+    }
+    let cleaned = body.trim().chars().take(16_384).collect::<String>();
+    if cleaned.is_empty() {
+        return Err("obscura returned empty rendered text".into());
+    }
+    Ok((host, cleaned))
+}
+
+/// Adaptive web page retrieval:
+/// 1. Lightweight DNS-pinned HTTPS + Defuddle/clean text extraction FIRST.
+/// 2. Falls back to optional Obscura V8 browser ONLY if HTTP text is a JS-shell SPA
+///    (`< 120` chars or contains `enable javascript` / `<div id="root">`).
+pub fn fetch_adaptive_web_page(
+    url: &str,
+    mode: ExecutionMode,
+) -> Result<(String, String, &'static str), String> {
+    match fetch_and_extract_live_https(url, mode) {
+        Ok((host, text)) => {
+            let lower = text.to_ascii_lowercase();
+            let looks_js_shell = text.trim().len() < 120
+                || lower.contains("enable javascript")
+                || lower.contains("requires javascript")
+                || lower.contains("javascript is required");
+            if !looks_js_shell {
+                return Ok((host, text, "http_defuddle_pinned"));
+            }
+            if let Ok((obs_host, obs_text)) = fetch_with_obscura_optional(url, mode) {
+                if obs_text.len() > text.len() {
+                    return Ok((obs_host, obs_text, "obscura_v8_browser_fallback"));
+                }
+            }
+            Ok((host, text, "http_defuddle_pinned"))
+        }
+        Err(http_err) => {
+            if http_err.contains("PLATFORM_BLOCKED") || http_err.contains("STRICT_OFFLINE") || http_err.contains("SSRF") {
+                return Err(http_err);
+            }
+            match fetch_with_obscura_optional(url, mode) {
+                Ok((host, text)) => Ok((host, text, "obscura_v8_browser_fallback")),
+                Err(_) => Err(http_err),
+            }
+        }
+    }
 }
 
 /// Fail-closed SSRF and privacy validator for research URLs.

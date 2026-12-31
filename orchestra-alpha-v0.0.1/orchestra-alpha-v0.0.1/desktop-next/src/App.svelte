@@ -17,14 +17,15 @@
     Workflow,
     OctagonX
   } from 'lucide-svelte';
-  import { appStore, applyThemeToDocument } from './lib/stores/app.svelte';
+  import { appStore, applyThemeToDocument, type UiMode } from './lib/stores/app.svelte';
   import { emergencyStop, getHardware } from './lib/services/backend';
   import CommandPalette from './lib/components/shell/CommandPalette.svelte';
-  import Home from './workspaces/Home.svelte';
+  import FirstRunWizard from './lib/components/FirstRunWizard.svelte';
   import Chat from './workspaces/Chat.svelte';
   import type { WorkspaceId } from './lib/types/orchestra';
 
   const loadWorkspace = {
+    home: () => import('./workspaces/Home.svelte'),
     agents: () => import('./workspaces/Agents.svelte'),
     automation: () => import('./workspaces/Automation.svelte'),
     knowledge: () => import('./workspaces/Knowledge.svelte'),
@@ -35,17 +36,22 @@
     settings: () => import('./workspaces/Settings.svelte')
   } as const;
 
-  const navItems: Array<{ id: WorkspaceId; label: string; icon: typeof House }> = [
-    { id: 'home', label: 'Home', icon: House },
-    { id: 'chat', label: 'Chat', icon: MessageSquare },
-    { id: 'agents', label: 'Agents', icon: Bot },
-    { id: 'automation', label: 'Automation', icon: Workflow },
-    { id: 'knowledge', label: 'Knowledge', icon: Network },
-    { id: 'compute', label: 'Compute', icon: Cpu },
-    { id: 'developer', label: 'Developer', icon: Code2 },
-    { id: 'security', label: 'Security', icon: ShieldCheck },
-    { id: 'settings', label: 'Settings', icon: SettingsIcon }
+  const allNavItems: Array<{ id: WorkspaceId; label: string; icon: typeof House; minMode: UiMode }> = [
+    { id: 'chat', label: 'Chat', icon: MessageSquare, minMode: 'simple' },
+    { id: 'knowledge', label: 'Memory & Wiki', icon: Network, minMode: 'simple' },
+    { id: 'home', label: 'Overview', icon: House, minMode: 'professional' },
+    { id: 'agents', label: 'Agents', icon: Bot, minMode: 'professional' },
+    { id: 'automation', label: 'Automation', icon: Workflow, minMode: 'professional' },
+    { id: 'compute', label: 'Compute', icon: Cpu, minMode: 'engineering' },
+    { id: 'developer', label: 'Developer', icon: Code2, minMode: 'engineering' },
+    { id: 'security', label: 'Security', icon: ShieldCheck, minMode: 'simple' },
+    { id: 'settings', label: 'Settings', icon: SettingsIcon, minMode: 'simple' }
   ];
+
+  const modeRank: Record<UiMode, number> = { simple: 0, professional: 1, engineering: 2 };
+  const navItems = $derived(
+    allNavItems.filter((item) => modeRank[item.minMode] <= modeRank[appStore.uiMode])
+  );
 
   function isNavActive(itemId: WorkspaceId): boolean {
     if (itemId === 'compute' && appStore.workspace === 'observatory') return true;
@@ -88,8 +94,22 @@
       </div>
       <span class="font-semibold tracking-tight text-[14px] whitespace-nowrap">AI Orchestra</span>
       <span class="text-[11px] px-1.5 py-0.5 rounded bg-[var(--elevated)] border border-[var(--border)] text-[var(--text-muted)] mono whitespace-nowrap">
-        2.0 alpha
+        Omega V13.1
       </span>
+      <div class="hidden sm:flex items-center rounded-lg border border-[var(--border)] bg-[var(--surface)] p-0.5 text-[11px]" role="group" aria-label="Interface mode">
+        {#each [['simple', 'Simple'], ['professional', 'Pro'], ['engineering', 'Eng']] as [modeId, modeLabel]}
+          <button
+            type="button"
+            data-testid={`ui-mode-${modeId}`}
+            onclick={() => appStore.setUiMode(modeId as UiMode)}
+            class="px-2 py-0.5 rounded-md cursor-pointer transition {appStore.uiMode === modeId
+              ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+              : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
+          >
+            {modeLabel}
+          </button>
+        {/each}
+      </div>
     </div>
 
     <button
@@ -208,9 +228,7 @@
     <main class="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-[var(--bg)]">
       {#key appStore.workspace}
         <div class="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden motion-workspace">
-          {#if appStore.workspace === 'home'}
-            <Home />
-          {:else if appStore.workspace === 'chat'}
+          {#if appStore.workspace === 'chat'}
             <Chat />
           {:else}
             {#await loadWorkspace[appStore.workspace]()}
@@ -283,3 +301,4 @@
 </div>
 
 <CommandPalette />
+<FirstRunWizard />
