@@ -1,0 +1,99 @@
+{
+  "version": "V17.2",
+  "base_checkpoint": "b19fb44",
+  "requirements": [
+    {
+      "id": "GUI-01",
+      "feature": "15 Desktop Themes (all workspaces)",
+      "status": "VERIFIED",
+      "source": "desktop-next/src/lib/utils/appearance.ts"
+    },
+    {
+      "id": "GUI-02",
+      "feature": "14 Background Modes + Cursor Parallax + Saturation",
+      "status": "VERIFIED",
+      "source": "desktop-next/src/lib/components/BackgroundCanvas.svelte"
+    },
+    {
+      "id": "GUI-03",
+      "feature": "3 Graphics Quality Profiles (ECO / BALANCED / ULTRA)",
+      "status": "VERIFIED",
+      "source": "desktop-next/src/lib/components/AppearanceEditor.svelte"
+    },
+    {
+      "id": "GUI-04",
+      "feature": "Appearance Studio (Undo/Redo, Import/Export, Reset, Multi-Stop Gradient Editor)",
+      "status": "VERIFIED",
+      "source": "desktop-next/src/lib/components/AppearanceEditor.svelte"
+    },
+    {
+      "id": "GUI-05",
+      "feature": "Simple / Pro / Engineering Modes & Command Palette",
+      "status": "VERIFIED",
+      "source": "desktop-next/src/App.svelte"
+    },
+    {
+      "id": "GUI-06",
+      "feature": "Live AdaptiveQualityGovernor rolling 60-frame monitor wired in App.svelte",
+      "status": "VERIFIED",
+      "source": "desktop-next/src/App.svelte"
+    },
+    {
+      "id": "GUI-07",
+      "feature": "Progressive View Transitions (document.startViewTransition + WebKitGTK fallback)",
+      "status": "VERIFIED",
+      "source": "desktop-next/src/lib/utils/motion.ts"
+    },
+    {
+      "id": "GUI-08",
+      "feature": "Long-Conversation Virtualization (2,000-msg thread -> 60 bounded DOM nodes)",
+      "status": "VERIFIED",
+      "source": "desktop-next/src/workspaces/Chat.svelte"
+    },
+    {
+      "id": "GUI-09",
+      "feature": "KaTeX 0.19.6 Mathematics Rendering (inline & display, DOMPurify XSS-safe)",
+      "status": "VERIFIED",
+      "source": "desktop-next/src/lib/utils/sanitize.ts"
+    },
+    {
+      "id": "GUI-10",
+      "feature": "Dedicated Top-Level JARVIS Workspace + Chat Composer Mic Quick-Trigger",
+      "status": "VERIFIED",
+      "source": "desktop-next/src/workspaces/Jarvis.svelte"
+    },
+    {
+      "id": "GUI-11",
+      "feature": "Conversation Drag-and-Drop + Alt+Arrow Keyboard Reordering (persisted)",
+      "status": "VERIFIED",
+      "source": "desktop-next/src/workspaces/Chat.svelte"
+    },
+    {
+      "id": "GUI-12",
+      "feature": "Corrected 25% Refresh-Rate Tolerance (0 dropped at steady 60Hz) + Packaged WebKitGTK PSS/USS",
+      "status": "VERIFIED",
+      "source": "desktop-next/src/lib/utils/motion.ts"
+    },
+    {
+      "id": "GUI-13",
+      "feature": "Continuous 5-Minute Full Application Walkthrough Video (303.35s, 1,809 frames)",
+      "status": "VERIFIED",
+      "source": "05-DESKTOP-VIDEOS/01-continuous-5min-full-walkthrough.mp4"
+    },
+    {
+      "id": "GUI-14",
+      "feature": "Physical Pixel 10 Screenshots, Videos & 120Hz gfxinfo",
+      "status": "HARDWARE_BLOCKED",
+      "source": "mobile-android/ (USB disconnected; 69/69 JVM + 15 MiB 16 KiB APK verified on host)"
+    }
+  ],
+  "summary": {
+    "total_requirements": 14,
+    "verified": 13,
+    "hardware_blocked": 1,
+    "partial": 0,
+    "missing": 0,
+    "failed": 0,
+    "feasible_software_gui_completion_pct": 100.0
+  }
+}

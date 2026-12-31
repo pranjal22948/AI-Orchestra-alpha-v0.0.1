@@ -114,6 +114,11 @@
       <div class="orch-bg-noise"></div>
     {:else if cfg.backgroundMode === 'wallpaper'}
       <div class="orch-bg-wallpaper"></div>
+    {:else if cfg.backgroundMode === 'custom-gradient'}
+      <div
+        class="absolute inset-0"
+        style="background: linear-gradient({cfg.gradientAngle ?? 135}deg, {(cfg.gradientStops ?? []).map((s) => `${s.color} ${s.pos}%`).join(', ')});"
+      ></div>
     {:else if cfg.backgroundMode === 'custom-image' && cfg.backgroundImageUrl}
       <img
         src={cfg.backgroundImageUrl}

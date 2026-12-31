@@ -25,14 +25,19 @@ describe('V17.1 Unified Physics Motion Engine & Hysteresis Quality Governor', ()
     expect(rev.value).toBe(0.0);
   });
 
-  it('computes accurate p50/p95/p99 and 60Hz/120Hz dropped frame counts', () => {
-    const samples = [6.2, 7.1, 8.0, 9.4, 10.1, 11.5, 12.0, 14.8, 17.5, 52.0];
-    const stats = computeFrameTimeStats(samples);
+  it('computes accurate p50/p95/p99 and applies 25% refresh-rate tolerance so 16.7ms is NOT dropped', () => {
+    const steady60 = [16.5, 16.6, 16.7, 16.8, 16.7, 16.9, 16.6, 16.7];
+    const steadyStats = computeFrameTimeStats(steady60);
+    expect(steadyStats.droppedAt60Hz).toBe(0);
+    expect(steadyStats.longFramesOver50Ms).toBe(0);
+
+    const mixed = [6.2, 7.1, 8.0, 9.4, 10.1, 11.5, 16.7, 17.5, 25.0, 52.0];
+    const stats = computeFrameTimeStats(mixed);
     expect(stats.samples).toBe(10);
-    expect(stats.droppedAt60Hz).toBe(2);
-    expect(stats.droppedAt120Hz).toBe(7);
+    expect(stats.droppedAt60Hz).toBe(2); // 25.0ms and 52.0ms only
+    expect(stats.droppedAt120Hz).toBe(5); // >10.42ms
     expect(stats.longFramesOver50Ms).toBe(1);
-    expect(stats.p95Ms).toBeGreaterThanOrEqual(17.5);
+    expect(stats.p95Ms).toBeGreaterThanOrEqual(25.0);
   });
 
   it('prevents quality flapping via hysteresis and respects manual overrides & reduced motion', () => {

@@ -1,6 +1,7 @@
 export type WorkspaceId =
   | 'home'
   | 'chat'
+  | 'jarvis'
   | 'agents'
   | 'automation'
   | 'knowledge'

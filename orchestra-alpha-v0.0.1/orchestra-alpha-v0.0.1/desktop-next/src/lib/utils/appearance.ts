@@ -33,7 +33,13 @@ export type BackgroundMode =
   | 'geometric'
   | 'noise'
   | 'wallpaper'
+  | 'custom-gradient'
   | 'custom-image';
+
+export interface GradientStop {
+  color: string;
+  pos: number; // 0..100
+}
 
 export type GraphicsQuality = 'eco' | 'balanced' | 'ultra';
 export type DensityMode = 'compact' | 'comfortable' | 'spacious';
@@ -419,6 +425,8 @@ export interface AppearanceConfig {
   bgOpacity: number; // 0.1 - 1.0
   bgSpeed: number; // 0.25 - 2.0
   cursorParallax: boolean;
+  gradientAngle: number;
+  gradientStops: GradientStop[];
   glassEnabled: boolean;
   panelOpacity: number; // 0.72 - 1.0
   blurIntensity: number; // 0 - 20 px
@@ -429,6 +437,7 @@ export interface AppearanceConfig {
   fontFamily: FontFamilyChoice;
   sidebarPosition: SidebarPosition;
   quality: GraphicsQuality;
+  manualQualityOverride: boolean;
 }
 
 export const DEFAULT_APPEARANCE: AppearanceConfig = {
@@ -442,6 +451,12 @@ export const DEFAULT_APPEARANCE: AppearanceConfig = {
   bgOpacity: 0.45,
   bgSpeed: 1.0,
   cursorParallax: true,
+  gradientAngle: 135,
+  gradientStops: [
+    { color: '#1e1b4b', pos: 0 },
+    { color: '#6d28d9', pos: 50 },
+    { color: '#0891b2', pos: 100 }
+  ],
   glassEnabled: true,
   panelOpacity: 0.88,
   blurIntensity: 10,
@@ -451,7 +466,8 @@ export const DEFAULT_APPEARANCE: AppearanceConfig = {
   fontSize: 14,
   fontFamily: 'system',
   sidebarPosition: 'left',
-  quality: 'balanced'
+  quality: 'balanced',
+  manualQualityOverride: false
 };
 
 const STORAGE_KEY = 'orchestra.v17.appearance';

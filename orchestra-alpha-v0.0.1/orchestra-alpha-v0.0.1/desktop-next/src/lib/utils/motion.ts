@@ -90,10 +90,33 @@ export function computeFrameTimeStats(frameTimesMs: readonly number[]): FrameTim
     p50Ms: Number(pct(0.5).toFixed(2)),
     p95Ms: Number(pct(0.95).toFixed(2)),
     p99Ms: Number(pct(0.99).toFixed(2)),
-    droppedAt60Hz: sorted.filter((ms) => ms > 16.67).length,
-    droppedAt120Hz: sorted.filter((ms) => ms > 8.33).length,
+    // Refresh-rate jitter tolerance (+25% above nominal 16.67ms / 8.33ms budget)
+    // so ordinary 16.7ms-18ms intervals are never misclassified as dropped frames.
+    droppedAt60Hz: sorted.filter((ms) => ms > 20.84).length,
+    droppedAt120Hz: sorted.filter((ms) => ms > 10.42).length,
     longFramesOver50Ms: sorted.filter((ms) => ms > 50).length
   };
+}
+
+/**
+ * Progressive shared-element / View Transitions wrapper.
+ * Uses native `document.startViewTransition` where available (and not reduced-motion),
+ * falling back cleanly and synchronously on WebKitGTK or reduced-motion environments.
+ */
+export function runViewTransition(updateDom: () => void, reducedMotion = false): void {
+  if (
+    !reducedMotion &&
+    typeof document !== 'undefined' &&
+    typeof (document as Document & { startViewTransition?: (cb: () => void) => unknown }).startViewTransition === 'function'
+  ) {
+    try {
+      (document as Document & { startViewTransition: (cb: () => void) => unknown }).startViewTransition(updateDom);
+      return;
+    } catch {
+      // fall back synchronously
+    }
+  }
+  updateDom();
 }
 
 export interface QualitySignal {

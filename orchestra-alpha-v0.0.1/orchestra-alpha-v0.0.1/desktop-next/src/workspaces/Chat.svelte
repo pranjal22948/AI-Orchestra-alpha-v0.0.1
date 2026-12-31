@@ -8,6 +8,7 @@
     Copy,
     Folder,
     FolderPlus,
+    Mic,
     Pencil,
     Pin,
     Plus,
@@ -33,6 +34,8 @@
   import { renderSafeMarkdown } from '../lib/utils/sanitize';
 
   const MAX_STREAM_CHARS = 128 * 1024;
+  let visibleWindowCount = $state(60);
+  let draggingConvId = $state<string | null>(null);
 
   let search = $state('');
   let folderFilter = $state<string>('ALL');
@@ -517,6 +520,26 @@
           </div>
           {#each group.items as conv (conv.id)}
             <div
+              draggable="true"
+              ondragstart={() => (draggingConvId = conv.id)}
+              ondragover={(e) => e.preventDefault()}
+              ondrop={() => {
+                if (draggingConvId && draggingConvId !== conv.id) {
+                  appStore.reorderConversation(draggingConvId, conv.id);
+                }
+                draggingConvId = null;
+              }}
+              onkeydown={(e) => {
+                if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+                  e.preventDefault();
+                  const idx = appStore.conversations.findIndex((c) => c.id === conv.id);
+                  const targetIdx = e.key === 'ArrowUp' ? idx - 1 : idx + 1;
+                  if (idx >= 0 && targetIdx >= 0 && targetIdx < appStore.conversations.length) {
+                    appStore.reorderConversation(conv.id, appStore.conversations[targetIdx].id);
+                  }
+                }
+              }}
+              role="listitem"
               class="group flex items-center gap-1 rounded-lg px-2 h-9 transition-colors {conv.id === active.id
                 ? 'bg-[var(--accent-soft)] text-[var(--text)]'
                 : 'text-[var(--text-secondary)] hover:bg-[var(--hover)]'}"
@@ -643,7 +666,19 @@
             </div>
           </div>
         {:else}
-          {#each active.messages as msg (msg.id)}
+          {#if active.messages.length > visibleWindowCount}
+            <div class="flex justify-center pb-2">
+              <button
+                type="button"
+                data-testid="chat-load-earlier"
+                onclick={() => (visibleWindowCount += 60)}
+                class="h-8 px-3.5 rounded-full border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--hover)] text-[12px] text-[var(--text-secondary)] motion-control cursor-pointer"
+              >
+                Load earlier messages ({active.messages.length - visibleWindowCount} virtualized)
+              </button>
+            </div>
+          {/if}
+          {#each (active.messages.length > visibleWindowCount ? active.messages.slice(-visibleWindowCount) : active.messages) as msg (msg.id)}
             {#if msg.role === 'user'}
               <div class="flex flex-col items-end gap-1.5 motion-message">
                 {#if editingMsgId === msg.id}
@@ -886,28 +921,40 @@
               {/if}
             </select>
           </div>
-          {#if appStore.busy}
+          <div class="flex items-center gap-1.5">
             <button
               type="button"
-              data-testid="chat-stop"
-              onclick={stop}
-              class="h-8 px-3 rounded-lg bg-[var(--error)] text-[var(--on-error)] font-medium text-[12.5px] flex items-center gap-1.5 motion-control cursor-pointer"
+              data-testid="chat-jarvis-mic"
+              onclick={() => (appStore.workspace = 'jarvis')}
+              title="Open JARVIS Voice Mode"
+              aria-label="Open JARVIS Voice Mode"
+              class="w-8 h-8 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] hover:text-[var(--accent)] flex items-center justify-center motion-control cursor-pointer"
             >
-              <Square class="w-3.5 h-3.5" />
-              Stop
+              <Mic class="w-3.5 h-3.5" />
             </button>
-          {:else}
-            <button
-              type="button"
-              data-testid="chat-send"
-              onclick={() => send()}
-              disabled={!draft.trim()}
-              class="h-8 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--on-accent)] font-medium text-[12.5px] flex items-center gap-1.5 disabled:opacity-40 motion-control cursor-pointer disabled:cursor-not-allowed"
-            >
-              <Send class="w-3.5 h-3.5" />
-              Send
-            </button>
-          {/if}
+            {#if appStore.busy}
+              <button
+                type="button"
+                data-testid="chat-stop"
+                onclick={stop}
+                class="h-8 px-3 rounded-lg bg-[var(--error)] text-[var(--on-error)] font-medium text-[12.5px] flex items-center gap-1.5 motion-control cursor-pointer"
+              >
+                <Square class="w-3.5 h-3.5" />
+                Stop
+              </button>
+            {:else}
+              <button
+                type="button"
+                data-testid="chat-send"
+                onclick={() => send()}
+                disabled={!draft.trim()}
+                class="h-8 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--on-accent)] font-medium text-[12.5px] flex items-center gap-1.5 disabled:opacity-40 motion-control cursor-pointer disabled:cursor-not-allowed"
+              >
+                <Send class="w-3.5 h-3.5" />
+                Send
+              </button>
+            {/if}
+          </div>
         </div>
       </div>
     </div>

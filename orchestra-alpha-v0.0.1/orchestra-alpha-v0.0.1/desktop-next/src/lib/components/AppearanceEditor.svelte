@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Check, Download, RotateCcw, Sparkles, Undo2, Upload } from 'lucide-svelte';
+  import { Check, Download, Plus, Redo2, RotateCcw, Sparkles, Trash2, Undo2, Upload } from 'lucide-svelte';
   import {
     appearanceStore,
     THEME_LIST,
@@ -23,6 +23,7 @@
     { id: 'geometric', label: 'Geometric' },
     { id: 'noise', label: 'Minimal Noise' },
     { id: 'wallpaper', label: 'Wallpaper' },
+    { id: 'custom-gradient', label: 'Multi-Stop Gradient' },
     { id: 'custom-image', label: 'Local Image' }
   ];
 
@@ -105,6 +106,15 @@
       >
         <Undo2 class="w-3.5 h-3.5" />
         Undo
+      </button>
+      <button
+        type="button"
+        disabled={!appearanceStore.canRedo}
+        onclick={() => appearanceStore.redo()}
+        class="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] disabled:opacity-40 text-[12px] flex items-center gap-1.5 motion-control cursor-pointer"
+      >
+        <Redo2 class="w-3.5 h-3.5" />
+        Redo
       </button>
       <button
         type="button"
@@ -200,6 +210,81 @@
         </button>
       {/each}
     </div>
+    {#if cfg.backgroundMode === 'custom-gradient'}
+      <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--elevated)] space-y-2.5" data-testid="gradient-editor">
+        <div class="flex items-center justify-between">
+          <span class="text-[12px] font-medium">Multi-Stop Gradient Editor ({cfg.gradientAngle ?? 135}°)</span>
+          <button
+            type="button"
+            onclick={() =>
+              appearanceStore.update({
+                gradientStops: [...(cfg.gradientStops ?? []), { color: '#38bdf8', pos: 80 }]
+              })}
+            class="h-7 px-2 rounded border border-[var(--border)] bg-[var(--surface)] text-[11px] flex items-center gap-1 cursor-pointer"
+          >
+            <Plus class="w-3 h-3" /> Add Stop
+          </button>
+        </div>
+        <div
+          class="h-8 w-full rounded-md border border-[var(--border)]"
+          style="background: linear-gradient({cfg.gradientAngle ?? 135}deg, {(cfg.gradientStops ?? []).map((s) => `${s.color} ${s.pos}%`).join(', ')});"
+        ></div>
+        <label class="block text-[11.5px]">
+          <span class="text-[var(--text-secondary)]">Direction ({cfg.gradientAngle ?? 135}°)</span>
+          <input
+            type="range"
+            min="0"
+            max="360"
+            step="5"
+            value={cfg.gradientAngle ?? 135}
+            oninput={(e) => appearanceStore.update({ gradientAngle: Number((e.target as HTMLInputElement).value) })}
+            class="w-full accent-[var(--accent)]"
+          />
+        </label>
+        <div class="space-y-1.5">
+          {#each (cfg.gradientStops ?? []) as stop, idx}
+            <div class="flex items-center gap-2 text-[11.5px]">
+              <input
+                type="color"
+                value={stop.color}
+                oninput={(e) => {
+                  const next = [...(cfg.gradientStops ?? [])];
+                  next[idx] = { ...stop, color: (e.target as HTMLInputElement).value };
+                  appearanceStore.update({ gradientStops: next });
+                }}
+                class="h-7 w-9 rounded border border-[var(--border)] bg-transparent cursor-pointer"
+              />
+              <input
+                type="range"
+                min="0"
+                max="100"
+                value={stop.pos}
+                oninput={(e) => {
+                  const next = [...(cfg.gradientStops ?? [])];
+                  next[idx] = { ...stop, pos: Number((e.target as HTMLInputElement).value) };
+                  appearanceStore.update({ gradientStops: next });
+                }}
+                class="flex-1 accent-[var(--accent)]"
+              />
+              <span class="mono w-9 text-right">{stop.pos}%</span>
+              {#if (cfg.gradientStops ?? []).length > 2}
+                <button
+                  type="button"
+                  onclick={() =>
+                    appearanceStore.update({
+                      gradientStops: (cfg.gradientStops ?? []).filter((_, i) => i !== idx)
+                    })}
+                  aria-label="Remove gradient stop"
+                  class="w-6 h-6 rounded flex items-center justify-center hover:text-[var(--error)] cursor-pointer"
+                >
+                  <Trash2 class="w-3 h-3" />
+                </button>
+              {/if}
+            </div>
+          {/each}
+        </div>
+      </div>
+    {/if}
     <div class="grid grid-cols-2 md:grid-cols-4 gap-3 pt-1 text-[11.5px]">
       <label class="space-y-1">
         <span class="text-[var(--text-secondary)]">Opacity ({Math.round(cfg.bgOpacity * 100)}%)</span>

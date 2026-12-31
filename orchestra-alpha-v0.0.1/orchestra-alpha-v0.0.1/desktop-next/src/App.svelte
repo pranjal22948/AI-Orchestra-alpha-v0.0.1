@@ -6,6 +6,7 @@
     Cpu,
     House,
     MessageSquare,
+    Mic,
     Moon,
     Network,
     PanelRight,
@@ -19,6 +20,7 @@
   } from 'lucide-svelte';
   import { appStore, applyThemeToDocument, type UiMode } from './lib/stores/app.svelte';
   import { appearanceStore } from './lib/stores/appearance.svelte';
+  import { AdaptiveQualityGovernor, computeFrameTimeStats, runViewTransition } from './lib/utils/motion';
   import { emergencyStop, getHardware } from './lib/services/backend';
   import BackgroundCanvas from './lib/components/BackgroundCanvas.svelte';
   import CommandPalette from './lib/components/shell/CommandPalette.svelte';
@@ -28,6 +30,7 @@
 
   const loadWorkspace = {
     home: () => import('./workspaces/Home.svelte'),
+    jarvis: () => import('./workspaces/Jarvis.svelte'),
     agents: () => import('./workspaces/Agents.svelte'),
     automation: () => import('./workspaces/Automation.svelte'),
     knowledge: () => import('./workspaces/Knowledge.svelte'),
@@ -40,6 +43,7 @@
 
   const allNavItems: Array<{ id: WorkspaceId; label: string; icon: typeof House; minMode: UiMode }> = [
     { id: 'chat', label: 'Chat', icon: MessageSquare, minMode: 'simple' },
+    { id: 'jarvis', label: 'JARVIS Voice', icon: Mic, minMode: 'simple' },
     { id: 'knowledge', label: 'Memory & Wiki', icon: Network, minMode: 'simple' },
     { id: 'home', label: 'Overview', icon: House, minMode: 'professional' },
     { id: 'agents', label: 'Agents', icon: Bot, minMode: 'professional' },
@@ -73,7 +77,43 @@
     };
     window.addEventListener('keydown', onKey);
     appearanceStore.init();
-    return () => window.removeEventListener('keydown', onKey);
+
+    // Live V17.2 Adaptive Graphics Quality Governor (rolling 60-frame window, pauses when hidden)
+    const gov = new AdaptiveQualityGovernor(appearanceStore.config.quality);
+    let rafId = 0;
+    let lastTs = performance.now();
+    let frameWindow: number[] = [];
+    const monitorFrame = (now: number) => {
+      if (!document.hidden) {
+        const dt = now - lastTs;
+        if (dt > 0 && dt < 250) {
+          frameWindow.push(dt);
+          if (frameWindow.length >= 60) {
+            const stats = computeFrameTimeStats(frameWindow);
+            frameWindow = [];
+            const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            const nextQ = gov.evaluate({
+              frameP95Ms: stats.p95Ms,
+              availableRamMib: appStore.hardware.availableRamMib || 8192,
+              onBattery: false,
+              reducedMotion: reduced,
+              manualOverride: appearanceStore.config.manualQualityOverride ? appearanceStore.config.quality : null
+            });
+            if (!appearanceStore.config.manualQualityOverride && nextQ !== appearanceStore.config.quality) {
+              appearanceStore.setQualityAuto(nextQ);
+            }
+          }
+        }
+      }
+      lastTs = now;
+      rafId = requestAnimationFrame(monitorFrame);
+    };
+    rafId = requestAnimationFrame(monitorFrame);
+
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      if (rafId) cancelAnimationFrame(rafId);
+    };
   });
 
   async function handleEmergencyStop() {
@@ -98,7 +138,7 @@
       </div>
       <span class="font-semibold tracking-tight text-[14px] whitespace-nowrap">AI Orchestra</span>
       <span class="text-[11px] px-1.5 py-0.5 rounded bg-[var(--elevated)] border border-[var(--border)] text-[var(--text-muted)] mono whitespace-nowrap">
-        Omega V17.1
+        Omega V17.2
       </span>
       <div class="hidden sm:flex items-center rounded-lg border border-[var(--border)] bg-[var(--surface)] p-0.5 text-[11px]" role="group" aria-label="Interface mode">
         {#each [['simple', 'Simple'], ['professional', 'Pro'], ['engineering', 'Eng']] as [modeId, modeLabel]}
@@ -209,7 +249,13 @@
         <button
           type="button"
           data-testid={`nav-${item.id}`}
-          onclick={() => (appStore.workspace = item.id)}
+          onclick={() =>
+            runViewTransition(
+              () => {
+                appStore.workspace = item.id;
+              },
+              appStore.motionMode === 'reduced' || appStore.motionMode === 'off'
+            )}
           title={item.label}
           aria-label={item.label}
           aria-current={isNavActive(item.id) ? 'page' : undefined}

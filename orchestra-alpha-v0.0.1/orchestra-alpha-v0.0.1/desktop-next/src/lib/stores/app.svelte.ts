@@ -429,6 +429,17 @@ export function createAppStore() {
       persistConversations();
       return res.prompt;
     },
+    reorderConversation(fromId: string, toId: string) {
+      if (fromId === toId) return;
+      const fromIdx = conversations.findIndex((c) => c.id === fromId);
+      const toIdx = conversations.findIndex((c) => c.id === toId);
+      if (fromIdx === -1 || toIdx === -1) return;
+      const next = [...conversations];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      conversations = next;
+      persistConversations();
+    },
     get routingMode() {
       return routingMode;
     },

@@ -1,4 +1,5 @@
 import DOMPurify from 'dompurify';
+import katex from 'katex';
 import { marked } from 'marked';
 import type { Conversation, RoutingMode, ThemeMode } from '../types/orchestra';
 
@@ -179,7 +180,26 @@ function fallbackSanitizeHtml(html: string): string {
  * so untrusted model or tool output can never execute code in the webview.
  */
 export function renderSafeMarkdown(markdown: string): string {
-  const rawHtml = marked.parse(markdown, { async: false }) as string;
+  // Pre-render display ($$...$$) and inline ($...$) LaTeX math via MIT KaTeX (HTML-only output, zero <math> tag)
+  let withMath = markdown;
+  if (markdown.includes('$')) {
+    withMath = withMath.replace(/\$\$([\s\S]+?)\$\$/g, (_m, expr: string) => {
+      try {
+        return `<div class="orch-math-display">${katex.renderToString(expr.trim(), { displayMode: true, output: 'html', throwOnError: false, strict: false })}</div>`;
+      } catch {
+        return expr;
+      }
+    });
+    withMath = withMath.replace(/(?<!\$)\$([^\n$]{1,240}?)\$(?!\$)/g, (_m, expr: string) => {
+      if (/^\d/.test(expr.trim()) && !/[\\^_{}=+\-*/]/.test(expr)) return `$${expr}$`;
+      try {
+        return katex.renderToString(expr.trim(), { displayMode: false, output: 'html', throwOnError: false, strict: false });
+      } catch {
+        return `$${expr}$`;
+      }
+    });
+  }
+  const rawHtml = marked.parse(withMath, { async: false }) as string;
   if (typeof window !== 'undefined' && DOMPurify?.isSupported) {
     ensurePurifyHook();
     return DOMPurify.sanitize(rawHtml, {
