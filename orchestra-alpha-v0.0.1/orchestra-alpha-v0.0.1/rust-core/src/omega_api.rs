@@ -813,9 +813,33 @@ pub fn dispatch_omega_cli(args: &[String]) -> Result<Value, String> {
                 .ok_or("invalid req_agents")?;
             governor_admit_mission(&state_dir, objective, req_tok, req_wall, req_ag)
         }
+        "wiki-attest" => {
+            let uri = args
+                .get(1)
+                .ok_or("usage: omega wiki-attest <source_uri> <supporting_passage> [verifier_name]")?;
+            let passage = args.get(2).ok_or("missing supporting_passage")?;
+            let vname = args
+                .get(3)
+                .map(|s| s.as_str())
+                .unwrap_or("local_independent_verifier");
+            let wiki = OrchestraWiki::open(&state_dir.join("wiki.db"))?;
+            let sig = wiki.issue_verifier_attestation(uri, passage, vname, now_ms())?;
+            Ok(json!({
+                "attestation_sig": sig,
+                "source_uri": uri,
+                "verifier_name": vname,
+                "issued_ms": now_ms()
+            }))
+        }
+        "wiki-delete" => {
+            let slug = args.get(1).ok_or("usage: omega wiki-delete <slug>")?;
+            let mut wiki = OrchestraWiki::open(&state_dir.join("wiki.db"))?;
+            let deleted = wiki.delete_page(slug)?;
+            Ok(json!({ "slug": slug, "deleted": deleted }))
+        }
         "wiki-upsert" => {
             let title = args.get(1).ok_or(
-                "usage: omega wiki-upsert <title> <category> <body> [citation_uri] [citation_passage] [source_family]",
+                "usage: omega wiki-upsert <title> <category> <body> [citation_uri] [citation_passage] [source_family] [attestation_sig]",
             )?;
             let category = args.get(2).ok_or("missing category")?;
             let body = args.get(3).ok_or("missing body")?;
@@ -826,21 +850,21 @@ pub fn dispatch_omega_cli(args: &[String]) -> Result<Value, String> {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| infer_source_family(uri));
+            let attestation_sig = args
+                .get(7)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
 
-            // Strict V7/V8 Evidence Policy: a single arbitrary web URL can NEVER auto-promote
-            // to VerifiedProceduralResult; only independent verifier URIs (verifier://, local-test://,
-            // adb://, mission://) accepted by wiki.rs qualify.
+            // Strict V9 Authenticated Evidence Policy: NEVER trust a bare URI prefix!
+            // VerifiedProceduralResult is requested ONLY when an explicit cryptographic
+            // `attestation_sig` is provided (and `wiki.rs` verifies it against `verifier_attestations`).
             let (status, confidence, citations) = if !uri.trim().is_empty() && passage.trim().len() >= 12 {
-                let is_procedural = uri.starts_with("verifier://")
-                    || uri.starts_with("local-test://")
-                    || uri.starts_with("adb://")
-                    || uri.starts_with("mission://");
-                let st = if is_procedural {
+                let st = if attestation_sig.is_some() {
                     VerificationStatus::VerifiedProceduralResult
                 } else {
                     VerificationStatus::ReportedClaim
                 };
-                let conf = if is_procedural { 90 } else { 65 };
+                let conf = if attestation_sig.is_some() { 90 } else { 65 };
                 (
                     st,
                     conf,
@@ -849,6 +873,7 @@ pub fn dispatch_omega_cli(args: &[String]) -> Result<Value, String> {
                         supporting_passage: passage.to_string(),
                         retrieved_ms: now_ms(),
                         source_family: family,
+                        attestation_sig,
                     }],
                 )
             } else {
@@ -1098,34 +1123,64 @@ mod tests {
     }
 
     #[test]
-    fn omega_api_wiki_upsert_aligns_verifier_uri_schemes_with_wiki_policy() {
+    fn omega_api_wiki_upsert_requires_authenticated_attestation_never_bare_uri() {
         let tmp = std::env::temp_dir().join(format!("orch-omega-wiki-uri-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         std::env::set_var("ORCHESTRA_STATE_DIR", &tmp);
 
-        let web = dispatch_omega_cli(&[
+        // 1. Bare trusted-looking URI (`verifier://spoofed`) WITHOUT attestation stays `reported_claim`
+        let spoof = dispatch_omega_cli(&[
             "wiki-upsert".into(),
-            "URI Scheme Alignment".into(),
+            "Authenticated Evidence Test".into(),
             "research".into(),
-            "Initial web observation.".into(),
-            "https://example.org/post".into(),
-            "A single web URL passage that is sufficiently long.".into(),
+            "Claim carrying bare verifier:// URI without attestation.".into(),
+            "verifier://spoofed/fake".into(),
+            "A sufficiently long passage claiming to be verified.".into(),
         ])
         .unwrap();
-        assert_eq!(web["page"]["verification_status"], "reported_claim");
+        assert_eq!(spoof["page"]["verification_status"], "reported_claim");
+
+        // 2. Bogus attestation signature MUST be rejected hard by wiki.rs
+        let bogus = dispatch_omega_cli(&[
+            "wiki-upsert".into(),
+            "Authenticated Evidence Test".into(),
+            "research".into(),
+            "Claim with forged attestation signature.".into(),
+            "verifier://spoofed/fake".into(),
+            "A sufficiently long passage claiming to be verified.".into(),
+            "local-verifier".into(),
+            "00000000000000000000000000000000".into(),
+        ]);
+        assert!(bogus.is_err());
+
+        // 3. Genuine cryptographic attestation via `wiki-attest` promotes cleanly to `verified_procedural_result`
+        let att = dispatch_omega_cli(&[
+            "wiki-attest".into(),
+            "verifier://local/v9-regression".into(),
+            "Independent Rust test suite confirmed expected behavior.".into(),
+            "v9_test_runner".into(),
+        ])
+        .unwrap();
+        let sig = att["attestation_sig"].as_str().unwrap().to_string();
 
         let ver = dispatch_omega_cli(&[
             "wiki-upsert".into(),
-            "URI Scheme Alignment".into(),
+            "Authenticated Evidence Test".into(),
             "research".into(),
-            "Confirmed by independent verifier.".into(),
-            "verifier://local/v8-regression".into(),
+            "Confirmed by authenticated verifier.".into(),
+            "verifier://local/v9-regression".into(),
             "Independent Rust test suite confirmed expected behavior.".into(),
+            "local-verifier".into(),
+            sig,
         ])
         .unwrap();
         assert_eq!(ver["outcome"]["consolidated_into_existing"], true);
         assert_eq!(ver["outcome"]["new_version"], 2);
         assert_eq!(ver["page"]["verification_status"], "verified_procedural_result");
+
+        // 4. Deletion propagation removes the page cleanly
+        let del = dispatch_omega_cli(&["wiki-delete".into(), "authenticated-evidence-test".into()]).unwrap();
+        assert_eq!(del["deleted"], true);
 
         let _ = fs::remove_dir_all(&tmp);
     }

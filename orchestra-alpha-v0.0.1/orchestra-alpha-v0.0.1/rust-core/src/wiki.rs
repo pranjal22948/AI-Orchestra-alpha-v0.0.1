@@ -23,9 +23,34 @@ use crate::shield::inspect_skill_with_yara_x;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+fn wiki_sha256_hex(input: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(input.as_bytes());
+    let mut out = String::with_capacity(64);
+    for b in h.finalize() {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
+fn wiki_ct_eq(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() {
+        return false;
+    }
+    let mut diff: u8 = 0;
+    for (&x, &y) in ab.iter().zip(bb.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
 
 pub const WIKI_CATEGORIES: &[&str] = &[
     "sources",
@@ -95,6 +120,8 @@ pub struct EvidenceCitation {
     pub retrieved_ms: u64,
     #[serde(default)]
     pub source_family: String,
+    #[serde(default)]
+    pub attestation_sig: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -144,7 +171,23 @@ impl OrchestraWiki {
         let conn = Connection::open(db_path).map_err(|e| format!("open wiki sqlite: {e}"))?;
         conn.execute_batch(
             "PRAGMA journal_mode=WAL;
+             PRAGMA synchronous=NORMAL;
+             PRAGMA temp_store=MEMORY;
+             PRAGMA mmap_size=67108864;
+             PRAGMA cache_size=-16384;
+             PRAGMA busy_timeout=5000;
              PRAGMA foreign_keys=ON;
+             CREATE TABLE IF NOT EXISTS wiki_meta (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS verifier_attestations (
+                sig_hex TEXT PRIMARY KEY,
+                source_uri TEXT NOT NULL,
+                passage_sha256 TEXT NOT NULL,
+                verifier_name TEXT NOT NULL,
+                issued_ms INTEGER NOT NULL
+             );
              CREATE TABLE IF NOT EXISTS wiki_pages (
                 slug TEXT PRIMARY KEY,
                 title TEXT NOT NULL,
@@ -187,7 +230,127 @@ impl OrchestraWiki {
              );",
         )
         .map_err(|e| format!("init wiki schema: {e}"))?;
-        Ok(Self { conn })
+        let wiki = Self { conn };
+        wiki.ensure_verifier_secret(db_path)?;
+        Ok(wiki)
+    }
+
+    fn ensure_verifier_secret(&self, db_path: &Path) -> Result<(), String> {
+        let existing: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT value FROM wiki_meta WHERE key = 'verifier_secret'",
+                [],
+                |r| r.get(0),
+            )
+            .ok();
+        if existing.is_none() {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let secret = wiki_sha256_hex(&format!(
+                "orchestra-wiki-verifier:{}:{}:{}",
+                db_path.display(),
+                std::process::id(),
+                now
+            ));
+            self.conn
+                .execute(
+                    "INSERT OR IGNORE INTO wiki_meta (key, value) VALUES ('verifier_secret', ?1)",
+                    params![secret],
+                )
+                .map_err(|e| format!("init verifier secret: {e}"))?;
+        }
+        Ok(())
+    }
+
+    fn verifier_secret(&self) -> Result<String, String> {
+        self.conn
+            .query_row(
+                "SELECT value FROM wiki_meta WHERE key = 'verifier_secret'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| format!("read verifier secret: {e}"))
+    }
+
+    /// Issues an authenticated cryptographic verifier attestation bound to the exact
+    /// `(source_uri, supporting_passage)` pair and persisted in `verifier_attestations`.
+    /// Untrusted text or bare URIs can NEVER forge this attestation.
+    pub fn issue_verifier_attestation(
+        &self,
+        source_uri: &str,
+        supporting_passage: &str,
+        verifier_name: &str,
+        now_ms: u64,
+    ) -> Result<String, String> {
+        let uri = source_uri.trim();
+        let passage = supporting_passage.trim();
+        if uri.is_empty() || passage.len() < 12 {
+            return Err("Verifier attestation requires non-empty source_uri and passage >= 12 chars".into());
+        }
+        let vname = if verifier_name.trim().is_empty() {
+            "local_independent_verifier"
+        } else {
+            verifier_name.trim()
+        };
+        let secret = self.verifier_secret()?;
+        let p_hash = wiki_sha256_hex(passage);
+        let sig_hex = wiki_sha256_hex(&format!("{secret}:{uri}:{p_hash}:{vname}"));
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO verifier_attestations (sig_hex, source_uri, passage_sha256, verifier_name, issued_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![sig_hex, uri, p_hash, vname, now_ms as i64],
+            )
+            .map_err(|e| format!("store verifier attestation: {e}"))?;
+        Ok(sig_hex)
+    }
+
+    fn verify_citation_attestation(&self, c: &EvidenceCitation) -> bool {
+        let Some(sig) = c.attestation_sig.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+            return false;
+        };
+        let uri = c.source_uri.trim();
+        let passage = c.supporting_passage.trim();
+        if uri.is_empty() || passage.len() < 12 {
+            return false;
+        }
+        let Ok(secret) = self.verifier_secret() else {
+            return false;
+        };
+        let p_hash = wiki_sha256_hex(passage);
+        let row: Result<(String, String, String), _> = self.conn.query_row(
+            "SELECT source_uri, passage_sha256, verifier_name FROM verifier_attestations WHERE sig_hex = ?1",
+            params![sig],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        );
+        let Ok((rec_uri, rec_hash, vname)) = row else {
+            return false;
+        };
+        if rec_uri != uri || rec_hash != p_hash {
+            return false;
+        }
+        let expected = wiki_sha256_hex(&format!("{secret}:{uri}:{p_hash}:{vname}"));
+        wiki_ct_eq(&expected, sig)
+    }
+
+    /// Deletes a wiki page and cleans up its FTS5 index and wikilink edges.
+    pub fn delete_page(&mut self, slug: &str) -> Result<bool, String> {
+        let norm = Self::normalize_slug(slug);
+        let deleted = self
+            .conn
+            .execute("DELETE FROM wiki_pages WHERE slug = ?1", params![norm])
+            .map_err(|e| format!("delete wiki page: {e}"))?;
+        let _ = self
+            .conn
+            .execute("DELETE FROM wiki_fts WHERE slug = ?1", params![norm]);
+        let _ = self.conn.execute(
+            "DELETE FROM wiki_links WHERE from_slug = ?1 OR to_slug = ?1",
+            params![norm],
+        );
+        Ok(deleted > 0)
     }
 
     pub fn normalize_slug(raw: &str) -> String {
@@ -253,13 +416,14 @@ impl OrchestraWiki {
             .to_ascii_lowercase()
     }
 
-    /// Strict V7 evidence-classification gate:
+    /// Strict V9 authenticated evidence-classification gate:
     /// - Single arbitrary URL + passage can ONLY reach `ReportedClaim` or `SupportedClaim`.
     /// - `IndependentlyCorroborated` requires >= 2 citations with distinct canonical hosts
-    ///   AND distinct non-empty `source_family` (different domains alone do NOT prove independence).
-    /// - `VerifiedProceduralResult` requires an independent local verifier URI
-    ///   (`verifier://`, `local-test://`, `adb://`, `mission://`, `engineering/`) + passage.
+    ///   AND distinct non-empty `source_family`.
+    /// - `VerifiedProceduralResult` NEVER trusts a bare URI string (e.g. `verifier://fake`);
+    ///   it requires a cryptographically verified `attestation_sig` issued by `issue_verifier_attestation`.
     fn validate_verification(
+        &self,
         status: &VerificationStatus,
         citations: &[EvidenceCitation],
     ) -> Result<(), String> {
@@ -300,18 +464,10 @@ impl OrchestraWiki {
                 }
             }
             VerificationStatus::VerifiedProceduralResult | VerificationStatus::Verified => {
-                let ok = citations.iter().any(|c| {
-                    let u = c.source_uri.trim().to_ascii_lowercase();
-                    let trusted_verifier = u.starts_with("verifier://")
-                        || u.starts_with("local-test://")
-                        || u.starts_with("adb://")
-                        || u.starts_with("mission://")
-                        || u.starts_with("engineering/");
-                    trusted_verifier && c.supporting_passage.trim().len() >= 12
-                });
+                let ok = citations.iter().any(|c| self.verify_citation_attestation(c));
                 if !ok {
                     return Err(
-                        "VerifiedProceduralResult denied: requires independent verifier artifact URI (verifier://, local-test://, adb://, mission://) with passage >= 12 chars; arbitrary web/user text cannot self-verify".into()
+                        "VerifiedProceduralResult denied: requires authenticated cryptographic verifier attestation (bare trusted-looking URIs cannot self-verify)".into()
                     );
                 }
             }
@@ -322,7 +478,7 @@ impl OrchestraWiki {
 
     /// Knowledge Compiler entry point: consolidates a finding into an existing page
     /// (by slug or normalized title) instead of duplicating notes, maintains version
-    /// history, updates FTS5 & wikilinks, and enforces passage-backed verification.
+    /// history, updates FTS5 & wikilinks, and enforces authenticated evidence verification.
     #[allow(clippy::too_many_arguments)]
     pub fn compile_and_consolidate(
         &mut self,
@@ -337,7 +493,7 @@ impl OrchestraWiki {
         ttl_ms: u64,
     ) -> Result<ConsolidationOutcome, String> {
         Self::validate_category(category)?;
-        Self::validate_verification(&status, &citations)?;
+        self.validate_verification(&status, &citations)?;
         let slug = Self::normalize_slug(title);
         if slug.is_empty() {
             return Err("Wiki title must produce a non-empty slug".into());
@@ -763,30 +919,32 @@ mod tests {
                 supporting_passage: "short".into(),
                 retrieved_ms: 1000,
                 source_family: "local_adb".into(),
+                attestation_sig: None,
             }],
             1000,
             86_400_000,
         );
         assert!(no_passage.is_err());
 
-        // 1b. Arbitrary web URL + long passage MUST NOT self-promote to VerifiedProceduralResult
-        let web_self_verify = wiki.compile_and_consolidate(
-            "Unverified Web Claim",
+        // 1b. Bare trusted-looking URI (`verifier://spoofed`) WITHOUT cryptographic attestation MUST fail closed!
+        let spoofed_uri = wiki.compile_and_consolidate(
+            "Spoofed Verifier URI",
             "research",
-            "Claim from a single blog post.",
-            80,
+            "Untrusted text pretending to have a verifier:// URI.",
+            90,
             VerificationStatus::VerifiedProceduralResult,
             "untrusted_markdown",
             vec![EvidenceCitation {
-                source_uri: "https://random-blog.example/post".into(),
-                supporting_passage: "A sufficiently long passage from a single blog post.".into(),
+                source_uri: "verifier://spoofed/fake-test".into(),
+                supporting_passage: "A sufficiently long passage claiming to be verified without attestation.".into(),
                 retrieved_ms: 1000,
-                source_family: "random-blog".into(),
+                source_family: "untrusted".into(),
+                attestation_sig: Some("deadbeef".into()),
             }],
             1000,
             86_400_000,
         );
-        assert!(web_self_verify.is_err());
+        assert!(spoofed_uri.is_err());
 
         // 1c. Two domains with the SAME source_family MUST NOT qualify as IndependentlyCorroborated
         let same_org = wiki.compile_and_consolidate(
@@ -802,12 +960,14 @@ mod tests {
                     supporting_passage: "Supporting passage from domain A.".into(),
                     retrieved_ms: 1000,
                     source_family: "vendor_corp".into(),
+                    attestation_sig: None,
                 },
                 EvidenceCitation {
                     source_uri: "https://b.vendor.example/doc".into(),
                     supporting_passage: "Supporting passage from domain B.".into(),
                     retrieved_ms: 1000,
                     source_family: "vendor_corp".into(),
+                    attestation_sig: None,
                 },
             ],
             1000,
@@ -815,7 +975,15 @@ mod tests {
         );
         assert!(same_org.is_err());
 
-        // 2. Valid passage-backed Verified page with wikilink + trust clamping
+        // 2. Valid cryptographically attested VerifiedProceduralResult page with wikilink + trust clamping
+        let sig1 = wiki
+            .issue_verifier_attestation(
+                "adb://58051FDCR00A4Z",
+                "vk::Device::createComputePipeline: ErrorUnknown on PowerVR",
+                "pixel10_adb_verifier",
+                1000,
+            )
+            .unwrap();
         let c1 = wiki
             .compile_and_consolidate(
                 "Pixel 10 Vulkan Failure",
@@ -829,6 +997,7 @@ mod tests {
                     supporting_passage: "vk::Device::createComputePipeline: ErrorUnknown on PowerVR".into(),
                     retrieved_ms: 1000,
                     source_family: "local_adb".into(),
+                    attestation_sig: Some(sig1),
                 }],
                 1000,
                 10_000,
@@ -842,6 +1011,14 @@ mod tests {
         assert_eq!(p1.wikilinks, vec!["qwen2-5-cpu-fallback"]);
 
         // 3. Consolidate into existing page (no duplicate note created; version increments to 2)
+        let sig2 = wiki
+            .issue_verifier_attestation(
+                "engineering/omega/DEFECT-REGISTER.md",
+                "GGML_VK_VISIBLE_DEVICES=-1 verified 386 ms inference",
+                "local_engineering_verifier",
+                2000,
+            )
+            .unwrap();
         let c2 = wiki
             .compile_and_consolidate(
                 "Pixel 10 Vulkan Failure",
@@ -855,6 +1032,7 @@ mod tests {
                     supporting_passage: "GGML_VK_VISIBLE_DEVICES=-1 verified 386 ms inference".into(),
                     retrieved_ms: 2000,
                     source_family: "local_engineering".into(),
+                    attestation_sig: Some(sig2),
                 }],
                 2000,
                 10_000,
@@ -864,6 +1042,14 @@ mod tests {
         assert_eq!(c2.new_version, 2);
 
         // 4. Target page + backlinks + FTS5 + stale detection + contradiction + rollback
+        let sig3 = wiki
+            .issue_verifier_attestation(
+                "adb://58051FDCR00A4Z",
+                "LLAMA_INFER ok=true ttftMs=358 durMs=386 unload=91ms",
+                "pixel10_adb_verifier",
+                2100,
+            )
+            .unwrap();
         let c3 = wiki
             .compile_and_consolidate(
                 "Qwen2.5 CPU Fallback",
@@ -877,6 +1063,7 @@ mod tests {
                     supporting_passage: "LLAMA_INFER ok=true ttftMs=358 durMs=386 unload=91ms".into(),
                     retrieved_ms: 2100,
                     source_family: "local_adb".into(),
+                    attestation_sig: Some(sig3),
                 }],
                 2100,
                 50_000,

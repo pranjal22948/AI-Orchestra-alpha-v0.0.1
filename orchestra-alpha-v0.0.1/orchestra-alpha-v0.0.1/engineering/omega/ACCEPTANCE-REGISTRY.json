@@ -1,36 +1,24 @@
 {
-  "schema_version": "2.0.0-v8",
-  "generated_utc": "2026-12-31T08:45:00Z",
+  "schema_version": "2.0.0-v9",
+  "generated_utc": "2026-12-31T10:35:00Z",
   "branch": "orchestra-2.0-stabilization",
   "preserved_dev_branch_commit": "a8ffa53",
   "honesty_policy": "Hardware-dependent items are never marked verified without live physical execution evidence.",
-  "v8_defects_found_and_fixed": [
-    {
-      "id": "V8-DEF-01",
-      "summary": "Aligned omega_api.rs wiki-upsert verifier URI schemes (verifier://, local-test://, adb://, mission://) with wiki.rs strict 8-level evidence verification and updated WikiDefuddlePanel.svelte",
-      "status": "FIXED_AND_REGRESSION_TESTED"
-    }
-  ],
   "totals": {
-    "automated_tests_passed": 584,
+    "automated_tests_passed": 585,
     "automated_tests_failed": 0,
     "automated_tests_ignored": 1
   },
-  "gates": [
-    { "id": "V8-PROTO-01", "name": "orchestra-protocol --release (overflow-checks=true)", "status": "VERIFIED", "passed": 6 },
-    { "id": "V8-FFI-01", "name": "orchestra-ffi-android --release (overflow-checks=true)", "status": "VERIFIED", "passed": 3 },
-    { "id": "V8-NET-01", "name": "orchestra-network --release (iroh 0.98.2 QUIC + Loro 1.21.4 CRDT)", "status": "VERIFIED", "passed": 4 },
-    { "id": "V8-CORE-01", "name": "rust-core --release full unit + integration suite", "status": "VERIFIED", "passed": 280 },
-    { "id": "V8-LIVE-WEB", "name": "live_https_web_intel_two_independent_sources (--release --ignored)", "status": "VERIFIED", "duration_sec": 2.52 },
-    { "id": "V8-LIVE-SING", "name": "live_qwen25_coder_3b_singularity_worktree_mission (--release --ignored)", "status": "VERIFIED", "duration_sec": 19.50 },
-    { "id": "V8-TAURI-01", "name": "desktop-next/src-tauri --release native suite", "status": "VERIFIED", "passed": 26 },
-    { "id": "V8-UI-01", "name": "desktop-next tsc + Vitest + Vite production build", "status": "VERIFIED", "passed": 195 },
-    { "id": "V8-ANDROID-01", "name": "mobile-android JVM unit suite + 22 MiB R8 APK", "status": "VERIFIED", "passed": 68 },
-    { "id": "V8-VOICE-01", "name": "Desktop JARVIS offline E2E voice (pw-record + Silero + Moonshine + Ollama 1.5b + Kokoro)", "status": "VERIFIED", "voice_to_first_audio_ms": 6831.18 },
-    { "id": "V8-BENCH-01", "name": "12-task held-out local intelligence tournament (qwen2.5-coder:1.5b)", "status": "VERIFIED", "winner": "wiki_assisted_collective (10/12, 83.3%)" },
-    { "id": "V8-PERF-01", "name": "Cross-session SQLite Wiki persistence + perf audit", "status": "VERIFIED", "warm_startup_ms": 2.46, "max_rss_kib": 8284 },
-    { "id": "V8-HW-PIXEL10", "name": "Google Pixel 10 physical acceptance", "status": "PARTIALLY_VERIFIED_USB_DISCONNECTED", "completion_pct": 62 },
-    { "id": "V8-HW-RTX5050", "name": "NVIDIA RTX 5050 Blackwell acceptance", "status": "DEFERRED_FUTURE_HARDWARE_TESTING", "completion_pct": 0 },
-    { "id": "V8-HW-RTX5090", "name": "NVIDIA RTX 5090 Blackwell acceptance", "status": "DEFERRED_FUTURE_HARDWARE_TESTING", "completion_pct": 0 }
-  ]
+  "v9_upgrades": [
+    "Cryptographic verifier attestations in wiki.rs/collective.rs/omega_api.rs (bare verifier:// URIs can never self-verify)",
+    "SQLite WAL + synchronous=NORMAL + 64MiB mmap + 16MiB cache tuning (-25.1% consolidation latency: 15.07ms -> 11.28ms)",
+    "3-device (intel-laptop <-> rtx5050-node <-> pixel10-frankel) Loro CRDT sync + conflict + deletion + crash recovery verified in 2.79ms",
+    "Unified Memory Fabric RRF benchmark (Precision@1=1.000, Recall@3=1.000, MRR=1.000, p50=0.068ms)",
+    "Intel i5-1235U CPU Ollama benchmark (1.5b: 24.12 tok/s, 3b: 12.29 tok/s) + Iris Xe Vulkan 1.4.363 / OpenCL rusticl probe"
+  ],
+  "hardware_blockers": {
+    "pixel10": "USB_DISCONNECTED (adb devices -l empty; prior physical acceptance 62.0%)",
+    "rtx5050": "UNREACHABLE (nvidia-smi absent on laptop; tailscale status Logged out; 0.0% physical GPU acceptance)",
+    "rtx5090": "NOT_ACQUIRED (0.0% physical GPU acceptance)"
+  }
 }

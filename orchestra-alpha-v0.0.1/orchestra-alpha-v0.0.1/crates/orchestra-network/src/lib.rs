@@ -750,6 +750,111 @@ mod tests {
     }
 
     #[test]
+    fn three_device_intel_rtx5050_pixel10_memory_sync_conflict_delete_and_crash_recovery() {
+        let t0 = std::time::Instant::now();
+        let k_intel = SigningKey::from_bytes(&[11u8; 32]);
+        let k_rtx = SigningKey::from_bytes(&[22u8; 32]);
+        let k_pixel = SigningKey::from_bytes(&[33u8; 32]);
+
+        let mut intel = LoroSyncManager::new();
+        let mut rtx = LoroSyncManager::new();
+        let mut pixel = LoroSyncManager::new();
+
+        for mgr in [&mut intel, &mut rtx, &mut pixel] {
+            mgr.register_device_key("intel-laptop", k_intel.verifying_key());
+            mgr.register_device_key("rtx5050-node", k_rtx.verifying_key());
+            mgr.register_device_key("pixel10-frankel", k_pixel.verifying_key());
+        }
+
+        // 1. Create approved memory on Intel laptop -> sync & retrieve on RTX 5050 & Pixel 10
+        {
+            let m = intel.doc().get_map("nonprivileged_knowledge");
+            m.insert("m_arch", "v1: unified sqlite+vec+fts5").unwrap();
+            m.insert("m_temp", "to-be-deleted-across-devices").unwrap();
+            intel.doc().commit();
+        }
+        let env_i1 = intel
+            .export_signed_snapshot(&k_intel, "nonprivileged_knowledge", "intel-laptop", 1, 1000)
+            .unwrap();
+        rtx.import_signed_envelope(&env_i1).unwrap();
+        pixel.import_signed_envelope(&env_i1).unwrap();
+        let rtx_val = rtx.doc().get_map("nonprivileged_knowledge").get_deep_value();
+        assert!(format!("{rtx_val:?}").contains("v1: unified sqlite+vec+fts5"));
+
+        // 2. Concurrent offline edits: Pixel 10 updates m_arch while Intel adds m_offline
+        {
+            let mp = pixel.doc().get_map("nonprivileged_knowledge");
+            mp.insert("m_arch", "v2: updated-on-pixel10-with-gemini-nano").unwrap();
+            pixel.doc().commit();
+            let mi = intel.doc().get_map("nonprivileged_knowledge");
+            mi.insert("m_offline", "created-in-strict-offline-mode").unwrap();
+            intel.doc().commit();
+        }
+        let env_p1 = pixel
+            .export_signed_snapshot(&k_pixel, "nonprivileged_knowledge", "pixel10-frankel", 1, 2000)
+            .unwrap();
+        let env_i2 = intel
+            .export_signed_snapshot(&k_intel, "nonprivileged_knowledge", "intel-laptop", 2, 2001)
+            .unwrap();
+
+        // Merge in both directions -> all 3 replicas converge deterministically
+        intel.import_signed_envelope(&env_p1).unwrap();
+        rtx.import_signed_envelope(&env_p1).unwrap();
+        rtx.import_signed_envelope(&env_i2).unwrap();
+        pixel.import_signed_envelope(&env_i2).unwrap();
+
+        // 3. Delete m_temp on RTX 5050 and propagate deletion to Intel & Pixel 10
+        {
+            let mr = rtx.doc().get_map("nonprivileged_knowledge");
+            mr.delete("m_temp").unwrap();
+            rtx.doc().commit();
+        }
+        let env_r1 = rtx
+            .export_signed_snapshot(&k_rtx, "nonprivileged_knowledge", "rtx5050-node", 1, 3000)
+            .unwrap();
+        intel.import_signed_envelope(&env_r1).unwrap();
+        pixel.import_signed_envelope(&env_r1).unwrap();
+
+        // 4. Crash/restart recovery via atomic checkpoints
+        let tmp = std::env::temp_dir().join(format!("orch-3dev-sync-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let p_intel = tmp.join("intel.ckpt.json");
+        let p_rtx = tmp.join("rtx.ckpt.json");
+        let p_pixel = tmp.join("pixel.ckpt.json");
+        intel.save_checkpoint(&p_intel).unwrap();
+        rtx.save_checkpoint(&p_rtx).unwrap();
+        pixel.save_checkpoint(&p_pixel).unwrap();
+
+        drop(intel);
+        drop(rtx);
+        drop(pixel);
+
+        let mut intel_re = LoroSyncManager::load_checkpoint(&p_intel).unwrap();
+        let rtx_re = LoroSyncManager::load_checkpoint(&p_rtx).unwrap();
+        let pixel_re = LoroSyncManager::load_checkpoint(&p_pixel).unwrap();
+
+        for (label, node) in [("intel", &intel_re), ("rtx5050", &rtx_re), ("pixel10", &pixel_re)] {
+            let v = format!("{:?}", node.doc().get_map("nonprivileged_knowledge").get_deep_value());
+            assert!(v.contains("v2: updated-on-pixel10-with-gemini-nano"), "{label} missing Pixel update: {v}");
+            assert!(v.contains("created-in-strict-offline-mode"), "{label} missing Intel offline note: {v}");
+            assert!(!v.contains("to-be-deleted-across-devices"), "{label} failed deletion propagation: {v}");
+        }
+
+        // Replay of pre-crash envelope MUST still be rejected after restart
+        assert!(intel_re.import_signed_envelope(&env_r1).is_err());
+
+        // Forbidden privileged namespace MUST be rejected
+        assert!(intel_re
+            .export_signed_snapshot(&k_intel, "vault_secrets", "intel-laptop", 3, 4000)
+            .is_err());
+
+        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        println!("THREE_DEVICE_SYNC_CONVERGENCE_MS={elapsed_ms:.2}");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
     #[should_panic]
     fn network_release_enforces_overflow_checks() {
         let a = std::hint::black_box(u64::MAX);

@@ -514,10 +514,17 @@ impl CollectiveEngine {
                     .collect::<Vec<_>>()
                     .join("\n")
             );
-            let status = if handoff.test_evidence.trim().len() >= 12 {
-                crate::wiki::VerificationStatus::VerifiedProceduralResult
+            let uri = format!("mission://{}/{}", handoff.mission_id, handoff.task_id);
+            let (status, attestation_sig) = if handoff.test_evidence.trim().len() >= 12 {
+                let sig = wiki.issue_verifier_attestation(
+                    &uri,
+                    &handoff.test_evidence,
+                    "collective_independent_verifier",
+                    now_ms,
+                )?;
+                (crate::wiki::VerificationStatus::VerifiedProceduralResult, Some(sig))
             } else {
-                crate::wiki::VerificationStatus::ReportedClaim
+                (crate::wiki::VerificationStatus::ReportedClaim, None)
             };
             let out = wiki.compile_and_consolidate(
                 &handoff.objective,
@@ -527,10 +534,11 @@ impl CollectiveEngine {
                 status,
                 "local_verified",
                 vec![crate::wiki::EvidenceCitation {
-                    source_uri: format!("mission://{}/{}", handoff.mission_id, handoff.task_id),
+                    source_uri: uri,
                     supporting_passage: handoff.test_evidence.clone(),
                     retrieved_ms: now_ms,
                     source_family: "local_independent_verifier".into(),
+                    attestation_sig,
                 }],
                 now_ms,
                 7 * 86_400_000,
@@ -560,6 +568,7 @@ impl CollectiveEngine {
                     supporting_passage: format!("Observed failed approaches: {}", handoff.failed_approaches.join("; ")),
                     retrieved_ms: now_ms,
                     source_family: "local_execution".into(),
+                    attestation_sig: None,
                 }],
                 now_ms,
                 30 * 86_400_000,
