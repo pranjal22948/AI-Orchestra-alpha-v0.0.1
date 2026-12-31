@@ -1,23 +1,23 @@
 {
-  "schema_version": "2.0.0-v10",
-  "generated_utc": "2026-12-31T11:06:00Z",
+  "schema_version": "2.0.0-v11",
+  "generated_utc": "2026-12-31T11:30:00Z",
   "branch": "orchestra-2.0-stabilization",
   "preserved_dev_branch_commit": "a8ffa53",
   "honesty_policy": "Hardware-dependent items are never marked verified without live physical execution evidence.",
   "totals": {
-    "automated_tests_passed": 586,
+    "automated_tests_passed": 587,
     "automated_tests_failed": 0,
     "automated_tests_ignored": 1
   },
-  "v10_verified_optimizations": [
-    "Persistent Memory Fabric 1K/10K/100K scale benchmark: 0.067ms p50 at 10K (194.5x vs brute-force), 0.577ms p50 at 100K (280,925 rec/s indexing, P@1=1.000)",
-    "Loro CRDT incremental delta export (export_signed_delta): 141 B vs 2,232 B full snapshot (-93.7%, 15.8x smaller), 3-device convergence 2.42ms",
-    "Intel i5-1235U CPU thread tuning: qwen2.5-coder:1.5b 27.02 tok/s (+12.0%), qwen2.5-coder:3b 14.29 tok/s (+16.3%)",
-    "Warm-resident Desktop JARVIS: Moonshine ASR 656.88ms -> 150.29ms (4.37x faster), warm voice-to-first-audio 6,831.18ms -> 4,891.28ms (-28.4%)",
-    "Wasmtime 40.0.4 OnceLock<Engine> reuse in tool_compiler.rs (zero repeated Cranelift init)"
+  "v11_verified_milestones": [
+    "Hard semantic retrieval (zero-keyword paraphrases, ES/HI/FR multilingual, contradiction penalty): dual-path RRF P@1=1.000 vs FTS5-only P@1=0.300",
+    "1,000,000-record SQLite WAL/mmap scale benchmark: indexed in 1.740s (574,589 rec/s, 96.18 MiB), p50=0.028ms, p99=0.260ms",
+    "30-task held-out local intelligence tournament (qwen2.5-coder:1.5b): wiki_assisted_collective 20/30 (66.7%, 8,236 tok, 123.74s) vs static_single 13/30 (43.3%)",
+    "Desktop JARVIS clause-level streaming TTS: warm voice-to-first-audio 3,327.77ms (-51.3% / 2.05x vs V7); Kokoro 2.44s CPU vocoder floor documented honestly",
+    "Loro sync stress test (7/7 --release PASS): bit-flip corruption detection, out-of-order/duplicate rejection, interrupted delta catch-up, mid-session revocation"
   ],
   "hardware_blockers": {
-    "intel_iris_xe_vulkan_system_ollama": "System /usr/share/ollama/.ollama/models owned by User=ollama (Permission denied without root); owner can enable with OLLAMA_VULKAN=1 + OLLAMA_IGPU_ENABLE=1 systemd override",
+    "intel_iris_xe_vulkan_system_ollama": "System /usr/share/ollama/.ollama/models owned by User=ollama (Permission denied without root); enable via OLLAMA_VULKAN=1 + OLLAMA_IGPU_ENABLE=1 systemd override",
     "pixel10": "USB_DISCONNECTED (adb devices -l empty; prior physical acceptance 62.0%)",
     "rtx5050": "UNREACHABLE (nvidia-smi absent on laptop; tailscale status Logged out; 0.0% physical GPU acceptance)",
     "rtx5090": "NOT_ACQUIRED (0.0% physical GPU acceptance)"

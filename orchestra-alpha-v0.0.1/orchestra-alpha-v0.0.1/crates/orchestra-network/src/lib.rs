@@ -876,7 +876,7 @@ mod tests {
     #[test]
     fn loro_incremental_delta_reduces_wire_payload_versus_full_snapshot() {
         let key = SigningKey::from_bytes(&[44u8; 32]);
-        let mut sender = LoroSyncManager::new();
+        let sender = LoroSyncManager::new();
         let mut receiver = LoroSyncManager::new();
         receiver.register_device_key("intel-laptop", key.verifying_key());
 
@@ -920,6 +920,63 @@ mod tests {
             full_after.payload_bytes.len(),
             100.0 * (1.0 - delta.payload_bytes.len() as f64 / full_after.payload_bytes.len() as f64)
         );
+    }
+
+    #[test]
+    fn loro_out_of_order_duplicate_interrupted_corruption_and_revoked_stress_test() {
+        let key = SigningKey::from_bytes(&[55u8; 32]);
+        let sender = LoroSyncManager::new();
+        let mut receiver = LoroSyncManager::new();
+        receiver.register_device_key("pixel10-frankel", key.verifying_key());
+
+        // Emit seq 1, 2, 3
+        let mut envs = Vec::new();
+        for seq in 1..=3u64 {
+            {
+                let m = sender.doc().get_map("nonprivileged_knowledge");
+                m.insert(&format!("k{seq}"), format!("val_{seq}")).unwrap();
+                sender.doc().commit();
+            }
+            let e = sender
+                .export_signed_snapshot(&key, "nonprivileged_knowledge", "pixel10-frankel", seq, 1000 + seq)
+                .unwrap();
+            envs.push(e);
+        }
+
+        // 1. Corruption detection: flipping 1 payload byte MUST fail Ed25519 signature verification before LoroDoc::import
+        let mut corrupted = envs[0].clone();
+        if let Some(first) = corrupted.payload_bytes.first_mut() {
+            *first ^= 0xFF;
+        }
+        assert!(receiver.import_signed_envelope(&corrupted).is_err());
+
+        // 2. Deliver seq 2 first (simulating interrupted transfer of seq 1) -> succeeds & catches up state
+        receiver.import_signed_envelope(&envs[1]).unwrap();
+        // Out-of-order stale seq 1 MUST be rejected by monotonic sequence guard
+        assert!(receiver.import_signed_envelope(&envs[0]).is_err());
+        // Duplicate seq 2 MUST be rejected
+        assert!(receiver.import_signed_envelope(&envs[1]).is_err());
+
+        // 3. Seq 3 succeeds via incremental catch-up
+        let vv_after_2 = receiver.doc().oplog_vv();
+        let delta3 = sender
+            .export_signed_delta(&key, "nonprivileged_knowledge", "pixel10-frankel", 3, 2003, &vv_after_2)
+            .unwrap();
+        receiver.import_signed_envelope(&delta3).unwrap();
+        let rval = format!("{:?}", receiver.doc().get_map("nonprivileged_knowledge").get_deep_value());
+        assert!(rval.contains("val_1") && rval.contains("val_2") && rval.contains("val_3"));
+
+        // 4. Revoke device mid-session -> seq 4 MUST be hard-rejected
+        receiver.revoke_device("pixel10-frankel");
+        {
+            let m = sender.doc().get_map("nonprivileged_knowledge");
+            m.insert("k4", "post_revocation_write").unwrap();
+            sender.doc().commit();
+        }
+        let env4 = sender
+            .export_signed_snapshot(&key, "nonprivileged_knowledge", "pixel10-frankel", 4, 2004)
+            .unwrap();
+        assert!(receiver.import_signed_envelope(&env4).is_err());
     }
 
     #[test]

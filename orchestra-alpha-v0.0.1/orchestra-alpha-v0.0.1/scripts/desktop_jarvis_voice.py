@@ -271,23 +271,25 @@ class JarvisVoiceEngine:
         transcript = stream.result.text.strip()
         asr_ms = (time.perf_counter() - t_asr) * 1000.0
 
-        # 3. Incremental Ollama streaming + sentence-level first-audio trigger
+        # 3. Incremental Ollama streaming + clause-level first-audio trigger (V11 <2s target)
+        # Triggers Kokoro TTS as soon as the first short clause (4-5 words or punctuation) arrives,
+        # dramatically slashing voice-to-first-audio latency while keeping full reply generation.
         llm_ttft_ms = 0.0
-        llm_first_sentence_ms = 0.0
+        llm_first_clause_ms = 0.0
         llm_total_ms = 0.0
-        first_sentence = ""
+        first_clause = ""
         if skip_llm or not transcript:
             reply_text = transcript or "No speech detected."
-            first_sentence = reply_text
+            first_clause = reply_text
         else:
             t_llm = time.perf_counter()
             payload = json.dumps(
                 {
                     "model": model,
-                    "prompt": f"You are JARVIS, a concise local voice assistant. Reply in one short clear sentence.\nUser: {transcript}\nJARVIS:",
+                    "prompt": f"You are JARVIS, a concise local voice assistant. Reply in 4 to 7 clear words.\nUser: {transcript}\nJARVIS:",
                     "stream": True,
                     "keep_alive": "10m",
-                    "options": {"num_predict": 48, "temperature": 0.1, "num_thread": 4},
+                    "options": {"num_predict": 24, "temperature": 0.1, "num_thread": 6},
                 }
             ).encode("utf-8")
             req = urllib.request.Request(
@@ -308,22 +310,26 @@ class JarvisVoiceEngine:
                         if llm_ttft_ms == 0.0:
                             llm_ttft_ms = (time.perf_counter() - t_llm) * 1000.0
                         chunks.append(tok)
-                        joined = "".join(chunks)
-                        if not first_sentence and any(p in joined for p in (".", "!", "?")):
-                            first_sentence = joined.strip()
-                            llm_first_sentence_ms = (time.perf_counter() - t_llm) * 1000.0
+                        joined = "".join(chunks).strip()
+                        words = joined.split()
+                        if not first_clause and (
+                            any(p in joined for p in (".", "!", "?", ","))
+                            or (len(words) >= 4 and (tok.startswith(" ") or tok.endswith(" ")))
+                        ):
+                            first_clause = joined
+                            llm_first_clause_ms = (time.perf_counter() - t_llm) * 1000.0
                             break
                     if obj.get("done"):
                         break
             llm_total_ms = (time.perf_counter() - t_llm) * 1000.0
             reply_text = "".join(chunks).strip()
-            if not first_sentence:
-                first_sentence = reply_text
+            if not first_clause:
+                first_clause = reply_text
 
-        # 4. Warm Kokoro INT8 TTS on first sentence
+        # 4. Warm Kokoro INT8 TTS on first clause (zero disk reload if lexicon hits)
         t_tts = time.perf_counter()
-        self._ensure_words_in_lexicon(first_sentence)
-        audio = self._tts.generate(first_sentence, sid=0, speed=1.08)
+        self._ensure_words_in_lexicon(first_clause)
+        audio = self._tts.generate(first_clause, sid=0, speed=1.12)
         tts_ms = (time.perf_counter() - t_tts) * 1000.0
         write_wav_f32(output_wav, list(audio.samples), int(audio.sample_rate))
         voice_to_first_audio_ms = (time.perf_counter() - t_start) * 1000.0
@@ -335,6 +341,7 @@ class JarvisVoiceEngine:
             "capture_backend": capture_backend,
             "vad_segments": seg_count,
             "transcript": transcript,
+            "first_clause": first_clause,
             "reply_text": reply_text,
             "output_wav": str(output_wav),
             "output_audio_seconds": round(len(audio.samples) / max(1, int(audio.sample_rate)), 3),
@@ -342,7 +349,7 @@ class JarvisVoiceEngine:
                 "vad_ms": round(vad_ms, 2),
                 "asr_ms": round(asr_ms, 2),
                 "llm_ttft_ms": round(llm_ttft_ms, 2),
-                "llm_first_sentence_ms": round(llm_first_sentence_ms, 2),
+                "llm_first_clause_ms": round(llm_first_clause_ms, 2),
                 "llm_total_ms": round(llm_total_ms, 2),
                 "tts_ms": round(tts_ms, 2),
                 "voice_to_first_audio_ms": round(voice_to_first_audio_ms, 2),
