@@ -1,0 +1,46 @@
+{
+  "benchmark": "v9_unified_memory_fabric_and_intel_cpu",
+  "corpus_size": 12,
+  "queries": 10,
+  "indexing_ms": 0.81,
+  "sqlite_wal_storage_bytes": 4096,
+  "memory_retrieval_comparison": [
+    {
+      "mode": "basic_memory_fts5_only",
+      "precision_at_1": 1.0,
+      "recall_at_3": 1.0,
+      "mrr": 1.0,
+      "p50_ms": 0.031,
+      "p95_ms": 0.035
+    },
+    {
+      "mode": "mem0_dense_vector_only",
+      "precision_at_1": 0.5,
+      "recall_at_3": 0.9,
+      "mrr": 0.683,
+      "p50_ms": 0.036,
+      "p95_ms": 0.037
+    },
+    {
+      "mode": "unified_orchestra_memory_fabric_rrf",
+      "precision_at_1": 1.0,
+      "recall_at_3": 1.0,
+      "mrr": 1.0,
+      "p50_ms": 0.068,
+      "p95_ms": 0.076
+    }
+  ],
+  "intel_i5_1235u_ollama_cpu": {
+    "qwen2.5-coder:1.5b": {
+      "eval_tokens": 57,
+      "gen_tok_per_sec": 24.12,
+      "wall_sec": 5.16
+    },
+    "qwen2.5-coder:3b": {
+      "eval_tokens": 64,
+      "gen_tok_per_sec": 12.29,
+      "wall_sec": 9.81
+    }
+  },
+  "intel_iris_xe_vulkan": "Intel(R) Iris(R) Xe Graphics (ADL GT2), Vulkan 1.4.363, Mesa 26.3.3, OpenCL rusticl"
+}

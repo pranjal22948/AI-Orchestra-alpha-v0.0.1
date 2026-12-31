@@ -1,0 +1,202 @@
+{
+  "model": "qwen2.5-coder:3b",
+  "equal_budget_max_calls_per_task": 2,
+  "ram_before_mib": 9818.9,
+  "static_single": {
+    "passed": 3,
+    "total": 4,
+    "total_tokens": 1805,
+    "verification_failures": 2,
+    "wall_ms": 107324.4,
+    "tasks": [
+      {
+        "task_id": "ring_buffer",
+        "passed": false,
+        "attempts": 2,
+        "verification_failures": 2,
+        "total_tokens": 831,
+        "wall_ms": 54680.9,
+        "host_avail_ram_mib": 7587.7,
+        "outcome": "TEST_FAIL(rc=2)"
+      },
+      {
+        "task_id": "interval_merge",
+        "passed": true,
+        "attempts": 1,
+        "verification_failures": 0,
+        "total_tokens": 354,
+        "wall_ms": 21316.4,
+        "host_avail_ram_mib": 7966.0,
+        "outcome": "ALL_PASS"
+      },
+      {
+        "task_id": "checked_add_u32",
+        "passed": true,
+        "attempts": 1,
+        "verification_failures": 0,
+        "total_tokens": 315,
+        "wall_ms": 16042.3,
+        "host_avail_ram_mib": 7978.8,
+        "outcome": "ALL_PASS"
+      },
+      {
+        "task_id": "rle_encode",
+        "passed": true,
+        "attempts": 1,
+        "verification_failures": 0,
+        "total_tokens": 305,
+        "wall_ms": 15284.8,
+        "host_avail_ram_mib": 7976.9,
+        "outcome": "ALL_PASS"
+      }
+    ]
+  },
+  "structured_handoff": {
+    "passed": 2,
+    "total": 4,
+    "total_tokens": 2248,
+    "verification_failures": 4,
+    "wall_ms": 127112.6,
+    "tasks": [
+      {
+        "task_id": "ring_buffer",
+        "passed": false,
+        "attempts": 2,
+        "verification_failures": 2,
+        "total_tokens": 1048,
+        "wall_ms": 72565.4,
+        "host_avail_ram_mib": 7710.3,
+        "outcome": "TEST_FAIL(rc=2)"
+      },
+      {
+        "task_id": "interval_merge",
+        "passed": false,
+        "attempts": 2,
+        "verification_failures": 2,
+        "total_tokens": 584,
+        "wall_ms": 29446.4,
+        "host_avail_ram_mib": 7617.9,
+        "outcome": "TEST_FAIL(rc=2)"
+      },
+      {
+        "task_id": "checked_add_u32",
+        "passed": true,
+        "attempts": 1,
+        "verification_failures": 0,
+        "total_tokens": 310,
+        "wall_ms": 12706.0,
+        "host_avail_ram_mib": 7913.5,
+        "outcome": "ALL_PASS"
+      },
+      {
+        "task_id": "rle_encode",
+        "passed": true,
+        "attempts": 1,
+        "verification_failures": 0,
+        "total_tokens": 306,
+        "wall_ms": 12394.8,
+        "host_avail_ram_mib": 8013.8,
+        "outcome": "ALL_PASS"
+      }
+    ]
+  },
+  "collective_protocol": {
+    "passed": 2,
+    "total": 4,
+    "total_tokens": 2975,
+    "verification_failures": 4,
+    "wall_ms": 159135.8,
+    "tasks": [
+      {
+        "task_id": "ring_buffer",
+        "passed": false,
+        "attempts": 2,
+        "verification_failures": 2,
+        "total_tokens": 1145,
+        "wall_ms": 62734.1,
+        "host_avail_ram_mib": 7995.7,
+        "outcome": "TEST_FAIL(rc=3)"
+      },
+      {
+        "task_id": "interval_merge",
+        "passed": true,
+        "attempts": 1,
+        "verification_failures": 0,
+        "total_tokens": 316,
+        "wall_ms": 14968.4,
+        "host_avail_ram_mib": 7981.2,
+        "outcome": "ALL_PASS"
+      },
+      {
+        "task_id": "checked_add_u32",
+        "passed": false,
+        "attempts": 2,
+        "verification_failures": 2,
+        "total_tokens": 1165,
+        "wall_ms": 65104.9,
+        "host_avail_ram_mib": 7919.9,
+        "outcome": "COMPILE_ERR: In file included from /tmp/orch-uh-zhnpytwl/test.cpp:1:\n/tmp/orch-uh-zhnpytwl/checked_math.hpp:1:13: error: \u2018optional\u2019 in namespace \u2018std\u2019 does not name a template type\n    1 | inline std::optional<uint32_t> checked_add_u32(uint32_t a, uint3"
+      },
+      {
+        "task_id": "rle_encode",
+        "passed": true,
+        "attempts": 1,
+        "verification_failures": 0,
+        "total_tokens": 349,
+        "wall_ms": 16328.4,
+        "host_avail_ram_mib": 7906.6,
+        "outcome": "ALL_PASS"
+      }
+    ]
+  },
+  "wiki_assisted_collective": {
+    "passed": 4,
+    "total": 4,
+    "total_tokens": 2217,
+    "verification_failures": 1,
+    "wall_ms": 106811.5,
+    "tasks": [
+      {
+        "task_id": "ring_buffer",
+        "passed": true,
+        "attempts": 1,
+        "verification_failures": 0,
+        "total_tokens": 422,
+        "wall_ms": 19550.7,
+        "host_avail_ram_mib": 7840.0,
+        "outcome": "ALL_PASS"
+      },
+      {
+        "task_id": "interval_merge",
+        "passed": true,
+        "attempts": 1,
+        "verification_failures": 0,
+        "total_tokens": 354,
+        "wall_ms": 16181.5,
+        "host_avail_ram_mib": 7838.7,
+        "outcome": "ALL_PASS"
+      },
+      {
+        "task_id": "checked_add_u32",
+        "passed": true,
+        "attempts": 2,
+        "verification_failures": 1,
+        "total_tokens": 1065,
+        "wall_ms": 50897.8,
+        "host_avail_ram_mib": 7511.7,
+        "outcome": "ALL_PASS"
+      },
+      {
+        "task_id": "rle_encode",
+        "passed": true,
+        "attempts": 1,
+        "verification_failures": 0,
+        "total_tokens": 376,
+        "wall_ms": 20181.5,
+        "host_avail_ram_mib": 7650.8,
+        "outcome": "ALL_PASS"
+      }
+    ]
+  },
+  "ram_after_mib": 7650.8
+}

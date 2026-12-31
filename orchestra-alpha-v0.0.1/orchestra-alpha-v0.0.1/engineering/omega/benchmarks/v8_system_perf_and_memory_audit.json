@@ -1,0 +1,48 @@
+{
+  "audit": "v8_system_perf_and_memory_audit",
+  "binary": "/home/rd/.gemini/antigravity/scratch/orchestra-acquisition/08-desktop-releases/orchestra-core",
+  "binary_bytes": 37531088,
+  "startup_latency_ms": {
+    "cold": 2.95,
+    "warm_median": 2.46,
+    "samples": [
+      2.95,
+      3.14,
+      2.11,
+      2.44,
+      1.92,
+      1.93,
+      2.46,
+      3.45,
+      4.2,
+      3.45
+    ]
+  },
+  "max_rss_kib": 8284,
+  "cross_session_wiki": {
+    "invalid_category_rejected": true,
+    "session1_upsert_reported_claim_ms": 10.16,
+    "session2_fts5_search_ms": 3.17,
+    "session3_duplicate_consolidation_v2_procedural_ms": 15.07,
+    "session4_json_canvas_export_ms": 2.75,
+    "verified_persistence_across_processes": true,
+    "verified_duplicate_consolidation": true,
+    "verified_strict_evidence_upgrade": true
+  },
+  "wasmtime_codemode_workflow_ms": {
+    "median": 4.78,
+    "samples": [
+      4.1,
+      5.28,
+      4.13,
+      4.92,
+      4.78
+    ]
+  },
+  "crypto_cloud_handshake_ms": {
+    "pair_ms": 2.26,
+    "verify_active_ms": 2.18,
+    "revoke_and_terminate_ms": 2.15,
+    "verify_terminated_ms": 2.07
+  }
+}

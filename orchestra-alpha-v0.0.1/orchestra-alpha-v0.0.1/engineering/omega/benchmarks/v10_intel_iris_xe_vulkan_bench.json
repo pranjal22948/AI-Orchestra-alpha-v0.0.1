@@ -1,0 +1,75 @@
+{
+  "benchmark": "v10_intel_pcore_sweep_and_iris_xe_vulkan",
+  "v9_cpu_baselines_tok_s": {
+    "qwen2.5-coder:1.5b": 24.12,
+    "qwen2.5-coder:3b": 12.29
+  },
+  "cpu_thread_sweep": {
+    "qwen2.5-coder:1.5b": {
+      "threads_4": {
+        "eval_tokens": 96,
+        "gen_tok_per_sec": 23.97,
+        "prompt_tok_per_sec": 1233.94,
+        "wall_sec": 4.05
+      },
+      "threads_6": {
+        "eval_tokens": 96,
+        "gen_tok_per_sec": 27.02,
+        "prompt_tok_per_sec": 1344.12,
+        "wall_sec": 3.6
+      },
+      "threads_8": {
+        "eval_tokens": 96,
+        "gen_tok_per_sec": 25.8,
+        "prompt_tok_per_sec": 1418.02,
+        "wall_sec": 3.77
+      },
+      "threads_10": {
+        "eval_tokens": 96,
+        "gen_tok_per_sec": 22.61,
+        "prompt_tok_per_sec": 1467.09,
+        "wall_sec": 4.29
+      }
+    },
+    "qwen2.5-coder:3b": {
+      "threads_4": {
+        "eval_tokens": 96,
+        "gen_tok_per_sec": 11.36,
+        "prompt_tok_per_sec": 632.59,
+        "wall_sec": 8.58
+      },
+      "threads_6": {
+        "eval_tokens": 96,
+        "gen_tok_per_sec": 10.16,
+        "prompt_tok_per_sec": 498.5,
+        "wall_sec": 9.6
+      },
+      "threads_8": {
+        "eval_tokens": 96,
+        "gen_tok_per_sec": 14.29,
+        "prompt_tok_per_sec": 525.93,
+        "wall_sec": 6.83
+      },
+      "threads_10": {
+        "eval_tokens": 96,
+        "gen_tok_per_sec": 14.13,
+        "prompt_tok_per_sec": 918.74,
+        "wall_sec": 6.86
+      }
+    }
+  },
+  "iris_xe_vulkan_results": {
+    "qwen2.5-coder:1.5b": {
+      "error": "HTTP Error 404: Not Found"
+    },
+    "qwen2.5-coder:3b": {
+      "error": "HTTP Error 404: Not Found"
+    }
+  },
+  "iris_xe_vulkan_ps": "NAME    ID    SIZE    PROCESSOR    CONTEXT    UNTIL",
+  "iris_xe_vulkan_log_evidence": [
+    "time=2026-12-31T16:11:09.363+05:30 level=INFO source=routes.go:1940 msg=\"server config\" env=\"map[CUDA_VISIBLE_DEVICES: GGML_VK_VISIBLE_DEVICES: GPU_DEVICE_ORDINAL: HIP_VISIBLE_DEVICES: HSA_OVERRIDE_GFX_VERSION: HTTPS_PROXY: HTTP_PROXY: LLAMA_ARG_FIT: LLAMA_ARG_FIT_TARGET: NO_PROXY: OLLAMA_CONTEXT_LENGTH:0 OLLAMA_CREATE_REMOTE:false OLLAMA_DEBUG:INFO OLLAMA_DEBUG_LOG_REQUESTS:false OLLAMA_EDITOR: OLLAMA_FLASH_ATTENTION:true OLLAMA_GO_TEMPLATE:true OLLAMA_GPU_OVERHEAD:0 OLLAMA_HOST:http://127.0.0.1:11439 OLLAMA_IGPU_ENABLE: OLLAMA_KEEP_ALIVE:5m0s OLLAMA_KV_CACHE_TYPE: OLLAMA_LLM_LIBRARY: OLLAMA_LOAD_TIMEOUT:5m0s OLLAMA_MAX_LOADED_MODELS:0 OLLAMA_MAX_QUEUE:512 OLLAMA_MAX_TRANSFER_STREAMS:4 OLLAMA_MODELS:/home/rd/.ollama/models OLLAMA_NOHISTORY:false OLLAMA_NOPRUNE:false OLLAMA_NO_CLOUD:false OLLAMA_NUM_PARALLEL:1 OLLAMA_ORIGINS:[http://localhost https://localhost http://localhost:* https://localhost:* http://127.0.0.1 https://127.0.0.1 http://127.0.0.1:* https://127.0.0.1:* http://0.0.0.0 https://0.0.0.0 http://0.0.0.0:* https://0.0.0.0:* app://* file://* tauri://* vscode-webview://* vscode-file://*] OLLAMA_REMOTES:[ollama.com] OLLAMA_SCHED_SPREAD:false OLLAMA_VULKAN:true ROCR_VISIBLE_DEVICES: http_proxy: https_proxy: no_proxy:]\"",
+    "time=2026-12-31T16:11:09.627+05:30 level=INFO source=runner.go:405 msg=\"dropping integrated GPU; to enable, set OLLAMA_IGPU_ENABLE=1\" id=0 library=Vulkan compute=0.0 name=Vulkan0 description=\"Intel(R) Iris(R) Xe Graphics (ADL GT2)\" pci_id=0000:00:02.0",
+    "time=2026-12-31T16:11:09.627+05:30 level=INFO source=routes.go:2050 msg=\"vram-based default context\" total_vram=\"0 B\" default_num_ctx=4096"
+  ]
+}

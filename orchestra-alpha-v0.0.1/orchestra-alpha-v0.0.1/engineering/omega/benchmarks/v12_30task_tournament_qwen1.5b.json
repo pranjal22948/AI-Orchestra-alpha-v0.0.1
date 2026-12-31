@@ -1,0 +1,235 @@
+{
+  "benchmark": "v12_30task_intelligence_maximization",
+  "model": "qwen2.5-coder:1.5b",
+  "num_thread": 6,
+  "equal_budget_max_calls_per_task": 2,
+  "relative_gain_v12_vs_static_pct": 76.9,
+  "wall_clock_sec": 477.77,
+  "results": [
+    {
+      "mode": "static_single",
+      "tasks_total": 30,
+      "tasks_passed": 13,
+      "pass_rate_pct": 43.3,
+      "verification_failures": 37,
+      "total_tokens": 8809,
+      "total_sec": 143.32,
+      "failed_tasks": [
+        {
+          "id": "t01_clamp",
+          "last_err": "COMPILE_ERR: In file included from /tmp/tmp3agsgjto/t.cpp:1:\n/tmp/tmp3agsgjto/t01.hpp: In function \u2018int safe_clamp(int, int, int)\u2019:\n/tmp/tmp3agsgjto/t01.hpp:4:14: error: \u2018swap\u2019 is not a member "
+        },
+        {
+          "id": "t03_gcd",
+          "last_err": "TEST_FAIL_RC=1"
+        },
+        {
+          "id": "t05_pow2",
+          "last_err": "TEST_FAIL_RC=1"
+        },
+        {
+          "id": "t06_trim",
+          "last_err": "TEST_FAIL_RC=-6"
+        },
+        {
+          "id": "t10_uniq",
+          "last_err": "TEST_FAIL_RC=1"
+        },
+        {
+          "id": "t12_rle",
+          "last_err": "TEST_FAIL_RC=1"
+        },
+        {
+          "id": "t13_popcnt",
+          "last_err": "TEST_FAIL_RC=1"
+        },
+        {
+          "id": "t14_is_sorted",
+          "last_err": "TEST_FAIL_RC=-11"
+        },
+        {
+          "id": "t15_max_sub",
+          "last_err": "TEST_FAIL_RC=1"
+        },
+        {
+          "id": "t16_rot_left",
+          "last_err": "TEST_FAIL_RC=-11"
+        },
+        {
+          "id": "t21_dot",
+          "last_err": "TEST_FAIL_RC=1"
+        },
+        {
+          "id": "t23_is_prime",
+          "last_err": "TEST_FAIL_RC=1"
+        },
+        {
+          "id": "t24_count_ch",
+          "last_err": "TEST_FAIL_RC=1"
+        },
+        {
+          "id": "t25_avg",
+          "last_err": "TEST_FAIL_RC=1"
+        },
+        {
+          "id": "t26_min_elem",
+          "last_err": "COMPILE_ERR: In file included from /tmp/tmp_1t4wrza/t.cpp:1:\n/tmp/tmp_1t4wrza/t26.hpp: In function \u2018int min_e(const std::vector<int>&)\u2019:\n/tmp/tmp_1t4wrza/t26.hpp:7:19: error: \u2018min_element\u2019 is n"
+        },
+        {
+          "id": "t28_parens",
+          "last_err": "TEST_FAIL_RC=1"
+        },
+        {
+          "id": "t30_ceil_div",
+          "last_err": "TEST_FAIL_RC=1"
+        }
+      ]
+    },
+    {
+      "mode": "wiki_assisted_collective",
+      "tasks_total": 30,
+      "tasks_passed": 20,
+      "pass_rate_pct": 66.7,
+      "verification_failures": 20,
+      "total_tokens": 8215,
+      "total_sec": 123.38,
+      "failed_tasks": [
+        {
+          "id": "t01_clamp",
+          "last_err": "TEST_FAIL_RC=1"
+        },
+        {
+          "id": "t10_uniq",
+          "last_err": "TEST_FAIL_RC=1"
+        },
+        {
+          "id": "t14_is_sorted",
+          "last_err": "TEST_FAIL_RC=-11"
+        },
+        {
+          "id": "t15_max_sub",
+          "last_err": "TEST_FAIL_RC=1"
+        },
+        {
+          "id": "t21_dot",
+          "last_err": "TEST_FAIL_RC=1"
+        },
+        {
+          "id": "t23_is_prime",
+          "last_err": "COMPILE_ERR: In file included from /tmp/tmpj94klme5/t.cpp:1:\n/tmp/tmpj94klme5/t23.hpp: In function \u2018bool is_pr(int)\u2019:\n/tmp/tmpj94klme5/t23.hpp:2:48: error: \u2018all_of\u2019 is not a member of \u2018std\u2019\n   "
+        },
+        {
+          "id": "t25_avg",
+          "last_err": "COMPILE_ERR: In file included from /tmp/tmp48vr_3pe/t.cpp:1:\n/tmp/tmp48vr_3pe/t25.hpp: In function \u2018double avg_v(const std::vector<int>&)\u2019:\n/tmp/tmp48vr_3pe/t25.hpp:3:78: error: \u2018accumulate\u2019 is"
+        },
+        {
+          "id": "t26_min_elem",
+          "last_err": "TEST_FAIL_RC=1"
+        },
+        {
+          "id": "t28_parens",
+          "last_err": "TEST_FAIL_RC=1"
+        },
+        {
+          "id": "t30_ceil_div",
+          "last_err": "TEST_FAIL_RC=1"
+        }
+      ]
+    },
+    {
+      "mode": "v12_ultimate_adaptive_harness",
+      "tasks_total": 30,
+      "tasks_passed": 23,
+      "pass_rate_pct": 76.7,
+      "verification_failures": 15,
+      "total_tokens": 12961,
+      "total_sec": 188.73,
+      "failed_tasks": [
+        {
+          "id": "t01_clamp",
+          "last_err": "TEST_FAIL_RC=1"
+        },
+        {
+          "id": "t03_gcd",
+          "last_err": "TEST_FAIL_RC=1"
+        },
+        {
+          "id": "t10_uniq",
+          "last_err": "TEST_FAIL_RC=1"
+        },
+        {
+          "id": "t14_is_sorted",
+          "last_err": "TEST_FAIL_RC=1"
+        },
+        {
+          "id": "t15_max_sub",
+          "last_err": "TEST_FAIL_RC=1"
+        },
+        {
+          "id": "t21_dot",
+          "last_err": "TEST_FAIL_RC=1"
+        },
+        {
+          "id": "t28_parens",
+          "last_err": "TEST_FAIL_RC=1"
+        }
+      ]
+    }
+  ],
+  "v12_2_refined": {
+    "mode": "v12_2_ultimate_adaptive_harness",
+    "tasks_total": 30,
+    "tasks_passed": 25,
+    "pass_rate_pct": 83.3,
+    "verification_failures": 17,
+    "total_tokens": 9235,
+    "total_sec": 146.32,
+    "failed_tasks": [
+      {
+        "id": "t01_clamp",
+        "last_err": "TEST_FAIL_RC=1"
+      },
+      {
+        "id": "t10_uniq",
+        "last_err": "TEST_FAIL_RC=1"
+      },
+      {
+        "id": "t14_is_sorted",
+        "last_err": "TEST_FAIL_RC=-6"
+      },
+      {
+        "id": "t15_max_sub",
+        "last_err": "TEST_FAIL_RC=1"
+      },
+      {
+        "id": "t21_dot",
+        "last_err": "TEST_FAIL_RC=1"
+      }
+    ]
+  },
+  "v12_2_relative_gain_vs_static_pct": 92.3,
+  "v12_3_clean_slate_winner": {
+    "mode": "v12_3_ultimate_adaptive_harness",
+    "tasks_total": 30,
+    "tasks_passed": 27,
+    "pass_rate_pct": 90.0,
+    "verification_failures": 15,
+    "total_tokens": 9435,
+    "total_sec": 121.65,
+    "failed_tasks": [
+      {
+        "id": "t10_uniq",
+        "last_err": "TEST_FAIL_RC=1"
+      },
+      {
+        "id": "t20_ends",
+        "last_err": "TEST_FAIL_RC=1"
+      },
+      {
+        "id": "t30_ceil_div",
+        "last_err": "COMPILE_ERR: In file included from /tmp/tmpn_00xt7b/t.cpp:1:\n/tmp/tmpn_00xt7b/t30.hpp:1:1: error: stray \u2018`\u2019 in program\n    1 | ```cpp\n      | ^\n/tmp/tmpn_00xt7b/t30.hpp:1:2: error: stray \u2018`\u2019 in"
+      }
+    ]
+  },
+  "v12_3_relative_gain_vs_static_pct": 107.7
+}

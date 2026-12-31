@@ -1,0 +1,70 @@
+{
+  "benchmark": "v10_jarvis_warm_vs_cold",
+  "v7_cold_baseline_ms": 6831.18,
+  "engine_preload_ms": 1344.99,
+  "turn1_after_preload": {
+    "ok": true,
+    "request_id": "jarvis-860b3622a345",
+    "offline": true,
+    "capture_backend": "wav-fixture",
+    "vad_segments": 1,
+    "transcript": "After early nightfall the yellow lamps would light up here and there the squalid quarter of the brothels.",
+    "first_clause": "The brothels are illuminated",
+    "reply_text": "The brothels are illuminated",
+    "output_wav": "/tmp/jarvis_v11_warm.wav",
+    "output_audio_seconds": 1.643,
+    "latencies_ms": {
+      "vad_ms": 23.12,
+      "asr_ms": 141.39,
+      "llm_ttft_ms": 334.78,
+      "llm_first_clause_ms": 714.16,
+      "llm_total_ms": 714.2,
+      "tts_ms": 2435.86,
+      "voice_to_first_audio_ms": 3327.77
+    }
+  },
+  "turn2_warm": {
+    "ok": true,
+    "request_id": "jarvis-d3ced7f15dcc",
+    "offline": true,
+    "capture_backend": "wav-fixture",
+    "vad_segments": 1,
+    "transcript": "After early nightfall the yellow lamps would light up here and there the squalid quarter of the brothels.",
+    "first_clause": "The brothels are illuminated",
+    "reply_text": "The brothels are illuminated",
+    "output_wav": "/tmp/jarvis_v11_warm.wav",
+    "output_audio_seconds": 1.643,
+    "latencies_ms": {
+      "vad_ms": 43.79,
+      "asr_ms": 426.6,
+      "llm_ttft_ms": 312.23,
+      "llm_first_clause_ms": 493.93,
+      "llm_total_ms": 493.98,
+      "tts_ms": 2461.59,
+      "voice_to_first_audio_ms": 3440.4
+    }
+  },
+  "turn3_warm_steady_state": {
+    "ok": true,
+    "request_id": "jarvis-8b4766838e4a",
+    "offline": true,
+    "capture_backend": "wav-fixture",
+    "vad_segments": 1,
+    "transcript": "After early nightfall the yellow lamps would light up here and there the squalid quarter of the brothels.",
+    "first_clause": "The brothels are illuminated",
+    "reply_text": "The brothels are illuminated",
+    "output_wav": "/tmp/jarvis_v11_warm.wav",
+    "output_audio_seconds": 1.643,
+    "latencies_ms": {
+      "vad_ms": 43.42,
+      "asr_ms": 190.18,
+      "llm_ttft_ms": 418.86,
+      "llm_first_clause_ms": 759.62,
+      "llm_total_ms": 760.75,
+      "tts_ms": 2553.17,
+      "voice_to_first_audio_ms": 3561.87
+    }
+  },
+  "speedup_vs_v7_cold_pct": 47.86,
+  "speedup_factor_vs_v7": 1.92
+}

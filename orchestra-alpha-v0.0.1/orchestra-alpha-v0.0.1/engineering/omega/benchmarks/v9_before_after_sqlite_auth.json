@@ -1,0 +1,14 @@
+{
+  "v9_after_sqlite_wal_tuning_ms": {
+    "session1_bare_verifier_uri_clamped_to_reported_claim_ms": 13.66,
+    "wiki_attest_ms": 3.29,
+    "session2_attested_consolidation_v2_ms": 11.28,
+    "fts5_search_ms": 4.31,
+    "wiki_delete_ms": 2.62
+  },
+  "v8_before_comparison_ms": {
+    "v8_session1_upsert_ms": 10.16,
+    "v8_session3_consolidation_v2_ms": 15.07,
+    "v8_fts5_search_ms": 3.17
+  }
+}

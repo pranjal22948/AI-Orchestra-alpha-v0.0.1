@@ -1,0 +1,70 @@
+{
+  "model": "qwen2.5-coder:3b",
+  "ram_before_mib": 9214.8,
+  "ram_after_mib": 7134.5,
+  "equal_budget_max_calls_per_task": 2,
+  "static_single": {
+    "passed": 0,
+    "total": 2,
+    "total_tokens": 1433,
+    "wall_ms": 104832.3,
+    "tasks": [
+      {
+        "task_id": "ring_buffer",
+        "mode": "static_single",
+        "passed": false,
+        "attempts": 2,
+        "prompt_tokens": 424,
+        "eval_tokens": 328,
+        "total_tokens": 752,
+        "wall_ms": 55228.8,
+        "host_avail_ram_mib": 6974.2,
+        "outcome": "TEST_FAIL(rc=2): FAIL_FULL"
+      },
+      {
+        "task_id": "interval_merge",
+        "mode": "static_single",
+        "passed": false,
+        "attempts": 2,
+        "prompt_tokens": 386,
+        "eval_tokens": 295,
+        "total_tokens": 681,
+        "wall_ms": 49603.5,
+        "host_avail_ram_mib": 7313.5,
+        "outcome": "COMPILE_ERR: In file included from /tmp/orch-bench-hhms7ahv/test.cpp:1:\n/tmp/orch-bench-hhms7ahv/intervals.hpp: In function \u2018std::vector<std::pair<int, int> > merge_intervals(std::vector<std::pair<int, int> >)\u2019:\n/tmp/orch-bench-hhms7ahv/intervals.hpp:7:10: error: \u2018sort\u2019 is not a member of \u2018std\u2019\n    7 |     std::"
+      }
+    ]
+  },
+  "collective_harness": {
+    "passed": 2,
+    "total": 2,
+    "total_tokens": 1399,
+    "wall_ms": 87586.5,
+    "tasks": [
+      {
+        "task_id": "ring_buffer",
+        "mode": "collective_harness",
+        "passed": true,
+        "attempts": 2,
+        "prompt_tokens": 591,
+        "eval_tokens": 384,
+        "total_tokens": 975,
+        "wall_ms": 59891.1,
+        "host_avail_ram_mib": 6347.5,
+        "outcome": "ALL_PASS"
+      },
+      {
+        "task_id": "interval_merge",
+        "mode": "collective_harness",
+        "passed": true,
+        "attempts": 1,
+        "prompt_tokens": 239,
+        "eval_tokens": 185,
+        "total_tokens": 424,
+        "wall_ms": 27695.4,
+        "host_avail_ram_mib": 7134.2,
+        "outcome": "ALL_PASS"
+      }
+    ]
+  }
+}

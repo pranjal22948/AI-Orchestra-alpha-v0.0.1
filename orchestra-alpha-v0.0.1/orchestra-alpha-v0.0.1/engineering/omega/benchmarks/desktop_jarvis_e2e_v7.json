@@ -1,0 +1,22 @@
+{
+  "ok": true,
+  "request_id": "jarvis-36659d99a37d",
+  "cancelled": false,
+  "offline": true,
+  "capture_backend": "wav-fixture",
+  "playback_backend": "not-requested",
+  "vad_segments": 1,
+  "transcript": "After early nightfall the yellow lamps would light up here and there the squalid quarter of the brothels.",
+  "reply_text": "The yellow lamps in the brothels were lit up after early nightfall.",
+  "llm_model": "qwen2.5-coder:1.5b",
+  "output_wav": "/tmp/jarvis_v7_e2e_out.wav",
+  "output_audio_seconds": 3.729,
+  "latencies_ms": {
+    "vad_ms": 35.69,
+    "asr_ms": 656.88,
+    "llm_ttft_ms": 71.45,
+    "llm_total_ms": 812.55,
+    "tts_ms": 5280.94,
+    "voice_to_first_audio_ms": 6831.18
+  }
+}
