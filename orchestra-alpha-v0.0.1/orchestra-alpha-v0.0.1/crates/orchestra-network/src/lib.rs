@@ -304,6 +304,25 @@ impl LoroSyncManager {
         SignedSyncEnvelope::sign(signing_key, namespace, device_id, sequence, timestamp_ms, bytes)
     }
 
+    /// Exports only the incremental CRDT delta since `from_version` (dramatically smaller
+    /// than a full snapshot once a peer has synced initial state).
+    pub fn export_signed_delta(
+        &self,
+        signing_key: &SigningKey,
+        namespace: &str,
+        device_id: &str,
+        sequence: u64,
+        timestamp_ms: u64,
+        from_version: &loro::VersionVector,
+    ) -> Result<SignedSyncEnvelope, String> {
+        validate_sync_namespace(namespace)?;
+        let bytes = self
+            .doc
+            .export(ExportMode::updates(from_version))
+            .map_err(|e| format!("Loro incremental delta export failed: {:?}", e))?;
+        SignedSyncEnvelope::sign(signing_key, namespace, device_id, sequence, timestamp_ms, bytes)
+    }
+
     pub fn import_signed_envelope(&mut self, envelope: &SignedSyncEnvelope) -> Result<(), String> {
         validate_sync_namespace(&envelope.namespace)?;
         if self.revoked_devices.contains(&envelope.device_id) {
@@ -852,6 +871,55 @@ mod tests {
         let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
         println!("THREE_DEVICE_SYNC_CONVERGENCE_MS={elapsed_ms:.2}");
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn loro_incremental_delta_reduces_wire_payload_versus_full_snapshot() {
+        let key = SigningKey::from_bytes(&[44u8; 32]);
+        let mut sender = LoroSyncManager::new();
+        let mut receiver = LoroSyncManager::new();
+        receiver.register_device_key("intel-laptop", key.verifying_key());
+
+        {
+            let m = sender.doc().get_map("nonprivileged_knowledge");
+            for i in 0..80 {
+                m.insert(&format!("mem_{i:03}"), format!("Persisted Orchestra project fact #{i} with verified context")).unwrap();
+            }
+            sender.doc().commit();
+        }
+        let full_snap = sender
+            .export_signed_snapshot(&key, "nonprivileged_knowledge", "intel-laptop", 1, 1000)
+            .unwrap();
+        receiver.import_signed_envelope(&full_snap).unwrap();
+        let synced_vv = receiver.doc().oplog_vv();
+
+        // Single incremental edit
+        {
+            let m = sender.doc().get_map("nonprivileged_knowledge");
+            m.insert("mem_080", "Single incremental V10 update").unwrap();
+            sender.doc().commit();
+        }
+        let full_after = sender
+            .export_signed_snapshot(&key, "nonprivileged_knowledge", "intel-laptop", 2, 2000)
+            .unwrap();
+        let delta = sender
+            .export_signed_delta(&key, "nonprivileged_knowledge", "intel-laptop", 2, 2000, &synced_vv)
+            .unwrap();
+        receiver.import_signed_envelope(&delta).unwrap();
+        let rval = format!("{:?}", receiver.doc().get_map("nonprivileged_knowledge").get_deep_value());
+        assert!(rval.contains("Single incremental V10 update"));
+        assert!(
+            delta.payload_bytes.len() < full_after.payload_bytes.len() / 4,
+            "Expected incremental delta ({} B) to be >4x smaller than full snapshot ({} B)",
+            delta.payload_bytes.len(),
+            full_after.payload_bytes.len()
+        );
+        println!(
+            "LORO_DELTA_BYTES={} FULL_SNAPSHOT_BYTES={} REDUCTION_PCT={:.1}",
+            delta.payload_bytes.len(),
+            full_after.payload_bytes.len(),
+            100.0 * (1.0 - delta.payload_bytes.len() as f64 / full_after.payload_bytes.len() as f64)
+        );
     }
 
     #[test]

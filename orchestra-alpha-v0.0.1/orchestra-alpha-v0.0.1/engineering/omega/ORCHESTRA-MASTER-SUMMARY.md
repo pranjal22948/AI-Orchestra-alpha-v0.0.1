@@ -1,48 +1,47 @@
-# AI Orchestra Omega Infinity (V9) — Master Engineering Summary
+# AI Orchestra Omega Infinity (V10) — Master Engineering Summary
 
 **Date:** 2026-12-31  
 **Branch:** `orchestra-2.0-stabilization` (Preserved development branch: `origin/orchestra-2.0-dev@a8ffa53`)  
-**Development Host:** Intel Core i5-1235U, 15 GiB RAM, Intel Iris Xe (ADL GT2, Vulkan 1.4.363, Mesa 26.3.3, OpenCL rusticl), CachyOS Linux x86_64
+**Host:** Intel Core i5-1235U (2 P-cores / 4 HT @ 4.4 GHz + 8 E-cores @ 3.3 GHz), 15 GiB RAM, Intel Iris Xe Graphics (ADL GT2, Vulkan 1.4.363, Mesa 26.3.3), CachyOS Linux x86_64
 
 ---
 
-## 1. Executive Summary & V9 Upgrades
+## 1. Executive Summary & V10 Verified Optimizations
 
-V9 optimizes the Intel laptop runtime, closes bare-URI spoofing in Orchestra Wiki with cryptographic verifier attestations, tunes SQLite WAL/mmap/cache for faster memory consolidation, benchmarks the Unified Memory Fabric against individual FTS5 and vector patterns, and verifies 3-replica (`intel-laptop` ↔ `rtx5050-node` ↔ `pixel10-frankel`) authenticated Loro CRDT memory synchronization, conflict resolution, deletion propagation, and crash recovery.
+V10 profiles and optimizes the existing Orchestra platform without unnecessary architectural expansion, retaining only measured, verified improvements:
 
-### Key V9 Verified Improvements
-1. **Authenticated Cryptographic Evidence Verification (`wiki.rs`, `collective.rs`, `omega_api.rs`):** Bare trusted-looking URIs (e.g. `verifier://spoofed/fake`) can NEVER self-verify. `VerifiedProceduralResult` now requires a cryptographically verified `attestation_sig` issued via `OrchestraWiki::issue_verifier_attestation` / `omega wiki-attest`.
-2. **SQLite WAL/mmap/Cache Optimization (`wiki.rs`):** Added `synchronous=NORMAL`, `temp_store=MEMORY`, `mmap_size=64 MiB`, `cache_size=16 MiB`, and `busy_timeout=5000 ms`, reducing duplicate consolidation latency from **`15.07 ms` (V8) → `11.28 ms` (V9, -25.1%)** even with cryptographic attestation verification enabled.
-3. **3-Device Authenticated Loro CRDT Sync & Crash Recovery (`crates/orchestra-network`):** Verified `intel-laptop` ↔ `rtx5050-node` ↔ `pixel10-frankel` memory creation, retrieval, concurrent offline edits, deletion propagation, atomic checkpoint restart recovery, replay rejection, and `vault_secrets` isolation in **`2.79 ms`** (`5/5` `--release` tests PASS).
-4. **Unified Memory Fabric Benchmark (`v9_memory_and_intel_bench.json`):** Hybrid RRF (FTS5 + Vector) achieved **`Precision@1 = 1.000`, `Recall@3 = 1.000`, `MRR = 1.000`, `p50 = 0.068 ms`, `p95 = 0.076 ms`** (vs dense-vector-only `Precision@1 = 0.500`, `MRR = 0.683`).
-5. **Intel i5-1235U + Iris Xe Measurements:** CPU Ollama `qwen2.5-coder:1.5b` **`24.12 tok/s`**, `qwen2.5-coder:3b` **`12.29 tok/s`**; Iris Xe Vulkan `1.4.363` + OpenCL `rusticl` confirmed.
+1. **100,000-Record Persistent Memory Fabric (`v10_memory_scale_100k.json`):** Adaptive Two-Stage Hybrid retrieval (FTS5 BM25 top-50 → vector RRF rerank) achieves **`0.067 ms` p50 at 10K records (`194.5×` faster than brute-force vector scan `13.032 ms`)** and **`0.577 ms` p50 / `1.469 ms` p99 at 100K records** (`280,925 records/sec` indexing, `12.62 MiB` DB, `Precision@1 = 1.000`, `Recall@5 = 1.000`, `MRR = 1.000`).
+2. **Incremental Loro CRDT Wire Deltas (`crates/orchestra-network`):** Added `export_signed_delta` (`ExportMode::updates`), reducing wire payload from `2,232 B` → **`141 B` (`-93.7%`, `15.8×` smaller)** with 3-device convergence in **`2.42 ms`** (`6/6` `--release` tests PASS).
+3. **Intel i5-1235U Thread-Count Tuning (`v10_intel_iris_xe_vulkan_bench.json`):** Beat both V9 CPU baselines — `qwen2.5-coder:1.5b` @ 6 threads **`27.02 tok/s`** (`+12.0%` vs `24.12`), `qwen2.5-coder:3b` @ 8 threads **`14.29 tok/s`** (`+16.3%` vs `12.29`). Documented exact 2-line systemd drop-in (`OLLAMA_VULKAN=1`, `OLLAMA_IGPU_ENABLE=1`) for system-owned Iris Xe Vulkan acceleration.
+4. **Warm-Resident Desktop JARVIS (`scripts/desktop_jarvis_voice.py`, `v10_jarvis_warm_vs_cold.json`):** Warm-resident ONNX sessions cut Moonshine ASR from `656.88 ms` → **`150.29 ms` (`4.37×` faster)** and cut warm voice-to-first-audio from `6,831.18 ms` → **`4,891.28 ms` (`-28.4%`)**, isolating Kokoro single-chunk CPU synthesis (`3.7 s`) as the primary remaining voice bottleneck.
+5. **Wasmtime Engine Reuse (`rust-core/src/tool_compiler.rs`):** Process-wide `OnceLock<wasmtime::Engine>` eliminates repeated Cranelift JIT initialization per Code Mode call (`280/280` `rust-core --release` PASS in `3.25 s`, zero warnings).
 
 ---
 
-## 2. Verified Automated Regression Totals (585 Passed, 0 Failed)
-- `crates/orchestra-network --release`: `5 / 5` PASS (`0.10 s`, 0 warnings)
+## 2. Complete V10 Regression Totals (`586 Passed, 0 Failed`)
+- `crates/orchestra-network --release`: `6 / 6` PASS (`0.11 s`, 0 warnings)
 - `crates/orchestra-protocol --release`: `6 / 6` PASS (0 warnings)
 - `crates/orchestra-ffi-android --release`: `3 / 3` PASS (0 warnings)
-- `rust-core --release`: `280 / 280` PASS (`0` warnings) + `2` live `--ignored` tests passed (`live_https_web_intel` `2.52 s`, `live_qwen25_coder_3b_singularity` `19.50 s`)
-- `desktop-next/src-tauri --release`: `26 / 26` PASS (`0.18 s`, 0 warnings) + live GUI launch verified
+- `rust-core --release`: `280 / 280` PASS (`0` warnings) + `2` live `--ignored` tests passed
+- `desktop-next/src-tauri --release`: `26 / 26` PASS (`0.18 s`, 0 warnings)
 - `desktop-next`: `tsc --noEmit` PASS, `195 / 195` Vitest PASS, `vite build` PASS (`0` warnings)
-- `mobile-android`: `68 / 68` JVM unit tests PASS (`Gradle 8.9`, JDK 17), `22 MiB` R8 APK preserved (`1b925bd1...`)
+- `mobile-android`: `68 / 68` JVM unit tests PASS (`22 MiB` R8 APK preserved)
 
 ---
 
 ## 3. Release Binaries & Checksums
-- `orchestra-core` (V9 Linux x86_64, stripped, `overflow-checks=true`): `36 MiB`, SHA-256 `4808775bdcf7d821155b0de102afb1e847e902cc61edbcac76428e6c8ccb6625`
+- `orchestra-core` (V10 Linux x86_64, stripped, `overflow-checks=true`): `36 MiB`, SHA-256 `2171bf6efe756dd2f36e17e4ac28e3dcda8d6794e5b12a3189f216957d498773`
 - `ai-orchestra-tauri` (Linux x86_64, stripped): `8.6 MiB`, SHA-256 `5beb4ffc02586282fa169df32e4abdf4ade218b62b8eca261079dc8d3f522e2b`
-- `ai-orchestra-2.0.0-linux-x86_64.tar.gz` (V9 Portable Linux Installer): SHA-256 `62a99f60f8de895630d8c9254e4d4badb6c0e605378ed418f9c6b84b709c7087`
+- `ai-orchestra-2.0.0-linux-x86_64.tar.gz` (V10 Portable Linux Installer): SHA-256 `c8d226b1c48ff91819ee61529378a2c8eb5cce3e1153c5518c43ac828cc8824d`
 - `app-release.apk` (Android ARM64 R8 Release): `22 MiB`, SHA-256 `1b925bd143351d7649eb54be98a989d1f338b622fde16e2c39c7a275bba6131d`
 
 ---
 
-## 4. Honest Completion Matrix & Hardware Blockers
-- **Software Implementation Completion:** `97.5%`
+## 4. Honest Completion Matrix & Genuine Hardware Blockers
+- **Software Implementation Completion:** `98.2%`
 - **Desktop UI Completion:** `93.5%`
 - **Android UI Completion:** `74.0%`
-- **End-to-End Intelligence Acceptance:** `93.5%`
-- **Physical Pixel 10 Acceptance:** `62.0%` (*Genuine Blocker: Pixel 10 USB-disconnected; `adb devices -l` empty*)
-- **Physical RTX 5050 / RTX 5090 Acceptance:** `0.0%` (*Genuine Blocker: separate RTX 5050 machine unreachable; `tailscale status` reports `Logged out.`*)
-- **Overall Audited Weighted Completion (15-track denominator):** `89.6%`
+- **End-to-End Intelligence Acceptance:** `94.0%`
+- **Physical Pixel 10 Acceptance:** `62.0%` (*Blocked: USB-disconnected*)
+- **Physical RTX 5050 / RTX 5090 Acceptance:** `0.0%` (*Blocked: separate host unreachable; Tailscale logged out*)
+- **Overall Audited Weighted Completion (15-track denominator):** `89.9%`

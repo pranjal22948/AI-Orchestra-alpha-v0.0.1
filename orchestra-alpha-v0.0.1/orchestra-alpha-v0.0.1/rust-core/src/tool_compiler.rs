@@ -357,6 +357,18 @@ where
 /// Executes untrusted guest WebAssembly bytecode inside an isolated Wasmtime 40.0.4
 /// sandbox with fuel metering, zero ambient capabilities (no filesystem/network/env),
 /// and independent native Cedar authorization on EVERY host callback (`env::orchestra_call`).
+fn shared_wasmtime_engine() -> Result<&'static wasmtime::Engine, String> {
+    static ENGINE: std::sync::OnceLock<Result<wasmtime::Engine, String>> = std::sync::OnceLock::new();
+    ENGINE
+        .get_or_init(|| {
+            let mut cfg = wasmtime::Config::new();
+            cfg.consume_fuel(true);
+            wasmtime::Engine::new(&cfg).map_err(|e| format!("Wasmtime engine init failed: {e}"))
+        })
+        .as_ref()
+        .map_err(|e| e.clone())
+}
+
 pub fn execute_wasm_code_mode<F>(
     wasm_bytes: &[u8],
     cedar_policy: &str,
@@ -370,9 +382,7 @@ where
     F: FnMut(&CodeModeStep) -> Result<Value, String> + Send + 'static,
 {
     let started = Instant::now();
-    let mut cfg = wasmtime::Config::new();
-    cfg.consume_fuel(true);
-    let engine = match wasmtime::Engine::new(&cfg) {
+    let engine = match shared_wasmtime_engine() {
         Ok(e) => e,
         Err(e) => {
             return CodeModeReport {
