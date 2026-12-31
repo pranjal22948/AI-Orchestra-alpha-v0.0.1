@@ -226,9 +226,11 @@ def main():
         time.sleep(3.5)
         alive = proc.poll() is None
         rss_kib = 0
+        pss_kib = 0
+        uss_kib = 0
         child_pids = []
         if alive:
-            # Sum RSS of process group (AppRun + ai-orchestra-tauri + WebKitWebProcess)
+            # Measure RSS, PSS (true physical share), and USS (private unshared) across process group
             pgid = os.getpgid(proc.pid)
             for name in os.listdir("/proc"):
                 if not name.isdigit():
@@ -237,9 +239,18 @@ def main():
                 try:
                     if os.getpgid(pid) == pgid:
                         child_pids.append(pid)
-                        for line in Path(f"/proc/{pid}/status").read_text().splitlines():
-                            if line.startswith("VmRSS:"):
+                        sm = Path(f"/proc/{pid}/smaps_rollup").read_text()
+                        pc = pd = 0
+                        for line in sm.splitlines():
+                            if line.startswith("Rss:"):
                                 rss_kib += int(line.split()[1])
+                            elif line.startswith("Pss:"):
+                                pss_kib += int(line.split()[1])
+                            elif line.startswith("Private_Clean:"):
+                                pc = int(line.split()[1])
+                            elif line.startswith("Private_Dirty:"):
+                                pd = int(line.split()[1])
+                        uss_kib += pc + pd
                 except Exception:
                     pass
             # Capture screenshot if grim or import is available and display is active
@@ -274,6 +285,8 @@ def main():
                 "alive_after_3_5s": alive,
                 "process_group_count": len(child_pids),
                 "total_idle_rss_mib": round(rss_kib / 1024.0, 1),
+                "total_idle_pss_mib": round(pss_kib / 1024.0, 1),
+                "total_idle_uss_mib": round(uss_kib / 1024.0, 1),
                 "screenshot_captured": shot_ok,
                 "screenshot_path": str(shot_path) if shot_ok else None,
                 "leftover_processes": len(leftovers),

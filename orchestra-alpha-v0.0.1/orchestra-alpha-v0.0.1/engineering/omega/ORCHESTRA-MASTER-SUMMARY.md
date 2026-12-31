@@ -1,17 +1,19 @@
-# AI Orchestra Omega Infinity — Master Summary (V15)
+# AI Orchestra Omega Infinity — Master Summary (V16)
 
-- **Branch:** `main` (V15 Audit, Nanolize Optimization & Production Hardening)
-- **Software Core, Harness, Security & Packaging:** **100.0% verified** across all feasible software gates (`670/671` automated tests, `0` failures, `1100/1001` live AppImage QA, `100/100` packaged 100-prompt audit, `8/8` Android 16 KiB ELF compliance)
-- **Overall Project Completion (Honest):** **89.6%** (Software/Core/Harness: `98.5%`, Desktop UI: `95%`, Persistent Memory: `100%`, Android Software & 16 KiB Packaging: `96%`, Physical Pixel 10 Hardware: `64%` — disconnected, RTX 5090 Hardware: `0%` — unavailable)
+- **Branch:** `main` (V16 Master Optimization, True PSS/USS Memory Accounting, 100-Task Tournament & Headless Cloud)
+- **Automated Software Verification:** **`671/672` PASS** (`0` failures; 1 Windows-only Python skip): `rust-core` `291/291`, shared crates `16/16`, Tauri `26/26` (`0` Clippy warnings), Vitest `195/195` (`0` Svelte/TS warnings), Python `75/76`, Android JVM `68/68`.
+- **Packaged & Live QA:** **`11/11` AppImage QA PASS** (`RSS=411.6 MiB`, **`PSS=212.3 MiB`**, **`USS=148.5 MiB`**, `0` leftovers), **`100/100` Packaged 100-Prompt Audit PASS**, **`300/300` Soak Test PASS**, **`6/6` Adversarial Security PASS**.
+- **Overall Project Completion (Honest):** **90.8%** (Software/Core/Harness/Cloud: `99.0%`, Desktop UI: `96%`, Persistent Memory: `100%` through `100K` records, Android Software & 16 KiB Packaging: `98%`, Physical Pixel 10 Hardware: `64%` — disconnected, RTX 5090 Hardware: `0%` — unavailable).
 
-## V15 Headline Achievements
-1. **Exhaustive Line-by-Line Audit (`LINE-BY-LINE-AUDIT-REGISTRY.json`):** Audited all `594` tracked files (`365` first-party source files, `127,980` LOC).
-2. **Production Crash & Panic Elimination:** Fixed untrusted LLM non-object JSON panic (`tool_compiler.rs:1347`), poisoned-mutex panic (`server.rs:1040`), and eliminated all `7` production non-test `.unwrap()` calls in `rust-core` (`7 -> 0`).
-3. **Nanolize Deduplication & Zero-Warning Tauri:** Consolidated 3 duplicated `/dev/urandom` CSPRNG readers into `enforce::random_hex`; reduced Tauri Clippy warnings from `6` to `0` (`0` warnings across all shared crates + Tauri).
-4. **100% Android 16 KiB Page-Size Compliance + `-31.8%` Smaller APK:** Rebuilt `libllama.so`, `libggml.so`, `libggml-base.so`, `libggml-cpu.so` with NDK r27c + `-Wl,-z,max-page-size=16384` and removed dead unreferenced `9.2 MiB` `libggml-vulkan.so` -> **`8/8 (100%)` `0x4000` alignment** and **`14.02 MiB` APK** (down from `22.0 MiB`).
-5. **Scientific 6-Arm Intelligence Ablation:** On frozen `qwen2.5-coder:1.5b`, V15 Combined Harness achieved **`93.8%` (`15/16`) at `994.0 ms`** (`+31.3 pp` over raw `62.5%` and **`5.45×` faster**), matching raw `3b` at `10.4×` lower latency. On `3b`, V15 Combined matched peak **`93.8%` at `2,487.7 ms`** (`4.15×` faster than raw).
+## V16 Headline Achievements
+1. **True Desktop Memory Accounting & Allocator Tuning:** Measured non-double-counted `PSS` (`205.6–212.3 MiB`) and `USS` (`141.6–148.5 MiB`), achieved `-4.0 MiB` PSS / `-4.2 MiB` USS via glibc/GLib allocator tuning in `AppRun`, and eliminated all Svelte 5 deprecation warnings.
+2. **Headless Orchestra Cloud:** Implemented `omega cloud-profile` (`micro-relay`, `standard-cloud`, `full-personal-cloud`) with measured RAM admission, hardened `systemd` unit, non-root `Dockerfile`, `logrotate`, and Oracle Ampere A1 + GratisVPS deployment guides + `12.58 MiB` x86_64 headless tarball. (Native ARM64 build documented for Ampere A1 since `aarch64-linux-gnu` glibc sysroot is not installed on this x86_64 host.)
+3. **Persistent Memory Fabric 1K / 10K / 100K Benchmark:** `100,000` records indexed in `1.81 s` (`55,118 rec/s`, `39.54 MiB`), **`p50 = 1.351 ms`**, `p95 = 9.204 ms`; VEX SQLite upgraded with WAL+mmap+page-cache tuning.
+4. **100-Task Intelligence Tournament (Honest Separation):** Track A (60 deterministic/tool tasks): **`58/60 (96.7%)`** @ `2.33 ms`. Track B (40 pure model reasoning tasks): `v16_adaptive_1.5b` **`57.5%`** @ `1,205 ms` (`+5.0 pp`, `2.93x` faster than raw); `v16_adaptive_3b` **`62.5%`** @ `1,902 ms` (`+5.0 pp`, `3.78x` faster than raw).
+5. **Android 16 KiB Full Compliance:** Verified `zipalign -c -P 16 -v 4` PASS, `apksigner verify` PASS, `8/8 (100%)` `0x4000` ELF alignment, `14.02 MiB` APK.
 
-## Release Artifacts
-- `AI-Orchestra-Omega-Infinity-V15-x86_64.AppImage` (`15.79 MiB`) — `ec389905a23b6d93c424e715d06832e59d7c3b68b56f99eba2a0fde27bf906cd`
-- `ai-orchestra-2.0.0-v15-linux-x86_64.tar.gz` (`15.76 MiB`) — `2ad7bbfa1171fcff58d264f7e403c59c5734cff1f21d99d9bd42377583cc479c`
-- `AI-Orchestra-Mobile-2.0.0-v15-arm64-release.apk` (`14.02 MiB`) — `41c014b32376f0e042b4463e5eb0ba193bbaecccbce0b59bee921def503022a0`
+## Verified V16 Release Artifacts
+- `AI-Orchestra-Omega-Infinity-V16-x86_64.AppImage` (`15.86 MiB`) — `aefabecd4762b63e22aae30f1e966ddcfa59bb63b22cca9c82c98f45ff76af24`
+- `ai-orchestra-2.0.0-v16-linux-x86_64.tar.gz` (`15.83 MiB`) — `86dc14cb0dc33a3daa59af11304e798cecceb8d175815b8fc75fb8c2cc8d1a8d`
+- `ai-orchestra-headless-2.0.0-v16-linux-x86_64.tar.gz` (`12.58 MiB`) — `01f094d1e86bc931e27cf3343f2ea6b80c4495a282ed0b4637802a16888927cc`
+- `AI-Orchestra-Mobile-2.0.0-v16-arm64-release.apk` (`14.02 MiB`) — `41c014b32376f0e042b4463e5eb0ba193bbaecccbce0b59bee921def503022a0`

@@ -1,0 +1,34 @@
+[Unit]
+Description=AI Orchestra Headless Personal Cloud (Rust Core)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=orchestra
+Group=orchestra
+Environment=ORCHESTRA_DATA_ROOT=/var/lib/ai-orchestra
+Environment=ORCHESTRA_CLOUD_PROFILE=micro-relay
+Environment=MALLOC_ARENA_MAX=2
+Environment=MALLOC_TRIM_THRESHOLD_=65536
+ExecStartPre=/usr/local/bin/orchestra-core omega cloud-profile ${ORCHESTRA_CLOUD_PROFILE}
+ExecStart=/usr/local/bin/orchestra-core serve --bind 127.0.0.1:7878
+Restart=on-failure
+RestartSec=5
+# Resource & security hardening (adjust MemoryMax per profile: 512M micro / 2G standard / 6G full)
+MemoryMax=512M
+MemoryHigh=384M
+TasksMax=64
+LimitNOFILE=4096
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ai-orchestra /var/log/ai-orchestra
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+LockPersonality=true
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

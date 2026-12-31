@@ -1069,6 +1069,11 @@ pub fn dispatch_omega_cli(args: &[String]) -> Result<Value, String> {
             codemode_execute_workflow(workflow_json)
         }
         "cloud-status" => Ok(cloud_status(&state_dir)),
+        "cloud-profile" => {
+            let profile = args.get(1).map(|s| s.as_str()).unwrap_or("micro-relay");
+            let override_ram = args.get(2).and_then(|s| s.parse::<u64>().ok());
+            cloud_profile_evaluate(profile, override_ram)
+        }
         "cloud-invite" => {
             let id = args
                 .get(1)
@@ -1356,4 +1361,129 @@ mod tests {
 
         let _ = fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn omega_api_v16_headless_cloud_profiles_enforce_measured_ram_admission() {
+        let micro_ok = cloud_profile_evaluate("micro-relay", Some(1024)).unwrap();
+        assert_eq!(micro_ok["admitted"], true);
+        assert_eq!(micro_ok["llm_enabled"], false);
+        assert_eq!(micro_ok["gui_enabled"], false);
+        assert_eq!(micro_ok["max_rss_mib"], 256);
+
+        let std_deny = cloud_profile_evaluate("standard-cloud", Some(1024)).unwrap();
+        assert_eq!(std_deny["admitted"], false);
+        assert_eq!(std_deny["recommended_fallback"], "micro-relay");
+
+        let full_ok = cloud_profile_evaluate("full-personal-cloud", Some(12288)).unwrap();
+        assert_eq!(full_ok["admitted"], true);
+        assert_eq!(full_ok["llm_enabled"], true);
+        assert_eq!(full_ok["max_rss_mib"], 4096);
+
+        let err = cloud_profile_evaluate("unknown-tier", Some(4096));
+        assert!(err.is_err());
+    }
+}
+
+/// Evaluate one of the three V16 Headless Orchestra Cloud profiles against measured available RAM.
+pub fn cloud_profile_evaluate(profile: &str, override_avail_ram_mib: Option<u64>) -> Result<Value, String> {
+    let measured_ram_mib = override_avail_ram_mib.unwrap_or_else(|| {
+        std::fs::read_to_string("/proc/meminfo")
+            .ok()
+            .and_then(|s| {
+                s.lines()
+                    .find(|l| l.starts_with("MemAvailable:"))
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .and_then(|k| k.parse::<u64>().ok())
+                    .map(|kb| kb / 1024)
+            })
+            .unwrap_or(0)
+    });
+
+    let (min_ram, target_ram, max_rss, llm_enabled, caps, fallback): (
+        u64,
+        &str,
+        u64,
+        bool,
+        &[&str],
+        &str,
+    ) = match profile {
+        "micro-relay" => (
+            512,
+            "1024-2048 MiB (GratisVPS-class)",
+            256,
+            false,
+            &[
+                "authenticated_device_coordination",
+                "memory_sync",
+                "mission_queue",
+                "lightweight_api",
+                "health_monitoring",
+            ],
+            "none",
+        ),
+        "standard-cloud" => (
+            2048,
+            "4096-6144 MiB",
+            1024,
+            false,
+            &[
+                "authenticated_device_coordination",
+                "memory_sync",
+                "mission_queue",
+                "lightweight_api",
+                "health_monitoring",
+                "persistent_memory_fabric",
+                "orchestra_wiki",
+                "nexus_gateway",
+                "scheduled_research",
+                "lightweight_web_intelligence",
+            ],
+            "micro-relay",
+        ),
+        "full-personal-cloud" => (
+            6144,
+            "8192-12288 MiB (Oracle Ampere A1-class)",
+            4096,
+            true,
+            &[
+                "authenticated_device_coordination",
+                "memory_sync",
+                "mission_queue",
+                "lightweight_api",
+                "health_monitoring",
+                "persistent_memory_fabric",
+                "orchestra_wiki",
+                "nexus_gateway",
+                "scheduled_research",
+                "lightweight_web_intelligence",
+                "expanded_agent_coordination",
+                "optional_small_cpu_llm",
+                "optional_speech_processing",
+                "resource_aware_scheduling",
+            ],
+            "standard-cloud",
+        ),
+        other => {
+            return Err(format!(
+                "Unknown cloud profile '{other}'. Expected micro-relay, standard-cloud, or full-personal-cloud."
+            ))
+        }
+    };
+
+    let admitted = measured_ram_mib >= min_ram;
+    Ok(json!({
+        "profile": profile,
+        "admitted": admitted,
+        "measured_available_ram_mib": measured_ram_mib,
+        "min_required_ram_mib": min_ram,
+        "target_host_ram": target_ram,
+        "max_rss_mib": max_rss,
+        "llm_enabled": llm_enabled,
+        "gui_enabled": false,
+        "public_ports_exposed_by_default": false,
+        "bind_default": "127.0.0.1:7878",
+        "capabilities": caps,
+        "recommended_fallback": if admitted { "none" } else { fallback },
+        "privacy_posture": "untrusted_cloud_host_explicit_sync_only",
+    }))
 }

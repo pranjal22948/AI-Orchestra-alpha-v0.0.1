@@ -202,25 +202,23 @@
       aria-label="Primary workspaces"
     >
       {#each navItems as item}
-        {@const Icon = item.icon}
-        {@const active = isNavActive(item.id)}
         <button
           type="button"
           data-testid={`nav-${item.id}`}
           onclick={() => (appStore.workspace = item.id)}
           title={item.label}
           aria-label={item.label}
-          aria-current={active ? 'page' : undefined}
-          class="relative w-10 h-10 shrink-0 rounded-lg flex items-center justify-center motion-control cursor-pointer {active
+          aria-current={isNavActive(item.id) ? 'page' : undefined}
+          class="relative w-10 h-10 shrink-0 rounded-lg flex items-center justify-center motion-control cursor-pointer {isNavActive(item.id)
             ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
             : 'text-[var(--text-secondary)] hover:bg-[var(--hover)] hover:text-[var(--text)]'}"
         >
-          {#if active}
+          {#if isNavActive(item.id)}
             <span
               class="absolute -left-[10px] top-2 bottom-2 w-[3px] rounded-r bg-[var(--accent)]"
             ></span>
           {/if}
-          <Icon class="w-[18px] h-[18px]" />
+          <item.icon class="w-[18px] h-[18px]" />
         </button>
       {/each}
     </nav>
@@ -236,8 +234,7 @@
                 Loading workspace...
               </div>
             {:then mod}
-              {@const Comp = mod.default}
-              <Comp />
+              <mod.default />
             {/await}
           {/if}
         </div>

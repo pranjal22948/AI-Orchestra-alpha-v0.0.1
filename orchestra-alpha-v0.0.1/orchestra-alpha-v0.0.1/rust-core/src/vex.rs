@@ -277,6 +277,9 @@ pub fn open(path: &Path) -> std::result::Result<Connection, String> {
         "PRAGMA busy_timeout = {VEX_BUSY_TIMEOUT_MS};
          PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA mmap_size = 67108864;
+         PRAGMA cache_size = -16384;
          PRAGMA foreign_keys = ON;"
     ))
     .map_err(|e| format!("cannot configure SQLite pragmas: {e}"))?;
