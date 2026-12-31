@@ -1,0 +1,5 @@
+# Active Task
+
+- **Task ID:** `CONT-36` (Milestone M6 — Packaging, Continuum Reconciliation & Verification Archive for `v2.0.0-alpha.2` @ `963fde6`)
+- **Completed:** `2026-12-25` — Gate 1 passed on `963fde64c393087f78ab0b8de6602b51ae938ad6` (`cargo fmt --check`, `cargo clippy --release --all-targets --locked --offline -- -D warnings`, `rust-core` `209/209`, `desktop-next/src-tauri` `15/15`, `tsc --noEmit` `0` errors, Vitest `50/50`, `vite build` PASS, Python `unittest` `75/76`, `test_appimage.sh` `4/4` functional + `48/48` multi-res, live FUSE `qwen2.5:0.5b` streaming + mid-stream `Stop` `1525 ms` `0` orphans, `soak_phase2.sh 20` `20/20` PASS). AppImage `v2.0.0-alpha.2` (`7,494,136` B, SHA-256 `ce6c25299c9daec4872d0dfaae4c35151a8b5f3b5c9b4b15ca26c795a1342da5`) and Section 32 archive `/home/rd/Downloads/ORCHESTRA-CONTINUUM-PHASE3-VERIFICATION.zip` produced.
+- **Goal:** Complete Gate 2 independent verification on reconciled records & archive, commit Continuum reconciliation cleanly on `orchestra-2.0-dev` via normal non-force push, and preserve verified AppImages & provenance.

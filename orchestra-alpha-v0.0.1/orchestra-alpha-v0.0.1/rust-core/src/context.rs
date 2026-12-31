@@ -164,4 +164,117 @@ mod tests {
             .any(|s| s.tier == TrustTier::TrustedInstruction));
         assert!(packed.savings_pct() > 50.0);
     }
+
+    #[test]
+    fn tree_sitter_rust_repo_map_extracts_symbols_and_reduces_context_tokens() {
+        let sample = r#"
+pub struct GovernorBudget {
+    pub ram_floor_mib: u64,
+}
+
+impl GovernorBudget {
+    pub fn admit(&self, required_mib: u64, available_mib: u64) -> bool {
+        let mut guard = 0u64;
+        for i in 0..10 {
+            guard += i;
+        }
+        let _ = guard;
+        available_mib.saturating_sub(required_mib) >= self.ram_floor_mib
+    }
+}
+
+pub enum BackendTier {
+    LocalCpu,
+    BlackwellGpu,
+}
+
+pub fn compute_token_budget(context_len: usize) -> usize {
+    let base = context_len / 2;
+    let extra = base + 128;
+    extra.min(context_len)
+}
+"#;
+        let rep = extract_rust_ast_repo_map(&[("governor.rs", sample)]).unwrap();
+        let syms = rep["files"][0]["symbols"].as_array().unwrap();
+        let names: Vec<&str> = syms.iter().filter_map(|s| s["name"].as_str()).collect();
+        assert!(names.contains(&"GovernorBudget"));
+        assert!(names.contains(&"admit"));
+        assert!(names.contains(&"BackendTier"));
+        assert!(names.contains(&"compute_token_budget"));
+        assert!(
+            rep["token_savings_pct"].as_f64().unwrap_or(0.0) > 40.0,
+            "expected >40% token savings, got {}",
+            rep["token_savings_pct"]
+        );
+    }
+}
+
+/// Phase B/C Batch 4: Native `tree-sitter` (`0.26.13`) + `tree-sitter-rust` (`0.24.2`)
+/// AST symbol extractor & Aider-style RepoMap builder. Extracts functions, structs,
+/// enums, and traits with line numbers while dramatically reducing context tokens
+/// compared to naive full-file inclusion.
+pub fn extract_rust_ast_repo_map(files: &[(&str, &str)]) -> Result<Value, String> {
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .map_err(|e| format!("failed to load tree-sitter-rust language: {e}"))?;
+
+    let mut original_tokens = 0usize;
+    let mut map_lines: Vec<String> = Vec::new();
+    let mut file_reports: Vec<Value> = Vec::new();
+
+    for (path, src) in files {
+        original_tokens += estimate_tokens(src);
+        let tree = parser
+            .parse(src, None)
+            .ok_or_else(|| format!("tree-sitter failed to parse {path}"))?;
+        let mut symbols: Vec<Value> = Vec::new();
+        let mut stack = vec![tree.root_node()];
+        while let Some(node) = stack.pop() {
+            let kind = node.kind();
+            if matches!(
+                kind,
+                "function_item" | "struct_item" | "enum_item" | "trait_item"
+            ) {
+                if let Some(name_node) = node.child_by_field_name("name") {
+                    if let Ok(name) = name_node.utf8_text(src.as_bytes()) {
+                        let line = node.start_position().row + 1;
+                        symbols.push(json!({
+                            "kind": kind,
+                            "name": name,
+                            "line": line
+                        }));
+                        map_lines.push(format!("{path}:{line} {kind} {name}"));
+                    }
+                }
+            }
+            let mut cursor = node.walk();
+            for child in node.children(&mut cursor) {
+                stack.push(child);
+            }
+        }
+        file_reports.push(json!({
+            "path": path,
+            "symbol_count": symbols.len(),
+            "symbols": symbols
+        }));
+    }
+
+    let repo_map = map_lines.join("\n");
+    let map_tokens = estimate_tokens(&repo_map);
+    let savings_pct = if original_tokens == 0 {
+        0.0
+    } else {
+        let saved = original_tokens.saturating_sub(map_tokens);
+        ((saved as f64 / original_tokens as f64) * 1000.0).round() / 10.0
+    };
+
+    Ok(json!({
+        "engine": "tree-sitter/0.26.13+tree-sitter-rust/0.24.2",
+        "original_tokens_est": original_tokens,
+        "repo_map_tokens_est": map_tokens,
+        "token_savings_pct": savings_pct,
+        "repo_map": repo_map,
+        "files": file_reports
+    }))
 }

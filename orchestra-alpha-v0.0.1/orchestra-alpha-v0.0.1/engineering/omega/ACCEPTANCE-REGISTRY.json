@@ -1,0 +1,38 @@
+{
+  "schema_version": "2.0.0-v12",
+  "generated_utc": "2026-12-31T12:30:00Z",
+  "branch": "orchestra-2.0-stabilization",
+  "preserved_dev_branch_commit": "a8ffa53",
+  "honesty_policy": "Hardware-dependent items are never marked verified without live physical execution evidence.",
+  "totals": {
+    "automated_tests_passed": 588,
+    "automated_tests_failed": 0,
+    "automated_tests_ignored": 1
+  },
+  "v12_intelligence_maximization": {
+    "model": "qwen2.5-coder:1.5b (frozen weights, num_thread=6, max 2 calls/task)",
+    "main_30_tasks": {
+      "static_single": "13/30 (43.3%), 8809 tok, 143.32s",
+      "wiki_assisted_collective": "20/30 (66.7%), 8215 tok, 123.38s",
+      "v12_3_ultimate_adaptive_harness": "27/30 (90.0%), 9435 tok, 121.65s (-15.1% faster)",
+      "relative_gain_vs_static_pct": 107.7
+    },
+    "untouched_15_tasks": {
+      "static_single": "4/15 (26.7%), 4487 tok, 82.63s",
+      "v12_3_ultimate_adaptive_harness": "11/15 (73.3%), 4580 tok, 89.58s",
+      "relative_gain_vs_static_pct": 175.0
+    },
+    "combined_45_tasks": {
+      "static_single": "17/45 (37.8%)",
+      "v12_3_ultimate_adaptive_harness": "38/45 (84.4%)",
+      "relative_gain_vs_static_pct": 123.5
+    },
+    "production_integration": "rust-core/src/harness2.rs (extract_cpp_signature_only, apply_cpp17_header_hygiene, build_adaptive_retry_prompt)"
+  },
+  "hardware_blockers": {
+    "intel_iris_xe_vulkan_system_ollama": "System /usr/share/ollama/.ollama/models owned by User=ollama (Permission denied without root)",
+    "pixel10": "USB_DISCONNECTED (adb devices -l empty; prior physical acceptance 62.0%)",
+    "rtx5050": "UNREACHABLE (nvidia-smi absent on laptop; tailscale status Logged out; 0.0% physical GPU acceptance)",
+    "rtx5090": "NOT_ACQUIRED (0.0% physical GPU acceptance)"
+  }
+}

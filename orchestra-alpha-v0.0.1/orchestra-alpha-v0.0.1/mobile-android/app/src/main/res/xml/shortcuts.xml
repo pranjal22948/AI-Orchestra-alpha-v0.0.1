@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new_chat"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher_fg"
+        android:shortcutShortLabel="@string/shortcut_chat">
+        <intent
+            android:action="android.intent.action.SEND"
+            android:targetPackage="dev.aiorchestra.mobile"
+            android:targetClass="dev.aiorchestra.mobile.MainActivity">
+            <extra android:name="android.intent.extra.TEXT" android:value="" />
+        </intent>
+    </shortcut>
+</shortcuts>

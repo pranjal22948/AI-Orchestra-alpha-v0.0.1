@@ -1,0 +1,1 @@
+SQLITE-VEC LIVE BENCHMARK: PASS | version=v0.1.10-alpha.4 | insert_1000x384=31.16ms | knn_top5=0.988ms | top2=[(810, 0.0), (426, 0.0)]

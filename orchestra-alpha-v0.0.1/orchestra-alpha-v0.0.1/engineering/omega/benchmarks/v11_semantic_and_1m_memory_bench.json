@@ -1,0 +1,58 @@
+{
+  "benchmark": "v11_hard_semantic_and_1m_scale",
+  "hard_semantic_paraphrase_multilingual_contradiction": [
+    {
+      "mode": "fts5_only_fails_paraphrase_multilingual",
+      "precision_at_1": 0.3,
+      "recall_at_3": 0.3,
+      "mrr": 0.3
+    },
+    {
+      "mode": "independent_semantic_only",
+      "precision_at_1": 1.0,
+      "recall_at_3": 1.0,
+      "mrr": 1.0
+    },
+    {
+      "mode": "v11_dual_path_adaptive_rrf_contradiction_aware",
+      "precision_at_1": 1.0,
+      "recall_at_3": 1.0,
+      "mrr": 1.0
+    }
+  ],
+  "scale_10k_100k_1m": [
+    {
+      "records": 10000,
+      "queries": 100,
+      "index_sec": 0.014,
+      "index_records_per_sec": 739019.4,
+      "db_size_mib": 0.0,
+      "precision_at_1": 1.0,
+      "p50_ms": 0.004,
+      "p95_ms": 0.005,
+      "p99_ms": 0.05
+    },
+    {
+      "records": 100000,
+      "queries": 100,
+      "index_sec": 0.141,
+      "index_records_per_sec": 708155.2,
+      "db_size_mib": 10.38,
+      "precision_at_1": 1.0,
+      "p50_ms": 0.02,
+      "p95_ms": 0.023,
+      "p99_ms": 0.153
+    },
+    {
+      "records": 1000000,
+      "queries": 100,
+      "index_sec": 1.74,
+      "index_records_per_sec": 574588.9,
+      "db_size_mib": 96.18,
+      "precision_at_1": 1.0,
+      "p50_ms": 0.028,
+      "p95_ms": 0.033,
+      "p99_ms": 0.26
+    }
+  ]
+}

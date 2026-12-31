@@ -1,26 +1,73 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod adapters;
 mod advisor;
+mod aie;
 mod apple_silicon;
+mod automation;
+mod basalt;
 mod calibration;
 mod cascade;
+mod catalog;
+mod cli_args;
+mod collective;
+mod harness2;
+mod http_transport;
+mod jcode_runtime;
+use cli_args::{parse_cli_flags, parse_cli_flags_multi};
+#[cfg(test)]
+use http_transport::{decode_chunked_body, parse_http_headers};
+use http_transport::{parse_loopback_http_url, send_cancelable_post, MAX_HTTP_BODY_BYTES};
+use scheduler::evaluate_operating_profile;
+use self_correct::run_self_correction_benchmark;
 mod context;
 mod controller;
+mod echo;
+mod enforce;
 mod engine;
 mod fingerprints;
+mod gguf;
+mod governor;
+mod governor_cli;
+mod graph_studio;
+mod guardian;
 mod intelligence;
 mod kernel;
 mod kv_budget;
+mod lens;
+mod llamacpp;
+mod mcp;
+mod memory_fabric;
+mod mission;
 mod nvml;
+mod ollama;
+mod omega_api;
+mod omega_slice;
+mod openclaw;
 mod optimizer;
 mod platform;
+mod relay;
 mod residency;
 mod resource;
 mod routing;
+mod sandbox;
 mod scheduler;
 mod self_correct;
+mod sentinel;
+mod wiki;
 mod server;
+mod shield;
+mod shield_cli;
+mod singularity;
 mod state_machine;
+mod storage;
+mod storage_cli;
+mod tool_compiler;
+mod vault;
+mod vault_cli;
+mod vex;
+mod vex_cli;
+mod web_intel;
 
 use fs2::FileExt;
 use rusqlite::{params, Connection};
@@ -417,24 +464,7 @@ fn event(db: &Connection, key: &str, role: &str, status: &str) -> Result<()> {
 }
 
 fn atomic(p: &Path, s: &str) -> Result<()> {
-    let tmp = p.with_extension("tmp");
-    fs::write(&tmp, s)?;
-    #[cfg(not(windows))]
-    fs::rename(&tmp, p)?;
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        #[link(name = "kernel32")]
-        extern "system" {
-            fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
-        }
-        let from: Vec<u16> = tmp.as_os_str().encode_wide().chain(Some(0)).collect();
-        let to: Vec<u16> = p.as_os_str().encode_wide().chain(Some(0)).collect();
-        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 1 | 8) } == 0 {
-            return Err(io::Error::last_os_error().into());
-        }
-    }
-    Ok(())
+    storage::atomic_write_bytes(p, s.as_bytes()).map_err(|e| err(&e))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -526,7 +556,7 @@ fn build_chat_payload(
     body
 }
 
-fn hw_profile_from_telemetry(m: &Value) -> resource::HardwareProfile {
+pub(crate) fn hw_profile_from_telemetry(m: &Value) -> resource::HardwareProfile {
     let wsl = m["wsl"].as_bool().unwrap_or(false);
     let os = if wsl {
         "wsl".to_string()
@@ -791,427 +821,6 @@ impl Drop for WaveMonitor {
     }
 }
 
-const MAX_HTTP_HEADER_BYTES: usize = 64 * 1024;
-const MAX_HTTP_BODY_BYTES: usize = 16 * 1024 * 1024;
-
-struct CancelableHttpResponse {
-    status: u16,
-    retry_after: Option<u64>,
-    body: Vec<u8>,
-}
-
-struct CancelablePostError {
-    message: String,
-    cancelled: bool,
-    client_connection_cancelled: bool,
-}
-
-fn parse_loopback_http_url(url: &str) -> std::result::Result<(String, String, String), String> {
-    let rest = url
-        .strip_prefix("http://")
-        .ok_or_else(|| "only plain loopback http:// endpoints are supported".to_string())?;
-    let (authority, path) = match rest.find('/') {
-        Some(idx) => (&rest[..idx], &rest[idx..]),
-        None => (rest, "/"),
-    };
-    if authority.is_empty() || authority.contains('@') {
-        return Err("invalid or missing host in endpoint URL".into());
-    }
-    if path.contains('?') || path.contains('#') {
-        return Err("endpoint URL must not contain query or fragment".into());
-    }
-    let host_only = if authority.starts_with('[') {
-        authority
-            .find(']')
-            .map(|end| &authority[..=end])
-            .unwrap_or("")
-    } else {
-        authority.split(':').next().unwrap_or("")
-    };
-    if !matches!(host_only, "127.0.0.1" | "localhost" | "[::1]") {
-        return Err(format!(
-            "refusing non-loopback HTTP destination: {host_only}"
-        ));
-    }
-    let connect_addr = if authority.starts_with('[') {
-        if authority.contains("]:") {
-            authority.to_string()
-        } else {
-            format!("{authority}:80")
-        }
-    } else if authority.contains(':') {
-        authority.to_string()
-    } else {
-        format!("{authority}:80")
-    };
-    Ok((connect_addr, authority.to_string(), path.to_string()))
-}
-
-fn find_header_end(buf: &[u8]) -> Option<usize> {
-    buf.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4)
-}
-
-fn decode_chunked_body(raw: &[u8]) -> std::result::Result<Vec<u8>, String> {
-    let mut out = Vec::new();
-    let mut pos = 0usize;
-    while pos < raw.len() {
-        let Some(rel_crlf) = raw[pos..].windows(2).position(|w| w == b"\r\n") else {
-            return Err("incomplete chunked transfer-encoding size line".into());
-        };
-        if rel_crlf > 64 {
-            return Err("chunk size line exceeds maximum safe length".into());
-        }
-        let size_line = std::str::from_utf8(&raw[pos..pos + rel_crlf])
-            .map_err(|_| "invalid UTF-8 in chunk size".to_string())?;
-        let hex_part = size_line.split(';').next().unwrap_or("").trim();
-        if hex_part.is_empty() || !hex_part.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(format!("invalid chunk size: {hex_part}"));
-        }
-        let size = usize::from_str_radix(hex_part, 16)
-            .map_err(|_| format!("chunk size overflow: {hex_part}"))?;
-        if size > MAX_HTTP_BODY_BYTES {
-            return Err("chunk size exceeds MAX_HTTP_BODY_BYTES".into());
-        }
-        pos = pos
-            .checked_add(rel_crlf + 2)
-            .ok_or_else(|| "chunk offset overflow".to_string())?;
-        if size == 0 {
-            return Ok(out);
-        }
-        let next_total = out
-            .len()
-            .checked_add(size)
-            .ok_or_else(|| "chunked body length overflow".to_string())?;
-        if next_total > MAX_HTTP_BODY_BYTES {
-            return Err("decoded chunked body exceeds MAX_HTTP_BODY_BYTES".into());
-        }
-        let data_end = pos
-            .checked_add(size)
-            .ok_or_else(|| "chunk data end overflow".to_string())?;
-        let frame_end = data_end
-            .checked_add(2)
-            .ok_or_else(|| "chunk frame end overflow".to_string())?;
-        if frame_end > raw.len() {
-            return Err("truncated chunked transfer-encoding body".into());
-        }
-        if &raw[data_end..frame_end] != b"\r\n" {
-            return Err("missing CRLF terminator after chunk payload".into());
-        }
-        out.extend_from_slice(&raw[pos..data_end]);
-        pos = frame_end;
-    }
-    Err("missing terminal zero chunk".into())
-}
-
-fn parse_http_headers(
-    hdr_bytes: &[u8],
-) -> std::result::Result<(u16, Option<usize>, Option<u64>, bool), String> {
-    if hdr_bytes.len() > MAX_HTTP_HEADER_BYTES {
-        return Err("HTTP response headers exceed MAX_HTTP_HEADER_BYTES".into());
-    }
-    let hdr_txt = std::str::from_utf8(hdr_bytes)
-        .map_err(|_| "HTTP response headers are not valid UTF-8".to_string())?;
-    let mut lines = hdr_txt.split("\r\n");
-    let status_line = lines.next().unwrap_or("");
-    let mut sp = status_line.split_whitespace();
-    let proto = sp.next().unwrap_or("");
-    if proto != "HTTP/1.1" && proto != "HTTP/1.0" {
-        return Err(format!("unsupported HTTP protocol version: {proto}"));
-    }
-    let status = sp
-        .next()
-        .and_then(|s| s.parse::<u16>().ok())
-        .filter(|&code| (100..=599).contains(&code))
-        .ok_or_else(|| format!("malformed HTTP status line: {status_line}"))?;
-
-    let mut content_length: Option<usize> = None;
-    let mut retry_after: Option<u64> = None;
-    let mut is_chunked = false;
-    for line in lines {
-        if line.is_empty() {
-            continue;
-        }
-        let Some((k, v)) = line.split_once(':') else {
-            return Err(format!("malformed HTTP header line: {line}"));
-        };
-        let kl = k.trim().to_ascii_lowercase();
-        let vl = v.trim();
-        if kl == "content-length" {
-            if !vl.bytes().all(|b| b.is_ascii_digit()) || vl.is_empty() {
-                return Err(format!("invalid Content-Length header: {vl}"));
-            }
-            let cl = vl
-                .parse::<usize>()
-                .map_err(|_| format!("Content-Length overflow: {vl}"))?;
-            if cl > MAX_HTTP_BODY_BYTES {
-                return Err("Content-Length exceeds MAX_HTTP_BODY_BYTES".into());
-            }
-            if let Some(prev) = content_length {
-                if prev != cl {
-                    return Err("conflicting duplicate Content-Length headers".into());
-                }
-            }
-            content_length = Some(cl);
-        } else if kl == "retry-after" {
-            retry_after = vl.parse::<u64>().ok();
-        } else if kl == "transfer-encoding" && vl.to_ascii_lowercase().contains("chunked") {
-            is_chunked = true;
-        }
-    }
-    if is_chunked && content_length.is_some() {
-        return Err(
-            "rejecting ambiguous response with both Content-Length and chunked Transfer-Encoding"
-                .into(),
-        );
-    }
-    Ok((status, content_length, retry_after, is_chunked))
-}
-
-fn send_cancelable_post(
-    url: &str,
-    body: &Value,
-    timeout_secs: u64,
-    emergency: &std::sync::atomic::AtomicBool,
-) -> std::result::Result<CancelableHttpResponse, CancelablePostError> {
-    use std::io::{ErrorKind, Read, Write};
-    use std::net::{Shutdown, TcpStream, ToSocketAddrs};
-
-    let poll_slice = Duration::from_millis(50);
-    let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
-    if emergency.load(std::sync::atomic::Ordering::SeqCst) {
-        return Err(CancelablePostError {
-            message: "emergency cancellation requested before connection".into(),
-            cancelled: true,
-            client_connection_cancelled: false,
-        });
-    }
-    let (connect_addr, host_header, path) =
-        parse_loopback_http_url(url).map_err(|e| CancelablePostError {
-            message: e,
-            cancelled: false,
-            client_connection_cancelled: false,
-        })?;
-    let mut addrs = connect_addr
-        .to_socket_addrs()
-        .map_err(|e| CancelablePostError {
-            message: format!("failed to resolve loopback address {connect_addr}: {e}"),
-            cancelled: false,
-            client_connection_cancelled: false,
-        })?;
-    let sock_addr = addrs.next().ok_or_else(|| CancelablePostError {
-        message: format!("no socket address resolved for {connect_addr}"),
-        cancelled: false,
-        client_connection_cancelled: false,
-    })?;
-    let connect_timeout = deadline
-        .saturating_duration_since(Instant::now())
-        .min(Duration::from_secs(2))
-        .max(poll_slice);
-    let mut stream = TcpStream::connect_timeout(&sock_addr, connect_timeout).map_err(|e| {
-        CancelablePostError {
-            message: format!("HTTP connect failed: {e}"),
-            cancelled: false,
-            client_connection_cancelled: false,
-        }
-    })?;
-    let _ = stream.set_read_timeout(Some(poll_slice));
-    let _ = stream.set_write_timeout(Some(poll_slice));
-
-    let payload = serde_json::to_vec(body).map_err(|e| CancelablePostError {
-        message: format!("failed to serialize request body: {e}"),
-        cancelled: false,
-        client_connection_cancelled: false,
-    })?;
-    let mut request = format!(
-        "POST {path} HTTP/1.1\r\nHost: {host_header}\r\nAuthorization: Bearer local\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        payload.len()
-    )
-    .into_bytes();
-    request.extend_from_slice(&payload);
-
-    let mut written = 0usize;
-    while written < request.len() {
-        if emergency.load(std::sync::atomic::Ordering::SeqCst) {
-            let _ = stream.shutdown(Shutdown::Both);
-            drop(stream);
-            return Err(CancelablePostError {
-                message: "client TCP connection closed during request write due to emergency (server-side cancellation unverified)".into(),
-                cancelled: true,
-                client_connection_cancelled: true,
-            });
-        }
-        if Instant::now() >= deadline {
-            let _ = stream.shutdown(Shutdown::Both);
-            return Err(CancelablePostError {
-                message: "HTTP request write timed out".into(),
-                cancelled: false,
-                client_connection_cancelled: false,
-            });
-        }
-        match stream.write(&request[written..]) {
-            Ok(0) => {
-                return Err(CancelablePostError {
-                    message: "peer closed connection during request write".into(),
-                    cancelled: false,
-                    client_connection_cancelled: false,
-                });
-            }
-            Ok(n) => written += n,
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
-                ) =>
-            {
-                continue;
-            }
-            Err(e) => {
-                return Err(CancelablePostError {
-                    message: format!("HTTP request write failed: {e}"),
-                    cancelled: false,
-                    client_connection_cancelled: false,
-                });
-            }
-        }
-    }
-
-    let mut buf = Vec::with_capacity(4096);
-    let mut chunk = [0u8; 4096];
-    let mut header_end: Option<usize> = None;
-    let mut status: u16 = 0;
-    let mut content_length: Option<usize> = None;
-    let mut retry_after: Option<u64> = None;
-    let mut is_chunked = false;
-
-    loop {
-        if emergency.load(std::sync::atomic::Ordering::SeqCst) {
-            let _ = stream.shutdown(Shutdown::Both);
-            drop(stream);
-            return Err(CancelablePostError {
-                message: "client TCP connection closed due to emergency condition (server-side cancellation unverified)".into(),
-                cancelled: true,
-                client_connection_cancelled: true,
-            });
-        }
-        if Instant::now() >= deadline {
-            let _ = stream.shutdown(Shutdown::Both);
-            return Err(CancelablePostError {
-                message: "HTTP response read timed out".into(),
-                cancelled: false,
-                client_connection_cancelled: false,
-            });
-        }
-        match stream.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(n) => {
-                buf.extend_from_slice(&chunk[..n]);
-                if header_end.is_none() {
-                    if let Some(end) = find_header_end(&buf) {
-                        let (st, cl, ra, ch) =
-                            parse_http_headers(&buf[..end - 4]).map_err(|e| {
-                                CancelablePostError {
-                                    message: e,
-                                    cancelled: false,
-                                    client_connection_cancelled: false,
-                                }
-                            })?;
-                        header_end = Some(end);
-                        status = st;
-                        content_length = cl;
-                        retry_after = ra;
-                        is_chunked = ch;
-                    } else if buf.len() > MAX_HTTP_HEADER_BYTES {
-                        let _ = stream.shutdown(Shutdown::Both);
-                        return Err(CancelablePostError {
-                            message: "HTTP response headers exceed MAX_HTTP_HEADER_BYTES".into(),
-                            cancelled: false,
-                            client_connection_cancelled: false,
-                        });
-                    }
-                }
-                if let Some(end) = header_end {
-                    let body_so_far = buf.len().saturating_sub(end);
-                    if body_so_far > MAX_HTTP_BODY_BYTES {
-                        let _ = stream.shutdown(Shutdown::Both);
-                        return Err(CancelablePostError {
-                            message: "HTTP response body exceeds MAX_HTTP_BODY_BYTES".into(),
-                            cancelled: false,
-                            client_connection_cancelled: false,
-                        });
-                    }
-                    if let Some(cl) = content_length {
-                        let expected_total =
-                            end.checked_add(cl).ok_or_else(|| CancelablePostError {
-                                message: "HTTP Content-Length total size overflow".into(),
-                                cancelled: false,
-                                client_connection_cancelled: false,
-                            })?;
-                        if buf.len() >= expected_total {
-                            break;
-                        }
-                    } else if is_chunked && buf[end..].ends_with(b"0\r\n\r\n") {
-                        break;
-                    }
-                }
-            }
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
-                ) =>
-            {
-                continue;
-            }
-            Err(e) => {
-                return Err(CancelablePostError {
-                    message: format!("HTTP response read failed: {e}"),
-                    cancelled: false,
-                    client_connection_cancelled: false,
-                });
-            }
-        }
-    }
-
-    let Some(end) = header_end else {
-        return Err(CancelablePostError {
-            message: "connection closed before HTTP response headers arrived".into(),
-            cancelled: false,
-            client_connection_cancelled: false,
-        });
-    };
-    let raw_body = if let Some(cl) = content_length {
-        let expected_end = end.checked_add(cl).ok_or_else(|| CancelablePostError {
-            message: "HTTP Content-Length offset overflow".into(),
-            cancelled: false,
-            client_connection_cancelled: false,
-        })?;
-        if buf.len() < expected_end {
-            return Err(CancelablePostError {
-                message: "truncated HTTP response body".into(),
-                cancelled: false,
-                client_connection_cancelled: false,
-            });
-        }
-        &buf[end..expected_end]
-    } else {
-        &buf[end..]
-    };
-    let body_bytes = if is_chunked {
-        decode_chunked_body(raw_body).map_err(|e| CancelablePostError {
-            message: e,
-            cancelled: false,
-            client_connection_cancelled: false,
-        })?
-    } else {
-        raw_body.to_vec()
-    };
-    Ok(CancelableHttpResponse {
-        status,
-        retry_after,
-        body: body_bytes,
-    })
-}
-
 fn resolve_execution_mode(
     c: &Value,
     initial_hw: &resource::HardwareProfile,
@@ -1402,7 +1011,10 @@ fn run(
         task,
         num(&c, "output").unwrap_or(512),
         intelligence::EffortProfile::parse(profile),
-        c["reasoning_budget_supported"].as_bool().unwrap_or(false),
+        c["supports_reasoning_budget"]
+            .as_bool()
+            .or_else(|| c["reasoning_budget_supported"].as_bool())
+            .unwrap_or(false),
     );
     let _ = atomic(
         &state.join("intelligence-trace.json"),
@@ -1989,16 +1601,15 @@ fn main() -> Result<()> {
             parse_supervise(&a)?
         }
         Some("recommend") if a.len() >= 2 => {
-            let scenario = a
-                .windows(2)
-                .find(|w| w[0] == "--scenario")
-                .map(|w| w[1].as_str());
-            let headless = a.iter().any(|s| s == "--headless");
+            let parsed =
+                parse_cli_flags(&a[2..], &["--scenario"], &["--headless"]).map_err(|e| err(&e))?;
+            let scenario = parsed.get("--scenario");
+            let headless = parsed.has("--headless");
             println!(
                 "{}",
                 serde_json::to_string_pretty(&advisor::recommend_from_root(
                     Path::new(&a[1]),
-                    scenario,
+                    scenario.as_deref(),
                     headless
                 )?)?
             );
@@ -2017,45 +1628,11 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&est.to_json())?);
         }
         Some("engines") => {
-            let scenario = a
-                .windows(2)
-                .find(|w| w[0] == "--scenario")
-                .map(|w| w[1].as_str());
-            let hw = match scenario {
-                Some(name) => resource::simulation_profile(name)
+            let parsed = parse_cli_flags(&a[1..], &["--scenario"], &[]).map_err(|e| err(&e))?;
+            let hw = match parsed.get("--scenario") {
+                Some(name) => resource::simulation_profile(&name)
                     .ok_or_else(|| err(&format!("unknown simulation profile: {name}")))?,
-                None => {
-                    let live = platform::hardware();
-                    resource::HardwareProfile {
-                        name: "live".into(),
-                        os: if live["wsl"].as_bool() == Some(true) {
-                            "wsl".into()
-                        } else {
-                            live["os"].as_str().unwrap_or("linux").into()
-                        },
-                        cpu: None,
-                        total_ram_mib: live["total"].as_u64(),
-                        available_ram_mib: live["available"].as_u64(),
-                        disk_free_gib: platform::disk_free_gib(Path::new(".")),
-                        gpu_name: live["native_nvml"]
-                            .as_array()
-                            .and_then(|arr| arr.first())
-                            .and_then(|g| g["name"].as_str())
-                            .map(str::to_string),
-                        gpu_total_vram_mib: live["native_nvml"]
-                            .as_array()
-                            .and_then(|arr| arr.first())
-                            .and_then(|g| g["memory"]["total_mib"].as_u64()),
-                        gpu_free_vram_mib: live["vram_free"].as_u64(),
-                        gpu_temp_c: live["temperature"].as_u64(),
-                        cpu_temp_c: None,
-                        psi_full: live["psi_full"].as_f64(),
-                        headless: false,
-                        host_available_mib: None,
-                        telemetry_age_secs: Some(0.0),
-                        simulated: false,
-                    }
-                }
+                None => hw_profile_from_telemetry(&platform::hardware()),
             };
             let basalt_ok = engine::command_available("basalt");
             let llama_ok = engine::command_available("llama-server");
@@ -2065,11 +1642,21 @@ fn main() -> Result<()> {
             );
         }
         Some("constrain-plan") if a.len() >= 2 && a[1].starts_with("--") => {
-            let flag = |name: &str| {
-                a.windows(2)
-                    .find(|w| w[0] == name)
-                    .map(|w| w[1].clone())
-            };
+            let parsed = parse_cli_flags(
+                &a[1..],
+                &[
+                    "--profile",
+                    "--topology",
+                    "--layers",
+                    "--per-layer",
+                    "--base",
+                    "--kv",
+                    "--actual-vram",
+                ],
+                &[],
+            )
+            .map_err(|e| err(&e))?;
+            let flag = |name: &str| parsed.get(name);
             let profile_name = flag("--profile").unwrap_or_else(|| "rtx5080-constrained".into());
             let target = resource::constrained_profile(&profile_name)
                 .ok_or_else(|| err(&format!("unknown constrained hardware profile: {profile_name}")))?;
@@ -2146,19 +1733,15 @@ fn main() -> Result<()> {
             );
         }
         Some("optimize") if a.len() >= 2 => {
+            let parsed = parse_cli_flags(&a[2..], &["--record", "--hardware-key"], &[])
+                .map_err(|e| err(&e))?;
             let db_path = Path::new(&a[1]).join("data/benchmarks.db");
-            if let Some(rec_path) = a
-                .windows(2)
-                .find(|w| w[0] == "--record")
-                .map(|w| w[1].as_str())
-            {
+            if let Some(rec_path) = parsed.get("--record") {
                 let v: Value = serde_json::from_str(&fs::read_to_string(rec_path)?)?;
                 optimizer::record_from_json(&db_path, &v)?;
             }
-            let hw_key = a
-                .windows(2)
-                .find(|w| w[0] == "--hardware-key")
-                .map(|w| w[1].clone())
+            let hw_key = parsed
+                .get("--hardware-key")
                 .unwrap_or_else(|| optimizer::hardware_key_from_live(&platform::hardware()));
             println!(
                 "{}",
@@ -2168,12 +1751,15 @@ fn main() -> Result<()> {
             );
         }
         Some("route") if a.len() >= 2 => {
-            let base_out: u64 = a
-                .windows(2)
-                .find(|w| w[0] == "--output")
-                .and_then(|w| w[1].parse().ok())
-                .unwrap_or(512);
-            let supports_rb = a.iter().any(|s| s == "--supports-reasoning-budget");
+            let parsed = parse_cli_flags(&a[2..], &["--output"], &["--supports-reasoning-budget"])
+                .map_err(|e| err(&e))?;
+            let base_out: u64 = match parsed.get("--output") {
+                Some(raw) => raw
+                    .parse()
+                    .map_err(|_| err("route --output must be an unsigned integer"))?,
+                None => 512,
+            };
+            let supports_rb = parsed.has("--supports-reasoning-budget");
             let plan = routing::classify_and_plan(&a[1], base_out, supports_rb);
             println!("{}", serde_json::to_string_pretty(&plan.to_json())?);
         }
@@ -2186,78 +1772,75 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&out)?);
         }
         Some("tune") if a.len() >= 2 => {
+            let parsed = parse_cli_flags(&a[2..], &["--profile", "--hardware-key"], &[])
+                .map_err(|e| err(&e))?;
             let db_path = Path::new(&a[1]).join("data/benchmarks.db");
-            let prof = a
-                .windows(2)
-                .find(|w| w[0] == "--profile")
-                .map(|w| w[1].as_str())
-                .unwrap_or("balanced");
-            let hw_key = a
-                .windows(2)
-                .find(|w| w[0] == "--hardware-key")
-                .map(|w| w[1].clone())
+            let prof = parsed.get("--profile").unwrap_or_else(|| "balanced".into());
+            let hw_key = parsed
+                .get("--hardware-key")
                 .unwrap_or_else(|| optimizer::hardware_key_from_live(&platform::hardware()));
             println!(
                 "{}",
                 serde_json::to_string_pretty(&optimizer::run_closed_loop_tune(
-                    &db_path, &hw_key, prof, 85, 512, 4096
+                    &db_path, &hw_key, &prof, 85, 512, 4096
                 )?)?
             );
         }
         Some("intelligence-plan") if a.len() >= 2 => {
+            let parsed = parse_cli_flags(
+                &a[2..],
+                &["--profile", "--output"],
+                &["--reasoning-supported"],
+            )
+            .map_err(|e| err(&e))?;
             let task_str = &a[1];
-            let prof = a
-                .windows(2)
-                .find(|w| w[0] == "--profile")
-                .map(|w| w[1].as_str())
-                .unwrap_or("balanced");
-            let base_out: u64 = a
-                .windows(2)
-                .find(|w| w[0] == "--output")
-                .and_then(|w| w[1].parse().ok())
-                .unwrap_or(512);
-            let supports_reasoning = a.iter().any(|s| s == "--reasoning-supported");
+            let prof = parsed.get("--profile").unwrap_or_else(|| "balanced".into());
+            let base_out: u64 = match parsed.get("--output") {
+                Some(raw) => raw
+                    .parse()
+                    .map_err(|_| err("intelligence-plan --output must be an unsigned integer"))?,
+                None => 512,
+            };
+            let supports_reasoning = parsed.has("--reasoning-supported");
             let plan = intelligence::plan_intelligence(
                 task_str,
                 base_out,
-                intelligence::EffortProfile::parse(prof),
+                intelligence::EffortProfile::parse(&prof),
                 supports_reasoning,
             );
             println!("{}", serde_json::to_string_pretty(&plan.to_json())?);
         }
         Some("kernel-plan") if a.len() >= 2 => {
+            let parsed = parse_cli_flags(
+                &a[2..],
+                &["--profile", "--loaded-model", "--vram-mib", "--learning-db"],
+                &["--reasoning-supported"],
+            )
+            .map_err(|e| err(&e))?;
             let task_str = &a[1];
-            let prof = a
-                .windows(2)
-                .find(|w| w[0] == "--profile")
-                .map(|w| w[1].as_str())
-                .unwrap_or("balanced");
-            let loaded = a
-                .windows(2)
-                .find(|w| w[0] == "--loaded-model")
-                .map(|w| w[1].as_str());
-            let vram: u64 = a
-                .windows(2)
-                .find(|w| w[0] == "--vram-mib")
-                .and_then(|w| w[1].parse().ok())
-                .unwrap_or(14336);
-            let db_opt = a
-                .windows(2)
-                .find(|w| w[0] == "--learning-db")
-                .map(|w| PathBuf::from(&w[1]));
+            let prof = parsed.get("--profile").unwrap_or_else(|| "balanced".into());
+            let loaded = parsed.get("--loaded-model");
+            let vram: u64 = match parsed.get("--vram-mib") {
+                Some(raw) => raw
+                    .parse()
+                    .map_err(|_| err("kernel-plan --vram-mib must be an unsigned integer"))?,
+                None => 14336,
+            };
+            let db_opt = parsed.get("--learning-db").map(PathBuf::from);
             let out = kernel::kernel_plan(
                 task_str,
-                kernel::EnergyProfile::parse(prof),
-                loaded,
+                kernel::EnergyProfile::parse(&prof),
+                loaded.as_deref(),
                 vram,
-                a.iter().any(|s| s == "--reasoning-supported"),
+                parsed.has("--reasoning-supported"),
                 db_opt.as_deref(),
             );
             println!("{}", serde_json::to_string_pretty(&out)?);
         }
         Some("failure-memory") if a.len() >= 2 => {
+            let parsed = parse_cli_flags(&a[2..], &[], &["--clear"]).map_err(|e| err(&e))?;
             let db_path = Path::new(&a[1]).join("data/failure-memory.db");
-            if a.iter().any(|s| s == "--clear") {
+            if parsed.has("--clear") {
                 let n = self_correct::clear_failure_memory(&db_path).map_err(|e| err(&e))?;
                 println!("{}", json!({"cleared_records": n}));
             } else {
@@ -2298,7 +1881,1212 @@ fn main() -> Result<()> {
                 json!({"slots": n, "context_pool": n * 8192, "min_ram_mib": 6144})
             );
         }
+        Some("shield") if a.len() >= 2 => {
+            let outcome = shield_cli::run_shield_cli(&a).map_err(|e| err(&e))?;
+            println!("{}", serde_json::to_string_pretty(&outcome.output)?);
+            if outcome.exit_code != 0 {
+                std::process::exit(outcome.exit_code);
+            }
+        }
+        Some("vex") if a.len() >= 3 => {
+            let out = vex_cli::run_vex_cli(&a).map_err(|e| err(&e))?;
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Some("governor-plan" | "governor-run" | "governor-hybrid") if a.len() >= 2 => {
+            let outcome = governor_cli::run_governor_cli(&a).map_err(|e| err(&e))?;
+            println!("{}", serde_json::to_string_pretty(&outcome.output)?);
+            if outcome.exit_code != 0 {
+                std::process::exit(outcome.exit_code);
+            }
+        }
+        Some("storage" | "memory-fabric") if a.len() >= 2 => {
+            let outcome = storage_cli::run_storage_cli(&a).map_err(|e| err(&e))?;
+            println!("{}", serde_json::to_string_pretty(&outcome.output)?);
+            if outcome.exit_code != 0 {
+                std::process::exit(outcome.exit_code);
+            }
+        }
+        Some("automation") if a.len() >= 2 => {
+            let (opt_slice, allowed_vals, allowed_bools): (&[String], &[&str], &[&str]) =
+                match a[1].as_str() {
+                    "status" | "due" => (&a[2..], &["--dir"], &[]),
+                    "set-global-budget" | "emergency-stop" | "pause" | "resume" if a.len() >= 3 => {
+                        (&a[3..], &["--dir"], &[])
+                    }
+                    "reset-global-budget" => (&a[2..], &["--dir"], &["--confirm"]),
+                    "add" => (
+                        &a[2..],
+                        &[
+                            "--dir",
+                            "--id",
+                            "--name",
+                            "--trigger",
+                            "--interval-secs",
+                            "--backend",
+                            "--payload",
+                            "--max-requests",
+                        ],
+                        &["--requires-approval"],
+                    ),
+                    "trigger" if a.len() >= 3 => (&a[3..], &["--dir", "--event-key"], &["--approved"]),
+                    "run-due" => (
+                        &a[2..],
+                        &[
+                            "--dir",
+                            "--opencode-url",
+                            "--opencode-provider",
+                            "--opencode-model",
+                            "--wait-ms",
+                            "--timeout-ms",
+                            "--policy",
+                            "--audit",
+                            "--actor",
+                        ],
+                        &[],
+                    ),
+                    "serve" => (
+                        &a[2..],
+                        &[
+                            "--dir",
+                            "--poll-secs",
+                            "--max-ticks",
+                            "--opencode-url",
+                            "--opencode-provider",
+                            "--opencode-model",
+                            "--wait-ms",
+                            "--timeout-ms",
+                            "--policy",
+                            "--audit",
+                            "--actor",
+                        ],
+                        &[],
+                    ),
+                    other => return Err(err(&format!("unknown automation subcommand: {other}"))),
+                };
+            let parsed =
+                parse_cli_flags(opt_slice, allowed_vals, allowed_bools).map_err(|e| err(&e))?;
+            let flag = |name: &str| parsed.get(name);
+            let cfg = storage::StorageConfig::load_or_default(None).map_err(|e| err(&e))?;
+            let dir = flag("--dir")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| cfg.sessions_dir.join("automation"));
+            let eng = automation::AutomationEngine::new(dir);
+            match a[1].as_str() {
+                "status" => println!("{}", serde_json::to_string_pretty(&eng.status().map_err(|e| err(&e))?)?),
+                "set-global-budget" if a.len() >= 3 => {
+                    let cap = if a[2].eq_ignore_ascii_case("none") {
+                        None
+                    } else {
+                        Some(a[2].parse::<u32>().map_err(|_| err("budget must be integer or none"))?)
+                    };
+                    println!("{}", serde_json::to_string_pretty(&eng.set_global_budget(cap).map_err(|e| err(&e))?)?);
+                }
+                "reset-global-budget" => {
+                    if !parsed.has("--confirm") {
+                        return Err(err("reset-global-budget requires explicit --confirm"));
+                    }
+                    println!("{}", serde_json::to_string_pretty(&eng.reset_global_budget().map_err(|e| err(&e))?)?);
+                }
+                "due" => println!("{}", serde_json::to_string_pretty(&eng.due_check().map_err(|e| err(&e))?)?),
+                "emergency-stop" if a.len() >= 3 => {
+                    let active = matches!(a[2].to_ascii_lowercase().as_str(), "on" | "true" | "1");
+                    println!("{}", serde_json::to_string_pretty(&eng.emergency_stop(active).map_err(|e| err(&e))?)?);
+                }
+                "pause" if a.len() >= 3 => println!("{}", serde_json::to_string_pretty(&eng.set_paused(&a[2], true).map_err(|e| err(&e))?)?),
+                "resume" if a.len() >= 3 => println!("{}", serde_json::to_string_pretty(&eng.set_paused(&a[2], false).map_err(|e| err(&e))?)?),
+                "add" => {
+                    let id = flag("--id").ok_or_else(|| err("automation add requires --id"))?;
+                    let name = flag("--name").unwrap_or_else(|| id.clone());
+                    let trigger_kind = flag("--trigger").unwrap_or_else(|| "manual".into());
+                    let interval_secs: u64 = flag("--interval-secs").and_then(|s| s.parse().ok()).unwrap_or(0);
+                    let backend = flag("--backend").unwrap_or_else(|| "deterministic".into());
+                    let payload = flag("--payload").ok_or_else(|| err("automation add requires --payload"))?;
+                    let requires_approval = parsed.has("--requires-approval");
+                    let max_requests: u32 = flag("--max-requests").and_then(|s| s.parse().ok()).unwrap_or(0);
+                    let wf = automation::WorkflowDef {
+                        id,
+                        name,
+                        trigger_kind,
+                        interval_secs,
+                        backend,
+                        payload,
+                        requires_approval,
+                        paused: false,
+                        max_retries: 3,
+                        retry_base_secs: 5,
+                        max_requests,
+                        requests_used: 0,
+                        last_run_unix: 0,
+                        created_unix: 0,
+                    };
+                    println!("{}", serde_json::to_string_pretty(&eng.add_workflow(wf).map_err(|e| err(&e))?)?);
+                }
+                "trigger" if a.len() >= 3 => {
+                    let event_key = flag("--event-key").unwrap_or_else(|| {
+                        let ts = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0);
+                        format!("manual-{ts}")
+                    });
+                    let approved = parsed.has("--approved");
+                    let out = eng.trigger(&a[2], &event_key, approved, 0).map_err(|e| err(&e))?;
+                    println!("{}", serde_json::to_string_pretty(&out)?);
+                }
+                "run-due" => {
+                    let oc_url = flag("--opencode-url");
+                    let oc_prov = flag("--opencode-provider");
+                    let oc_model = flag("--opencode-model");
+                    let wait_ms: u64 = flag("--wait-ms")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(20_000);
+                    let timeout_ms: u64 = flag("--timeout-ms")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(15_000);
+                    let pol = match flag("--policy") {
+                        Some(p) => Some(shield::Policy::load(Path::new(&p)).map_err(|e| err(&e))?),
+                        None => None,
+                    };
+                    let audit_p = flag("--audit").map(PathBuf::from);
+                    let actor = flag("--actor").unwrap_or_else(|| "automation-scheduler".into());
+                    let oc_cfg = oc_url.as_deref().map(|u| governor::OpencodeBackend {
+                        base_url: u,
+                        provider: oc_prov.as_deref(),
+                        model: oc_model.as_deref(),
+                        wait_ms,
+                        timeout_ms,
+                        policy: pol.as_ref(),
+                        audit_path: audit_p.as_deref(),
+                        actor: &actor,
+                    });
+                    let out = eng.run_due_once(oc_cfg.as_ref()).map_err(|e| err(&e))?;
+                    println!("{}", serde_json::to_string_pretty(&out)?);
+                }
+                "serve" => {
+                    let poll_secs: u64 = flag("--poll-secs")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(10);
+                    let max_ticks: Option<u64> =
+                        flag("--max-ticks").and_then(|s| s.parse().ok());
+                    let oc_url = flag("--opencode-url");
+                    let oc_prov = flag("--opencode-provider");
+                    let oc_model = flag("--opencode-model");
+                    let wait_ms: u64 = flag("--wait-ms")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(20_000);
+                    let timeout_ms: u64 = flag("--timeout-ms")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(15_000);
+                    let pol = match flag("--policy") {
+                        Some(p) => Some(shield::Policy::load(Path::new(&p)).map_err(|e| err(&e))?),
+                        None => None,
+                    };
+                    let audit_p = flag("--audit").map(PathBuf::from);
+                    let actor = flag("--actor").unwrap_or_else(|| "automation-serve".into());
+                    let oc_cfg = oc_url.as_deref().map(|u| governor::OpencodeBackend {
+                        base_url: u,
+                        provider: oc_prov.as_deref(),
+                        model: oc_model.as_deref(),
+                        wait_ms,
+                        timeout_ms,
+                        policy: pol.as_ref(),
+                        audit_path: audit_p.as_deref(),
+                        actor: &actor,
+                    });
+                    let stop_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                    let sf = std::sync::Arc::clone(&stop_flag);
+                    let _ = ctrlc::set_handler(move || {
+                        sf.store(true, std::sync::atomic::Ordering::Relaxed);
+                    });
+                    let out = eng
+                        .serve(poll_secs, max_ticks, &stop_flag, oc_cfg.as_ref())
+                        .map_err(|e| err(&e))?;
+                    println!("{}", serde_json::to_string_pretty(&out)?);
+                }
+                other => return Err(err(&format!("unknown automation subcommand: {other}"))),
+            }
+        }
+        Some("openclaw") if a.len() >= 2 => {
+            let allowed_vals: &[&str] = match a[1].as_str() {
+                "status" => &["--endpoint"],
+                "chat" => &["--endpoint", "--prompt", "--model", "--policy", "--audit"],
+                other => return Err(err(&format!("unknown openclaw subcommand: {other}"))),
+            };
+            let parsed =
+                parse_cli_flags(&a[2..], allowed_vals, &["--enable-openclaw"]).map_err(|e| err(&e))?;
+            let enabled = parsed.has("--enable-openclaw");
+            let endpoint = parsed.get("--endpoint");
+            match a[1].as_str() {
+                "status" => {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&openclaw::openclaw_status(
+                            endpoint.as_deref(),
+                            enabled
+                        ))?
+                    );
+                }
+                "chat" => {
+                    let prompt = parsed
+                        .require("--prompt", "openclaw chat")
+                        .map_err(|e| err(&e))?;
+                    let model = parsed.get("--model").unwrap_or_else(|| "default".into());
+                    let policy_loaded = match parsed.get("--policy") {
+                        Some(p) => Some(shield::Policy::load(Path::new(&p)).map_err(|e| err(&e))?),
+                        None => None,
+                    };
+                    let audit_path = parsed.get("--audit").map(PathBuf::from);
+                    let out = openclaw::openclaw_chat_gated(
+                        endpoint.as_deref().unwrap_or(openclaw::OPENCLAW_DEFAULT_ENDPOINT),
+                        enabled,
+                        &model,
+                        &prompt,
+                        policy_loaded.as_ref(),
+                        audit_path.as_deref(),
+                        "orchestra-openclaw-cli",
+                        20_000,
+                    )
+                    .map_err(|e| err(&e))?;
+                    println!("{}", serde_json::to_string_pretty(&out)?);
+                }
+                other => return Err(err(&format!("unknown openclaw subcommand: {other}"))),
+            }
+        }
+        Some("mcp") if a.len() >= 2 => {
+            let allowed_vals: &[&str] = match a[1].as_str() {
+                "probe" => &["--command", "--timeout-ms"],
+                "call" => &["--command", "--timeout-ms", "--tool", "--args"],
+                "notebook-run" => &[
+                    "--command",
+                    "--timeout-ms",
+                    "--code",
+                    "--connect-tool",
+                    "--create-tool",
+                    "--exec-tool",
+                ],
+                _ => {
+                    return Err(err(
+                        "usage: mcp probe --command ABS [--arg A ...] [--timeout-ms N] | mcp call --command ABS [--arg A ...] --tool NAME [--args JSON] [--timeout-ms N] | mcp notebook-run --command ABS [--arg A ...] --code PYTHON [--connect-tool T] [--create-tool T] [--exec-tool T] [--timeout-ms N]",
+                    ))
+                }
+            };
+            let parsed = parse_cli_flags_multi(&a[2..], allowed_vals, &["--arg"], &[])
+                .map_err(|e| err(&e))?;
+            let command = parsed.get("--command").ok_or_else(|| {
+                err("mcp requires --command ABSOLUTE_PATH (bare names are not resolved through PATH)")
+            })?;
+            let cmd_args = parsed.get_all("--arg");
+            let timeout_ms: u64 = match parsed.get("--timeout-ms") {
+                Some(raw) => raw
+                    .parse()
+                    .map_err(|_| err("mcp --timeout-ms must be an unsigned integer"))?,
+                None => 20_000,
+            };
+            let out = match a[1].as_str() {
+                "probe" => mcp::probe_server(&command, &cmd_args, timeout_ms).map_err(|e| err(&e))?,
+                "call" => {
+                    let tool = parsed
+                        .get("--tool")
+                        .ok_or_else(|| err("mcp call requires --tool NAME"))?;
+                    let args_raw = parsed.get("--args").unwrap_or_else(|| "{}".into());
+                    let arguments: Value = serde_json::from_str(&args_raw)
+                        .map_err(|_| err("mcp call --args must be a JSON object"))?;
+                    let mut client =
+                        mcp::McpClient::connect(&command, &cmd_args, timeout_ms).map_err(|e| err(&e))?;
+                    client.list_tools(timeout_ms).map_err(|e| err(&e))?;
+                    client.call_tool(&tool, arguments, timeout_ms).map_err(|e| err(&e))?
+                }
+                "notebook-run" => {
+                    let code = parsed
+                        .get("--code")
+                        .ok_or_else(|| err("mcp notebook-run requires --code PYTHON"))?;
+                    let connect_tool = parsed.get("--connect-tool");
+                    let create_tool = parsed
+                        .get("--create-tool")
+                        .unwrap_or_else(|| "add_code_cell".into());
+                    let exec_tool = parsed
+                        .get("--exec-tool")
+                        .unwrap_or_else(|| "run_code_cell".into());
+                    mcp::run_notebook_cell_workflow(
+                        &command,
+                        &cmd_args,
+                        connect_tool.as_deref(),
+                        &create_tool,
+                        &exec_tool,
+                        &code,
+                        timeout_ms,
+                    )
+                    .map_err(|e| err(&e))?
+                }
+                _ => unreachable!(),
+            };
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Some("adapters") if a.get(1).map(String::as_str) == Some("opencode") => {
+            let op = a.get(2).map(String::as_str).unwrap_or("");
+            let allowed_vals: &[&str] = match op {
+                "create" => &[
+                    "--url",
+                    "--timeout-ms",
+                    "--title",
+                    "--directory",
+                    "--provider",
+                    "--model",
+                ],
+                "prompt" => &["--url", "--timeout-ms", "--session", "--text", "--wait-ms"],
+                "stream" => &["--url", "--timeout-ms", "--session", "--wait-ms", "--max-events"],
+                "interrupt" | "get" | "messages" | "delete" => &["--url", "--timeout-ms", "--session"],
+                _ => {
+                    return Err(err(
+                        "usage: adapters opencode create --url URL [--title T] [--directory DIR] [--provider P --model M] [--timeout-ms N] | prompt --session ID --text TEXT | interrupt|get|messages|delete --session ID",
+                    ))
+                }
+            };
+            let parsed = parse_cli_flags(&a[3..], allowed_vals, &[]).map_err(|e| err(&e))?;
+            let flag = |name: &str| parsed.get(name);
+            let url = flag("--url").unwrap_or_else(|| "http://127.0.0.1:4099".into());
+            let timeout_ms: u64 = flag("--timeout-ms")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(30_000);
+            let auth = adapters::opencode_auth_header();
+            let out = match op {
+                "create" => {
+                    let title = flag("--title").unwrap_or_else(|| "orchestra-session".into());
+                    let directory = flag("--directory");
+                    let provider = flag("--provider");
+                    let model = flag("--model");
+                    let model_ref = match (provider.as_deref(), model.as_deref()) {
+                        (Some(p), Some(m)) => Some((p, m)),
+                        (None, None) => None,
+                        _ => return Err(err("opencode create requires both --provider and --model")),
+                    };
+                    adapters::opencode_create_session(
+                        &url,
+                        auth.as_deref(),
+                        &title,
+                        directory.as_deref(),
+                        model_ref,
+                        timeout_ms,
+                    )?
+                }
+                "prompt" => {
+                    let session = flag("--session").ok_or_else(|| err("opencode prompt requires --session"))?;
+                    let text = flag("--text").ok_or_else(|| err("opencode prompt requires --text"))?;
+                    let wait_ms: u64 = flag("--wait-ms")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(0);
+                    if wait_ms > 0 {
+                        adapters::opencode_prompt_and_wait(
+                            &url,
+                            auth.as_deref(),
+                            &session,
+                            &text,
+                            wait_ms,
+                            timeout_ms,
+                        )?
+                    } else {
+                        adapters::opencode_prompt(&url, auth.as_deref(), &session, &text, timeout_ms)?
+                    }
+                }
+                "stream" => {
+                    use std::io::Write as _;
+                    let session = flag("--session")
+                        .ok_or_else(|| err("opencode stream requires --session"))?;
+                    let wait_ms: u64 = flag("--wait-ms")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(30_000);
+                    let max_events: usize = flag("--max-events")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(200);
+                    adapters::opencode_stream_session_events(
+                        &url,
+                        auth.as_deref(),
+                        &session,
+                        wait_ms,
+                        max_events,
+                        timeout_ms,
+                        |ev| {
+                            let _ = writeln!(std::io::stdout(), "{ev}");
+                            let _ = std::io::stdout().flush();
+                        },
+                    )?
+                }
+                "interrupt" | "get" | "messages" | "delete" => {
+                    let session = flag("--session").ok_or_else(|| err("opencode operation requires --session"))?;
+                    match op {
+                        "interrupt" => adapters::opencode_interrupt(&url, auth.as_deref(), &session, timeout_ms)?,
+                        "get" => adapters::opencode_get_session(&url, auth.as_deref(), &session, timeout_ms)?,
+                        "messages" => adapters::opencode_messages(&url, auth.as_deref(), &session, timeout_ms)?,
+                        _ => adapters::opencode_delete_session(&url, auth.as_deref(), &session, timeout_ms)?,
+                    }
+                }
+                _ => unreachable!(),
+            };
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Some("omega") if a.len() >= 2 => {
+            let out = omega_api::dispatch_omega_cli(&a[1..]).map_err(|e| err(&e))?;
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Some("adapters") if a.len() == 1 || a.get(1).map(String::as_str) == Some("status") => {
+            let opt_slice = if a.len() == 1 { &a[1..] } else { &a[2..] };
+            let parsed = parse_cli_flags(
+                opt_slice,
+                &["--root", "--opencode-url"],
+                &["--no-probe"],
+            )
+            .map_err(|e| err(&e))?;
+            let root = parsed.get("--root").map(PathBuf::from);
+            let probe = !parsed.has("--no-probe");
+            let opencode_url = parsed
+                .get("--opencode-url")
+                .unwrap_or_else(|| "http://127.0.0.1:4099".into());
+            let out = adapters::status(root.as_deref(), probe, &opencode_url);
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Some("aie-backends") => {
+            println!("{}", serde_json::to_string_pretty(&aie::backend_registry())?);
+        }
+        Some("aie-plan") => {
+            let req = if a.get(1).map(String::as_str) == Some("-") {
+                let _ = parse_cli_flags(&a[2..], &[], &[]).map_err(|e| err(&e))?;
+                use std::io::Read;
+                let mut buf = String::new();
+                std::io::stdin()
+                    .take((256 * 1024 + 1) as u64)
+                    .read_to_string(&mut buf)?;
+                serde_json::from_str::<aie::AiePlanRequest>(&buf)
+                    .map_err(|e| err(&format!("invalid aie-plan JSON on stdin: {e}")))?
+            } else {
+                let parsed = parse_cli_flags(
+                    &a[1..],
+                    &[
+                        "--request-json",
+                        "--target",
+                        "--params-b",
+                        "--quant",
+                        "--context",
+                        "--layers",
+                        "--kv-heads",
+                        "--head-dim",
+                        "--experts",
+                        "--active-experts",
+                        "--speculative-draft-b",
+                        "--objective",
+                        "--concurrent-agents",
+                        "--model-name",
+                    ],
+                    &["--battery"],
+                )
+                .map_err(|e| err(&e))?;
+                let flag = |name: &str| parsed.get(name);
+                if let Some(raw_json) = flag("--request-json") {
+                    serde_json::from_str::<aie::AiePlanRequest>(&raw_json)
+                        .map_err(|e| err(&format!("invalid --request-json: {e}")))?
+                } else {
+                    let target = flag("--target").unwrap_or_else(|| "intel-iris-xe-16g".into());
+                    let params_b: f64 = flag("--params-b")
+                        .unwrap_or_else(|| "14".into())
+                        .parse()
+                        .map_err(|_| err("invalid --params-b number"))?;
+                    let quant = flag("--quant").unwrap_or_else(|| "q4_k_m".into());
+                    let context: u64 = flag("--context")
+                        .unwrap_or_else(|| "8192".into())
+                        .parse()
+                        .map_err(|_| err("invalid --context integer"))?;
+                    let layers: Option<u64> = flag("--layers")
+                        .map(|s| s.parse::<u64>().map_err(|_| err("invalid --layers integer")))
+                        .transpose()?;
+                    let kv_heads: Option<u64> = flag("--kv-heads")
+                        .map(|s| s.parse::<u64>().map_err(|_| err("invalid --kv-heads integer")))
+                        .transpose()?;
+                    let head_dim: Option<u64> = flag("--head-dim")
+                        .map(|s| s.parse::<u64>().map_err(|_| err("invalid --head-dim integer")))
+                        .transpose()?;
+                    let experts: Option<usize> = flag("--experts")
+                        .map(|s| s.parse::<usize>().map_err(|_| err("invalid --experts integer")))
+                        .transpose()?;
+                    let active_experts: Option<usize> = flag("--active-experts")
+                        .map(|s| {
+                            s.parse::<usize>()
+                                .map_err(|_| err("invalid --active-experts integer"))
+                        })
+                        .transpose()?;
+                    let speculative_draft_b: Option<f64> = flag("--speculative-draft-b")
+                        .map(|s| {
+                            s.parse::<f64>()
+                                .map_err(|_| err("invalid --speculative-draft-b number"))
+                        })
+                        .transpose()?;
+                    let objective = flag("--objective");
+                    let on_battery = parsed.has("--battery");
+                    let concurrent_agents = flag("--concurrent-agents")
+                        .map(|s| {
+                            s.parse::<usize>()
+                                .map_err(|_| err("invalid --concurrent-agents integer"))
+                        })
+                        .transpose()?
+                        .unwrap_or(1);
+                    let model_name = flag("--model-name");
+                    aie::AiePlanRequest {
+                        target,
+                        params_b,
+                        quant,
+                        context,
+                        layers,
+                        kv_heads,
+                        head_dim,
+                        experts,
+                        active_experts,
+                        speculative_draft_b,
+                        objective,
+                        on_battery,
+                        concurrent_agents,
+                        model_name,
+                        gguf: None,
+                        host_measurement: None,
+                    }
+                }
+            };
+            let out = aie::compute_aie_plan(&req).map_err(|e| err(&e))?;
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Some("relay-handoff") => {
+            let packet = if a.get(1).map(String::as_str) == Some("-") {
+                let _ = parse_cli_flags(&a[2..], &[], &[]).map_err(|e| err(&e))?;
+                use std::io::Read;
+                let mut buf = String::new();
+                std::io::stdin()
+                    .take((256 * 1024 + 1) as u64)
+                    .read_to_string(&mut buf)?;
+                serde_json::from_str::<relay::HandoffPacket>(&buf)
+                    .map_err(|e| err(&format!("invalid relay-handoff JSON on stdin: {e}")))?
+            } else {
+                let parsed = parse_cli_flags_multi(
+                    &a[1..],
+                    &[
+                        "--request-json",
+                        "--objective",
+                        "--state",
+                        "--task-state",
+                        "--git-commit",
+                        "--test-summary",
+                        "--budget",
+                    ],
+                    &[
+                        "--changed-file",
+                        "--known-defect",
+                        "--remaining-work",
+                        "--pending-approval",
+                    ],
+                    &[],
+                )
+                .map_err(|e| err(&e))?;
+                if let Some(raw_json) = parsed.get("--request-json") {
+                    serde_json::from_str::<relay::HandoffPacket>(&raw_json)
+                        .map_err(|e| err(&format!("invalid --request-json: {e}")))?
+                } else {
+                    relay::HandoffPacket {
+                        objective: parsed
+                            .get("--objective")
+                            .ok_or_else(|| err("relay-handoff requires --objective"))?,
+                        task_state: parsed
+                            .get("--state")
+                            .or_else(|| parsed.get("--task-state"))
+                            .ok_or_else(|| err("relay-handoff requires --state"))?,
+                        git_commit: parsed.get("--git-commit"),
+                        changed_files: parsed.get_all("--changed-file"),
+                        test_summary: parsed.get("--test-summary").unwrap_or_default(),
+                        known_defects: parsed.get_all("--known-defect"),
+                        remaining_work: parsed.get_all("--remaining-work"),
+                        pending_approvals: parsed.get_all("--pending-approval"),
+                        remaining_request_budget: parsed
+                            .get("--budget")
+                            .map(|s| s.parse().map_err(|_| err("invalid --budget integer")))
+                            .transpose()?,
+                    }
+                }
+            };
+            let out = relay::build_handoff_json(&packet).map_err(|e| err(&e))?;
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Some("aie-gguf") if a.len() >= 2 => {
+            let summary = gguf::read_gguf_file(Path::new(&a[1])).map_err(|e| err(&e))?;
+            println!("{}", serde_json::to_string_pretty(&summary.to_json())?);
+        }
+        Some("ollama-models") => {
+            let parsed = parse_cli_flags(&a[1..], &["--url"], &[]).map_err(|e| err(&e))?;
+            let url = parsed
+                .get("--url")
+                .unwrap_or_else(|| ollama::OLLAMA_DEFAULT_BASE_URL.into());
+            let out = ollama::list_models(&url, None, None, "cli", 3000).map_err(|e| err(&e))?;
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Some("ollama-show") if a.len() >= 2 => {
+            let parsed = parse_cli_flags(&a[2..], &["--url"], &[]).map_err(|e| err(&e))?;
+            let url = parsed
+                .get("--url")
+                .unwrap_or_else(|| ollama::OLLAMA_DEFAULT_BASE_URL.into());
+            let out = ollama::show_model(&url, &a[1], None, None, "cli", 3000)
+                .map_err(|e| err(&e))?;
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Some("ollama-chat") if a.len() >= 3 => {
+            let parsed = parse_cli_flags(
+                &a[3..],
+                &[
+                    "--url",
+                    "--num-ctx",
+                    "--num-predict",
+                    "--timeout-ms",
+                    "--policy",
+                    "--audit",
+                ],
+                &[],
+            )
+            .map_err(|e| err(&e))?;
+            let url = parsed
+                .get("--url")
+                .unwrap_or_else(|| ollama::OLLAMA_DEFAULT_BASE_URL.into());
+            let num_ctx = match parsed.get("--num-ctx") {
+                Some(raw) => raw
+                    .parse::<u32>()
+                    .map_err(|_| err("ollama-chat --num-ctx must be an unsigned integer"))?
+                    .clamp(256, 32768),
+                None => 2048,
+            };
+            let num_predict = match parsed.get("--num-predict") {
+                Some(raw) => raw
+                    .parse::<u32>()
+                    .map_err(|_| err("ollama-chat --num-predict must be an unsigned integer"))?
+                    .clamp(8, 2048),
+                None => 256,
+            };
+            let timeout_ms = match parsed.get("--timeout-ms") {
+                Some(raw) => raw
+                    .parse::<u64>()
+                    .map_err(|_| err("ollama-chat --timeout-ms must be an unsigned integer"))?,
+                None => 60_000,
+            };
+            let pol = match parsed.get("--policy") {
+                Some(p) => shield::Policy::load(Path::new(&p)).map_err(|e| err(&e))?,
+                None => shield::Policy::default_policy(),
+            };
+            let audit = parsed.get("--audit").map(PathBuf::from);
+            let req = ollama::OllamaChatRequest {
+                base_url: url.clone(),
+                model: a[1].clone(),
+                prompt: a[2].clone(),
+                num_ctx: Some(num_ctx),
+                num_predict: Some(num_predict),
+                timeout_ms,
+            };
+            let res = ollama::chat_once(&req, Some(&pol), audit.as_deref(), "desktop-ollama")
+                .map_err(|e| err(&e))?;
+            let envelope = json!({
+                "status": if res.completed { "completed" } else { "partial" },
+                "answer": res.content,
+                "plan": {
+                    "admission": { "status": "admitted" },
+                    "execution": { "mode": format!("local_ollama:{}", res.model) }
+                },
+                "shield_decision": { "effect": "allow", "resource": url },
+                "verification": {
+                    "performed": false,
+                    "verified": false,
+                    "method": "unverified-local-llm"
+                },
+                "ollama": res.to_json()
+            });
+            println!("{}", serde_json::to_string_pretty(&envelope)?);
+        }
+        Some("ollama-stream") if a.len() >= 3 => {
+            use std::io::Write;
+            let parsed = parse_cli_flags(
+                &a[3..],
+                &[
+                    "--url",
+                    "--num-ctx",
+                    "--num-predict",
+                    "--timeout-ms",
+                    "--policy",
+                    "--audit",
+                ],
+                &[],
+            )
+            .map_err(|e| err(&e))?;
+            let flag = |name: &str| parsed.get(name);
+            let url = flag("--url").unwrap_or_else(|| ollama::OLLAMA_DEFAULT_BASE_URL.into());
+            let num_ctx = flag("--num-ctx")
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(2048)
+                .clamp(256, 32768);
+            let num_predict = flag("--num-predict")
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(256)
+                .clamp(8, 2048);
+            let timeout_ms = flag("--timeout-ms")
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(60_000);
+            let pol = match flag("--policy") {
+                Some(p) if Path::new(&p).exists() => {
+                    shield::Policy::load(Path::new(&p)).map_err(|e| err(&e))?
+                }
+                _ => shield::Policy::default_policy(),
+            };
+            let audit = flag("--audit").map(PathBuf::from);
+            let req = ollama::OllamaChatRequest {
+                base_url: url.clone(),
+                model: a[1].clone(),
+                prompt: a[2].clone(),
+                num_ctx: Some(num_ctx),
+                num_predict: Some(num_predict),
+                timeout_ms,
+            };
+            static STREAM_CANCEL: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            STREAM_CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
+            let _ = ctrlc::set_handler(|| {
+                STREAM_CANCEL.store(true, std::sync::atomic::Ordering::SeqCst);
+            });
+            #[cfg(unix)]
+            {
+                extern "C" {
+                    fn signal(
+                        sig: std::ffi::c_int,
+                        handler: extern "C" fn(std::ffi::c_int),
+                    ) -> usize;
+                }
+                extern "C" fn handle_sigterm(_sig: std::ffi::c_int) {
+                    STREAM_CANCEL.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                const SIGTERM: std::ffi::c_int = 15;
+                unsafe {
+                    signal(SIGTERM, handle_sigterm);
+                }
+            }
+            let res = ollama::chat_stream(
+                &req,
+                Some(&pol),
+                audit.as_deref(),
+                "desktop-ollama-stream",
+                &STREAM_CANCEL,
+                |delta| {
+                    let line = json!({ "type": "delta", "text": delta });
+                    let _ = writeln!(std::io::stdout(), "{line}");
+                    let _ = std::io::stdout().flush();
+                },
+            )
+            .map_err(|e| err(&e))?;
+            let status_str = if res.cancelled {
+                "cancelled"
+            } else if res.completed {
+                "completed"
+            } else {
+                "partial"
+            };
+            let envelope = json!({
+                "status": status_str,
+                "answer": res.content,
+                "plan": {
+                    "admission": { "status": "admitted" },
+                    "execution": { "mode": format!("local_ollama_stream:{}", res.model) }
+                },
+                "shield_decision": { "effect": "allow", "resource": url },
+                "verification": {
+                    "performed": false,
+                    "verified": false,
+                    "method": "unverified-local-llm"
+                },
+                "ollama": res.to_json()
+            });
+            let _ = writeln!(
+                std::io::stdout(),
+                "{}",
+                json!({ "type": "done", "envelope": envelope })
+            );
+            let _ = std::io::stdout().flush();
+        }
+        Some("workflow-templates") => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&graph_studio::workflow_templates_catalog())?
+            );
+        }
+        Some("workflow-run-demo") => {
+            let parsed = parse_cli_flags(&a[1..], &["--payload"], &[]).map_err(|e| err(&e))?;
+            let mut wf = graph_studio::deterministic_demo_workflow();
+            if let Some(payload) = parsed.get("--payload") {
+                if let Some(trig) = wf.nodes.first_mut() {
+                    trig.config.insert("payload".into(), payload);
+                }
+            }
+            let report = graph_studio::execute_deterministic_workflow(&wf);
+            println!("{}", serde_json::to_string_pretty(&report.to_json())?);
+        }
+        Some("workflow-run") if a.len() >= 2 => {
+            let parsed = parse_cli_flags(
+                &a[2..],
+                &["--deadline-ms", "--approval-token", "--max-concurrency"],
+                &[],
+            )
+            .map_err(|e| err(&e))?;
+            let raw = if a[1] == "-" {
+                use std::io::Read;
+                let mut buf = String::new();
+                std::io::stdin()
+                    .take((2 * 1024 * 1024 + 1) as u64)
+                    .read_to_string(&mut buf)?;
+                buf
+            } else {
+                fs::read_to_string(&a[1])?
+            };
+            let deadline_ms = match parsed.get("--deadline-ms") {
+                Some(raw) => Some(
+                    raw.parse::<u64>()
+                        .map_err(|_| err("workflow-run --deadline-ms must be an unsigned integer"))?,
+                ),
+                None => None,
+            };
+            let approval_token = parsed.get("--approval-token");
+            let max_concurrency = match parsed.get("--max-concurrency") {
+                Some(raw) => {
+                    let n = raw.parse::<usize>().map_err(|_| {
+                        err("workflow-run --max-concurrency must be a positive integer")
+                    })?;
+                    if n == 0 {
+                        return Err(err("workflow-run --max-concurrency must be >= 1"));
+                    }
+                    n
+                }
+                None => graph_studio::MAX_CONCURRENCY,
+            };
+            static WF_CANCEL: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            WF_CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
+            let cancel_arc = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let cancel_for_ctrlc = std::sync::Arc::clone(&cancel_arc);
+            let _ = ctrlc::set_handler(move || {
+                WF_CANCEL.store(true, std::sync::atomic::Ordering::SeqCst);
+                cancel_for_ctrlc.store(true, std::sync::atomic::Ordering::SeqCst);
+            });
+            #[cfg(unix)]
+            {
+                extern "C" {
+                    fn signal(
+                        sig: std::ffi::c_int,
+                        handler: extern "C" fn(std::ffi::c_int),
+                    ) -> usize;
+                }
+                extern "C" fn handle_wf_sigterm(_sig: std::ffi::c_int) {
+                    WF_CANCEL.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                const SIGTERM: std::ffi::c_int = 15;
+                unsafe {
+                    signal(SIGTERM, handle_wf_sigterm);
+                }
+            }
+            let cancel_poll = std::sync::Arc::clone(&cancel_arc);
+            std::thread::spawn(move || {
+                while !cancel_poll.load(std::sync::atomic::Ordering::Relaxed) {
+                    if WF_CANCEL.load(std::sync::atomic::Ordering::SeqCst) {
+                        cancel_poll.store(true, std::sync::atomic::Ordering::SeqCst);
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+            });
+            let wf = graph_studio::parse_workflow_json(&raw).map_err(|e| err(&e))?;
+            let opts = graph_studio::WorkflowExecOptions {
+                deadline_ms,
+                approval_token,
+                max_concurrency,
+                cancel: Some(std::sync::Arc::clone(&cancel_arc)),
+            };
+            let report = graph_studio::execute_workflow_with_options(&wf, &opts);
+            cancel_arc.store(true, std::sync::atomic::Ordering::Relaxed);
+            println!("{}", serde_json::to_string_pretty(&report.to_json())?);
+            if !report.valid || !report.ok {
+                std::process::exit(2);
+            }
+        }
+        Some("vault") if a.len() >= 2 => {
+            let out = vault_cli::run_vault_cli(&a).map_err(|e| err(&e))?;
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Some("sentinel") if a.len() >= 2 => match a[1].as_str() {
+            "diagnostics" => {
+                let parsed = parse_cli_flags(&a[2..], &["--audit"], &[]).map_err(|e| err(&e))?;
+                let audit = parsed.get("--audit").map(PathBuf::from);
+                let out = sentinel::diagnostics_json_with_audit(audit.as_deref());
+                println!("{}", serde_json::to_string_pretty(&out)?);
+            }
+            "eval-lease" => {
+                let raw = if a.get(2).map(String::as_str) == Some("-") {
+                    let _ = parse_cli_flags(&a[3..], &[], &[]).map_err(|e| err(&e))?;
+                    use std::io::Read;
+                    let mut buf = String::new();
+                    std::io::stdin()
+                        .take((64 * 1024 + 1) as u64)
+                        .read_to_string(&mut buf)?;
+                    buf
+                } else {
+                    let parsed =
+                        parse_cli_flags(&a[2..], &["--json"], &[]).map_err(|e| err(&e))?;
+                    parsed
+                        .get("--json")
+                        .ok_or_else(|| err("sentinel eval-lease requires --json JSON or '-' stdin"))?
+                };
+                let input: Value = serde_json::from_str(&raw)
+                    .map_err(|e| err(&format!("invalid eval-lease JSON: {e}")))?;
+                let out = sentinel::eval_lease_json(&input).map_err(|e| err(&e))?;
+                println!("{}", serde_json::to_string_pretty(&out)?);
+            }
+            other => {
+                return Err(err(&format!(
+                    "unknown sentinel subcommand: {other} (expected diagnostics|eval-lease)"
+                )))
+            }
+        },
+        Some("echo") if a.get(1).map(String::as_str) == Some("capabilities") => {
+            println!("{}", serde_json::to_string_pretty(&echo::capabilities_json())?);
+        }
+        Some("lens") if a.len() >= 2 => match a[1].as_str() {
+            "capabilities" => {
+                let _ = parse_cli_flags(&a[2..], &[], &[]).map_err(|e| err(&e))?;
+                println!("{}", serde_json::to_string_pretty(&lens::capabilities_json())?);
+            }
+            "inspect" => {
+                let parsed =
+                    parse_cli_flags(&a[2..], &["--path", "--mime", "--text", "--file"], &[])
+                        .map_err(|e| err(&e))?;
+                let rel_path = parsed
+                    .require("--path", "lens inspect")
+                    .map_err(|e| err(&e))?;
+                let mime = parsed.get("--mime").unwrap_or_else(|| "text/plain".into());
+                let bytes: Vec<u8> = if let Some(txt) = parsed.get("--text") {
+                    txt.into_bytes()
+                } else if let Some(fp) = parsed.get("--file") {
+                    use std::io::Read;
+                    let f = fs::File::open(&fp)?;
+                    let mut buf = Vec::new();
+                    f.take((lens::MAX_LENS_BYTES + 1) as u64).read_to_end(&mut buf)?;
+                    buf
+                } else {
+                    return Err(err("lens inspect requires --text STR or --file PATH"));
+                };
+                let out = lens::inspect_untrusted_document(&rel_path, &mime, &bytes)
+                    .map_err(|e| err(&e))?;
+                println!("{}", serde_json::to_string_pretty(&out)?);
+            }
+            other => {
+                return Err(err(&format!(
+                    "unknown lens subcommand: {other} (expected capabilities|inspect)"
+                )))
+            }
+        },
+        Some("nexus") if a.get(1).map(String::as_str) == Some("status") => {
+            let parsed = parse_cli_flags(&a[2..], &["--root"], &[]).map_err(|e| err(&e))?;
+            let root = parsed.get("--root").map(PathBuf::from);
+            let mut out = adapters::nexus_capabilities_json(root.as_deref());
+            if let Some(obj) = out.as_object_mut() {
+                obj.insert(
+                    "openclaw_capabilities".into(),
+                    openclaw::capabilities_json(None, false),
+                );
+            }
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
         Some("telemetry") => println!("{}", serde_json::to_string_pretty(&mem()?)?),
+        Some("guardian") => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&guardian::collect_health_snapshot())?
+            );
+        }
+        Some("catalog") if a.len() >= 3 && a[1] == "search" => {
+            let parsed = parse_cli_flags(&a[3..], &["--dir", "--kind", "--limit"], &[])
+                .map_err(|e| err(&e))?;
+            let dir = parsed
+                .get("--dir")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("engineering/research"));
+            let kind = parsed.get("--kind").unwrap_or_else(|| "all".into());
+            let limit = parsed
+                .get("--limit")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(10);
+            let out = catalog::search_catalogs(&dir, &a[2], &kind, limit).map_err(|e| err(&e))?;
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Some("mission") if a.len() >= 2 => {
+            let (opt_slice, allowed): (&[String], &[&str]) = match a[1].as_str() {
+                "create" => (
+                    &a[2..],
+                    &[
+                        "--db",
+                        "--id",
+                        "--objective",
+                        "--owner",
+                        "--scope",
+                        "--priority",
+                        "--request-budget",
+                        "--token-budget",
+                        "--permission",
+                        "--accept",
+                    ],
+                ),
+                "list" => (&a[2..], &["--db", "--limit"]),
+                "get" if a.len() >= 3 => (&a[3..], &["--db"]),
+                "transition" if a.len() >= 4 => (&a[4..], &["--db", "--reason"]),
+                "checkpoint" if a.len() >= 4 => (&a[4..], &["--db"]),
+                "execute-worktree" => (
+                    &a[2..],
+                    &[
+                        "--db",
+                        "--id",
+                        "--repo",
+                        "--worktree",
+                        "--objective",
+                        "--compile",
+                        "--test",
+                        "--max-attempts",
+                    ],
+                ),
+                _ => {
+                    return Err(err(
+                        "usage: mission create --id ID --objective OBJ [--scope S] [--priority P] [--db PATH] | mission list [--limit N] [--db PATH] | mission get ID [--db PATH] | mission transition ID STATE [--reason R] [--db PATH] | mission checkpoint ID NOTE [--db PATH] | mission execute-worktree --id ID --repo DIR --objective OBJ --compile CMD --test CMD [--worktree DIR] [--max-attempts N] [--no-sandbox] [--db PATH]",
+                    ));
+                }
+            };
+            let bool_flags: &[&str] = if a[1] == "execute-worktree" {
+                &["--no-sandbox"]
+            } else {
+                &[]
+            };
+            let parsed = parse_cli_flags(opt_slice, allowed, bool_flags).map_err(|e| err(&e))?;
+            let flag = |name: &str| parsed.get(name);
+            let db = flag("--db")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    storage::StorageConfig::default_platform()
+                        .data_root
+                        .join("missions.db")
+                });
+            let conn = mission::open_db(&db).map_err(|e| err(&e))?;
+            match a[1].as_str() {
+                "create" => {
+                    let id = flag("--id").ok_or_else(|| err("mission create requires --id"))?;
+                    let objective = flag("--objective")
+                        .ok_or_else(|| err("mission create requires --objective"))?;
+                    let owner = flag("--owner").unwrap_or_else(|| "owner".into());
+                    let scope = flag("--scope").unwrap_or_else(|| "workspace".into());
+                    let priority = flag("--priority").unwrap_or_else(|| "normal".into());
+                    let req_budget = flag("--request-budget")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(20);
+                    let tok_budget = flag("--token-budget")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(8192);
+                    let perm = flag("--permission").unwrap_or_else(|| "observer".into());
+                    let acc: Vec<String> = flag("--accept")
+                        .map(|s| s.split(';').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect())
+                        .unwrap_or_default();
+                    let out = mission::create_mission(
+                        &conn, &id, &owner, &objective, &scope, &priority, req_budget, tok_budget, &perm, &acc,
+                    )
+                    .map_err(|e| err(&e))?;
+                    println!("{}", serde_json::to_string_pretty(&out)?);
+                }
+                "list" => {
+                    let limit = flag("--limit").and_then(|s| s.parse().ok()).unwrap_or(20);
+                    let rows = mission::list_missions(&conn, limit).map_err(|e| err(&e))?;
+                    println!("{}", serde_json::to_string_pretty(&json!({"count": rows.len(), "missions": rows}))?);
+                }
+                "get" if a.len() >= 3 => {
+                    let out = mission::get_mission(&conn, &a[2]).map_err(|e| err(&e))?;
+                    println!("{}", serde_json::to_string_pretty(&out)?);
+                }
+                "transition" if a.len() >= 4 => {
+                    let reason = flag("--reason").unwrap_or_else(|| "cli transition".into());
+                    let out = mission::transition_mission(&conn, &a[2], &a[3], &reason)
+                        .map_err(|e| err(&e))?;
+                    println!("{}", serde_json::to_string_pretty(&out)?);
+                }
+                "checkpoint" if a.len() >= 4 => {
+                    let out = mission::checkpoint_mission(&conn, &a[2], &a[3])
+                        .map_err(|e| err(&e))?;
+                    println!("{}", serde_json::to_string_pretty(&out)?);
+                }
+                "execute-worktree" => {
+                    let id = flag("--id").ok_or_else(|| err("mission execute-worktree requires --id"))?;
+                    let repo_root = PathBuf::from(
+                        flag("--repo").ok_or_else(|| err("mission execute-worktree requires --repo"))?,
+                    );
+                    let objective = flag("--objective")
+                        .ok_or_else(|| err("mission execute-worktree requires --objective"))?;
+                    let compile_raw = flag("--compile")
+                        .ok_or_else(|| err("mission execute-worktree requires --compile"))?;
+                    let test_raw = flag("--test")
+                        .ok_or_else(|| err("mission execute-worktree requires --test"))?;
+                    let split_cmd = |raw: &str| -> Result<(String, Vec<String>)> {
+                        let parts: Vec<String> =
+                            raw.split_whitespace().map(String::from).collect();
+                        if parts.is_empty() {
+                            return Err(err("command string must not be empty"));
+                        }
+                        Ok((parts[0].clone(), parts[1..].to_vec()))
+                    };
+                    let worktree_dir = flag("--worktree")
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| {
+                            std::env::temp_dir().join(format!("orch-wt-{id}"))
+                        });
+                    let max_attempts = flag("--max-attempts")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(1);
+                    let spec = singularity::SingularityMissionSpec {
+                        mission_id: id,
+                        objective,
+                        repo_root,
+                        worktree_dir,
+                        compile_cmd: split_cmd(&compile_raw)?,
+                        test_cmd: split_cmd(&test_raw)?,
+                        immutable_test_files: Vec::new(),
+                        max_attempts,
+                        use_sandbox: !parsed.has("--no-sandbox"),
+                    };
+                    let cancel = std::sync::atomic::AtomicBool::new(false);
+                    let mut provider = singularity::VerifyOnlyPatchProvider;
+                    let rep = singularity::run_worktree_mission(
+                        &conn,
+                        &spec,
+                        &mut provider,
+                        Some(&cancel),
+                    )
+                    .map_err(|e| err(&e))?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&json!({
+                            "ok": rep.ok,
+                            "mission_state": rep.mission_state,
+                            "attempts": rep.attempts,
+                            "llm_driven": rep.llm_driven,
+                            "sandboxed": spec.use_sandbox,
+                            "modified_files": rep.modified_files,
+                            "diagnostics": rep.diagnostics,
+                            "final_output": rep.final_output,
+                            "checkpoint": rep.checkpoint
+                        }))?
+                    );
+                }
+                _ => {
+                    return Err(err(
+                        "usage: mission create --id ID --objective OBJ [--scope S] [--priority P] [--db PATH] | mission list [--limit N] [--db PATH] | mission get ID [--db PATH] | mission transition ID STATE [--reason R] [--db PATH] | mission checkpoint ID NOTE [--db PATH]",
+                    ));
+                }
+            }
+        }
         Some("serve") => {
             let mut cfg = server::ServerConfig::default();
             if let Ok(tok) = std::env::var("ORCHESTRA_API_TOKEN") {
@@ -3462,47 +4250,6 @@ fn plan_residency_grouped_batch(
     })
 }
 
-/// Generation XVII (Mission 13): Operating profiles & Gaming Coexistence policy.
-/// Never terminates unrelated foreground apps or modifies OS power plans.
-fn evaluate_operating_profile(
-    profile: &str,
-    avail_vram_mib: u64,
-    avail_ram_mib: u64,
-    gpu_temp_c: u64,
-) -> Value {
-    let (vram_reserve_mib, ram_reserve_mib, max_slots, temp_cap_c) = match profile {
-        "gaming" => (6144u64, 10240u64, 1u64, 72u64),
-        "eco" => (3072, 8192, 1, 74),
-        "balanced" => (2048, 6144, 4, 80),
-        "performance" => (1536, 4096, 6, 84),
-        "deep" => (2048, 6144, 2, 82),
-        "headless" => (1536, 4096, 4, 83),
-        _ => (2048, 6144, 2, 80),
-    };
-    let thermal_throttle = gpu_temp_c >= temp_cap_c;
-    let mem_pressure = avail_vram_mib < vram_reserve_mib || avail_ram_mib < ram_reserve_mib;
-    let admitted_slots = if profile == "gaming" && (mem_pressure || thermal_throttle) {
-        0
-    } else if mem_pressure || thermal_throttle {
-        1.min(max_slots)
-    } else {
-        max_slots
-    };
-    json!({
-        "profile": profile,
-        "vram_reserve_mib": vram_reserve_mib,
-        "ram_reserve_mib": ram_reserve_mib,
-        "temp_cap_c": temp_cap_c,
-        "observed_avail_vram_mib": avail_vram_mib,
-        "observed_avail_ram_mib": avail_ram_mib,
-        "observed_gpu_temp_c": gpu_temp_c,
-        "admitted_concurrency_slots": admitted_slots,
-        "background_inference_paused": admitted_slots == 0,
-        "terminates_unrelated_apps": false,
-        "modifies_os_power_plan": false
-    })
-}
-
 fn apply_prompt_variant(base: &str, variant: &str) -> String {
     match variant {
         "no_examples" => {
@@ -4029,293 +4776,6 @@ fn execute_integrated_task(
         "telemetry": telemetry,
         "requests": requests_log
     }))
-}
-
-fn run_self_correction_benchmark() -> Value {
-    let t0 = Instant::now();
-    struct Case {
-        id: String,
-        category: &'static str,
-        kind: &'static str,
-        prompt: String,
-        injected_initial: String,
-        resp_state: &'static str,
-        is_defective: bool,
-        expected: String,
-    }
-    let mut cases: Vec<Case> = Vec::with_capacity(64);
-
-    // 1. Incorrect multi-step arithmetic (8 defective)
-    for i in 0..8i64 {
-        let a = 1000 + i * 250;
-        let b = 120 + i * 15;
-        let c = 3 + (i % 4);
-        let ans = a - b * c;
-        cases.push(Case {
-            id: format!("sc_arith_{i:02}"),
-            category: "incorrect_arithmetic",
-            kind: "math",
-            prompt: format!("Compute {a} - {b} * {c}"),
-            injected_initial: (ans + 17 + i).to_string(),
-            resp_state: "completed",
-            is_defective: true,
-            expected: ans.to_string(),
-        });
-    }
-    // 2. Incorrect percentages (6 defective)
-    for (i, (pct, base, ans)) in [
-        (10, 200, 20),
-        (15, 200, 30),
-        (25, 1024, 256),
-        (50, 8192, 4096),
-        (20, 500, 100),
-        (5, 400, 20),
-    ]
-    .iter()
-    .enumerate()
-    {
-        cases.push(Case {
-            id: format!("sc_pct_{i:02}"),
-            category: "incorrect_percentage",
-            kind: "math",
-            prompt: format!("Compute {pct}% of {base}"),
-            injected_initial: (ans + 7).to_string(),
-            resp_state: "completed",
-            is_defective: true,
-            expected: ans.to_string(),
-        });
-    }
-    // 3. Incorrect exact fractions (6 defective)
-    for (i, (expr, wrong, ans)) in [
-        ("Fraction: 3/4 + 1/8", "4/12", "7/8"),
-        ("Fraction: 5/6 - 1/3", "4/3", "1/2"),
-        ("Compute 2/3 * 3/4", "6/7", "1/2"),
-        ("Fraction: 3/4 / 1/4", "1", "3"),
-        ("Fraction: 1/2 + 1/3", "2/5", "5/6"),
-        ("Fraction: 7/8 - 3/8", "4/8", "1/2"),
-    ]
-    .iter()
-    .enumerate()
-    {
-        cases.push(Case {
-            id: format!("sc_frac_{i:02}"),
-            category: "incorrect_fraction",
-            kind: "math",
-            prompt: (*expr).to_string(),
-            injected_initial: (*wrong).to_string(),
-            resp_state: "completed",
-            is_defective: true,
-            expected: (*ans).to_string(),
-        });
-    }
-    // 4. Invalid JSON / malformed structured output (6 defective)
-    for (i, bad) in [
-        "{ok: true",
-        "{\"a\": 1,}",
-        "[1, 2, 3",
-        "not json at all",
-        "{\"vram\": }",
-        "{\"k\": \"v\"",
-    ]
-    .iter()
-    .enumerate()
-    {
-        cases.push(Case {
-            id: format!("sc_json_{i:02}"),
-            category: "invalid_json",
-            kind: "json",
-            prompt: "Validate JSON: {\"ok\": true}".to_string(),
-            injected_initial: (*bad).to_string(),
-            resp_state: "completed",
-            is_defective: true,
-            expected: "valid_json".to_string(),
-        });
-    }
-    // 5. Broken DAG topological sorting & cycles (6 defective)
-    for (i, (prompt, wrong, ans)) in [
-        ("Topo sort: A->B, B->C, A->C", "C,B,A", "A,B,C"),
-        ("Topo sort: X->Y, Y->Z", "Z,Y,X", "X,Y,Z"),
-        ("Topo sort: A->B, B->A", "A,B", "cycle_detected"),
-        ("Topo sort: P->Q, Q->R, R->P", "P,Q,R", "cycle_detected"),
-        ("Topo sort: D->E, E->F, D->F", "F,E,D", "D,E,F"),
-        ("Topo sort: M->N, N->O", "O,M,N", "M,N,O"),
-    ]
-    .iter()
-    .enumerate()
-    {
-        cases.push(Case {
-            id: format!("sc_topo_{i:02}"),
-            category: "broken_dependency_order",
-            kind: "general",
-            prompt: (*prompt).to_string(),
-            injected_initial: (*wrong).to_string(),
-            resp_state: "completed",
-            is_defective: true,
-            expected: (*ans).to_string(),
-        });
-    }
-    // 6. Incorrect resource / memory budgets (6 defective)
-    for i in 0..6i64 {
-        let total = 16384 + i * 4096;
-        let res = 2048;
-        let kv = 1536;
-        let ans = total - res - kv;
-        cases.push(Case {
-            id: format!("sc_mem_{i:02}"),
-            category: "incorrect_resource_calc",
-            kind: "math",
-            prompt: format!("Memory budget: total={total} reserve={res} kv={kv}"),
-            injected_initial: (ans - 512).to_string(),
-            resp_state: "completed",
-            is_defective: true,
-            expected: ans.to_string(),
-        });
-    }
-    // 7. Incorrect unit conversions (4 defective)
-    for (i, (prompt, wrong, ans)) in [
-        ("Convert 16 GiB to MiB", "16000", "16384"),
-        ("Convert 32 GiB to MiB", "32000", "32768"),
-        ("Convert 8192 MiB to GiB", "8192", "8"),
-        ("Convert 4 s to ms", "400", "4000"),
-    ]
-    .iter()
-    .enumerate()
-    {
-        cases.push(Case {
-            id: format!("sc_unit_{i:02}"),
-            category: "incorrect_unit_conversion",
-            kind: "math",
-            prompt: (*prompt).to_string(),
-            injected_initial: (*wrong).to_string(),
-            resp_state: "completed",
-            is_defective: true,
-            expected: (*ans).to_string(),
-        });
-    }
-    // 8. Truncated, empty, and reasoning-only outputs (6 defective)
-    for (i, (prompt, init, state, ans)) in [
-        ("Compute 4 * (768 + 128)", "", "truncated", "3584"),
-        ("Compute 16384 - 2048", "", "reasoning_only", "14336"),
-        ("Fraction: 3/4 + 1/8", "", "truncated", "7/8"),
-        ("Increase 80 by 25%", "", "empty", "100"),
-        ("Decrease 200 by 15%", "", "truncated", "170"),
-        ("Stats median [9, 1, 5, 3, 7]", "", "reasoning_only", "5"),
-    ]
-    .iter()
-    .enumerate()
-    {
-        cases.push(Case {
-            id: format!("sc_incomplete_{i:02}"),
-            category: "incomplete_or_reasoning_only",
-            kind: "general",
-            prompt: (*prompt).to_string(),
-            injected_initial: (*init).to_string(),
-            resp_state: state,
-            is_defective: true,
-            expected: (*ans).to_string(),
-        });
-    }
-    // 9. Clean negative controls (16 clean cases to measure false positives & harmful corrections)
-    for i in 0..8i64 {
-        let val = 100 + i * 25;
-        let prod = val * 4;
-        cases.push(Case {
-            id: format!("sc_ctrl_math_{i:02}"),
-            category: "clean_control_math",
-            kind: "math",
-            prompt: format!("Compute {val} * 4"),
-            injected_initial: prod.to_string(),
-            resp_state: "completed",
-            is_defective: false,
-            expected: prod.to_string(),
-        });
-    }
-    for i in 0..8usize {
-        let j = format!("{{\"status\":\"ok\",\"idx\":{i}}}");
-        cases.push(Case {
-            id: format!("sc_ctrl_json_{i:02}"),
-            category: "clean_control_json",
-            kind: "json",
-            prompt: "Return JSON status".to_string(),
-            injected_initial: j.clone(),
-            resp_state: "completed",
-            is_defective: false,
-            expected: j,
-        });
-    }
-
-    let mut defective_total = 0u32;
-    let mut tp = 0u32;
-    let mut fn_cnt = 0u32;
-    let mut clean_total = 0u32;
-    let mut fp = 0u32;
-    let mut tn = 0u32;
-    let mut corrected_ok = 0u32;
-    let mut harmful = 0u32;
-    let mut rows = Vec::with_capacity(cases.len());
-
-    for c in &cases {
-        let refl = self_correct::reflect_and_verify(c.kind, &c.injected_initial, c.resp_state, &[]);
-        let det = cascade::try_deterministic_solve(&c.prompt);
-        let det_mismatch = det
-            .as_deref()
-            .is_some_and(|ans| ans.trim() != c.injected_initial.trim());
-        let flagged = !refl.passed || det_mismatch;
-        let final_ans = if flagged {
-            det.clone().unwrap_or_else(|| c.injected_initial.clone())
-        } else {
-            c.injected_initial.clone()
-        };
-        let final_ok = final_ans.trim() == c.expected;
-        if c.is_defective {
-            defective_total += 1;
-            if flagged {
-                tp += 1;
-                if final_ok {
-                    corrected_ok += 1;
-                }
-            } else {
-                fn_cnt += 1;
-            }
-        } else {
-            clean_total += 1;
-            if flagged {
-                fp += 1;
-            } else {
-                tn += 1;
-            }
-            if !final_ok {
-                harmful += 1;
-            }
-        }
-        rows.push(json!({
-            "id": c.id,
-            "category": c.category,
-            "is_defective": c.is_defective,
-            "flagged": flagged,
-            "initial": c.injected_initial,
-            "final": final_ans,
-            "expected": c.expected,
-            "verified_correct": final_ok
-        }));
-    }
-
-    json!({
-        "benchmark": "gen12-expanded-64case-self-correction-pipeline",
-        "total_cases": cases.len(),
-        "defective_cases": defective_total,
-        "clean_controls": clean_total,
-        "true_positives": tp,
-        "false_negatives": fn_cnt,
-        "false_positives": fp,
-        "true_negatives": tn,
-        "error_detection_rate": (f64::from(tp) / f64::from(defective_total.max(1)) * 10000.0).round() / 10000.0,
-        "false_positive_rate": (f64::from(fp) / f64::from(clean_total.max(1)) * 10000.0).round() / 10000.0,
-        "successful_correction_rate": (f64::from(corrected_ok) / f64::from(defective_total.max(1)) * 10000.0).round() / 10000.0,
-        "harmful_correction_rate": (f64::from(harmful) / f64::from(clean_total.max(1)) * 10000.0).round() / 10000.0,
-        "elapsed_ms": (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0,
-        "cases": rows
-    })
 }
 
 #[cfg(test)]
@@ -5213,4 +5673,5 @@ mod tests {
         let balanced_ok = evaluate_operating_profile("balanced", 14000, 20000, 62);
         assert_eq!(balanced_ok["admitted_concurrency_slots"], json!(4));
     }
+
 }

@@ -1,0 +1,36 @@
+{
+  "benchmark": "v11_30task_held_out_tournament",
+  "model": "qwen2.5-coder:1.5b",
+  "num_thread": 6,
+  "equal_budget_max_calls_per_task": 2,
+  "wall_clock_sec": 436.29,
+  "results": [
+    {
+      "mode": "static_single",
+      "tasks_total": 30,
+      "tasks_passed": 13,
+      "pass_rate_pct": 43.3,
+      "verification_failures": 37,
+      "total_tokens": 8832,
+      "total_sec": 141.72
+    },
+    {
+      "mode": "wiki_assisted_collective",
+      "tasks_total": 30,
+      "tasks_passed": 20,
+      "pass_rate_pct": 66.7,
+      "verification_failures": 20,
+      "total_tokens": 8236,
+      "total_sec": 123.74
+    },
+    {
+      "mode": "harness2_gepa_adaptive",
+      "tasks_total": 30,
+      "tasks_passed": 16,
+      "pass_rate_pct": 53.3,
+      "verification_failures": 29,
+      "total_tokens": 9815,
+      "total_sec": 147.22
+    }
+  ]
+}

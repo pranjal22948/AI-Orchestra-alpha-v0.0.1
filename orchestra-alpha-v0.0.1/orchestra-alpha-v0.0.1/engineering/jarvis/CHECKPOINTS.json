@@ -1,0 +1,19 @@
+{
+  "branch": "orchestra-2.0-dev",
+  "latest_phase": "JARVIS Infinity (v2.0.0-jarvis.3)",
+  "device": "Google Pixel 10 (frankel_beta, Tensor G5, DEV/DP21.261204.009, sdk=37, preview_sdk=3802)",
+  "commits": {
+    "nano_fusion_docs": "6a3b70f",
+    "jarvis_infinity_v2": "eb30aa9"
+  },
+  "preserved_apks": {
+    "jarvis2_sha256": "a3dd8ad00c8dea0e03e7ce3083f62ac88d9f8ed1268eaae20bfcc0eac8cd8639",
+    "nf4_sha256": "ed5221a91494a0186f74a30fb4b689cd8825c060e929a8092d9728135f60d30e",
+    "nf3_gemini_sha256": "d1f8403b1236f721972fe1428ee0e09dab82ee79acd70c5181ac27b4fe4026d2"
+  },
+  "blocked": [
+    "In-process JNI libllama.so (requires Android NDK r27c, ~2.1 GiB extracted > /tmp 1.8 GiB free)",
+    "Vulkan libggml-vulkan.so (requires Android NDK r27c; prebuilt b13712 omits libggml-vulkan.so)",
+    "Direct TPU GGUF delegate (unsupported via public Android APIs)"
+  ]
+}

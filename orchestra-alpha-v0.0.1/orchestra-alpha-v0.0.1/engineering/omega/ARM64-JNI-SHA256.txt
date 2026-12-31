@@ -1,0 +1,7 @@
+4397241b4bd20a8e579bfb41d21107857e12985f6a01ca0c2a5f83380d1270b4  /tmp/orchestra-work/orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/mobile-android/app/src/main/jniLibs/arm64-v8a/libc++_shared.so
+b1c3ff5ee7a2cc4bf784aac3857fd36c00d3fc14a8c82aa0d1b4fdb620bb962e  /tmp/orchestra-work/orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/mobile-android/app/src/main/jniLibs/arm64-v8a/libggml-base.so
+74c3d5f0b5e789e4ccbd2887737c945d38476f45cfa1c7b5fe1318a28b131835  /tmp/orchestra-work/orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/mobile-android/app/src/main/jniLibs/arm64-v8a/libggml-cpu.so
+6e14549ef0e865e386cff2f5244abf06dca9d720c44476f71eced64c836af659  /tmp/orchestra-work/orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/mobile-android/app/src/main/jniLibs/arm64-v8a/libggml.so
+5ce07fb705952cf505b74078c1870102a09fefd941e8263c7355de1dead55af8  /tmp/orchestra-work/orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/mobile-android/app/src/main/jniLibs/arm64-v8a/libggml-vulkan.so
+7049dccf37216d18e6a24e85dba93e45d0c843303bbaa2f589a4bbc37697b016  /tmp/orchestra-work/orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/mobile-android/app/src/main/jniLibs/arm64-v8a/libllama.so
+c95bea199082b2d842e8baabcfadace42398572f3f3b4777643f90b6f2f68496  /tmp/orchestra-work/orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/mobile-android/app/src/main/jniLibs/arm64-v8a/liborchestra_llama_jni.so

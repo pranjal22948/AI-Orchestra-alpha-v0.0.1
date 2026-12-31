@@ -1,0 +1,857 @@
+// SPDX-License-Identifier: Apache-2.0
+//! AI Orchestra Omega Infinity — SSRF-Hardened Web Intelligence Engine,
+//! Persistent Evidence Graph & Source Verification (Wave 6 Vertical Slice).
+//!
+//! Security & Epistemic Guarantees:
+//! - Fail-closed SSRF guard: HTTPS only, blocks loopback, RFC1918 private IPs,
+//!   link-local / cloud metadata (`169.254.169.254`), and `STRICT_OFFLINE` mode.
+//! - All retrieved web content is tagged `untrusted_external_evidence` and never
+//!   promoted into trusted instructions or execution authority.
+//! - Syndicated copies (identical SHA-256 content hash or same canonical domain)
+//!   are NEVER counted as independent corroboration.
+//! - Conflicting stances across independent sources are explicitly recorded as
+//!   `unresolved_contradiction`.
+#![allow(dead_code)]
+
+use orchestra_protocol::ExecutionMode;
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+use std::net::{IpAddr, ToSocketAddrs};
+use std::path::Path;
+use std::process::Command;
+
+pub const MAX_RESEARCH_BODY_BYTES: usize = 512 * 1024;
+pub const MAX_VALIDATED_REDIRECTS: usize = 3;
+
+/// Adapted from `Panniantong/Agent-Reach` (commit `6b0b283ef9`, MIT):
+/// recognizes Cloudflare/CAPTCHA/network-block pages so Orchestra stops cleanly
+/// and NEVER attempts CAPTCHA or anti-bot bypass.
+pub fn detect_platform_access_block(body: &str) -> Option<&'static str> {
+    let sample: String = body.chars().take(4096).collect::<String>().to_ascii_lowercase();
+    if sample.contains("attention required! | cloudflare")
+        || sample.contains("/cdn-cgi/challenge-platform/")
+        || sample.contains("just a moment...")
+        || sample.contains("performing security verification")
+    {
+        return Some("PLATFORM_BLOCKED_CHALLENGE");
+    }
+    if sample.contains("you've been blocked by network security")
+        || sample.contains("whoa there, pardner!")
+    {
+        return Some("PLATFORM_BLOCKED_REDDIT");
+    }
+    None
+}
+
+/// Validates a GitHub `owner/repo` target, rejecting dot-only path traversal
+/// segments (`../zen`), adapted from `Agent-Reach` `channels/github.py`.
+pub fn parse_github_target(target: &str) -> Result<(String, String), String> {
+    let trimmed = target
+        .trim()
+        .trim_start_matches("https://github.com/")
+        .trim_start_matches("https://www.github.com/")
+        .trim_end_matches('/')
+        .trim_end_matches(".git");
+    let parts: Vec<&str> = trimmed.split('/').collect();
+    if parts.len() != 2 {
+        return Err("GitHub target must be 'owner/repo' or a github.com repo URL".into());
+    }
+    let (owner, repo) = (parts[0], parts[1]);
+    let valid_seg = |s: &str| {
+        !s.is_empty()
+            && !s.trim_matches('.').is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+    };
+    if !valid_seg(owner) || !valid_seg(repo) {
+        return Err(format!("Invalid GitHub owner/repo segment: '{}/{}'", owner, repo));
+    }
+    Ok((owner.to_string(), repo.to_string()))
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ChannelDiagnostic {
+    pub channel: String,
+    pub public_access: bool,
+    pub status: String,
+    pub note: String,
+}
+
+/// Agent-Reach-inspired channel capability diagnostics distinguishing working
+/// public channels from auth-gated or excluded channels.
+pub fn diagnose_reach_channels(mode: ExecutionMode) -> Vec<ChannelDiagnostic> {
+    let net = mode.allows_network();
+    vec![
+        ChannelDiagnostic {
+            channel: "public_web".into(),
+            public_access: true,
+            status: if net { "available".into() } else { "blocked_by_privacy_mode".into() },
+            note: "DNS-pinned HTTPS with validated redirects, --noproxy '*', and challenge detection".into(),
+        },
+        ChannelDiagnostic {
+            channel: "public_github".into(),
+            public_access: true,
+            status: if net { "available".into() } else { "blocked_by_privacy_mode".into() },
+            note: "Public GitHub REST API metadata & license inspection (no cookie harvesting)".into(),
+        },
+        ChannelDiagnostic {
+            channel: "public_reddit".into(),
+            public_access: true,
+            status: if net { "available_rate_limited".into() } else { "blocked_by_privacy_mode".into() },
+            note: "Public JSON endpoints only; stops cleanly on PLATFORM_BLOCKED".into(),
+        },
+        ChannelDiagnostic {
+            channel: "youtube_transcripts".into(),
+            public_access: true,
+            status: "optional_sidecar_not_enabled".into(),
+            note: "Requires reviewed yt-dlp/transcript sidecar; no login bypass".into(),
+        },
+        ChannelDiagnostic {
+            channel: "authenticated_social_or_cookies".into(),
+            public_access: false,
+            status: "disabled_by_security_policy".into(),
+            note: "Browser cookie import, cloak.py anti-bot bypass, and credential scraping strictly excluded".into(),
+        },
+    ]
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TechScoutFinding {
+    pub repo_full_name: String,
+    pub html_url: String,
+    pub license_spdx: String,
+    pub stars: u64,
+    pub default_branch: String,
+    pub description: String,
+    pub trust_tier: String,
+}
+
+/// Performs a live public Hugging Face model discovery lookup over DNS-pinned HTTPS.
+pub fn scout_public_huggingface_model(
+    model_id: &str,
+    mode: ExecutionMode,
+    store: &EvidenceStore,
+    now_ms: u64,
+) -> Result<Value, String> {
+    let trimmed = model_id.trim();
+    if trimmed.is_empty() || trimmed.contains("..") || !trimmed.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.')) {
+        return Err("Invalid Hugging Face model_id".into());
+    }
+    let url = format!("https://huggingface.co/api/models/{trimmed}");
+    let (dom, raw_json) = fetch_raw_live_https(&url, mode, Some("application/json"))?;
+    let val: Value = serde_json::from_str(&raw_json).map_err(|e| format!("parse HF JSON: {e}"))?;
+    let _ = store.record_source(
+        &url,
+        &dom,
+        now_ms,
+        &raw_json[..raw_json.len().min(4096)],
+    );
+    Ok(json!({
+        "source": "huggingface",
+        "model_id": val["id"].as_str().unwrap_or(trimmed),
+        "pipeline_tag": val["pipeline_tag"].as_str().unwrap_or("unknown"),
+        "downloads": val["downloads"].as_u64().unwrap_or(0),
+        "likes": val["likes"].as_u64().unwrap_or(0),
+        "library_name": val["library_name"].as_str().unwrap_or("unknown"),
+        "private": val["private"].as_bool().unwrap_or(false),
+        "url": format!("https://huggingface.co/{trimmed}")
+    }))
+}
+
+/// Performs a live public arXiv paper metadata lookup over DNS-pinned HTTPS.
+pub fn scout_public_arxiv_paper(
+    arxiv_id: &str,
+    mode: ExecutionMode,
+    store: &EvidenceStore,
+    now_ms: u64,
+) -> Result<Value, String> {
+    let trimmed = arxiv_id.trim();
+    if trimmed.is_empty() || !trimmed.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | 'v')) {
+        return Err("Invalid arXiv ID".into());
+    }
+    let url = format!("https://export.arxiv.org/api/query?id_list={trimmed}");
+    let (dom, xml) = fetch_raw_live_https(&url, mode, Some("application/atom+xml"))?;
+    let _ = store.record_source(&url, &dom, now_ms, &xml[..xml.len().min(4096)]);
+    let extract_tag = |tag: &str| -> String {
+        let open = format!("<{tag}>");
+        let close = format!("</{tag}>");
+        xml.split("<entry>")
+            .nth(1)
+            .and_then(|e| e.split(&open).nth(1))
+            .and_then(|r| r.split(&close).next())
+            .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+            .unwrap_or_default()
+    };
+    Ok(json!({
+        "source": "arxiv",
+        "arxiv_id": trimmed,
+        "title": extract_tag("title"),
+        "published": extract_tag("published"),
+        "summary_preview": extract_tag("summary").chars().take(240).collect::<String>(),
+        "url": format!("https://arxiv.org/abs/{trimmed}")
+    }))
+}
+
+/// Performs a live public GitHub Technology Scout lookup over DNS-pinned HTTPS
+/// and records the untrusted external evidence in `EvidenceStore`.
+pub fn scout_public_github_repo(
+    target: &str,
+    mode: ExecutionMode,
+    store: &EvidenceStore,
+    now_ms: u64,
+) -> Result<TechScoutFinding, String> {
+    let (owner, repo) = parse_github_target(target)?;
+    let api_url = format!("https://api.github.com/repos/{}/{}", owner, repo);
+    let (dom, raw_json) = fetch_raw_live_https(&api_url, mode, Some("application/vnd.github+json"))?;
+    let val: serde_json::Value =
+        serde_json::from_str(&raw_json).map_err(|e| format!("parse GitHub JSON: {}", e))?;
+    let full_name = val["full_name"]
+        .as_str()
+        .unwrap_or(&format!("{owner}/{repo}"))
+        .to_string();
+    let html_url = val["html_url"]
+        .as_str()
+        .unwrap_or(&format!("https://github.com/{owner}/{repo}"))
+        .to_string();
+    let license_spdx = val["license"]["spdx_id"]
+        .as_str()
+        .unwrap_or("UNKNOWN")
+        .to_string();
+    let stars = val["stargazers_count"].as_u64().unwrap_or(0);
+    let default_branch = val["default_branch"].as_str().unwrap_or("main").to_string();
+    let description = val["description"].as_str().unwrap_or("").to_string();
+
+    let summary_text = format!(
+        "GitHub repo {} ({}): license={}, stars={}, branch={}",
+        full_name, description, license_spdx, stars, default_branch
+    );
+    let _ = store.record_source(&api_url, &dom, now_ms, &summary_text)?;
+    let _ = store.add_graph_edge(&full_name, "has_license", &license_spdx, &api_url, now_ms)?;
+
+    Ok(TechScoutFinding {
+        repo_full_name: full_name,
+        html_url,
+        license_spdx,
+        stars,
+        default_branch,
+        description,
+        trust_tier: "untrusted_external_evidence".to_string(),
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClaimClassification {
+    VerifiedFact,
+    ReportedClaim,
+    Inference,
+    UnresolvedContradiction,
+    Unknown,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ResearchSourceRecord {
+    pub url: String,
+    pub canonical_domain: String,
+    pub retrieved_at_ms: u64,
+    pub content_sha256: String,
+    pub extracted_text: String,
+    pub trust_tier: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ExtractedClaim {
+    pub topic: String,
+    pub statement: String,
+    pub stance: String, // "supports" | "refutes" | "neutral"
+    pub source_url: String,
+    pub canonical_domain: String,
+    pub content_sha256: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct VerificationSynthesis {
+    pub topic: String,
+    pub classification: ClaimClassification,
+    pub independent_supporting_domains: usize,
+    pub independent_refuting_domains: usize,
+    pub syndicated_duplicates_ignored: usize,
+    pub citations: Vec<String>,
+}
+
+fn is_blocked_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+        }
+        IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_blocked_ip(IpAddr::V4(mapped));
+            }
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+/// Resolves DNS and verifies every returned IPv4/IPv6 destination is public
+/// (protects against DNS rebinding and IPv4-mapped IPv6 bypasses).
+pub fn validate_resolved_destination(host: &str) -> Result<Vec<IpAddr>, String> {
+    let addrs: Vec<IpAddr> = (host, 443)
+        .to_socket_addrs()
+        .map_err(|e| format!("DNS resolution failed for '{}': {}", host, e))?
+        .map(|sa| sa.ip())
+        .collect();
+    if addrs.is_empty() {
+        return Err(format!("DNS resolution returned no addresses for '{}'", host));
+    }
+    for ip in &addrs {
+        if is_blocked_ip(*ip) {
+            return Err(format!("SSRF/DNS-rebinding blocked: '{}' resolved to non-public IP {}", host, ip));
+        }
+    }
+    Ok(addrs)
+}
+
+/// Internal DNS-pinned, `--noproxy '*'` HTTPS fetcher that explicitly re-validates
+/// up to `MAX_VALIDATED_REDIRECTS` hops (never allowing unvalidated redirects to
+/// private/loopback/metadata endpoints).
+pub fn fetch_raw_live_https(
+    initial_url: &str,
+    mode: ExecutionMode,
+    accept_header: Option<&str>,
+) -> Result<(String, String), String> {
+    let mut current_url = initial_url.to_string();
+    for _hop in 0..=MAX_VALIDATED_REDIRECTS {
+        let host = validate_research_url(&current_url, mode)?;
+        let resolved = validate_resolved_destination(&host)?;
+        let pinned_ip = resolved
+            .iter()
+            .find(|ip| ip.is_ipv4())
+            .copied()
+            .unwrap_or(resolved[0]);
+        let resolve_arg = match pinned_ip {
+            IpAddr::V4(v4) => format!("{}:443:{}", host, v4),
+            IpAddr::V6(v6) => format!("{}:443:[{}]", host, v6),
+        };
+        let mut args: Vec<String> = vec![
+            "--silent".into(),
+            "--show-error".into(),
+            "--noproxy".into(),
+            "*".into(),
+            "--proto".into(),
+            "=https".into(),
+            "--max-redirs".into(),
+            "0".into(),
+            "--max-time".into(),
+            "12".into(),
+            "--max-filesize".into(),
+            MAX_RESEARCH_BODY_BYTES.to_string(),
+            "--user-agent".into(),
+            "AI-Orchestra-WebIntel/2.1".into(),
+            "--resolve".into(),
+            resolve_arg,
+            "--write-out".into(),
+            "\n__ORCH_META__:%{http_code}|%{redirect_url}".into(),
+        ];
+        if let Some(acc) = accept_header {
+            args.push("-H".into());
+            args.push(format!("Accept: {}", acc));
+        }
+        args.push("--".into());
+        args.push(current_url.clone());
+
+        let out = Command::new("curl")
+            .args(&args)
+            .output()
+            .map_err(|e| format!("live https curl exec failed: {}", e))?;
+        if !out.status.success() {
+            return Err(format!(
+                "live https fetch failed (exit {:?}): {}",
+                out.status.code(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        if out.stdout.len() > MAX_RESEARCH_BODY_BYTES + 256 {
+            return Err("Response exceeded safe extraction ceiling".into());
+        }
+        let full = String::from_utf8_lossy(&out.stdout);
+        let (body, meta) = full
+            .rsplit_once("\n__ORCH_META__:")
+            .ok_or_else(|| "missing HTTP metadata trailer".to_string())?;
+        let mut parts = meta.trim().splitn(2, '|');
+        let code: u16 = parts
+            .next()
+            .unwrap_or("0")
+            .parse()
+            .unwrap_or(0);
+        let redir = parts.next().unwrap_or("").trim();
+
+        if (300..400).contains(&code) && !redir.is_empty() {
+            current_url = redir.to_string();
+            continue;
+        }
+        if !(200..300).contains(&code) {
+            return Err(format!("HTTP status {} for {}", code, current_url));
+        }
+        if let Some(block_code) = detect_platform_access_block(body) {
+            return Err(format!("{}: access refused by {}", block_code, host));
+        }
+        return Ok((host, body.to_string()));
+    }
+    Err(format!(
+        "Exceeded maximum validated redirects ({})",
+        MAX_VALIDATED_REDIRECTS
+    ))
+}
+
+/// Performs a live, SSRF-hardened, DNS-pinned HTTPS GET with validated redirects,
+/// returning clean extracted text tagged untrusted.
+pub fn fetch_and_extract_live_https(
+    url: &str,
+    mode: ExecutionMode,
+) -> Result<(String, String), String> {
+    let (host, body) = fetch_raw_live_https(url, mode, None)?;
+    Ok((host, extract_clean_text(&body)))
+}
+
+/// Fail-closed SSRF and privacy validator for research URLs.
+pub fn validate_research_url(url: &str, mode: ExecutionMode) -> Result<String, String> {
+    if !mode.allows_network() {
+        return Err(format!("Web retrieval blocked by {:?} privacy mode", mode));
+    }
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://") {
+        return Err("Only https:// URLs are permitted for web intelligence".into());
+    }
+    let without_scheme = &trimmed["https://".len()..];
+    let host_port = without_scheme
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .split('?')
+        .next()
+        .unwrap_or("");
+    if host_port.is_empty() || host_port.contains('@') {
+        return Err("Invalid or credential-bearing URL host rejected".into());
+    }
+    let host = if host_port.starts_with('[') {
+        host_port
+            .trim_start_matches('[')
+            .split(']')
+            .next()
+            .unwrap_or("")
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    }
+    .to_ascii_lowercase();
+
+    if host.is_empty()
+        || host == "localhost"
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+        || host == "metadata.google.internal"
+    {
+        return Err(format!("SSRF blocked: private/local host '{}'", host));
+    }
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        if is_blocked_ip(ip) {
+            return Err(format!("SSRF blocked: non-public IP '{}'", ip));
+        }
+    }
+    Ok(host)
+}
+
+/// Strips `<script>`, `<style>`, and HTML tags to extract bounded plain text.
+pub fn extract_clean_text(html: &str) -> String {
+    let capped = if html.len() > MAX_RESEARCH_BODY_BYTES {
+        &html[..MAX_RESEARCH_BODY_BYTES]
+    } else {
+        html
+    };
+    let mut out = String::with_capacity(capped.len().min(8192));
+    let mut in_tag = false;
+    let mut skip_block: Option<&str> = None;
+    let bytes = capped.as_bytes();
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        if let Some(end_tag) = skip_block {
+            if capped[i..].to_ascii_lowercase().starts_with(end_tag) {
+                i += end_tag.len();
+                skip_block = None;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        let ch = capped[i..].chars().next().unwrap_or(' ');
+        if ch == '<' {
+            let rem_low = capped[i..].to_ascii_lowercase();
+            if rem_low.starts_with("<script") {
+                skip_block = Some("</script>");
+            } else if rem_low.starts_with("<style") {
+                skip_block = Some("</style>");
+            } else {
+                in_tag = true;
+            }
+            i += 1;
+            continue;
+        }
+        if in_tag {
+            if ch == '>' {
+                in_tag = false;
+                out.push(' ');
+            }
+            i += ch.len_utf8();
+            continue;
+        }
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub fn sha256_hex(text: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(text.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
+/// Persistent SQLite + FTS5 Evidence & Knowledge Graph store.
+pub struct EvidenceStore {
+    conn: Connection,
+}
+
+impl EvidenceStore {
+    pub fn open(path: &Path) -> Result<Self, String> {
+        let conn = Connection::open(path).map_err(|e| format!("open evidence db: {}", e))?;
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS research_sources (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                url TEXT NOT NULL,
+                canonical_domain TEXT NOT NULL,
+                retrieved_at_ms INTEGER NOT NULL,
+                content_sha256 TEXT NOT NULL,
+                extracted_text TEXT NOT NULL,
+                trust_tier TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS knowledge_edges (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                subject TEXT NOT NULL,
+                predicate TEXT NOT NULL,
+                object TEXT NOT NULL,
+                source_url TEXT NOT NULL,
+                retrieved_at_ms INTEGER NOT NULL
+            );
+            CREATE VIRTUAL TABLE IF NOT EXISTS research_fts USING fts5(
+                url, canonical_domain, extracted_text
+            );",
+        )
+        .map_err(|e| format!("init evidence schema: {}", e))?;
+        Ok(Self { conn })
+    }
+
+    pub fn record_source(
+        &self,
+        url: &str,
+        canonical_domain: &str,
+        retrieved_at_ms: u64,
+        raw_html: &str,
+    ) -> Result<ResearchSourceRecord, String> {
+        let clean = extract_clean_text(raw_html);
+        let hash = sha256_hex(&clean);
+        let trust = "untrusted_external_evidence".to_string();
+        self.conn
+            .execute(
+                "INSERT INTO research_sources (url, canonical_domain, retrieved_at_ms, content_sha256, extracted_text, trust_tier)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![url, canonical_domain, retrieved_at_ms as i64, hash, clean, trust],
+            )
+            .map_err(|e| format!("insert source: {}", e))?;
+        self.conn
+            .execute(
+                "INSERT INTO research_fts (url, canonical_domain, extracted_text) VALUES (?1, ?2, ?3)",
+                params![url, canonical_domain, clean],
+            )
+            .map_err(|e| format!("insert fts: {}", e))?;
+        Ok(ResearchSourceRecord {
+            url: url.to_string(),
+            canonical_domain: canonical_domain.to_string(),
+            retrieved_at_ms,
+            content_sha256: hash,
+            extracted_text: clean,
+            trust_tier: trust,
+        })
+    }
+
+    pub fn add_graph_edge(
+        &self,
+        subject: &str,
+        predicate: &str,
+        object: &str,
+        source_url: &str,
+        retrieved_at_ms: u64,
+    ) -> Result<(), String> {
+        self.conn
+            .execute(
+                "INSERT INTO knowledge_edges (subject, predicate, object, source_url, retrieved_at_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![subject, predicate, object, source_url, retrieved_at_ms as i64],
+            )
+            .map_err(|e| format!("insert edge: {}", e))?;
+        Ok(())
+    }
+
+    pub fn search_evidence(&self, query: &str, limit: usize) -> Result<Vec<(String, String)>, String> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT url, extracted_text FROM research_fts WHERE research_fts MATCH ?1 LIMIT ?2")
+            .map_err(|e| format!("prepare fts search: {}", e))?;
+        let rows = stmt
+            .query_map(params![query, limit.clamp(1, 32) as i64], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|e| format!("query fts: {}", e))?;
+        let mut out = Vec::new();
+        for r in rows.flatten() {
+            out.push(r);
+        }
+        Ok(out)
+    }
+}
+
+/// Evaluates claims with strict source-independence & syndication deduplication.
+pub fn verify_claims(topic: &str, claims: &[ExtractedClaim]) -> VerificationSynthesis {
+    let mut seen_hashes: HashSet<&str> = HashSet::new();
+    let mut support_domains: HashSet<&str> = HashSet::new();
+    let mut refute_domains: HashSet<&str> = HashSet::new();
+    let mut citations = Vec::new();
+    let mut syndicated_ignored = 0usize;
+
+    for c in claims {
+        if !seen_hashes.insert(c.content_sha256.as_str()) {
+            syndicated_ignored += 1;
+            continue;
+        }
+        citations.push(c.source_url.clone());
+        match c.stance.as_str() {
+            "supports" => {
+                support_domains.insert(c.canonical_domain.as_str());
+            }
+            "refutes" => {
+                refute_domains.insert(c.canonical_domain.as_str());
+            }
+            _ => {}
+        }
+    }
+
+    let classification = if !support_domains.is_empty() && !refute_domains.is_empty() {
+        ClaimClassification::UnresolvedContradiction
+    } else if support_domains.len() >= 2 {
+        ClaimClassification::VerifiedFact
+    } else if support_domains.len() == 1 || refute_domains.len() == 1 {
+        ClaimClassification::ReportedClaim
+    } else {
+        ClaimClassification::Unknown
+    };
+
+    VerificationSynthesis {
+        topic: topic.to_string(),
+        classification,
+        independent_supporting_domains: support_domains.len(),
+        independent_refuting_domains: refute_domains.len(),
+        syndicated_duplicates_ignored: syndicated_ignored,
+        citations,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ssrf_guard_blocks_private_loopback_metadata_and_offline_mode() {
+        assert!(validate_research_url("https://docs.rs/iroh", ExecutionMode::StrictOffline).is_err());
+        assert!(validate_research_url("http://docs.rs/iroh", ExecutionMode::Hybrid).is_err());
+        assert!(validate_research_url("https://127.0.0.1/admin", ExecutionMode::Hybrid).is_err());
+        assert!(validate_research_url("https://169.254.169.254/latest/meta-data", ExecutionMode::Hybrid).is_err());
+        assert!(validate_research_url("https://10.0.0.1/internal", ExecutionMode::Hybrid).is_err());
+        assert!(validate_research_url("https://[::ffff:127.0.0.1]/admin", ExecutionMode::Hybrid).is_err());
+        assert_eq!(
+            validate_research_url("https://docs.rs/iroh/0.98.2", ExecutionMode::Hybrid).unwrap(),
+            "docs.rs"
+        );
+        // Agent-Reach adapted GitHub traversal guard & challenge detection
+        assert!(parse_github_target("../zen").is_err());
+        assert_eq!(
+            parse_github_target("https://github.com/Panniantong/Agent-Reach.git").unwrap(),
+            ("Panniantong".to_string(), "Agent-Reach".to_string())
+        );
+        assert_eq!(
+            detect_platform_access_block("<title>Attention Required! | Cloudflare</title>"),
+            Some("PLATFORM_BLOCKED_CHALLENGE")
+        );
+        let diags = diagnose_reach_channels(ExecutionMode::StrictOffline);
+        assert!(diags.iter().all(|d| d.status != "available"));
+    }
+
+    #[test]
+    fn evidence_store_extracts_html_deduplicates_syndication_and_detects_contradictions() {
+        let tmp = std::env::temp_dir().join(format!("orch-web-intel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let store = EvidenceStore::open(&tmp.join("evidence.sqlite")).unwrap();
+
+        let rec1 = store
+            .record_source(
+                "https://docs.rs/iroh",
+                "docs.rs",
+                1_700_000_001,
+                "<html><head><script>alert(1)</script></head><body><h1>iroh 0.98.2</h1><p>QUIC P2P with MSRV 1.89.</p></body></html>",
+            )
+            .unwrap();
+        assert!(!rec1.extracted_text.contains("alert(1)"));
+        assert!(rec1.extracted_text.contains("iroh 0.98.2"));
+        assert_eq!(rec1.trust_tier, "untrusted_external_evidence");
+
+        store
+            .add_graph_edge("iroh", "requires_msrv", "1.89", &rec1.url, 1_700_000_001)
+            .unwrap();
+        let hits = store.search_evidence("QUIC", 5).unwrap();
+        assert_eq!(hits.len(), 1);
+
+        // Syndicated duplicate (same content hash) must NOT inflate independent count
+        let syn = verify_claims(
+            "iroh-msrv",
+            &[
+                ExtractedClaim {
+                    topic: "iroh-msrv".into(),
+                    statement: "iroh 0.98.2 requires Rust 1.89".into(),
+                    stance: "supports".into(),
+                    source_url: "https://docs.rs/iroh".into(),
+                    canonical_domain: "docs.rs".into(),
+                    content_sha256: rec1.content_sha256.clone(),
+                },
+                ExtractedClaim {
+                    topic: "iroh-msrv".into(),
+                    statement: "iroh 0.98.2 requires Rust 1.89".into(),
+                    stance: "supports".into(),
+                    source_url: "https://mirror.example.org/iroh".into(),
+                    canonical_domain: "mirror.example.org".into(),
+                    content_sha256: rec1.content_sha256.clone(),
+                },
+            ],
+        );
+        assert_eq!(syn.classification, ClaimClassification::ReportedClaim);
+        assert_eq!(syn.independent_supporting_domains, 1);
+        assert_eq!(syn.syndicated_duplicates_ignored, 1);
+
+        // Conflicting independent source yields UnresolvedContradiction
+        let conflict = verify_claims(
+            "iroh-msrv",
+            &[
+                ExtractedClaim {
+                    topic: "iroh-msrv".into(),
+                    statement: "MSRV 1.89".into(),
+                    stance: "supports".into(),
+                    source_url: "https://docs.rs/iroh".into(),
+                    canonical_domain: "docs.rs".into(),
+                    content_sha256: "hash_a".into(),
+                },
+                ExtractedClaim {
+                    topic: "iroh-msrv".into(),
+                    statement: "MSRV 1.91".into(),
+                    stance: "refutes".into(),
+                    source_url: "https://github.com/n0-computer/iroh".into(),
+                    canonical_domain: "github.com".into(),
+                    content_sha256: "hash_b".into(),
+                },
+            ],
+        );
+        assert_eq!(conflict.classification, ClaimClassification::UnresolvedContradiction);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    #[ignore = "Live HTTPS web intelligence verification against two independent primary sources"]
+    fn live_https_web_intel_two_independent_sources() {
+        let tmp = std::env::temp_dir().join(format!("orch-web-live-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let store = EvidenceStore::open(&tmp.join("live_evidence.sqlite")).unwrap();
+
+        let (dom1, txt1) = fetch_and_extract_live_https("https://www.rust-lang.org/", ExecutionMode::Hybrid)
+            .expect("live fetch rust-lang.org");
+        assert!(!txt1.is_empty());
+        let r1 = store.record_source("https://www.rust-lang.org/", &dom1, 1_700_000_100, &txt1).unwrap();
+
+        let (dom2, txt2) = fetch_and_extract_live_https("https://docs.rs/", ExecutionMode::Hybrid)
+            .expect("live fetch docs.rs");
+        assert!(!txt2.is_empty());
+        let r2 = store.record_source("https://docs.rs/", &dom2, 1_700_000_101, &txt2).unwrap();
+
+        assert_ne!(r1.canonical_domain, r2.canonical_domain);
+        assert_ne!(r1.content_sha256, r2.content_sha256);
+
+        let syn = verify_claims(
+            "rust-ecosystem-online",
+            &[
+                ExtractedClaim {
+                    topic: "rust-ecosystem-online".into(),
+                    statement: "Rust primary documentation and crate registry reachable over HTTPS".into(),
+                    stance: "supports".into(),
+                    source_url: r1.url.clone(),
+                    canonical_domain: r1.canonical_domain.clone(),
+                    content_sha256: r1.content_sha256.clone(),
+                },
+                ExtractedClaim {
+                    topic: "rust-ecosystem-online".into(),
+                    statement: "Rust primary documentation and crate registry reachable over HTTPS".into(),
+                    stance: "supports".into(),
+                    source_url: r2.url.clone(),
+                    canonical_domain: r2.canonical_domain.clone(),
+                    content_sha256: r2.content_sha256.clone(),
+                },
+            ],
+        );
+        // Also run a real live Technology Scout query against Panniantong/Agent-Reach
+        let scout = scout_public_github_repo(
+            "Panniantong/Agent-Reach",
+            ExecutionMode::Hybrid,
+            &store,
+            1_700_000_102,
+        )
+        .expect("live GitHub scout for Agent-Reach");
+        println!(
+            "LIVE_WEB_INTEL: dom1={} ({} chars), dom2={} ({} chars), classification={:?}, independent_domains={}, scout={} license={} stars={}",
+            r1.canonical_domain,
+            r1.extracted_text.len(),
+            r2.canonical_domain,
+            r2.extracted_text.len(),
+            syn.classification,
+            syn.independent_supporting_domains,
+            scout.repo_full_name,
+            scout.license_spdx,
+            scout.stars
+        );
+        assert!(r1.extracted_text.len() > 200, "rust-lang.org redirect must yield real page text, not 49-char 301");
+        assert_eq!(syn.classification, ClaimClassification::VerifiedFact);
+        assert_eq!(syn.independent_supporting_domains, 2);
+        assert_eq!(scout.license_spdx, "MIT");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+}

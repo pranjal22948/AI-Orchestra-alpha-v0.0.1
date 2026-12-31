@@ -1,0 +1,44 @@
+{
+  "benchmark": "v12_untouched_15task_generalization",
+  "model": "qwen2.5-coder:1.5b",
+  "relative_gain_v12_vs_static_pct": 175.0,
+  "wall_clock_sec": 192.81,
+  "results": [
+    {
+      "mode": "static_single",
+      "tasks_total": 15,
+      "tasks_passed": 4,
+      "pass_rate_pct": 26.7,
+      "verification_failures": 23,
+      "total_tokens": 4487,
+      "total_sec": 82.63
+    },
+    {
+      "mode": "v12_3_ultimate_adaptive_harness",
+      "tasks_total": 15,
+      "tasks_passed": 11,
+      "pass_rate_pct": 73.3,
+      "verification_failures": 9,
+      "total_tokens": 4580,
+      "total_sec": 89.58,
+      "failed_tasks": [
+        {
+          "id": "u03_is_even_len",
+          "last_err": "TEST_FAIL_RC=-6"
+        },
+        {
+          "id": "u05_trailing_z",
+          "last_err": "TEST_FAIL_RC=1"
+        },
+        {
+          "id": "u06_second_max",
+          "last_err": "COMPILE_ERR: In file included from /tmp/tmpvf3fcjes/t.cpp:1:\n/tmp/tmpvf3fcjes/u06.hpp: In lambda function:\n/tmp/tmpvf3fcjes/u06.hpp:8:45: error: \u2018distinct_values\u2019 is not captured\n    8 |       "
+        },
+        {
+          "id": "u15_clamp_u64",
+          "last_err": "TEST_FAIL_RC=1"
+        }
+      ]
+    }
+  ]
+}

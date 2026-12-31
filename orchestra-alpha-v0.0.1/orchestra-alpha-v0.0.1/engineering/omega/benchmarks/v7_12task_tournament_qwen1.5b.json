@@ -1,0 +1,296 @@
+{
+  "benchmark": "v7_12task_held_out_tournament",
+  "model": "qwen2.5-coder:1.5b",
+  "equal_budget_max_calls_per_task": 2,
+  "wall_clock_sec": 228.31,
+  "results": [
+    {
+      "mode": "static_single",
+      "model": "qwen2.5-coder:1.5b",
+      "tasks_total": 12,
+      "tasks_passed": 5,
+      "pass_rate_pct": 41.7,
+      "verification_failures": 16,
+      "total_tokens": 3996,
+      "total_sec": 74.28,
+      "details": [
+        {
+          "id": "t01_clamp",
+          "passed": false,
+          "last_status": "TEST_FAIL_RC=2",
+          "tokens": 295,
+          "sec": 4.22
+        },
+        {
+          "id": "t02_sat_sub",
+          "passed": true,
+          "last_status": "PASS",
+          "tokens": 146,
+          "sec": 2.21
+        },
+        {
+          "id": "t03_gcd",
+          "passed": false,
+          "last_status": "TEST_FAIL_RC=2",
+          "tokens": 340,
+          "sec": 4.3
+        },
+        {
+          "id": "t04_is_pal",
+          "passed": true,
+          "last_status": "PASS",
+          "tokens": 164,
+          "sec": 2.32
+        },
+        {
+          "id": "t05_pow2",
+          "passed": false,
+          "last_status": "TEST_FAIL_RC=1",
+          "tokens": 297,
+          "sec": 3.96
+        },
+        {
+          "id": "t06_trim",
+          "passed": false,
+          "last_status": "TEST_FAIL_RC=1",
+          "tokens": 353,
+          "sec": 4.41
+        },
+        {
+          "id": "t07_bsearch",
+          "passed": false,
+          "last_status": "RUNTIME_TIMEOUT_INFINITE_LOOP",
+          "tokens": 496,
+          "sec": 9.62
+        },
+        {
+          "id": "t08_sum_vec",
+          "passed": true,
+          "last_status": "PASS",
+          "tokens": 176,
+          "sec": 3.38
+        },
+        {
+          "id": "t09_rev_words",
+          "passed": true,
+          "last_status": "PASS",
+          "tokens": 396,
+          "sec": 8.66
+        },
+        {
+          "id": "t10_unique_cnt",
+          "passed": false,
+          "last_status": "TEST_FAIL_RC=2",
+          "tokens": 378,
+          "sec": 8.3
+        },
+        {
+          "id": "t11_fib",
+          "passed": true,
+          "last_status": "PASS",
+          "tokens": 454,
+          "sec": 11.03
+        },
+        {
+          "id": "t12_rle",
+          "passed": false,
+          "last_status": "TEST_FAIL_RC=2",
+          "tokens": 501,
+          "sec": 11.87
+        }
+      ]
+    },
+    {
+      "mode": "wiki_assisted_collective",
+      "model": "qwen2.5-coder:1.5b",
+      "tasks_total": 12,
+      "tasks_passed": 10,
+      "pass_rate_pct": 83.3,
+      "verification_failures": 4,
+      "total_tokens": 3281,
+      "total_sec": 62.74,
+      "details": [
+        {
+          "id": "t01_clamp",
+          "passed": false,
+          "last_status": "COMPILE_ERR: In file included from /tmp/tmpnuf7qi7m/test.cpp:1:\n/tmp/tmpnuf7qi7m/clamp.hpp: In function \u2018int safe_clamp(int, int, int)\u2019:\n/tmp/tmpnuf7qi7m/clamp.hpp:4:14: error: \u2018swap\u2019 is not a member of \u2018std\u2019\n    4 |         std::swa",
+          "tokens": 488,
+          "sec": 9.05
+        },
+        {
+          "id": "t02_sat_sub",
+          "passed": true,
+          "last_status": "PASS",
+          "tokens": 189,
+          "sec": 3.68
+        },
+        {
+          "id": "t03_gcd",
+          "passed": true,
+          "last_status": "PASS",
+          "tokens": 226,
+          "sec": 4.58
+        },
+        {
+          "id": "t04_is_pal",
+          "passed": true,
+          "last_status": "PASS",
+          "tokens": 222,
+          "sec": 3.95
+        },
+        {
+          "id": "t05_pow2",
+          "passed": true,
+          "last_status": "PASS",
+          "tokens": 198,
+          "sec": 3.28
+        },
+        {
+          "id": "t06_trim",
+          "passed": true,
+          "last_status": "PASS",
+          "tokens": 233,
+          "sec": 4.57
+        },
+        {
+          "id": "t07_bsearch",
+          "passed": true,
+          "last_status": "PASS",
+          "tokens": 267,
+          "sec": 5.4
+        },
+        {
+          "id": "t08_sum_vec",
+          "passed": true,
+          "last_status": "PASS",
+          "tokens": 227,
+          "sec": 4.18
+        },
+        {
+          "id": "t09_rev_words",
+          "passed": true,
+          "last_status": "PASS",
+          "tokens": 233,
+          "sec": 4.5
+        },
+        {
+          "id": "t10_unique_cnt",
+          "passed": false,
+          "last_status": "TEST_FAIL_RC=2",
+          "tokens": 430,
+          "sec": 7.76
+        },
+        {
+          "id": "t11_fib",
+          "passed": true,
+          "last_status": "PASS",
+          "tokens": 270,
+          "sec": 5.24
+        },
+        {
+          "id": "t12_rle",
+          "passed": true,
+          "last_status": "PASS",
+          "tokens": 298,
+          "sec": 6.54
+        }
+      ]
+    },
+    {
+      "mode": "harness2_gepa_adaptive",
+      "model": "qwen2.5-coder:1.5b",
+      "tasks_total": 12,
+      "tasks_passed": 9,
+      "pass_rate_pct": 75.0,
+      "verification_failures": 6,
+      "total_tokens": 3954,
+      "total_sec": 78.72,
+      "details": [
+        {
+          "id": "t01_clamp",
+          "passed": true,
+          "last_status": "PASS",
+          "tokens": 225,
+          "sec": 4.21
+        },
+        {
+          "id": "t02_sat_sub",
+          "passed": true,
+          "last_status": "PASS",
+          "tokens": 207,
+          "sec": 3.81
+        },
+        {
+          "id": "t03_gcd",
+          "passed": true,
+          "last_status": "PASS",
+          "tokens": 302,
+          "sec": 7.17
+        },
+        {
+          "id": "t04_is_pal",
+          "passed": true,
+          "last_status": "PASS",
+          "tokens": 241,
+          "sec": 4.39
+        },
+        {
+          "id": "t05_pow2",
+          "passed": true,
+          "last_status": "PASS",
+          "tokens": 216,
+          "sec": 3.57
+        },
+        {
+          "id": "t06_trim",
+          "passed": false,
+          "last_status": "TEST_FAIL_RC=-6",
+          "tokens": 514,
+          "sec": 10.63
+        },
+        {
+          "id": "t07_bsearch",
+          "passed": false,
+          "last_status": "TEST_FAIL_RC=-6",
+          "tokens": 693,
+          "sec": 16.13
+        },
+        {
+          "id": "t08_sum_vec",
+          "passed": true,
+          "last_status": "PASS",
+          "tokens": 245,
+          "sec": 4.52
+        },
+        {
+          "id": "t09_rev_words",
+          "passed": true,
+          "last_status": "PASS",
+          "tokens": 251,
+          "sec": 4.63
+        },
+        {
+          "id": "t10_unique_cnt",
+          "passed": false,
+          "last_status": "TEST_FAIL_RC=2",
+          "tokens": 448,
+          "sec": 7.09
+        },
+        {
+          "id": "t11_fib",
+          "passed": true,
+          "last_status": "PASS",
+          "tokens": 288,
+          "sec": 5.56
+        },
+        {
+          "id": "t12_rle",
+          "passed": true,
+          "last_status": "PASS",
+          "tokens": 324,
+          "sec": 7.01
+        }
+      ]
+    }
+  ]
+}

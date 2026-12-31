@@ -1,0 +1,92 @@
+{
+  "schema": "ai-orchestra-2.0.resource-usage.v1",
+  "recorded_at_utc": "2026-12-22",
+  "scope": "Iterations 1-2 (Phase A + enforcement and live integration) development session resource accounting",
+  "services_purchased": [],
+  "paid_api_calls": [],
+  "public_tunnels_created": [],
+  "external_services_used": [
+    {
+      "name": "crates.io / static.crates.io",
+      "purpose": "Fetch desktop GUI dependency crates into the WSL cargo cache for offline-locked desktop build/test",
+      "cost": "free (public registry)",
+      "notes": "No new dependencies added; Cargo.lock dependency set unchanged, only root package version bumped"
+    },
+    {
+      "name": "GitHub (api.github.com, raw.githubusercontent.com)",
+      "purpose": "Primary-source reading of OpenCode, NVIDIA NOCA, NVIDIA OpenShell and Colab MCP documentation/source",
+      "cost": "free (unauthenticated public reads)",
+      "notes": "No repositories cloned or installed"
+    }
+  ],
+  "local_compute": {
+    "platform": "Windows host + WSL2 Ubuntu",
+    "rust_toolchain": "rustc 1.89.0 / cargo 1.89.0 (WSL)",
+    "python": "3.12 (Windows)",
+    "cargo_target_dirs": [
+      "$HOME/orchestra2-target (rust-core, debug+release)",
+      "$HOME/orchestra2-desktop-target (desktop, debug+release)"
+    ],
+    "approx_build_times": {
+      "rust_core_test_iteration": "~0.5 s after incremental compile; clean compile earlier in session",
+      "rust_core_release_build": "1m 11s",
+      "desktop_first_test_build_including_crate_download": "1m 33s",
+      "desktop_release_build": "1m 09s",
+      "python_unittest_discover": "36.452 s"
+    },
+    "approx_artifact_sizes": {
+      "desktop_release_binary_bytes": 9747728,
+      "rust_core_release_binary": "not recorded (not copied into the repository)"
+    },
+    "network_requests": {
+      "note": "No outbound probes were made to non-loopback hosts by orchestra-core itself during tests; adapter tests use loopback TcpListener stubs. Live adapter smoke probed 127.0.0.1 ports only."
+    }
+  },
+  "iteration_2": {
+    "date": "2026-12-22",
+    "scope": "Enforcement and live integration: Shield approval/exec, VEX lifecycle, OpenCode HTTP adapter, MCP stdio client, Governor deterministic execution",
+    "new_dependencies_added": [],
+    "services_purchased": [],
+    "paid_api_calls": [],
+    "model_inference_calls": [],
+    "public_tunnels_created": [],
+    "external_services_used": [],
+    "local_services_started": [
+      {
+        "name": "opencode serve 2.6.6",
+        "binding": "127.0.0.1:4099 (loopback, temporary)",
+        "purpose": "Read-only OpenAPI fetch (/openapi.json) and live API contract check (create/get/messages/delete session, 401 auth check) via Python urllib",
+        "model_requests_made": 0,
+        "stopped_after_use": true
+      },
+      {
+        "name": "Python loopback mock servers (temporary)",
+        "purpose": "CLI smoke tests for adapters opencode and MCP stdio client; unit-test scripted HTTP and stdio stubs",
+        "external_network": false
+      }
+    ],
+    "local_compute_note": "All Rust compilation/tests ran in WSL Ubuntu with CARGO_TARGET_DIR=$HOME/orchestra2-target; the WSL home vhdx had ~948 GiB free and ~15.6 GiB RAM at check time. One cargo build hit a transient rustc SIGBUS and succeeded with CARGO_INCREMENTAL=0. Final-tree re-runs: core release build 12.10 s; desktop cargo test (cached) 0.07 s; Python suite 28.803 s on Windows."
+  },
+  "authorized_resources_not_used": [
+    {
+      "name": "Azure for Students",
+      "reason": "access unconfirmed; out of scope per requirements"
+    },
+    {
+      "name": "Microsoft Copilot Studio",
+      "reason": "access unconfirmed; out of scope per requirements"
+    },
+    {
+      "name": "websearch provider",
+      "reason": "returned HTTP 402 payment required; not purchased"
+    },
+    {
+      "name": "NVIDIA NOCA / NVIDIA OpenShell / Colab MCP",
+      "reason": "not installed; end-to-end use requires an authorized disposable environment and was not attempted"
+    }
+  ],
+  "preserved_untouched": [
+    "D:\\AI-Orchestra-Windows-Test (unversioned copy, logs, prebuilt binaries)",
+    "Historical v0.1.0-alpha documentation and validation evidence in the Git tree"
+  ]
+}

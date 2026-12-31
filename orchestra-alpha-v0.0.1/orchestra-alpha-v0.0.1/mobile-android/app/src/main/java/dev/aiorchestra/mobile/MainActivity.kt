@@ -1,0 +1,1313 @@
+package dev.aiorchestra.mobile
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.aiorchestra.mobile.data.*
+import dev.aiorchestra.mobile.protocol.ExecutionMode
+import dev.aiorchestra.mobile.protocol.OrchestraRustCore
+import dev.aiorchestra.mobile.ui.JarvisVoiceScreen
+import dev.aiorchestra.mobile.ui.theme.OrchestraTheme
+import kotlinx.coroutines.launch
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+
+private enum class Tab(val label: String, val icon: ImageVector) {
+    Home("Jarvis", Icons.Outlined.AutoAwesome),
+    Chat("Chat", Icons.Outlined.ChatBubbleOutline),
+    Missions("Missions", Icons.Outlined.Flag),
+    Knowledge("Compute", Icons.Outlined.Hub),
+    More("More", Icons.Outlined.Tune)
+}
+
+class MainActivity : ComponentActivity() {
+    private var sharedTextState = mutableStateOf("")
+    private var lastTrimLevel = mutableStateOf(0)
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        lastTrimLevel.value = level
+        // Automatically release native model weights under severe OS memory pressure.
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+            level == android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+        ) {
+            LlamaNativeEngine.unload()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        OrchestraNotifications.ensureChannels(this)
+        OrchestraRustCore.initCore(ExecutionMode.STRICT_OFFLINE)
+        if (intent?.getBooleanExtra("orchestra_jni_selftest", false) == true) {
+            val res = OrchestraRustCore.runPhysicalJniSelfTest()
+            android.util.Log.i("OrchestraRustSelfTest", "JNI_9_FUNC_SELFTEST=$res")
+        }
+        if (intent?.getBooleanExtra("orchestra_offline_infer_selftest", false) == true) {
+            val modelFile = java.io.File(getExternalFilesDir("models"), "qwen2.5-0.5b-q4.gguf")
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                val gnProbe = GeminiNanoProvider.probe()
+                android.util.Log.i(
+                    "OrchestraOfflineTest",
+                    "GEMINI_NANO_PROBE=status:${gnProbe.statusLabel},model:${gnProbe.baseModelName},tokLimit:${gnProbe.tokenLimit},err:${gnProbe.error}"
+                )
+                if (gnProbe.statusLabel == "AVAILABLE") {
+                    val gnRes = GeminiNanoProvider.generateStream("Reply with only the word OK.") {}
+                    android.util.Log.i(
+                        "OrchestraOfflineTest",
+                        "GEMINI_NANO_INFER=ok:${gnRes.ok},ttftMs:${gnRes.ttftMs},durMs:${gnRes.durationMs},chunks:${gnRes.chunkCount},len:${gnRes.text.length},err:${gnRes.error}"
+                    )
+                }
+                val tLoad0 = System.currentTimeMillis()
+                val loaded = modelFile.exists() && LlamaNativeEngine.loadModel(
+                    path = modelFile.absolutePath,
+                    nCtx = 512,
+                    nThreads = 6,
+                    nGpuLayers = 0
+                )
+                val loadMs = System.currentTimeMillis() - tLoad0
+                android.util.Log.i(
+                    "OrchestraOfflineTest",
+                    "LLAMA_LOAD=exists:${modelFile.exists()},libs:${LlamaNativeEngine.librariesLoaded},loaded:$loaded,loadMs:$loadMs"
+                )
+                if (loaded) {
+                    val lmRes = LlamaNativeEngine.generateStream(
+                        userPrompt = "Reply with only OK.",
+                        systemPrompt = "Be concise.",
+                        maxTokens = 16
+                    ) {}
+                    android.util.Log.i(
+                        "OrchestraOfflineTest",
+                        "LLAMA_INFER=ok:${lmRes.ok},ttftMs:${lmRes.ttftMs},durMs:${lmRes.durationMs},chunks:${lmRes.chunkCount},len:${lmRes.text.length},err:${lmRes.error}"
+                    )
+                    LlamaNativeEngine.cancel()
+                    LlamaNativeEngine.unload()
+                    android.util.Log.i("OrchestraOfflineTest", "LLAMA_UNLOAD=done")
+                }
+            }
+        }
+        sharedTextState.value = extractSharedText(intent)
+        setContent {
+            val context = LocalContext.current
+            val store = remember { KeystoreStore(context) }
+            var darkMode by remember { mutableStateOf(store.loadDarkMode()) }
+            var dynamicColor by remember { mutableStateOf(store.loadDynamicColor()) }
+
+            OrchestraTheme(darkTheme = darkMode, dynamicColor = dynamicColor) {
+                OrchestraApp(
+                    store = store,
+                    darkMode = darkMode,
+                    dynamicColor = dynamicColor,
+                    initialSharedText = sharedTextState.value,
+                    onToggleDark = {
+                        darkMode = it
+                        store.saveDarkMode(it)
+                    },
+                    onToggleDynamic = {
+                        dynamicColor = it
+                        store.saveDynamicColor(it)
+                    }
+                )
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) {
+            LlamaNativeEngine.cancel()
+        }
+        super.onDestroy()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val shared = extractSharedText(intent)
+        if (shared.isNotEmpty()) {
+            sharedTextState.value = shared
+        }
+    }
+
+    private fun extractSharedText(intent: Intent?): String {
+        if (intent?.action != Intent.ACTION_SEND || intent.type != "text/plain") return ""
+        return intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()?.take(4096) ?: ""
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OrchestraApp(
+    store: KeystoreStore,
+    darkMode: Boolean,
+    dynamicColor: Boolean,
+    initialSharedText: String,
+    onToggleDark: (Boolean) -> Unit,
+    onToggleDynamic: (Boolean) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+
+    var activeTab by remember { mutableStateOf(if (initialSharedText.isNotEmpty()) Tab.Chat else Tab.Home) }
+    var pairingToken by remember { mutableStateOf(store.loadPairingToken()) }
+    var health by remember { mutableStateOf(LaptopHealth(online = false, note = "Checking bridge...")) }
+    var guardian by remember { mutableStateOf<GuardianSnapshot?>(null) }
+    var missions by remember { mutableStateOf<List<MissionItem>>(emptyList()) }
+    var nanoProfiles by remember { mutableStateOf(OrchestraClient.defaultNanoProfiles()) }
+    var nanoConfig by remember { mutableStateOf(store.loadNanoConfig()) }
+    val ctx = LocalContext.current
+    val hwSnapshot = remember(activeTab, health.online) { HardwareProbe.probe(ctx) }
+    val cpuTopology = remember { AdaptiveCpuScheduler.discoverTopology() }
+    val memoryDb = remember { LocalMemoryDb(ctx) }
+    val voiceEngine = remember { VoiceEngine(ctx) }
+    val chatCoordinator = remember { ChatInferenceCoordinator() }
+    DisposableEffect(Unit) {
+        onDispose {
+            voiceEngine.release()
+            memoryDb.close()
+        }
+    }
+    val voiceState by voiceEngine.state.collectAsState()
+    val rmsLevel by voiceEngine.rmsLevel.collectAsState()
+    val partialTranscript by voiceEngine.partialText.collectAsState()
+    val ttsReady by voiceEngine.ttsReady.collectAsState()
+    var jarvisSettings by remember { mutableStateOf(store.loadJarvisSettings()) }
+    var lastJarvisReply by remember { mutableStateOf("") }
+    var recentMemories by remember { mutableStateOf(memoryDb.listRecent(10)) }
+    var memoryCount by remember { mutableStateOf(memoryDb.count()) }
+    val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            voiceEngine.startListening(
+                languageTag = jarvisSettings.speechLanguageTag,
+                preferOffline = true
+            ) { transcript ->
+                val tool = JarvisTools.tryExecute(ctx, transcript, hwSnapshot, memoryDb)
+                if (tool != null) {
+                    lastJarvisReply = tool.output
+                    recentMemories = memoryDb.listRecent(10)
+                    memoryCount = memoryDb.count()
+                    if (jarvisSettings.autoSpeakReplies) voiceEngine.speak(tool.output, jarvisSettings)
+                    else voiceEngine.setIdle()
+                } else {
+                    voiceEngine.setProcessing()
+                    scope.launch {
+                        val res = GeminiNanoProvider.generateStream(transcript) {}
+                        val reply = if (res.ok) res.text else (res.error ?: "Strict Offline: no local LLM ready.")
+                        lastJarvisReply = reply
+                        if (jarvisSettings.autoSpeakReplies) voiceEngine.speak(reply, jarvisSettings)
+                        else voiceEngine.setIdle()
+                    }
+                }
+            }
+        }
+    }
+    var geminiProbe by remember { mutableStateOf<GeminiNanoProbeResult?>(null) }
+    var qwenHealth by remember { mutableStateOf(QwenLocalHealth(online = false, note = "Checking local llama-server…")) }
+    var scopedModels by remember { mutableStateOf<List<GgufInspection>>(emptyList()) }
+    var coopMode by remember { mutableStateOf(CooperationMode.PARALLEL) }
+    var lastPerfSummary by remember { mutableStateOf("No in-app run recorded yet.") }
+    var messages by remember { mutableStateOf(store.loadMessages()) }
+    var routingMode by remember { mutableStateOf("Auto") }
+    var chatBusy by remember { mutableStateOf(false) }
+    var cancelFlag by remember { mutableStateOf(AtomicBoolean(false)) }
+
+    LaunchedEffect(initialSharedText) {
+        if (initialSharedText.isNotEmpty()) {
+            activeTab = Tab.Chat
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        geminiProbe = GeminiNanoProvider.probe()
+        qwenHealth = QwenLocalProvider.checkHealth()
+        scopedModels = GgufInspector.scanScopedModels(ctx)
+    }
+
+    fun refreshLocalBackends() {
+        scope.launch {
+            geminiProbe = GeminiNanoProvider.probe()
+            qwenHealth = QwenLocalProvider.checkHealth()
+            scopedModels = GgufInspector.scanScopedModels(ctx)
+        }
+    }
+
+    fun refreshBridge() {
+        if (!jarvisSettings.privacyMode.allowLaptop) {
+            health = LaptopHealth(
+                online = false,
+                note = "Disabled by ${jarvisSettings.privacyMode.label} privacy mode"
+            )
+            return
+        }
+        scope.launch {
+            health = OrchestraClient.checkHealth(pairingToken)
+            if (health.online) {
+                guardian = OrchestraClient.fetchGuardian(pairingToken)
+                missions = OrchestraClient.fetchMissions(pairingToken)
+                nanoProfiles = OrchestraClient.fetchNanoProfiles(pairingToken)
+            }
+        }
+    }
+
+    LaunchedEffect(pairingToken, jarvisSettings.privacyMode) { refreshBridge() }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface
+                ),
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Column {
+                            Text("AI Orchestra", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                            Text(
+                                if (health.online) "Bridge Online · v${health.version}" else "Standalone · On-Device Reflex",
+                                fontSize = 11.sp,
+                                color = if (health.online) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    IconButton(onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        refreshBridge()
+                    }) {
+                        Icon(Icons.Outlined.Refresh, contentDescription = "Refresh Bridge")
+                    }
+                }
+            )
+        },
+        bottomBar = {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                Tab.entries.forEach { tab ->
+                    NavigationBarItem(
+                        selected = activeTab == tab,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            activeTab = tab
+                        },
+                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                        label = { Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    )
+                }
+            }
+        }
+    ) { padding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .imePadding()
+        ) {
+            when (activeTab) {
+                Tab.Home -> JarvisVoiceScreen(
+                    voiceState = voiceState,
+                    rmsLevel = rmsLevel,
+                    partialTranscript = partialTranscript,
+                    lastReply = lastJarvisReply,
+                    ttsReady = ttsReady,
+                    settings = jarvisSettings,
+                    memoryCount = memoryCount,
+                    recentMemories = recentMemories,
+                    onStartListening = {
+                        val granted = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                        if (granted) {
+                            voiceEngine.startListening(jarvisSettings.speechLanguageTag, preferOffline = true) { transcript ->
+                                val tool = JarvisTools.tryExecute(ctx, transcript, hwSnapshot, memoryDb)
+                                if (tool != null) {
+                                    lastJarvisReply = tool.output
+                                    recentMemories = memoryDb.listRecent(10)
+                                    memoryCount = memoryDb.count()
+                                    if (jarvisSettings.autoSpeakReplies) voiceEngine.speak(tool.output, jarvisSettings)
+                                    else voiceEngine.setIdle()
+                                } else {
+                                    voiceEngine.setProcessing()
+                                    scope.launch {
+                                        val res = GeminiNanoProvider.generateStream(transcript) {}
+                                        val reply = if (res.ok) res.text else (res.error ?: "Strict Offline: no local LLM ready.")
+                                        lastJarvisReply = reply
+                                        if (jarvisSettings.autoSpeakReplies) voiceEngine.speak(reply, jarvisSettings)
+                                        else voiceEngine.setIdle()
+                                    }
+                                }
+                            }
+                        } else {
+                            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    },
+                    onStopAll = {
+                        voiceEngine.stopListening()
+                        voiceEngine.stopSpeaking()
+                    },
+                    onQuickTool = { q ->
+                        val tool = JarvisTools.tryExecute(ctx, q, hwSnapshot, memoryDb)
+                        if (tool != null) {
+                            lastJarvisReply = tool.output
+                            recentMemories = memoryDb.listRecent(10)
+                            memoryCount = memoryDb.count()
+                            if (jarvisSettings.autoSpeakReplies) voiceEngine.speak(tool.output, jarvisSettings)
+                        }
+                    },
+                    onAddMemory = { note ->
+                        memoryDb.addMemory("note", note, "user_statement")
+                        recentMemories = memoryDb.listRecent(10)
+                        memoryCount = memoryDb.count()
+                    },
+                    onSearchMemory = { q ->
+                        recentMemories = if (q.isBlank()) memoryDb.listRecent(10) else memoryDb.search(q, 10)
+                    },
+                    onDeleteMemory = { id ->
+                        memoryDb.deleteMemory(id)
+                        recentMemories = memoryDb.listRecent(10)
+                        memoryCount = memoryDb.count()
+                    },
+                    onExportMemory = {
+                        val json = memoryDb.exportJson()
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/json"
+                            putExtra(Intent.EXTRA_TEXT, json)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        runCatching { ctx.startActivity(Intent.createChooser(sendIntent, "Export Local Memory (JSON)")) }
+                    },
+                    onUpdateSettings = {
+                        jarvisSettings = it
+                        store.saveJarvisSettings(it)
+                    }
+                )
+
+                Tab.Chat -> ChatScreen(
+                    messages = messages,
+                    initialDraft = initialSharedText,
+                    routingMode = routingMode,
+                    coopMode = coopMode,
+                    busy = chatBusy,
+                    qwenOnline = qwenHealth.online,
+                    laptopOnline = health.online,
+                    onChangeMode = { routingMode = it },
+                    onChangeCoopMode = { coopMode = it },
+                    onStop = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        scope.launch {
+                            chatCoordinator.stopActive(
+                                cancelFlag = cancelFlag,
+                                privacyMode = jarvisSettings.privacyMode,
+                                pairingToken = pairingToken
+                            )
+                        }
+                    },
+                    onClear = {
+                        messages = emptyList()
+                        store.clearHistory()
+                    },
+                    onSend = { prompt ->
+                        val clean = prompt.trim()
+                        if (clean.isEmpty() || chatBusy) return@ChatScreen
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        val userMsg = ChatEntry(UUID.randomUUID().toString(), "user", clean)
+                        messages = messages + userMsg
+                        store.saveMessages(messages)
+                        chatBusy = true
+                        val currentCancel = AtomicBoolean(false)
+                        cancelFlag = currentCancel
+                        scope.launch {
+                            val slash = SlashCommandParser.parse(clean)
+                            if (slash != null) {
+                                val out = SlashCommandParser.executeLocal(
+                                    cmd = slash,
+                                    hw = hwSnapshot,
+                                    topology = cpuTopology,
+                                    memoryDb = memoryDb,
+                                    settings = jarvisSettings,
+                                    lastPerf = lastPerfSummary,
+                                    onStopAll = {
+                                        currentCancel.set(true)
+                                        LlamaNativeEngine.cancel()
+                                        voiceEngine.stopListening()
+                                        voiceEngine.stopSpeaking()
+                                    }
+                                )
+                                recentMemories = memoryDb.listRecent(10)
+                                memoryCount = memoryDb.count()
+                                messages = messages + ChatEntry(
+                                    id = UUID.randomUUID().toString(),
+                                    role = "assistant",
+                                    content = out,
+                                    backend = "singularity_cmd:${slash.kind.slash}",
+                                    verification = "scoped [${slash.kind.scope}]",
+                                    tokensUsed = 0,
+                                    durationMs = 1
+                                )
+                                store.saveMessages(messages)
+                                chatBusy = false
+                                return@launch
+                            }
+                            chatCoordinator.dispatch(
+                                req = ChatDispatchRequest(
+                                    prompt = clean,
+                                    routingMode = routingMode,
+                                    coopMode = coopMode,
+                                    jarvisSettings = jarvisSettings,
+                                    nanoConfig = nanoConfig,
+                                    hwSnapshot = hwSnapshot,
+                                    cpuTopology = cpuTopology,
+                                    qwenLoopbackOnline = qwenHealth.online,
+                                    geminiAvailable = geminiProbe?.statusLabel == "AVAILABLE",
+                                    laptopOnline = health.online,
+                                    pairingToken = pairingToken,
+                                    scopedModels = scopedModels,
+                                    cancelFlag = currentCancel
+                                ),
+                                sink = object : ChatMessageSink {
+                                    override fun append(entry: ChatEntry) {
+                                        messages = messages + entry
+                                    }
+                                    override fun update(id: String, transform: (ChatEntry) -> ChatEntry) {
+                                        messages = messages.map { m -> if (m.id == id) transform(m) else m }
+                                    }
+                                    override fun onPerfSummary(summary: String) {
+                                        lastPerfSummary = summary
+                                    }
+                                }
+                            )
+                            store.saveMessages(messages)
+                            chatBusy = false
+                        }
+                    }
+                )
+
+                Tab.Missions -> MissionsScreen(
+                    missions = missions,
+                    online = health.online,
+                    onCreate = { objective ->
+                        if (!jarvisSettings.privacyMode.allowLaptop) return@MissionsScreen
+                        val id = "mob-${System.currentTimeMillis() % 100000}"
+                        scope.launch {
+                            if (OrchestraClient.createMission(pairingToken, id, objective)) {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                missions = OrchestraClient.fetchMissions(pairingToken)
+                            }
+                        }
+                    },
+                    onRefresh = { refreshBridge() }
+                )
+
+                Tab.Knowledge -> KnowledgeScreen(
+                    hw = hwSnapshot,
+                    topology = cpuTopology,
+                    geminiProbe = geminiProbe,
+                    qwenHealth = qwenHealth,
+                    scopedModels = scopedModels,
+                    lastPerfSummary = lastPerfSummary,
+                    nanoConfig = nanoConfig,
+                    nanoProfiles = nanoProfiles,
+                    laptopOnline = health.online,
+                    onRefreshGemini = { refreshLocalBackends() },
+                    onUpdateConfig = { updated ->
+                        nanoConfig = updated
+                        store.saveNanoConfig(updated)
+                    }
+                )
+
+                Tab.More -> MoreScreen(
+                    guardian = guardian,
+                    health = health,
+                    pairingToken = pairingToken,
+                    darkMode = darkMode,
+                    dynamicColor = dynamicColor,
+                    onSaveToken = { tok ->
+                        pairingToken = tok
+                        store.savePairingToken(tok)
+                        refreshBridge()
+                    },
+                    onToggleDark = onToggleDark,
+                    onToggleDynamic = onToggleDynamic
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatScreen(
+    messages: List<ChatEntry>,
+    initialDraft: String,
+    routingMode: String,
+    coopMode: CooperationMode,
+    busy: Boolean,
+    qwenOnline: Boolean,
+    laptopOnline: Boolean,
+    onChangeMode: (String) -> Unit,
+    onChangeCoopMode: (CooperationMode) -> Unit,
+    onStop: () -> Unit,
+    onClear: () -> Unit,
+    onSend: (String) -> Unit
+) {
+    var draft by remember(initialDraft) { mutableStateOf(initialDraft) }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1)
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items(listOf("Auto", "Web", "Qwen", "Nano", "Coop", "Reflex", "Laptop")) { m ->
+                FilterChip(
+                    selected = routingMode == m,
+                    onClick = { onChangeMode(m) },
+                    label = {
+                        Text(
+                            when (m) {
+                                "Qwen" -> if (qwenOnline) "Qwen ●" else "Qwen ○"
+                                "Laptop" -> if (laptopOnline) "Laptop ●" else "Laptop ○"
+                                else -> m
+                            }
+                        )
+                    }
+                )
+            }
+            item {
+                TextButton(onClick = onClear) { Text("Clear") }
+            }
+        }
+        if (routingMode == "Coop") {
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(CooperationMode.entries) { cm ->
+                    FilterChip(
+                        selected = coopMode == cm,
+                        onClick = { onChangeCoopMode(cm) },
+                        label = { Text(cm.label, fontSize = 11.sp) }
+                    )
+                }
+            }
+        }
+
+        if (messages.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Orchestra Mobile Chat", fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                    Text(
+                        "Try offline deterministic Reflex or route to your laptop's qwen2.5:0.5b over ADB reverse.",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(listOf("Compute 42 * 13", "15% of 240", "10 km to mi")) { sample ->
+                            AssistChip(onClick = { onSend(sample) }, label = { Text(sample) })
+                        }
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(messages, key = { it.id }) { msg ->
+                    val isUser = msg.role == "user"
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
+                    ) {
+                        Surface(
+                            color = if (isUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(16.dp),
+                            border = if (isUser) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                            modifier = Modifier.widthIn(max = 310.dp)
+                        ) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(msg.content, fontSize = 14.5.sp)
+                                if (!isUser && msg.backend.isNotEmpty()) {
+                                    Text(
+                                        "${msg.backend} · ${msg.durationMs}ms · ${msg.tokensUsed} tok",
+                                        fontSize = 10.5.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        msg.verification,
+                                        fontSize = 10.5.sp,
+                                        color = if (msg.verification.startsWith("verified")) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 2.dp
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("Ask or Compute 42 * 13...") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp)
+                )
+                FilledIconButton(
+                    enabled = busy || draft.isNotBlank(),
+                    onClick = {
+                        if (busy) {
+                            onStop()
+                        } else {
+                            val toSend = draft
+                            draft = ""
+                            onSend(toSend)
+                        }
+                    }
+                ) {
+                    if (busy) {
+                        Icon(Icons.Outlined.Stop, contentDescription = "Stop")
+                    } else {
+                        Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "Send")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MissionsScreen(
+    missions: List<MissionItem>,
+    online: Boolean,
+    onCreate: (String) -> Unit,
+    onRefresh: () -> Unit
+) {
+    var newGoal by remember { mutableStateOf("") }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Create Durable Mission (/goal)", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    OutlinedTextField(
+                        value = newGoal,
+                        onValueChange = { newGoal = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Objective...") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            enabled = online && newGoal.isNotBlank(),
+                            onClick = {
+                                onCreate(newGoal.trim())
+                                newGoal = ""
+                            },
+                            shape = RoundedCornerShape(10.dp)
+                        ) { Text("Create") }
+                        OutlinedButton(onClick = onRefresh, shape = RoundedCornerShape(10.dp)) { Text("Refresh") }
+                    }
+                }
+            }
+        }
+        if (missions.isEmpty()) {
+            item {
+                Text(
+                    if (online) "No durable SQLite missions recorded yet. Create one above."
+                    else "Connect laptop bridge via ADB reverse to view and create persistent missions.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 13.sp
+                )
+            }
+        } else {
+            items(missions, key = { it.id }) { m ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(m.id, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                            Text(m.state.uppercase(), fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary)
+                        }
+                        Text(m.objective, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                        if (m.checkpointNote.isNotEmpty()) {
+                            Text("Checkpoint: ${m.checkpointNote}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KnowledgeScreen(
+    hw: MobileHardwareSnapshot,
+    topology: CpuTopology,
+    geminiProbe: GeminiNanoProbeResult?,
+    qwenHealth: QwenLocalHealth,
+    scopedModels: List<GgufInspection>,
+    lastPerfSummary: String,
+    nanoConfig: NanoLabConfig,
+    nanoProfiles: List<NanoCandidate>,
+    laptopOnline: Boolean,
+    onRefreshGemini: () -> Unit,
+    onUpdateConfig: (NanoLabConfig) -> Unit
+) {
+    val adapters = remember(hw, topology, qwenHealth.online, geminiProbe?.statusLabel, laptopOnline) {
+        NanoFusionEngine.buildAdapterMatrix(
+            hw = hw,
+            topology = topology,
+            qwenLocalOnline = qwenHealth.online,
+            geminiAvailable = geminiProbe?.statusLabel == "AVAILABLE",
+            laptopOnline = laptopOnline
+        )
+    }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("Nano Fusion IV — Live Hardware Probe", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    Text(
+                        "${hw.deviceName} · ${hw.soc}",
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        "Topology: ${topology.summary}",
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        "ISA: ${hw.isaHighlights.joinToString(" ").ifEmpty { "arm64" }}",
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        "Vulkan ${hw.vulkanVersion} (compute=${hw.vulkanCompute}) · ${hw.displayRefreshHz} Hz · AICore=${if (hw.aiCoreInstalled) "yes" else "no"}",
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        "RAM ${hw.memAvailableMib}/${hw.memTotalMib} MiB (${hw.memoryPressure}) · Free ${hw.storageFreeGib} GiB",
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = if (hw.memoryPressure == "Normal") MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFFFBBF24)
+                    )
+                    Text(
+                        "Batt ${hw.batteryPct}%${if (hw.isCharging) "+" else ""} · ${hw.thermalStatus} · Headroom ${hw.thermalHeadroom?.let { String.format(java.util.Locale.US, "%.2f", it) } ?: "n/a"} · 0.5B fit=${hw.canFitModelMb(397)}",
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        "Last Run: $lastPerfSummary",
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+            }
+        }
+
+        item {
+            val jniReady = LlamaNativeEngine.librariesLoaded
+            var resident by remember(lastPerfSummary) { mutableStateOf(LlamaNativeEngine.isLoaded()) }
+            var loadBusy by remember { mutableStateOf(false) }
+            val scope = rememberCoroutineScope()
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, (if (resident || jniReady || qwenHealth.online) Color(0xFF34D399) else MaterialTheme.colorScheme.outline).copy(alpha = 0.55f)),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Qwen2.5 0.5B Local (llama.cpp)", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp)
+                        Text(
+                            when {
+                                resident -> "LOADED (JNI)"
+                                jniReady -> "JNI READY"
+                                qwenHealth.online -> "LIVE (LOOPBACK)"
+                                else -> "OFFLINE"
+                            },
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = if (resident || jniReady || qwenHealth.online) Color(0xFF34D399) else Color(0xFFFBBF24)
+                        )
+                    }
+                    Text(
+                        when {
+                            resident -> "In-process ARM64 JNI active (auto ${topology.recommendedThreads}t, Vulkan quarantined)"
+                            jniReady -> "Self-contained ARM64 JNI bundled — zero ADB or llama-server required"
+                            qwenHealth.online -> "model=${qwenHealth.model} · ChatML SSE (127.0.0.1:8080)"
+                            else -> qwenHealth.note
+                        },
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (jniReady) {
+                        val modelFile = scopedModels.firstOrNull { it.validHeader }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Residency: ${if (loadBusy) "LOADING…" else if (resident) "LOADED" else "UNLOADED"}",
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = if (resident) Color(0xFF34D399) else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(
+                                    enabled = !resident && !loadBusy && modelFile != null,
+                                    onClick = {
+                                        if (modelFile != null) {
+                                            loadBusy = true
+                                            scope.launch {
+                                                val ok = LlamaNativeEngine.loadModel(
+                                                    path = modelFile.absolutePath,
+                                                    nCtx = nanoConfig.contextLength,
+                                                    nThreads = AdaptiveCpuScheduler.selectThreads(
+                                                        topology = topology,
+                                                        manualOverride = nanoConfig.cpuThreads,
+                                                        thermalStatus = hw.thermalStatus,
+                                                        batteryPct = hw.batteryPct,
+                                                        isCharging = hw.isCharging,
+                                                        profile = nanoConfig.profile
+                                                    ),
+                                                    nGpuLayers = 0
+                                                )
+                                                resident = ok && LlamaNativeEngine.isLoaded()
+                                                loadBusy = false
+                                            }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                                ) { Text("Load", fontSize = 11.sp) }
+                                OutlinedButton(
+                                    enabled = resident && !loadBusy,
+                                    onClick = {
+                                        LlamaNativeEngine.unload()
+                                        resident = LlamaNativeEngine.isLoaded()
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                                ) { Text("Unload", fontSize = 11.sp) }
+                            }
+                        }
+                    }
+                    if (scopedModels.isEmpty()) {
+                        Text(
+                            "App-scoped models/ empty (import GGUF into Android/data/.../files/models/)",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        scopedModels.forEach { g ->
+                            Text(
+                                "GGUF: ${g.fileName} (${g.sizeBytes / (1024 * 1024)} MiB) · ${g.reason} · est=${g.estimatedRamMib} MiB",
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = if (g.validHeader) Color(0xFF34D399) else Color(0xFFF87171)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Gemini Nano (ML Kit GenAI 1.0.0)", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp)
+                        Text(
+                            geminiProbe?.statusLabel ?: "PROBING…",
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = if (geminiProbe?.statusLabel == "AVAILABLE") Color(0xFF34D399) else Color(0xFFFBBF24)
+                        )
+                    }
+                    if (geminiProbe != null) {
+                        if (geminiProbe.error != null) {
+                            Text(geminiProbe.error, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = Color(0xFFF87171))
+                        } else {
+                            Text(
+                                "model=${geminiProbe.baseModelName} · tokLimit=${geminiProbe.tokenLimit} · cache=${geminiProbe.cachingAvailable} · sysPrompt=${geminiProbe.systemPromptAvailable}",
+                                fontSize = 11.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                "structOut=${geminiProbe.structuredOutputAvailable} · thinking=${geminiProbe.thinkingModeAvailable} · AICore system-managed",
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    OutlinedButton(onClick = onRefreshGemini, shape = RoundedCornerShape(10.dp)) {
+                        Text("Re-probe AICore")
+                    }
+                }
+            }
+        }
+
+        item {
+            Text("Inference Backend Capability Matrix (7 Adapters)", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+        }
+        items(adapters, key = { it.id }) { a ->
+            val badgeColor = when (a.status) {
+                AdapterStatus.LIVE -> Color(0xFF34D399)
+                AdapterStatus.AICORE_READY -> MaterialTheme.colorScheme.primary
+                AdapterStatus.UNBUILT -> Color(0xFFF97316)
+                AdapterStatus.PENDING_APPROVAL -> Color(0xFFFBBF24)
+                AdapterStatus.UNSUPPORTED -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(a.name, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                        Text(a.status.label, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = badgeColor)
+                    }
+                    Text("${a.hardwareClass} · direct=${a.supportsDirectControl}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(a.detail, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Customizable Compute Laboratory", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    Text("Execution Profile (${nanoConfig.profile})", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(NanoFusionEngine.executionProfiles) { p ->
+                            FilterChip(
+                                selected = nanoConfig.profile == p,
+                                onClick = { onUpdateConfig(nanoConfig.copy(profile = p)) },
+                                label = { Text(p, fontSize = 11.5.sp) }
+                            )
+                        }
+                    }
+                    Text("CPU Threads (auto=${topology.recommendedThreads}t): ${nanoConfig.cpuThreads} / ${hw.cpuCores}", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                    Slider(
+                        value = nanoConfig.cpuThreads.toFloat(),
+                        onValueChange = { onUpdateConfig(nanoConfig.copy(cpuThreads = it.toInt().coerceIn(1, hw.cpuCores.coerceAtLeast(1)))) },
+                        valueRange = 1f..hw.cpuCores.coerceAtLeast(1).toFloat(),
+                        steps = (hw.cpuCores - 2).coerceAtLeast(0)
+                    )
+                    val vkReady = LlamaNativeEngine.vulkanLoaded && hw.vulkanCompute
+                    Text(
+                        if (vkReady) "GPU Layer Offload (Vulkan): ${nanoConfig.gpuLayers} / 28"
+                        else "GPU Layer Offload: 0 (PowerVR createComputePipeline ErrorUnknown — CPU fallback)",
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = if (vkReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Slider(
+                        value = nanoConfig.gpuLayers.toFloat(),
+                        onValueChange = { onUpdateConfig(nanoConfig.copy(gpuLayers = it.toInt().coerceIn(0, 28))) },
+                        enabled = vkReady,
+                        valueRange = 0f..28f
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(512, 1024, 2048, 4096).forEach { ctxLen ->
+                            FilterChip(
+                                selected = nanoConfig.contextLength == ctxLen,
+                                onClick = { onUpdateConfig(nanoConfig.copy(contextLength = ctxLen)) },
+                                label = { Text(if (ctxLen < 1024) "$ctxLen" else "${ctxLen / 1024}K") }
+                            )
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Thermal Auto-Throttle", fontSize = 13.sp)
+                        Switch(
+                            checked = nanoConfig.thermalAutoThrottle,
+                            onCheckedChange = { onUpdateConfig(nanoConfig.copy(thermalAutoThrottle = it)) }
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Text("Mobile Model Library (Not Bundled)", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+        }
+        items(nanoProfiles, key = { it.id }) { c ->
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(c.id, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, fontSize = 13.5.sp)
+                        Text("${c.sizeMb} MB · ${c.runtime}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            c.status.replace('_', ' '),
+                            Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            fontSize = 10.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoreScreen(
+    guardian: GuardianSnapshot?,
+    health: LaptopHealth,
+    pairingToken: String,
+    darkMode: Boolean,
+    dynamicColor: Boolean,
+    onSaveToken: (String) -> Unit,
+    onToggleDark: (Boolean) -> Unit,
+    onToggleDynamic: (Boolean) -> Unit
+) {
+    var tokenInput by remember(pairingToken) { mutableStateOf(pairingToken) }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Secure Pairing (Android Keystore AES-GCM)", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text(
+                        "Endpoint locked to 127.0.0.1:8787 (ADB reverse). Token is encrypted with Android Keystore.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = tokenInput,
+                        onValueChange = { tokenInput = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Bearer Pairing Token") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    Button(onClick = { onSaveToken(tokenInput) }, shape = RoundedCornerShape(10.dp)) {
+                        Text("Save Encrypted & Connect")
+                    }
+                }
+            }
+        }
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Appearance (Material You)", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Dark Theme", fontSize = 13.5.sp)
+                        Switch(checked = darkMode, onCheckedChange = onToggleDark)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Wallpaper Dynamic Color", fontSize = 13.5.sp)
+                        Switch(checked = dynamicColor, onCheckedChange = onToggleDynamic)
+                    }
+                }
+            }
+        }
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Guardian & Security Boundary", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text("Strict OS Sandbox: Disabled (honest)", fontSize = 12.sp, color = Color(0xFFFBBF24))
+                    Text("Cleartext Network: Loopback-only (127.0.0.1)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Backup Allowed: false", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Bridge Status: ${if (health.online) "Online" else "Offline"}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val ctx = LocalContext.current
+                    val isDefaultAssistant = remember {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            runCatching {
+                                val rm = ctx.getSystemService(android.app.role.RoleManager::class.java)
+                                rm?.isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT) == true
+                            }.getOrDefault(false)
+                        } else false
+                    }
+                    val bioAvailable = remember { BiometricAuthHelper.canAuthenticate(ctx) }
+                    Text(
+                        "BiometricPrompt Ready: ${if (bioAvailable) "Yes (Strong/Credential)" else "Unavailable"}",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        "Default Assistant Role: ${if (isDefaultAssistant) "Held" else "Not held (optional)"}",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    ctx.startActivity(
+                                        Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS)
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp)
+                        ) { Text("Assistant Settings", fontSize = 11.5.sp) }
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    ctx.startActivity(
+                                        Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp)
+                        ) { Text("Notifications", fontSize = 11.5.sp) }
+                    }
+                    if (guardian != null) {
+                        Text(
+                            "Swap: ${guardian.swapUsedMib} MiB · Btrfs errs: ${guardian.btrfsCorruptionErrs} · Warnings: ${guardian.warnings.size}",
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
