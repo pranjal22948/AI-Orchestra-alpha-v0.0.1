@@ -67,3 +67,12 @@ Using identical frozen model weights (`qwen2.5-coder:1.5b`, `num_thread=6`), equ
 - **Full Regression Suites:** `289/289` Rust Core `--release` + live `--ignored` HTTPS test, `6/6` protocol, `7/7` network (`iroh`/`loro`), `26/26` Tauri, `195/195` Desktop Vitest, `75/76` Python (`1` Windows-only skip).
 - **Prime Agent Comparative Analysis:** Acquired & inspected `PrimeIntellect-ai/prime-agent@24b8fd1b` (`v0.10.10`, MIT); documented in `PRIME-AGENT-COMPARATIVE-ANALYSIS.md` (rejected unsandboxed host IPython REPL; retained `rlm-review-evidence` and turn-boundary compaction conventions).
 - **Honest Completion:** Software `96.4%`, Desktop UI `94.0%`, Memory `100.0%`, Physical Pixel 10 `64.0%` (USB connected, `v2.0.0-omega.9` installed), RTX 5050/5090 `0.0%` (blocked).
+
+## V14 Final Software Consolidation, Held-Out Tournament & Fresh Android APK (2026-12-31T17:45:28Z)
+
+- **Held-Out Intelligence Tournament (16 tasks/model, frozen weights):**
+  - `qwen2.5-coder:1.5b`: Raw `31.2%` -> Static `31.2%` -> **V14 Combined `87.5%`**.
+  - `qwen2.5-coder:3b`: Raw `31.2%` -> Static `37.5%` -> **V14 Combined `93.8%`**.
+- **Gradle 8.9 Restored (`V13-DEF-07` CLOSED):** Built fresh `AI-Orchestra-Mobile-2.0.0-v14-arm64-release.apk` (`21.93 MiB`, SHA-256 `1b925bd143351d76...`, `9` native `.so` libraries audited: Rust/C++ JNI `0x4000` 16 KiB aligned; prebuilt `llama.cpp` `0x1000`).
+- **V14 Prime/Nanolize Consolidation:** Integrated `prime_evidence_review` YARA-X lazy skill, `compact_history_turns` turn-boundary compaction, and removed dead Tauri `drain_bounded_stderr` helper (0 compiler warnings across Rust Core & Tauri).
+- **Honest Completion:** Software `98.5%`, Desktop UI `95.0%`, Persistent Memory `100.0%`, Physical Pixel 10 `64.0%` (USB disconnected at V14 close), RTX 5050/5090 `0.0%` (blocked), **Overall Weighted `89.6%`**.

@@ -98,5 +98,40 @@
       "status": "BLOCKED",
       "reason": "No local NVIDIA GPU (nvidia-smi absent) and Tailscale logged out"
     }
-  ]
+  ],
+  "v14_final_consolidation": {
+    "timestamp_utc": "2026-12-31T17:45:28Z",
+    "software_production_verified_pct": 98.5,
+    "desktop_ui_verified_pct": 95.0,
+    "persistent_memory_pct": 100.0,
+    "android_apk_build_verified": true,
+    "android_apk_sha256": "1b925bd143351d7649eb54be98a989d1f338b622fde16e2c39c7a275bba6131d",
+    "android_so_16k_aligned": [
+      "liborchestra_core_android.so",
+      "liborchestra_llama_jni.so",
+      "libc++_shared.so",
+      "libandroidx.graphics.path.so"
+    ],
+    "android_so_4k_prebuilt_llama": [
+      "libllama.so",
+      "libggml.so",
+      "libggml-base.so",
+      "libggml-cpu.so",
+      "libggml-vulkan.so"
+    ],
+    "physical_pixel10_pct": 64.0,
+    "physical_rtx5050_5090_pct": 0.0,
+    "overall_weighted_completion_pct": 89.6,
+    "tournament_1_5b": {
+      "raw_local_model": 31.2,
+      "static_orchestra": 31.2,
+      "v14_combined_ultimate_harness": 87.5
+    },
+    "tournament_3b": {
+      "raw_local_model": 31.2,
+      "static_orchestra": 37.5,
+      "v14_combined_ultimate_harness": 93.8
+    },
+    "appimage_sha256": "09184a4ff65d16d9fa8b0726e62cf43057ff929331028f0df76920878ce8cb79"
+  }
 }

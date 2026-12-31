@@ -640,6 +640,35 @@ fn format_web_research_answer(
     lines.join("\n")
 }
 
+/// Prime-inspired turn-boundary history compaction: keeps the most recent 6 turns verbatim
+/// and summarizes older turns into a single bounded digest line so long conversations never overflow context.
+pub fn compact_history_turns(history: &[ChatHistoryTurn]) -> Vec<ChatHistoryTurn> {
+    if history.len() <= 6 {
+        return history.to_vec();
+    }
+    let split = history.len() - 6;
+    let older = &history[..split];
+    let digest: String = older
+        .iter()
+        .map(|t| {
+            let preview: String = t.content.trim().chars().take(60).collect();
+            format!("[{}] {}", t.role, preview.replace('\n', " "))
+        })
+        .collect::<Vec<_>>()
+        .join(" | ");
+    let mut compacted = Vec::with_capacity(7);
+    compacted.push(ChatHistoryTurn {
+        role: "system".into(),
+        content: format!(
+            "Compacted earlier history ({} turns, preview only): {}",
+            older.len(),
+            digest.chars().take(420).collect::<String>()
+        ),
+    });
+    compacted.extend_from_slice(&history[split..]);
+    compacted
+}
+
 /// Executes a full production chat turn through Governor, Intent Router, Nexus, Web Intelligence,
 /// Persistent Orchestra Wiki Memory, Bounded Local LLM, and Requirement Verification.
 pub fn execute_chat_turn(state_dir: &Path, req: &ChatTurnRequest) -> Result<ChatTurnResponse, String> {

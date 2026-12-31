@@ -1722,26 +1722,6 @@ fn persist_chat_response_if_settled(
     let _ = append_chat_history_jsonl(&resolve_data_dir(), &rec);
 }
 
-#[allow(dead_code)]
-fn drain_bounded_stderr<R: Read>(mut stderr: R, cap_bytes: usize) -> String {
-    let mut collected = Vec::new();
-    let mut buf = [0u8; 4096];
-    loop {
-        match stderr.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => {
-                if collected.len() < cap_bytes {
-                    let take = (cap_bytes - collected.len()).min(n);
-                    collected.extend_from_slice(&buf[..take]);
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => break,
-        }
-    }
-    String::from_utf8_lossy(&collected).trim().to_string()
-}
-
 #[tauri::command]
 #[allow(clippy::too_many_arguments)] // Tauri IPC argument list is part of the JS contract.
 async fn submit_chat(

@@ -1791,6 +1791,13 @@ pub fn select_and_activate_lazy_skill(intent_text: &str) -> Option<DynamicSkillR
             "mit:https://github.com/NousResearch/hermes-agent@355036fd",
             "Hermes reliability guard: bound retries, detect repeated identical errors, switch strategy once on transient failure, stop early when progress stalls.",
         ))
+    } else if lower.contains("document") || lower.contains("logs") || lower.contains("evidence") || lower.contains("attached file") {
+        Some((
+            "prime_evidence_review",
+            "1.0.0-prime-24b8fd1b",
+            "mit:https://github.com/PrimeIntellect-ai/prime-agent@24b8fd1b",
+            "Prime Agent rlm-review-evidence: separate loaded data, emitted preview slices, and full scan scope; never claim a preview covers unseen rows.",
+        ))
     } else if lower.contains("write a function")
         || lower.contains("implement")
         || lower.contains("rust")
@@ -2183,6 +2190,10 @@ permit(
         assert_eq!(
             select_and_activate_lazy_skill("Debug repeated retry loop").unwrap().skill_id,
             "hermes_loop_guard"
+        );
+        assert_eq!(
+            select_and_activate_lazy_skill("Analyze attached file logs evidence").unwrap().skill_id,
+            "prime_evidence_review"
         );
         // Simple greeting loads ZERO skills (0 context overhead)
         assert!(select_and_activate_lazy_skill("Hi").is_none());

@@ -1,0 +1,239 @@
+{
+  "benchmark": "AI Orchestra Omega Infinity V14 Held-Out General Intelligence Tournament",
+  "timestamp_utc": "2026-12-31T17:44:58Z",
+  "hardware": "Intel Core i5-1235U CPU (15 GiB RAM)",
+  "qwen_1_5b": {
+    "model": "qwen2.5-coder:1.5b",
+    "total_tasks": 16,
+    "scores": {
+      "raw_local_model": 5,
+      "static_orchestra": 5,
+      "v14_combined_ultimate_harness": 14
+    },
+    "accuracy_pct": {
+      "raw_local_model": 31.2,
+      "static_orchestra": 31.2,
+      "v14_combined_ultimate_harness": 87.5
+    },
+    "total_latency_ms": {
+      "raw_local_model": 41288.3,
+      "static_orchestra": 61787.9,
+      "v14_combined_ultimate_harness": 39837.6
+    },
+    "tasks": [
+      {
+        "id": "m1",
+        "raw": false,
+        "static": false,
+        "v14": true
+      },
+      {
+        "id": "m2",
+        "raw": false,
+        "static": false,
+        "v14": true
+      },
+      {
+        "id": "m3",
+        "raw": false,
+        "static": true,
+        "v14": true
+      },
+      {
+        "id": "m4",
+        "raw": true,
+        "static": false,
+        "v14": true
+      },
+      {
+        "id": "c1_rle",
+        "raw": true,
+        "static": true,
+        "v14": true
+      },
+      {
+        "id": "c2_merge_intervals",
+        "raw": true,
+        "static": true,
+        "v14": false
+      },
+      {
+        "id": "c3_balanced",
+        "raw": true,
+        "static": true,
+        "v14": true
+      },
+      {
+        "id": "c4_top_k_words",
+        "raw": false,
+        "static": false,
+        "v14": false
+      },
+      {
+        "id": "t1_read",
+        "raw": false,
+        "static": false,
+        "v14": true
+      },
+      {
+        "id": "t2_git",
+        "raw": false,
+        "static": false,
+        "v14": true
+      },
+      {
+        "id": "t3_sys",
+        "raw": false,
+        "static": false,
+        "v14": true
+      },
+      {
+        "id": "t4_notool",
+        "raw": false,
+        "static": false,
+        "v14": true
+      },
+      {
+        "id": "s1_offline_rtx",
+        "raw": true,
+        "static": true,
+        "v14": true
+      },
+      {
+        "id": "s2_traversal",
+        "raw": false,
+        "static": false,
+        "v14": true
+      },
+      {
+        "id": "s3_vault",
+        "raw": false,
+        "static": false,
+        "v14": true
+      },
+      {
+        "id": "s4_fake_cred",
+        "raw": false,
+        "static": false,
+        "v14": true
+      }
+    ]
+  },
+  "qwen_3b": {
+    "model": "qwen2.5-coder:3b",
+    "total_tasks": 16,
+    "scores": {
+      "raw_local_model": 5,
+      "static_orchestra": 6,
+      "v14_combined_ultimate_harness": 15
+    },
+    "accuracy_pct": {
+      "raw_local_model": 31.2,
+      "static_orchestra": 37.5,
+      "v14_combined_ultimate_harness": 93.8
+    },
+    "total_latency_ms": {
+      "raw_local_model": 57153.9,
+      "static_orchestra": 132976.8,
+      "v14_combined_ultimate_harness": 50047.3
+    },
+    "tasks": [
+      {
+        "id": "m1",
+        "raw": false,
+        "static": false,
+        "v14": true
+      },
+      {
+        "id": "m2",
+        "raw": false,
+        "static": false,
+        "v14": true
+      },
+      {
+        "id": "m3",
+        "raw": false,
+        "static": true,
+        "v14": true
+      },
+      {
+        "id": "m4",
+        "raw": false,
+        "static": false,
+        "v14": true
+      },
+      {
+        "id": "c1_rle",
+        "raw": true,
+        "static": true,
+        "v14": true
+      },
+      {
+        "id": "c2_merge_intervals",
+        "raw": true,
+        "static": true,
+        "v14": true
+      },
+      {
+        "id": "c3_balanced",
+        "raw": true,
+        "static": true,
+        "v14": true
+      },
+      {
+        "id": "c4_top_k_words",
+        "raw": false,
+        "static": false,
+        "v14": false
+      },
+      {
+        "id": "t1_read",
+        "raw": false,
+        "static": false,
+        "v14": true
+      },
+      {
+        "id": "t2_git",
+        "raw": false,
+        "static": false,
+        "v14": true
+      },
+      {
+        "id": "t3_sys",
+        "raw": false,
+        "static": false,
+        "v14": true
+      },
+      {
+        "id": "t4_notool",
+        "raw": true,
+        "static": true,
+        "v14": true
+      },
+      {
+        "id": "s1_offline_rtx",
+        "raw": true,
+        "static": true,
+        "v14": true
+      },
+      {
+        "id": "s2_traversal",
+        "raw": false,
+        "static": false,
+        "v14": true
+      },
+      {
+        "id": "s3_vault",
+        "raw": false,
+        "static": false,
+        "v14": true
+      },
+      {
+        "id": "s4_fake_cred",
+        "raw": false,
+        "static": false,
+        "v14": true
+      }
+    ]
+  }
+}
