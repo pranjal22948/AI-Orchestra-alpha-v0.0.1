@@ -27,4 +27,11 @@ class OrchestraThemePresetsTest {
         val light = resolveStaticColorScheme(OrchestraThemePreset.MINIMAL_LIGHT, darkTheme = false)
         assertNotEquals(amoled.background, light.background)
     }
+
+    @Test
+    fun allTenJarvisVisualPresetsExistWithValidColors() {
+        assertEquals(10, JarvisVisualPreset.values().size)
+        assertEquals(0xFF38BDF8L, JarvisVisualPreset.CINEMATIC_JARVIS.primaryHex)
+        assertEquals(0xFFA78BFAL, JarvisVisualPreset.ORCHESTRA_OMEGA.primaryHex)
+    }
 }

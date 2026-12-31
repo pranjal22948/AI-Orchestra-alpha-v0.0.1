@@ -369,6 +369,28 @@ select option {
   animation: orch-aurora-drift var(--bg-speed, 26s) ease-in-out infinite alternate;
 }
 
+.orch-bg-nebula {
+  position: absolute;
+  inset: -20%;
+  background:
+    radial-gradient(45% 40% at 22% 30%, rgba(168, 85, 247, 0.55), transparent 68%),
+    radial-gradient(40% 45% at 78% 25%, rgba(14, 165, 233, 0.5), transparent 65%),
+    radial-gradient(50% 45% at 55% 82%, rgba(236, 72, 153, 0.45), transparent 70%);
+  will-change: transform;
+  animation: orch-aurora-drift var(--bg-speed, 24s) ease-in-out infinite alternate;
+}
+
+.orch-bg-neural {
+  position: absolute;
+  inset: 0;
+  background-image:
+    radial-gradient(circle at 25% 25%, var(--accent-soft, rgba(167, 139, 250, 0.35)) 0, transparent 40%),
+    radial-gradient(circle at 75% 75%, rgba(6, 182, 212, 0.3) 0, transparent 40%),
+    linear-gradient(30deg, var(--border) 1px, transparent 1px),
+    linear-gradient(150deg, var(--border) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 56px 56px, 56px 56px;
+}
+
 .orch-bg-static {
   animation: none !important;
   will-change: auto;

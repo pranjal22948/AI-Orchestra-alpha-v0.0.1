@@ -25,6 +25,8 @@ export type BackgroundMode =
   | 'aurora'
   | 'liquid'
   | 'mesh'
+  | 'nebula'
+  | 'neural'
   | 'orbs'
   | 'starfield'
   | 'particles'
@@ -446,9 +448,9 @@ export const DEFAULT_APPEARANCE: AppearanceConfig = {
   backgroundMode: 'aurora',
   backgroundImageUrl: '',
   bgBrightness: 1.0,
-  bgSaturation: 1.05,
+  bgSaturation: 1.08,
   bgBlur: 0,
-  bgOpacity: 0.45,
+  bgOpacity: 0.65,
   bgSpeed: 1.0,
   cursorParallax: true,
   gradientAngle: 135,

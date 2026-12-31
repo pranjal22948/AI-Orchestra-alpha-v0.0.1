@@ -138,7 +138,7 @@
       </div>
       <span class="font-semibold tracking-tight text-[14px] whitespace-nowrap">AI Orchestra</span>
       <span class="text-[11px] px-1.5 py-0.5 rounded bg-[var(--elevated)] border border-[var(--border)] text-[var(--text-muted)] mono whitespace-nowrap">
-        Omega V17.2
+        Omega V17.3
       </span>
       <div class="hidden sm:flex items-center rounded-lg border border-[var(--border)] bg-[var(--surface)] p-0.5 text-[11px]" role="group" aria-label="Interface mode">
         {#each [['simple', 'Simple'], ['professional', 'Pro'], ['engineering', 'Eng']] as [modeId, modeLabel]}
@@ -273,7 +273,7 @@
       {/each}
     </nav>
 
-    <main class="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-[var(--bg)]">
+    <main class="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-transparent">
       {#key appStore.workspace}
         <div class="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden motion-workspace">
           {#if appStore.workspace === 'chat'}

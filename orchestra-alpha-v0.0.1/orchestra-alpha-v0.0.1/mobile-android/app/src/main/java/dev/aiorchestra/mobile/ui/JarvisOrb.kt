@@ -27,7 +27,23 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * State- & real-amplitude-driven JARVIS intelligence orb (Project JARVIS Infinity Wave 4).
+ * V17.3 Cinematic JARVIS Visual Personalities (Android Compose).
+ */
+enum class JarvisVisualPreset(val primaryHex: Long, val secondaryHex: Long) {
+    CINEMATIC_JARVIS(0xFF38BDF8, 0xFFFBBF24),
+    HOLOGRAPHIC_CORE(0xFF22D3EE, 0xFF818CF8),
+    LIQUID_INTELLIGENCE(0xFFC084FC, 0xFFF472B6),
+    NEURAL_SPHERE(0xFF34D399, 0xFF06B6D4),
+    AURORA_ORB(0xFF2DD4BF, 0xFF60A5FA),
+    QUANTUM_RINGS(0xFF818CF8, 0xFF38BDF8),
+    MINIMAL_VOICE(0xFFE2E8F0, 0xFF94A3B8),
+    MIDNIGHT_AMOLED(0xFFC084FC, 0xFF4ADE80),
+    COSMIC_INTELLIGENCE(0xFFF43F5E, 0xFF6366F1),
+    ORCHESTRA_OMEGA(0xFFA78BFA, 0xFF06B6D4)
+}
+
+/**
+ * State- & real-amplitude-driven JARVIS intelligence orb (Project JARVIS Infinity Wave 4 / V17.3).
  * Reacts directly to actual microphone RMS amplitude when listening; respects reducedMotion.
  */
 @Composable
@@ -36,9 +52,10 @@ fun JarvisOrb(
     rmsLevel: Float,
     reducedMotion: Boolean,
     size: Dp = 184.dp,
+    preset: JarvisVisualPreset = JarvisVisualPreset.CINEMATIC_JARVIS,
     modifier: Modifier = Modifier
 ) {
-    val primary = MaterialTheme.colorScheme.primary
+    val primary = Color(preset.primaryHex)
     val targetAccent = when (state) {
         JarvisVoiceState.LISTENING -> Color(0xFF34D399)
         JarvisVoiceState.TRANSCRIBING -> Color(0xFF38BDF8)

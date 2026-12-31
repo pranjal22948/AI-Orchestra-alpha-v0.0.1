@@ -8,8 +8,7 @@
 
   const cfg = $derived(appearanceStore.config);
   const isCanvasMode = $derived(
-    (cfg.backgroundMode === 'starfield' || cfg.backgroundMode === 'particles') &&
-      cfg.quality !== 'eco'
+    cfg.backgroundMode === 'starfield' || cfg.backgroundMode === 'particles'
   );
 
   onMount(() => {
@@ -25,67 +24,95 @@
       parallaxY = Number((ny * -14).toFixed(1));
     };
     window.addEventListener('pointermove', onMove, { passive: true });
+    return () => window.removeEventListener('pointermove', onMove);
+  });
+
+  // Reactive Svelte 5 $effect: starts & cleans up Canvas2D whenever starfield or particles mounts!
+  $effect(() => {
+    const canvas = canvasEl;
+    const mode = cfg.backgroundMode;
+    const quality = cfg.quality;
+    if (!canvas || !isCanvasMode) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
     let raf = 0;
     let running = true;
 
-    const startCanvas = () => {
-      const canvas = canvasEl;
-      if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-
-      const resize = () => {
-        canvas.width = window.innerWidth;
-        canvas.height = window.innerHeight;
-      };
-      resize();
-      window.addEventListener('resize', resize);
-
-      const count = cfg.quality === 'ultra' ? 48 : 28;
-      const pts = Array.from({ length: count }, () => ({
-        x: Math.random() * canvas.width,
-        y: Math.random() * canvas.height,
-        vx: (Math.random() - 0.5) * 0.35,
-        vy: (Math.random() - 0.5) * 0.35,
-        r: Math.random() * 1.8 + 0.6
-      }));
-
-      const draw = () => {
-        if (!running) return;
-        const reduced =
-          typeof window !== 'undefined' &&
-          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        if (document.hidden || reduced || !isCanvasMode) {
-          raf = requestAnimationFrame(draw);
-          return;
-        }
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        const speed = Math.max(0.2, cfg.bgSpeed);
-        ctx.fillStyle = getComputedStyle(document.documentElement)
-          .getPropertyValue('--accent')
-          .trim() || '#a78bfa';
-        for (const p of pts) {
-          p.x = (p.x + p.vx * speed + canvas.width) % canvas.width;
-          p.y = (p.y + p.vy * speed + canvas.height) % canvas.height;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        raf = requestAnimationFrame(draw);
-      };
-      raf = requestAnimationFrame(draw);
-
-      return () => {
-        window.removeEventListener('resize', resize);
-      };
+    const resize = () => {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
     };
+    resize();
+    window.addEventListener('resize', resize);
 
-    const cleanup = startCanvas();
+    const count = mode === 'starfield' ? (quality === 'ultra' ? 110 : 75) : quality === 'ultra' ? 54 : 36;
+    const pts = Array.from({ length: count }, (_, i) => ({
+      x: ((i * 197.3) % 1) * canvas.width + Math.random() * 40,
+      y: ((i * 311.7) % 1) * canvas.height + Math.random() * 40,
+      vx: mode === 'starfield' ? (Math.random() - 0.5) * 0.15 : (Math.random() - 0.5) * 0.6,
+      vy: mode === 'starfield' ? 0.12 + Math.random() * 0.25 : (Math.random() - 0.5) * 0.6,
+      r: mode === 'starfield' ? Math.random() * 1.6 + 0.6 : Math.random() * 2.8 + 1.4
+    }));
+
+    const draw = () => {
+      if (!running) return;
+      const reduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (document.hidden) {
+        raf = requestAnimationFrame(draw);
+        return;
+      }
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const speed = reduced ? 0 : Math.max(0.2, cfg.bgSpeed);
+      const accent =
+        getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#a78bfa';
+
+      for (const p of pts) {
+        p.x = (p.x + p.vx * speed + canvas.width) % canvas.width;
+        p.y = (p.y + p.vy * speed + canvas.height) % canvas.height;
+      }
+
+      if (mode === 'particles') {
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 0.7;
+        for (let i = 0; i < pts.length; i++) {
+          for (let j = i + 1; j < pts.length; j++) {
+            const dx = pts[i].x - pts[j].x;
+            const dy = pts[i].y - pts[j].y;
+            if (dx * dx + dy * dy < 140 * 140) {
+              ctx.globalAlpha = 0.22;
+              ctx.beginPath();
+              ctx.moveTo(pts[i].x, pts[i].y);
+              ctx.lineTo(pts[j].x, pts[j].y);
+              ctx.stroke();
+            }
+          }
+        }
+        ctx.fillStyle = accent;
+        ctx.globalAlpha = 0.85;
+      } else {
+        ctx.fillStyle = '#e2e8f0';
+        ctx.globalAlpha = 0.9;
+      }
+
+      for (const p of pts) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      if (!reduced && quality !== 'eco') {
+        raf = requestAnimationFrame(draw);
+      }
+    };
+    draw();
+
     return () => {
       running = false;
-      window.removeEventListener('pointermove', onMove);
       if (raf) cancelAnimationFrame(raf);
-      cleanup?.();
+      window.removeEventListener('resize', resize);
     };
   });
 </script>
@@ -102,6 +129,10 @@
       <div class="orch-bg-liquid {cfg.quality === 'eco' ? 'orch-bg-static' : ''}"></div>
     {:else if cfg.backgroundMode === 'mesh'}
       <div class="orch-bg-mesh {cfg.quality === 'eco' ? 'orch-bg-static' : ''}"></div>
+    {:else if cfg.backgroundMode === 'nebula'}
+      <div class="orch-bg-nebula {cfg.quality === 'eco' ? 'orch-bg-static' : ''}"></div>
+    {:else if cfg.backgroundMode === 'neural'}
+      <div class="orch-bg-neural"></div>
     {:else if cfg.backgroundMode === 'orbs'}
       <div class="orch-bg-orbs {cfg.quality === 'eco' ? 'orch-bg-static' : ''}"></div>
     {:else if cfg.backgroundMode === 'waves'}
@@ -120,11 +151,7 @@
         style="background: linear-gradient({cfg.gradientAngle ?? 135}deg, {(cfg.gradientStops ?? []).map((s) => `${s.color} ${s.pos}%`).join(', ')});"
       ></div>
     {:else if cfg.backgroundMode === 'custom-image' && cfg.backgroundImageUrl}
-      <img
-        src={cfg.backgroundImageUrl}
-        alt=""
-        class="w-full h-full object-cover"
-      />
+      <img src={cfg.backgroundImageUrl} alt="" class="w-full h-full object-cover" />
     {:else if isCanvasMode}
       <canvas bind:this={canvasEl} class="w-full h-full block"></canvas>
     {/if}

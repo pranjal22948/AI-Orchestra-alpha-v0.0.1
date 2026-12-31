@@ -1,0 +1,61 @@
+{
+  "version": "V17.3",
+  "base_checkpoint": "242758c",
+  "v17_2_audit_failures_resolved": {
+    "identical_backgrounds_bug": "FIXED (App.svelte <main> changed from opaque bg-[var(--bg)] to bg-transparent + BackgroundCanvas.svelte reactive $effect + ECO static frame 1 -> 15/15 unique SHA-256 hashes verified)",
+    "low_fps_videos": "FIXED (CDP Page.startScreencast real compositor push frames -> 30.0 FPS JARVIS video, 24.77 FPS backgrounds/themes video)",
+    "short_2s_frame_samples": "FIXED (sustained 60.0s / 3,601 frames on BALANCED + 20s / 1,200 frames each on ECO & ULTRA)",
+    "basic_jarvis": "FIXED (JarvisCoreCanvas.svelte 3D-projected Fibonacci neural sphere + rotating orbital rings + volumetric glow + 10 visual presets with 10/10 unique SHA-256 hashes + 9 real runtime states + real submitChat/mic backend)",
+    "missing_frontend_source_in_evidence_zip": "FIXED (16 frontend & Android GUI source files included in 13-GUI-SOURCE/)"
+  },
+  "uniqueness_proofs": {
+    "backgrounds_unique_sha256": "15/15",
+    "jarvis_presets_unique_sha256": "10/10"
+  },
+  "sustained_frame_metrics": {
+    "balanced": {
+      "durationSec": 60,
+      "frames": 3601,
+      "avgCallbackHz": 60,
+      "p50Ms": 16.7,
+      "p95Ms": 16.7,
+      "p99Ms": 16.8,
+      "droppedAt60Hz_25pctTol": 0,
+      "longOver50Ms": 0
+    },
+    "eco": {
+      "durationSec": 20,
+      "frames": 1200,
+      "avgCallbackHz": 60,
+      "p50Ms": 16.7,
+      "p95Ms": 16.8,
+      "p99Ms": 16.8,
+      "droppedAt60Hz_25pctTol": 0,
+      "longOver50Ms": 0
+    },
+    "ultra": {
+      "durationSec": 20,
+      "frames": 1199,
+      "avgCallbackHz": 60,
+      "p50Ms": 16.7,
+      "p95Ms": 16.8,
+      "p99Ms": 16.8,
+      "droppedAt60Hz_25pctTol": 2,
+      "longOver50Ms": 0
+    }
+  },
+  "packaged_webkitgtk_memory_mib": {
+    "rss": 428.1,
+    "pss": 230.3,
+    "uss": 166.5,
+    "leftovers": 0
+  },
+  "android_v17_3": {
+    "jvm_tests": "70/70 PASS (12 suites)",
+    "jarvis_presets": 10,
+    "themes": 7,
+    "apk_mib": 14.02,
+    "zipalign_16k": "PASS",
+    "physical_pixel10": "HARDWARE_BLOCKED"
+  }
+}

@@ -15,6 +15,8 @@
     { id: 'aurora', label: 'Aurora' },
     { id: 'liquid', label: 'Liquid' },
     { id: 'mesh', label: 'Soft Mesh' },
+    { id: 'nebula', label: 'Cosmic Nebula' },
+    { id: 'neural', label: 'Neural Network' },
     { id: 'orbs', label: 'Glowing Orbs' },
     { id: 'starfield', label: 'Starfield' },
     { id: 'particles', label: 'Particles' },
