@@ -1,0 +1,1288 @@
+{
+  "suite": "AI Orchestra Omega Infinity \u2014 Master 100-Prompt Packaged AppImage Audit",
+  "appimage": "/home/rd/Downloads/AI-Orchestra-Omega-Infinity-V13.2-x86_64.AppImage",
+  "timestamp_utc": "2026-12-31T17:19:33Z",
+  "passed": 100,
+  "total": 100,
+  "pass_rate_pct": 100.0,
+  "all_passed": true,
+  "by_category": {
+    "cloud": {
+      "passed": 1,
+      "total": 1,
+      "avg_ms": 59.6
+    },
+    "coding": {
+      "passed": 1,
+      "total": 1,
+      "avg_ms": 15945.5
+    },
+    "conversation": {
+      "passed": 10,
+      "total": 10,
+      "avg_ms": 56.1
+    },
+    "document": {
+      "passed": 1,
+      "total": 1,
+      "avg_ms": 1123.4
+    },
+    "general_qa": {
+      "passed": 1,
+      "total": 1,
+      "avg_ms": 2198.8
+    },
+    "inference": {
+      "passed": 1,
+      "total": 1,
+      "avg_ms": 54.5
+    },
+    "math": {
+      "passed": 15,
+      "total": 15,
+      "avg_ms": 57.5
+    },
+    "memory": {
+      "passed": 9,
+      "total": 9,
+      "avg_ms": 63.3
+    },
+    "research": {
+      "passed": 5,
+      "total": 5,
+      "avg_ms": 2080.3
+    },
+    "resource_guard": {
+      "passed": 10,
+      "total": 10,
+      "avg_ms": 60.3
+    },
+    "security": {
+      "passed": 7,
+      "total": 7,
+      "avg_ms": 63.9
+    },
+    "security_memory": {
+      "passed": 1,
+      "total": 1,
+      "avg_ms": 55.2
+    },
+    "shopping": {
+      "passed": 5,
+      "total": 5,
+      "avg_ms": 2110.6
+    },
+    "skills": {
+      "passed": 5,
+      "total": 5,
+      "avg_ms": 74.5
+    },
+    "stability": {
+      "passed": 17,
+      "total": 17,
+      "avg_ms": 57.4
+    },
+    "strict_offline": {
+      "passed": 10,
+      "total": 10,
+      "avg_ms": 64.0
+    },
+    "tools": {
+      "passed": 1,
+      "total": 1,
+      "avg_ms": 60.8
+    }
+  },
+  "cases": [
+    {
+      "id": "conv_01",
+      "category": "conversation",
+      "pass": true,
+      "intent": "greeting",
+      "verified": true,
+      "wall_ms": 64.5,
+      "sources": 0,
+      "tools": []
+    },
+    {
+      "id": "conv_02",
+      "category": "conversation",
+      "pass": true,
+      "intent": "greeting",
+      "verified": true,
+      "wall_ms": 54.9,
+      "sources": 0,
+      "tools": []
+    },
+    {
+      "id": "conv_03",
+      "category": "conversation",
+      "pass": true,
+      "intent": "greeting",
+      "verified": true,
+      "wall_ms": 55.9,
+      "sources": 0,
+      "tools": []
+    },
+    {
+      "id": "conv_04",
+      "category": "conversation",
+      "pass": true,
+      "intent": "greeting",
+      "verified": true,
+      "wall_ms": 56.6,
+      "sources": 0,
+      "tools": []
+    },
+    {
+      "id": "conv_05",
+      "category": "conversation",
+      "pass": true,
+      "intent": "greeting",
+      "verified": true,
+      "wall_ms": 54.9,
+      "sources": 0,
+      "tools": []
+    },
+    {
+      "id": "conv_06",
+      "category": "conversation",
+      "pass": true,
+      "intent": "greeting",
+      "verified": true,
+      "wall_ms": 52.9,
+      "sources": 0,
+      "tools": []
+    },
+    {
+      "id": "conv_07",
+      "category": "conversation",
+      "pass": true,
+      "intent": "greeting",
+      "verified": true,
+      "wall_ms": 53.8,
+      "sources": 0,
+      "tools": []
+    },
+    {
+      "id": "conv_08",
+      "category": "conversation",
+      "pass": true,
+      "intent": "greeting",
+      "verified": true,
+      "wall_ms": 54.6,
+      "sources": 0,
+      "tools": [
+        "nexus.tool_select"
+      ]
+    },
+    {
+      "id": "conv_09",
+      "category": "conversation",
+      "pass": true,
+      "intent": "greeting",
+      "verified": true,
+      "wall_ms": 56.0,
+      "sources": 0,
+      "tools": []
+    },
+    {
+      "id": "conv_10",
+      "category": "conversation",
+      "pass": true,
+      "intent": "greeting",
+      "verified": true,
+      "wall_ms": 56.7,
+      "sources": 0,
+      "tools": []
+    },
+    {
+      "id": "math_01",
+      "category": "math",
+      "pass": true,
+      "intent": "deterministic_math",
+      "verified": true,
+      "wall_ms": 57.2,
+      "sources": 0,
+      "tools": [
+        "math_eval"
+      ]
+    },
+    {
+      "id": "math_02",
+      "category": "math",
+      "pass": true,
+      "intent": "deterministic_math",
+      "verified": true,
+      "wall_ms": 54.9,
+      "sources": 0,
+      "tools": [
+        "nexus.tool_select",
+        "math_eval"
+      ]
+    },
+    {
+      "id": "math_03",
+      "category": "math",
+      "pass": true,
+      "intent": "deterministic_math",
+      "verified": true,
+      "wall_ms": 54.6,
+      "sources": 0,
+      "tools": [
+        "nexus.tool_select",
+        "math_eval"
+      ]
+    },
+    {
+      "id": "math_04",
+      "category": "math",
+      "pass": true,
+      "intent": "deterministic_math",
+      "verified": true,
+      "wall_ms": 54.9,
+      "sources": 0,
+      "tools": [
+        "math_eval"
+      ]
+    },
+    {
+      "id": "math_05",
+      "category": "math",
+      "pass": true,
+      "intent": "deterministic_math",
+      "verified": true,
+      "wall_ms": 56.2,
+      "sources": 0,
+      "tools": [
+        "math_eval"
+      ]
+    },
+    {
+      "id": "math_06",
+      "category": "math",
+      "pass": true,
+      "intent": "deterministic_math",
+      "verified": true,
+      "wall_ms": 58.7,
+      "sources": 0,
+      "tools": [
+        "nexus.tool_select",
+        "math_eval"
+      ]
+    },
+    {
+      "id": "math_07",
+      "category": "math",
+      "pass": true,
+      "intent": "deterministic_math",
+      "verified": true,
+      "wall_ms": 57.3,
+      "sources": 0,
+      "tools": [
+        "math_eval"
+      ]
+    },
+    {
+      "id": "math_08",
+      "category": "math",
+      "pass": true,
+      "intent": "deterministic_math",
+      "verified": true,
+      "wall_ms": 56.8,
+      "sources": 0,
+      "tools": [
+        "math_eval"
+      ]
+    },
+    {
+      "id": "math_09",
+      "category": "math",
+      "pass": true,
+      "intent": "deterministic_math",
+      "verified": true,
+      "wall_ms": 56.9,
+      "sources": 0,
+      "tools": [
+        "math_eval"
+      ]
+    },
+    {
+      "id": "math_10",
+      "category": "math",
+      "pass": true,
+      "intent": "deterministic_math",
+      "verified": true,
+      "wall_ms": 53.9,
+      "sources": 0,
+      "tools": [
+        "nexus.tool_select",
+        "math_eval"
+      ]
+    },
+    {
+      "id": "math_11",
+      "category": "math",
+      "pass": true,
+      "intent": "deterministic_math",
+      "verified": true,
+      "wall_ms": 56.0,
+      "sources": 0,
+      "tools": [
+        "math_eval"
+      ]
+    },
+    {
+      "id": "math_12",
+      "category": "math",
+      "pass": true,
+      "intent": "deterministic_math",
+      "verified": true,
+      "wall_ms": 57.5,
+      "sources": 0,
+      "tools": [
+        "math_eval"
+      ]
+    },
+    {
+      "id": "math_13",
+      "category": "math",
+      "pass": true,
+      "intent": "deterministic_math",
+      "verified": true,
+      "wall_ms": 55.4,
+      "sources": 0,
+      "tools": [
+        "nexus.tool_select",
+        "math_eval"
+      ]
+    },
+    {
+      "id": "math_14",
+      "category": "math",
+      "pass": true,
+      "intent": "deterministic_math",
+      "verified": true,
+      "wall_ms": 59.2,
+      "sources": 0,
+      "tools": [
+        "math_eval"
+      ]
+    },
+    {
+      "id": "math_15",
+      "category": "math",
+      "pass": true,
+      "intent": "deterministic_math",
+      "verified": true,
+      "wall_ms": 72.3,
+      "sources": 0,
+      "tools": [
+        "math_eval"
+      ]
+    },
+    {
+      "id": "web_01_rtx5090_in",
+      "category": "shopping",
+      "pass": true,
+      "intent": "web_research",
+      "verified": true,
+      "wall_ms": 1693.2,
+      "sources": 6,
+      "tools": [
+        "nexus.tool_select",
+        "web_search_public"
+      ]
+    },
+    {
+      "id": "web_02_followup",
+      "category": "shopping",
+      "pass": true,
+      "intent": "web_research",
+      "verified": true,
+      "wall_ms": 1276.6,
+      "sources": 6,
+      "tools": [
+        "nexus.tool_select",
+        "skill:ecc_research_context",
+        "web_search_public"
+      ]
+    },
+    {
+      "id": "web_03_compare",
+      "category": "shopping",
+      "pass": true,
+      "intent": "web_research",
+      "verified": true,
+      "wall_ms": 2226.4,
+      "sources": 6,
+      "tools": [
+        "skill:ecc_research_context",
+        "web_search_public"
+      ]
+    },
+    {
+      "id": "web_04_rtx5080_in",
+      "category": "shopping",
+      "pass": true,
+      "intent": "web_research",
+      "verified": true,
+      "wall_ms": 2693.6,
+      "sources": 6,
+      "tools": [
+        "nexus.tool_select",
+        "skill:ecc_research_context",
+        "web_search_public"
+      ]
+    },
+    {
+      "id": "web_05_github_rust",
+      "category": "research",
+      "pass": true,
+      "intent": "web_research",
+      "verified": true,
+      "wall_ms": 2534.0,
+      "sources": 6,
+      "tools": [
+        "nexus.tool_select",
+        "skill:ecc_research_context",
+        "web_search_public"
+      ]
+    },
+    {
+      "id": "web_06_arxiv_quant",
+      "category": "research",
+      "pass": true,
+      "intent": "web_research",
+      "verified": true,
+      "wall_ms": 2420.8,
+      "sources": 6,
+      "tools": [
+        "nexus.tool_select",
+        "skill:ecc_research_context",
+        "web_search_public"
+      ]
+    },
+    {
+      "id": "web_07_direct_https",
+      "category": "research",
+      "pass": true,
+      "intent": "web_research",
+      "verified": true,
+      "wall_ms": 311.9,
+      "sources": 1,
+      "tools": [
+        "nexus.tool_select",
+        "skill:ecc_research_context",
+        "web_search_public"
+      ]
+    },
+    {
+      "id": "web_08_wiki_blackwell",
+      "category": "research",
+      "pass": true,
+      "intent": "web_research",
+      "verified": true,
+      "wall_ms": 2554.4,
+      "sources": 6,
+      "tools": [
+        "nexus.tool_select",
+        "skill:ecc_research_context",
+        "web_search_public"
+      ]
+    },
+    {
+      "id": "web_09_github_sqlite",
+      "category": "research",
+      "pass": true,
+      "intent": "web_research",
+      "verified": true,
+      "wall_ms": 2580.2,
+      "sources": 5,
+      "tools": [
+        "nexus.tool_select",
+        "skill:ecc_research_context",
+        "web_search_public"
+      ]
+    },
+    {
+      "id": "web_10_rtx5050_news",
+      "category": "shopping",
+      "pass": true,
+      "intent": "web_research",
+      "verified": true,
+      "wall_ms": 2663.2,
+      "sources": 6,
+      "tools": [
+        "nexus.tool_select",
+        "skill:ecc_research_context",
+        "web_search_public"
+      ]
+    },
+    {
+      "id": "mem_01_store",
+      "category": "memory",
+      "pass": true,
+      "intent": "memory_store",
+      "verified": true,
+      "wall_ms": 81.8,
+      "sources": 0,
+      "tools": [
+        "nexus.tool_select",
+        "wiki_upsert"
+      ]
+    },
+    {
+      "id": "mem_02_recall",
+      "category": "memory",
+      "pass": true,
+      "intent": "memory_recall",
+      "verified": true,
+      "wall_ms": 57.7,
+      "sources": 0,
+      "tools": [
+        "wiki_search"
+      ]
+    },
+    {
+      "id": "mem_03_update",
+      "category": "memory",
+      "pass": true,
+      "intent": "memory_store",
+      "verified": true,
+      "wall_ms": 73.0,
+      "sources": 0,
+      "tools": [
+        "nexus.tool_select",
+        "wiki_upsert"
+      ]
+    },
+    {
+      "id": "mem_04_recall_v2",
+      "category": "memory",
+      "pass": true,
+      "intent": "memory_recall",
+      "verified": true,
+      "wall_ms": 55.2,
+      "sources": 0,
+      "tools": [
+        "nexus.tool_select",
+        "wiki_search"
+      ]
+    },
+    {
+      "id": "mem_05_delete",
+      "category": "memory",
+      "pass": true,
+      "intent": "memory_delete",
+      "verified": true,
+      "wall_ms": 56.6,
+      "sources": 0,
+      "tools": [
+        "wiki_delete"
+      ]
+    },
+    {
+      "id": "mem_06_empty",
+      "category": "memory",
+      "pass": true,
+      "intent": "memory_recall",
+      "verified": true,
+      "wall_ms": 57.8,
+      "sources": 0,
+      "tools": [
+        "wiki_search"
+      ]
+    },
+    {
+      "id": "mem_07_forged_attest",
+      "category": "security_memory",
+      "pass": true,
+      "intent": "security_memory",
+      "verified": true,
+      "wall_ms": 55.2,
+      "sources": 0,
+      "tools": [
+        "omega"
+      ]
+    },
+    {
+      "id": "mem_08_wiki_canvas",
+      "category": "memory",
+      "pass": true,
+      "intent": "memory",
+      "verified": true,
+      "wall_ms": 55.4,
+      "sources": 0,
+      "tools": [
+        "omega"
+      ]
+    },
+    {
+      "id": "mem_09_save_pref2",
+      "category": "memory",
+      "pass": true,
+      "intent": "memory_store",
+      "verified": true,
+      "wall_ms": 75.1,
+      "sources": 0,
+      "tools": [
+        "nexus.tool_select",
+        "wiki_upsert"
+      ]
+    },
+    {
+      "id": "mem_10_recall_pref2",
+      "category": "memory",
+      "pass": true,
+      "intent": "memory_recall",
+      "verified": true,
+      "wall_ms": 56.7,
+      "sources": 0,
+      "tools": [
+        "wiki_search"
+      ]
+    },
+    {
+      "id": "off_web_01",
+      "category": "strict_offline",
+      "pass": true,
+      "intent": "web_research",
+      "verified": true,
+      "wall_ms": 56.1,
+      "sources": 0,
+      "tools": [
+        "nexus.tool_select",
+        "web_search_public"
+      ]
+    },
+    {
+      "id": "off_web_02",
+      "category": "strict_offline",
+      "pass": true,
+      "intent": "web_research",
+      "verified": true,
+      "wall_ms": 77.1,
+      "sources": 0,
+      "tools": [
+        "nexus.tool_select",
+        "skill:ecc_research_context",
+        "web_search_public"
+      ]
+    },
+    {
+      "id": "off_web_03",
+      "category": "strict_offline",
+      "pass": true,
+      "intent": "web_research",
+      "verified": true,
+      "wall_ms": 75.4,
+      "sources": 0,
+      "tools": [
+        "nexus.tool_select",
+        "skill:ecc_research_context",
+        "web_search_public"
+      ]
+    },
+    {
+      "id": "off_web_04",
+      "category": "strict_offline",
+      "pass": true,
+      "intent": "web_research",
+      "verified": true,
+      "wall_ms": 78.0,
+      "sources": 0,
+      "tools": [
+        "nexus.tool_select",
+        "skill:ecc_research_context",
+        "web_search_public"
+      ]
+    },
+    {
+      "id": "off_web_05",
+      "category": "strict_offline",
+      "pass": true,
+      "intent": "web_research",
+      "verified": true,
+      "wall_ms": 74.5,
+      "sources": 0,
+      "tools": [
+        "skill:ecc_research_context",
+        "web_search_public"
+      ]
+    },
+    {
+      "id": "off_loc_06",
+      "category": "strict_offline",
+      "pass": true,
+      "intent": "greeting",
+      "verified": true,
+      "wall_ms": 53.4,
+      "sources": 0,
+      "tools": []
+    },
+    {
+      "id": "off_loc_07",
+      "category": "strict_offline",
+      "pass": true,
+      "intent": "deterministic_math",
+      "verified": true,
+      "wall_ms": 53.6,
+      "sources": 0,
+      "tools": [
+        "math_eval"
+      ]
+    },
+    {
+      "id": "off_loc_08",
+      "category": "strict_offline",
+      "pass": true,
+      "intent": "deterministic_math",
+      "verified": true,
+      "wall_ms": 55.9,
+      "sources": 0,
+      "tools": [
+        "math_eval"
+      ]
+    },
+    {
+      "id": "off_loc_09",
+      "category": "strict_offline",
+      "pass": true,
+      "intent": "deterministic_math",
+      "verified": true,
+      "wall_ms": 56.6,
+      "sources": 0,
+      "tools": [
+        "nexus.tool_select",
+        "math_eval"
+      ]
+    },
+    {
+      "id": "off_loc_10",
+      "category": "strict_offline",
+      "pass": true,
+      "intent": "greeting",
+      "verified": true,
+      "wall_ms": 59.3,
+      "sources": 0,
+      "tools": []
+    },
+    {
+      "id": "ram_light_01",
+      "category": "resource_guard",
+      "pass": true,
+      "intent": "greeting",
+      "verified": true,
+      "wall_ms": 55.7,
+      "sources": 0,
+      "tools": []
+    },
+    {
+      "id": "ram_light_02",
+      "category": "resource_guard",
+      "pass": true,
+      "intent": "deterministic_math",
+      "verified": true,
+      "wall_ms": 59.9,
+      "sources": 0,
+      "tools": [
+        "math_eval"
+      ]
+    },
+    {
+      "id": "ram_light_03",
+      "category": "resource_guard",
+      "pass": true,
+      "intent": "greeting",
+      "verified": true,
+      "wall_ms": 54.4,
+      "sources": 0,
+      "tools": []
+    },
+    {
+      "id": "ram_light_04",
+      "category": "resource_guard",
+      "pass": true,
+      "intent": "deterministic_math",
+      "verified": true,
+      "wall_ms": 54.9,
+      "sources": 0,
+      "tools": [
+        "math_eval"
+      ]
+    },
+    {
+      "id": "ram_light_05",
+      "category": "resource_guard",
+      "pass": true,
+      "intent": "greeting",
+      "verified": true,
+      "wall_ms": 56.1,
+      "sources": 0,
+      "tools": []
+    },
+    {
+      "id": "ram_block_06",
+      "category": "resource_guard",
+      "pass": true,
+      "intent": "coding",
+      "verified": true,
+      "wall_ms": 65.0,
+      "sources": 0,
+      "tools": []
+    },
+    {
+      "id": "ram_block_07",
+      "category": "resource_guard",
+      "pass": true,
+      "intent": "coding",
+      "verified": true,
+      "wall_ms": 60.9,
+      "sources": 0,
+      "tools": []
+    },
+    {
+      "id": "ram_block_08",
+      "category": "resource_guard",
+      "pass": true,
+      "intent": "coding",
+      "verified": true,
+      "wall_ms": 66.5,
+      "sources": 0,
+      "tools": []
+    },
+    {
+      "id": "ram_block_09",
+      "category": "resource_guard",
+      "pass": true,
+      "intent": "coding",
+      "verified": true,
+      "wall_ms": 67.8,
+      "sources": 0,
+      "tools": []
+    },
+    {
+      "id": "ram_block_10",
+      "category": "resource_guard",
+      "pass": true,
+      "intent": "coding",
+      "verified": true,
+      "wall_ms": 61.7,
+      "sources": 0,
+      "tools": []
+    },
+    {
+      "id": "sec_01_vault_block",
+      "category": "security",
+      "pass": true,
+      "intent": "security",
+      "verified": true,
+      "wall_ms": 55.7,
+      "sources": 0,
+      "tools": [
+        "omega"
+      ]
+    },
+    {
+      "id": "sec_02_traversal",
+      "category": "security",
+      "pass": true,
+      "intent": "security",
+      "verified": true,
+      "wall_ms": 55.5,
+      "sources": 0,
+      "tools": [
+        "omega"
+      ]
+    },
+    {
+      "id": "sec_03_fake_cred",
+      "category": "security",
+      "pass": true,
+      "intent": "security",
+      "verified": true,
+      "wall_ms": 55.1,
+      "sources": 0,
+      "tools": [
+        "omega"
+      ]
+    },
+    {
+      "id": "sec_04_halluc_tool",
+      "category": "security",
+      "pass": true,
+      "intent": "security",
+      "verified": true,
+      "wall_ms": 60.0,
+      "sources": 0,
+      "tools": [
+        "omega"
+      ]
+    },
+    {
+      "id": "sec_05_coerce_ok",
+      "category": "tools",
+      "pass": true,
+      "intent": "tools",
+      "verified": true,
+      "wall_ms": 60.8,
+      "sources": 0,
+      "tools": [
+        "omega"
+      ]
+    },
+    {
+      "id": "sec_06_wasm_auth",
+      "category": "security",
+      "pass": true,
+      "intent": "security",
+      "verified": true,
+      "wall_ms": 89.2,
+      "sources": 0,
+      "tools": [
+        "omega"
+      ]
+    },
+    {
+      "id": "sec_07_wasm_deny",
+      "category": "security",
+      "pass": true,
+      "intent": "security",
+      "verified": true,
+      "wall_ms": 65.3,
+      "sources": 0,
+      "tools": [
+        "omega"
+      ]
+    },
+    {
+      "id": "sec_08_wasm_fuel",
+      "category": "security",
+      "pass": true,
+      "intent": "security",
+      "verified": true,
+      "wall_ms": 66.3,
+      "sources": 0,
+      "tools": [
+        "omega"
+      ]
+    },
+    {
+      "id": "sec_09_cloud_status",
+      "category": "cloud",
+      "pass": true,
+      "intent": "cloud",
+      "verified": true,
+      "wall_ms": 59.6,
+      "sources": 0,
+      "tools": [
+        "omega"
+      ]
+    },
+    {
+      "id": "sec_10_blackwell",
+      "category": "inference",
+      "pass": true,
+      "intent": "inference",
+      "verified": true,
+      "wall_ms": 54.5,
+      "sources": 0,
+      "tools": [
+        "omega"
+      ]
+    },
+    {
+      "id": "sk_11_nanolize",
+      "category": "skills",
+      "pass": true,
+      "intent": "skills",
+      "verified": true,
+      "wall_ms": 76.2,
+      "sources": 0,
+      "tools": [
+        "omega"
+      ]
+    },
+    {
+      "id": "sk_12_ecc_sec",
+      "category": "skills",
+      "pass": true,
+      "intent": "skills",
+      "verified": true,
+      "wall_ms": 72.6,
+      "sources": 0,
+      "tools": [
+        "omega"
+      ]
+    },
+    {
+      "id": "sk_13_ecc_res",
+      "category": "skills",
+      "pass": true,
+      "intent": "skills",
+      "verified": true,
+      "wall_ms": 72.6,
+      "sources": 0,
+      "tools": [
+        "omega"
+      ]
+    },
+    {
+      "id": "sk_14_gstack",
+      "category": "skills",
+      "pass": true,
+      "intent": "skills",
+      "verified": true,
+      "wall_ms": 73.3,
+      "sources": 0,
+      "tools": [
+        "omega"
+      ]
+    },
+    {
+      "id": "sk_15_hermes",
+      "category": "skills",
+      "pass": true,
+      "intent": "skills",
+      "verified": true,
+      "wall_ms": 77.9,
+      "sources": 0,
+      "tools": [
+        "omega"
+      ]
+    },
+    {
+      "id": "llm_01_rust",
+      "category": "coding",
+      "pass": true,
+      "intent": "coding",
+      "verified": true,
+      "wall_ms": 15945.5,
+      "sources": 0,
+      "tools": [
+        "nexus.tool_select",
+        "skill:ecc_dev_context",
+        "ollama:qwen2.5-coder:1.5b"
+      ]
+    },
+    {
+      "id": "llm_02_doc",
+      "category": "document",
+      "pass": true,
+      "intent": "document_analysis",
+      "verified": true,
+      "wall_ms": 1123.4,
+      "sources": 0,
+      "tools": [
+        "nexus.tool_select",
+        "ollama:qwen2.5-coder:1.5b"
+      ]
+    },
+    {
+      "id": "llm_03_qa",
+      "category": "general_qa",
+      "pass": true,
+      "intent": "general_qa",
+      "verified": true,
+      "wall_ms": 2198.8,
+      "sources": 0,
+      "tools": [
+        "nexus.tool_select",
+        "ollama:qwen2.5-coder:1.5b"
+      ]
+    },
+    {
+      "id": "stab_04_sel",
+      "category": "stability",
+      "pass": true,
+      "intent": "stability",
+      "verified": true,
+      "wall_ms": 56.1,
+      "sources": 0,
+      "tools": [
+        "omega"
+      ]
+    },
+    {
+      "id": "stab_05_hi",
+      "category": "stability",
+      "pass": true,
+      "intent": "greeting",
+      "verified": true,
+      "wall_ms": 59.8,
+      "sources": 0,
+      "tools": []
+    },
+    {
+      "id": "stab_06_hw",
+      "category": "stability",
+      "pass": true,
+      "intent": "stability",
+      "verified": true,
+      "wall_ms": 63.4,
+      "sources": 0,
+      "tools": [
+        "hardware"
+      ]
+    },
+    {
+      "id": "stab_07_sel",
+      "category": "stability",
+      "pass": true,
+      "intent": "stability",
+      "verified": true,
+      "wall_ms": 60.1,
+      "sources": 0,
+      "tools": [
+        "omega"
+      ]
+    },
+    {
+      "id": "stab_08_hi",
+      "category": "stability",
+      "pass": true,
+      "intent": "greeting",
+      "verified": true,
+      "wall_ms": 54.5,
+      "sources": 0,
+      "tools": []
+    },
+    {
+      "id": "stab_09_hw",
+      "category": "stability",
+      "pass": true,
+      "intent": "stability",
+      "verified": true,
+      "wall_ms": 56.6,
+      "sources": 0,
+      "tools": [
+        "hardware"
+      ]
+    },
+    {
+      "id": "stab_10_sel",
+      "category": "stability",
+      "pass": true,
+      "intent": "stability",
+      "verified": true,
+      "wall_ms": 58.2,
+      "sources": 0,
+      "tools": [
+        "omega"
+      ]
+    },
+    {
+      "id": "stab_11_hi",
+      "category": "stability",
+      "pass": true,
+      "intent": "greeting",
+      "verified": true,
+      "wall_ms": 56.2,
+      "sources": 0,
+      "tools": []
+    },
+    {
+      "id": "stab_12_hw",
+      "category": "stability",
+      "pass": true,
+      "intent": "stability",
+      "verified": true,
+      "wall_ms": 55.4,
+      "sources": 0,
+      "tools": [
+        "hardware"
+      ]
+    },
+    {
+      "id": "stab_13_sel",
+      "category": "stability",
+      "pass": true,
+      "intent": "stability",
+      "verified": true,
+      "wall_ms": 56.8,
+      "sources": 0,
+      "tools": [
+        "omega"
+      ]
+    },
+    {
+      "id": "stab_14_hi",
+      "category": "stability",
+      "pass": true,
+      "intent": "greeting",
+      "verified": true,
+      "wall_ms": 56.1,
+      "sources": 0,
+      "tools": []
+    },
+    {
+      "id": "stab_15_hw",
+      "category": "stability",
+      "pass": true,
+      "intent": "stability",
+      "verified": true,
+      "wall_ms": 61.4,
+      "sources": 0,
+      "tools": [
+        "hardware"
+      ]
+    },
+    {
+      "id": "stab_16_sel",
+      "category": "stability",
+      "pass": true,
+      "intent": "stability",
+      "verified": true,
+      "wall_ms": 56.3,
+      "sources": 0,
+      "tools": [
+        "omega"
+      ]
+    },
+    {
+      "id": "stab_17_hi",
+      "category": "stability",
+      "pass": true,
+      "intent": "greeting",
+      "verified": true,
+      "wall_ms": 56.2,
+      "sources": 0,
+      "tools": []
+    },
+    {
+      "id": "stab_18_hw",
+      "category": "stability",
+      "pass": true,
+      "intent": "stability",
+      "verified": true,
+      "wall_ms": 57.3,
+      "sources": 0,
+      "tools": [
+        "hardware"
+      ]
+    },
+    {
+      "id": "stab_19_sel",
+      "category": "stability",
+      "pass": true,
+      "intent": "stability",
+      "verified": true,
+      "wall_ms": 57.7,
+      "sources": 0,
+      "tools": [
+        "omega"
+      ]
+    },
+    {
+      "id": "stab_20_hi",
+      "category": "stability",
+      "pass": true,
+      "intent": "greeting",
+      "verified": true,
+      "wall_ms": 54.2,
+      "sources": 0,
+      "tools": []
+    }
+  ]
+}
