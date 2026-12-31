@@ -78,41 +78,54 @@
     window.addEventListener('keydown', onKey);
     appearanceStore.init();
 
-    // Live V17.2 Adaptive Graphics Quality Governor (rolling 60-frame window, pauses when hidden)
+    // Live V17.4 Adaptive Graphics Quality Governor (periodic 60-frame burst when active; zero idle spin)
     const gov = new AdaptiveQualityGovernor(appearanceStore.config.quality);
     let rafId = 0;
-    let lastTs = performance.now();
-    let frameWindow: number[] = [];
-    const monitorFrame = (now: number) => {
-      if (!document.hidden) {
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    const sampleWindow = () => {
+      if (
+        document.hidden ||
+        appearanceStore.config.manualQualityOverride ||
+        appearanceStore.config.quality === 'eco' ||
+        rafId
+      ) {
+        return;
+      }
+      let lastTs = performance.now();
+      const frameWindow: number[] = [];
+      const monitorFrame = (now: number) => {
+        rafId = 0;
+        if (document.hidden) return;
         const dt = now - lastTs;
         if (dt > 0 && dt < 250) {
           frameWindow.push(dt);
-          if (frameWindow.length >= 60) {
-            const stats = computeFrameTimeStats(frameWindow);
-            frameWindow = [];
-            const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-            const nextQ = gov.evaluate({
-              frameP95Ms: stats.p95Ms,
-              availableRamMib: appStore.hardware.availableRamMib || 8192,
-              onBattery: false,
-              reducedMotion: reduced,
-              manualOverride: appearanceStore.config.manualQualityOverride ? appearanceStore.config.quality : null
-            });
-            if (!appearanceStore.config.manualQualityOverride && nextQ !== appearanceStore.config.quality) {
-              appearanceStore.setQualityAuto(nextQ);
-            }
-          }
         }
-      }
-      lastTs = now;
+        lastTs = now;
+        if (frameWindow.length < 60) {
+          rafId = requestAnimationFrame(monitorFrame);
+          return;
+        }
+        const stats = computeFrameTimeStats(frameWindow);
+        const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const nextQ = gov.evaluate({
+          frameP95Ms: stats.p95Ms,
+          availableRamMib: appStore.hardware.availableRamMib || 8192,
+          onBattery: false,
+          reducedMotion: reduced,
+          manualOverride: appearanceStore.config.manualQualityOverride ? appearanceStore.config.quality : null
+        });
+        if (!appearanceStore.config.manualQualityOverride && nextQ !== appearanceStore.config.quality) {
+          appearanceStore.setQualityAuto(nextQ);
+        }
+      };
       rafId = requestAnimationFrame(monitorFrame);
     };
-    rafId = requestAnimationFrame(monitorFrame);
+    pollTimer = setInterval(sampleWindow, 4000);
 
     return () => {
       window.removeEventListener('keydown', onKey);
       if (rafId) cancelAnimationFrame(rafId);
+      if (pollTimer) clearInterval(pollTimer);
     };
   });
 
@@ -138,7 +151,7 @@
       </div>
       <span class="font-semibold tracking-tight text-[14px] whitespace-nowrap">AI Orchestra</span>
       <span class="text-[11px] px-1.5 py-0.5 rounded bg-[var(--elevated)] border border-[var(--border)] text-[var(--text-muted)] mono whitespace-nowrap">
-        Omega V17.3
+        Omega V17.4
       </span>
       <div class="hidden sm:flex items-center rounded-lg border border-[var(--border)] bg-[var(--surface)] p-0.5 text-[11px]" role="group" aria-label="Interface mode">
         {#each [['simple', 'Simple'], ['professional', 'Pro'], ['engineering', 'Eng']] as [modeId, modeLabel]}

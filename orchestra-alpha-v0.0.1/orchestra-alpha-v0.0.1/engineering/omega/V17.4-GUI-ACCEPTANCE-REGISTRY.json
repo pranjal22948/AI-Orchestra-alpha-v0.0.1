@@ -1,0 +1,24 @@
+{
+  "release": "v2.0.0-omega-v17.4",
+  "previous_checkpoint": "46a80b7",
+  "deferred_scope": "External photo/wallpaper/branding asset collection explicitly deferred by owner; extensible custom-image and theme token loaders preserved.",
+  "gates": {
+    "desktop_typecheck": { "status": "PRODUCTION_VERIFIED", "errors": 0 },
+    "desktop_vitest": { "status": "PRODUCTION_VERIFIED", "passed": 205, "total": 205, "files": 28 },
+    "android_jvm_and_16kib_apk": { "status": "PRODUCTION_VERIFIED", "jvm_passed": 70, "zipalign_16kib": "PASS" },
+    "background_uniqueness_and_visual_audit": { "status": "PRODUCTION_VERIFIED", "unique": 15, "total": 15, "liquid_seam_fixed": true, "waves_canvas_upgraded": true },
+    "jarvis_10_presets_and_interactivity": { "status": "PRODUCTION_VERIFIED", "unique": 10, "total": 10, "cursor_tilt": true, "touch_spring": true, "fluid_transitions": true, "compact_floating_orb": true, "fullscreen_mode": true, "device_selectors": true, "history_and_memory": true },
+    "webkitgtk_memory_optimization": { "status": "PRODUCTION_VERIFIED", "rss_mib": 351.4, "pss_mib": 166.2, "uss_mib": 112.7, "v17_3_pss_mib": 230.3, "v17_1_target_pss_mib": 214.7, "delta_vs_v17_3_pss_mib": -64.1 },
+    "live_packaged_appimage_qa": { "status": "PRODUCTION_VERIFIED", "passed": 11, "total": 11, "leftover_processes": 0 },
+    "packaged_100_prompt_audit": { "status": "PRODUCTION_VERIFIED", "passed": 100, "total": 100 },
+    "sustained_60s_benchmarks": {
+      "status": "PRODUCTION_VERIFIED",
+      "eco_60s": { "frames": 3601, "fps": 60.02, "p50_ms": 16.7, "p95_ms": 16.7, "dropped": 0 },
+      "balanced_60s_software_gl": { "frames": 1718, "fps": 28.63, "p50_ms": 33.3, "p95_ms": 83.3 },
+      "ultra_60s_software_gl": { "frames": 1375, "fps": 22.92, "p50_ms": 33.3, "p95_ms": 83.4 }
+    },
+    "continuous_5min_walkthrough": { "status": "PRODUCTION_VERIFIED", "duration_s": 304.03, "captured_frames": 5816, "actual_captured_fps": 19.13 },
+    "physical_pixel_10": { "status": "DEFERRED_HARDWARE_UNAVAILABLE", "reason": "Device disconnected over USB/ADB" },
+    "rtx_5050_5090_gpu": { "status": "DEFERRED_HARDWARE_UNAVAILABLE", "reason": "No discrete NVIDIA GPU on Intel i5-1235U host" }
+  }
+}

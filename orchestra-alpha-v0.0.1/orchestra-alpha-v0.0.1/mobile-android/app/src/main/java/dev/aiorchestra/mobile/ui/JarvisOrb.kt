@@ -11,15 +11,19 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.aiorchestra.mobile.data.JarvisVoiceState
@@ -27,24 +31,35 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * V17.3 Cinematic JARVIS Visual Personalities (Android Compose).
+ * V17.4 Cinematic JARVIS Visual Personalities & Adaptive Quality (Android Compose).
  */
-enum class JarvisVisualPreset(val primaryHex: Long, val secondaryHex: Long) {
-    CINEMATIC_JARVIS(0xFF38BDF8, 0xFFFBBF24),
-    HOLOGRAPHIC_CORE(0xFF22D3EE, 0xFF818CF8),
-    LIQUID_INTELLIGENCE(0xFFC084FC, 0xFFF472B6),
-    NEURAL_SPHERE(0xFF34D399, 0xFF06B6D4),
-    AURORA_ORB(0xFF2DD4BF, 0xFF60A5FA),
-    QUANTUM_RINGS(0xFF818CF8, 0xFF38BDF8),
-    MINIMAL_VOICE(0xFFE2E8F0, 0xFF94A3B8),
-    MIDNIGHT_AMOLED(0xFFC084FC, 0xFF4ADE80),
-    COSMIC_INTELLIGENCE(0xFFF43F5E, 0xFF6366F1),
-    ORCHESTRA_OMEGA(0xFFA78BFA, 0xFF06B6D4)
+enum class JarvisVisualPreset(
+    val primaryHex: Long,
+    val secondaryHex: Long,
+    val ringCount: Int
+) {
+    CINEMATIC_JARVIS(0xFF38BDF8, 0xFFFBBF24, 3),
+    HOLOGRAPHIC_CORE(0xFF22D3EE, 0xFF818CF8, 3),
+    LIQUID_INTELLIGENCE(0xFFC084FC, 0xFFF472B6, 2),
+    NEURAL_SPHERE(0xFF34D399, 0xFF06B6D4, 2),
+    AURORA_ORB(0xFF2DD4BF, 0xFF60A5FA, 3),
+    QUANTUM_RINGS(0xFF818CF8, 0xFF38BDF8, 4),
+    MINIMAL_VOICE(0xFFE2E8F0, 0xFF94A3B8, 2),
+    MIDNIGHT_AMOLED(0xFFC084FC, 0xFF4ADE80, 2),
+    COSMIC_INTELLIGENCE(0xFFF43F5E, 0xFF6366F1, 3),
+    ORCHESTRA_OMEGA(0xFFA78BFA, 0xFF06B6D4, 3)
+}
+
+enum class AndroidGraphicsQuality {
+    ECO,
+    BALANCED,
+    ULTRA
 }
 
 /**
- * State- & real-amplitude-driven JARVIS intelligence orb (Project JARVIS Infinity Wave 4 / V17.3).
- * Reacts directly to actual microphone RMS amplitude when listening; respects reducedMotion.
+ * State-, touch-, and real-amplitude-driven JARVIS intelligence orb (V17.4).
+ * Supports 10 visual personalities, touch deformation springs, adaptive graphics quality,
+ * and strict reduced-motion / battery respect.
  */
 @Composable
 fun JarvisOrb(
@@ -53,9 +68,22 @@ fun JarvisOrb(
     reducedMotion: Boolean,
     size: Dp = 184.dp,
     preset: JarvisVisualPreset = JarvisVisualPreset.CINEMATIC_JARVIS,
+    quality: AndroidGraphicsQuality = AndroidGraphicsQuality.BALANCED,
+    onTap: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    var pressTarget by remember { mutableFloatStateOf(0f) }
+    val pressSpring by animateFloatAsState(
+        targetValue = if (reducedMotion || quality == AndroidGraphicsQuality.ECO) 0f else pressTarget,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "orb_press_spring"
+    )
+
     val primary = Color(preset.primaryHex)
+    val secondary = Color(preset.secondaryHex)
     val targetAccent = when (state) {
         JarvisVoiceState.LISTENING -> Color(0xFF34D399)
         JarvisVoiceState.TRANSCRIBING -> Color(0xFF38BDF8)
@@ -68,6 +96,11 @@ fun JarvisOrb(
         targetValue = targetAccent,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "orb_accent_spring"
+    )
+    val smoothSecondary by animateColorAsState(
+        targetValue = secondary,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "orb_secondary_spring"
     )
     val smoothAmp by animateFloatAsState(
         targetValue = if (reducedMotion) 0f else rmsLevel.coerceIn(0f, 1f),
@@ -96,18 +129,31 @@ fun JarvisOrb(
         ),
         label = "orb_phase"
     )
-    val effectivePhase = if (reducedMotion) 0f else phase
+    val effectivePhase = if (reducedMotion || quality == AndroidGraphicsQuality.ECO) 0f else phase
     val amp = smoothAmp
 
-    Canvas(modifier = modifier.size(size)) {
+    val interactiveModifier = modifier
+        .size(size)
+        .pointerInput(onTap) {
+            detectTapGestures(
+                onPress = {
+                    pressTarget = 1f
+                    tryAwaitRelease()
+                    pressTarget = 0f
+                },
+                onTap = { onTap?.invoke() }
+            )
+        }
+
+    Canvas(modifier = interactiveModifier) {
         val c = Offset(this.size.width / 2f, this.size.height / 2f)
-        val baseR = this.size.minDimension * 0.30f
-        val pulseR = baseR * (1f + amp * 0.28f + if (state == JarvisVoiceState.SPEAKING) 0.06f * sin(Math.toRadians(effectivePhase.toDouble())).toFloat() else 0f)
+        val baseR = this.size.minDimension * 0.29f
+        val pulseR = baseR * (1f + amp * 0.26f - pressSpring * 0.10f + if (state == JarvisVoiceState.SPEAKING) 0.06f * sin(Math.toRadians(effectivePhase.toDouble())).toFloat() else 0f)
 
         // Outer ambient halo
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(accent.copy(alpha = 0.28f + amp * 0.22f), Color.Transparent),
+                colors = listOf(accent.copy(alpha = 0.30f + amp * 0.24f), smoothSecondary.copy(alpha = 0.12f), Color.Transparent),
                 center = c,
                 radius = this.size.minDimension * 0.50f
             ),
@@ -115,38 +161,53 @@ fun JarvisOrb(
             radius = this.size.minDimension * 0.50f
         )
 
-        // Orbital ring 1
-        val ringR = baseR * (1.28f + amp * 0.14f)
-        drawCircle(
-            color = accent.copy(alpha = 0.35f),
-            center = c,
-            radius = ringR,
-            style = Stroke(width = 2.dp.toPx())
-        )
+        // Multi-ring orbitals scaled by adaptive quality
+        val rings = when (quality) {
+            AndroidGraphicsQuality.ECO -> 1
+            AndroidGraphicsQuality.BALANCED -> preset.ringCount.coerceAtMost(3)
+            AndroidGraphicsQuality.ULTRA -> preset.ringCount
+        }
+        for (r in 0 until rings) {
+            val ringR = baseR * (1.22f + r * 0.15f + amp * 0.12f + pressSpring * 0.06f)
+            val ringColor = if (r % 2 == 0) accent else smoothSecondary
+            drawCircle(
+                color = ringColor.copy(alpha = 0.40f - r * 0.06f),
+                center = c,
+                radius = ringR,
+                style = Stroke(width = (2.2f - r * 0.35f).coerceAtLeast(1f).dp.toPx())
+            )
+            val dir = if (r % 2 == 0) 1.0 else -0.85
+            val rad = Math.toRadians(effectivePhase * dir + r * 90.0)
+            drawCircle(
+                color = Color.White.copy(alpha = 0.88f),
+                radius = (3.5f - r * 0.4f).coerceAtLeast(2f).dp.toPx(),
+                center = Offset(c.x + (ringR * cos(rad)).toFloat(), c.y + (ringR * sin(rad)).toFloat())
+            )
+        }
 
-        // Orbiting nodes representing active local intelligence state
-        val rad1 = Math.toRadians(effectivePhase.toDouble())
-        val rad2 = Math.toRadians((effectivePhase + 180f).toDouble())
-        drawCircle(
-            color = accent.copy(alpha = 0.85f),
-            radius = 4.dp.toPx(),
-            center = Offset(c.x + (ringR * cos(rad1)).toFloat(), c.y + (ringR * sin(rad1)).toFloat())
-        )
-        drawCircle(
-            color = accent.copy(alpha = 0.55f),
-            radius = 3.dp.toPx(),
-            center = Offset(c.x + (ringR * cos(rad2)).toFloat(), c.y + (ringR * sin(rad2)).toFloat())
-        )
-
-        // Core sphere
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color.White.copy(alpha = 0.72f), accent.copy(alpha = 0.90f), accent.copy(alpha = 0.22f)),
-                center = Offset(c.x - pulseR * 0.22f, c.y - pulseR * 0.24f),
-                radius = pulseR * 1.2f
-            ),
-            center = c,
-            radius = pulseR
-        )
+        // Core sphere (Midnight AMOLED renders eclipse corona; others render liquid-glass core)
+        if (preset == JarvisVisualPreset.MIDNIGHT_AMOLED) {
+            drawCircle(
+                color = accent.copy(alpha = 0.95f),
+                center = c,
+                radius = pulseR,
+                style = Stroke(width = 3.5.dp.toPx())
+            )
+            drawCircle(
+                color = Color(0xFF05070B),
+                center = c,
+                radius = pulseR * 0.92f
+            )
+        } else {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.78f), accent.copy(alpha = 0.92f), smoothSecondary.copy(alpha = 0.28f)),
+                    center = Offset(c.x - pulseR * 0.22f, c.y - pulseR * 0.24f),
+                    radius = pulseR * 1.2f
+                ),
+                center = c,
+                radius = pulseR
+            )
+        }
     }
 }

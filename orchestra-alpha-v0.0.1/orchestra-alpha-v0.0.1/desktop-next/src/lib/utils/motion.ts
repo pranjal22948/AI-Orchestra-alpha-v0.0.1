@@ -185,3 +185,54 @@ export class AdaptiveQualityGovernor {
     return this.current;
   }
 }
+
+/**
+ * V17.4 Coordinated Animation Scheduler:
+ * Shares a single requestAnimationFrame loop across subscribers and automatically
+ * stops completely when zero subscribers remain or the document is hidden.
+ */
+export class CoordinatedMotionScheduler {
+  private subscribers = new Set<(now: number, dtSec: number) => void>();
+  private rafId = 0;
+  private lastTs = 0;
+
+  subscribe(fn: (now: number, dtSec: number) => void): () => void {
+    this.subscribers.add(fn);
+    this.ensureRunning();
+    return () => {
+      this.subscribers.delete(fn);
+      if (this.subscribers.size === 0 && this.rafId) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = 0;
+      }
+    };
+  }
+
+  get activeCount(): number {
+    return this.subscribers.size;
+  }
+
+  private ensureRunning(): void {
+    if (this.rafId || this.subscribers.size === 0 || typeof requestAnimationFrame !== 'function') {
+      return;
+    }
+    this.lastTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const tick = (now: number) => {
+      this.rafId = 0;
+      if (this.subscribers.size === 0) return;
+      if (typeof document === 'undefined' || !document.hidden) {
+        const dtSec = Math.min(0.05, Math.max(0.001, (now - this.lastTs) / 1000));
+        this.lastTs = now;
+        for (const fn of this.subscribers) {
+          fn(now, dtSec);
+        }
+      }
+      if (this.subscribers.size > 0) {
+        this.rafId = requestAnimationFrame(tick);
+      }
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+}
+
+export const sharedMotionScheduler = new CoordinatedMotionScheduler();
