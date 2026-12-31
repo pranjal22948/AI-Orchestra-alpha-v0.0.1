@@ -152,8 +152,10 @@ if [[ ! -f "$ORCHESTRA_CONFIG_DIR/profile.json" && -f "$HERE/usr/share/ai-orches
   cp "$HERE/usr/share/ai-orchestra/config/default-profile.json" "$ORCHESTRA_CONFIG_DIR/profile.json"
 fi
 
-# Safe default for WebKitGTK across Wayland, X11, and software-GL environments
+# Safe default for WebKitGTK across Wayland, X11, and software-GL environments + bounded malloc arenas
 export WEBKIT_DISABLE_DMABUF_RENDERER="${WEBKIT_DISABLE_DMABUF_RENDERER:-1}"
+export WEBKIT_DISABLE_COMPOSITING_MODE="${WEBKIT_DISABLE_COMPOSITING_MODE:-1}"
+export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
 
 case "${1:-}" in
   --core)

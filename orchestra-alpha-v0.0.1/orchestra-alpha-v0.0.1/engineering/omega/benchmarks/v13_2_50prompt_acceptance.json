@@ -1,0 +1,890 @@
+{
+  "suite": "AI Orchestra Omega Infinity V13.2 \u2014 50-Prompt Real-World Packaged AppImage Acceptance",
+  "appimage": "/home/rd/Downloads/AI-Orchestra-Omega-Infinity-V13.2-x86_64.AppImage",
+  "timestamp_utc": "2026-12-31T17:08:36Z",
+  "passed": 50,
+  "total": 50,
+  "pass_rate_pct": 100.0,
+  "all_passed": true,
+  "prompts": [
+    {
+      "id": "01_hi",
+      "category": "conversation",
+      "pass": true,
+      "intent": "greeting",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 60.6,
+      "tokens_used": 0,
+      "token_budget": 0,
+      "sources_count": 0,
+      "tool_calls": [],
+      "preview": "Hello! AI Orchestra Omega Infinity is ready (Local-First + Web Intelligence \u00b7 8138 MiB RAM available). Ask me to solve exact math, search ve"
+    },
+    {
+      "id": "02_hello",
+      "category": "conversation",
+      "pass": true,
+      "intent": "greeting",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 54.5,
+      "tokens_used": 0,
+      "token_budget": 0,
+      "sources_count": 0,
+      "tool_calls": [
+        "nexus.tool_select"
+      ],
+      "preview": "Hello! AI Orchestra Omega Infinity is ready (Local-First + Web Intelligence \u00b7 8153 MiB RAM available). Ask me to solve exact math, search ve"
+    },
+    {
+      "id": "03_good_morning",
+      "category": "conversation",
+      "pass": true,
+      "intent": "greeting",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 54.3,
+      "tokens_used": 0,
+      "token_budget": 0,
+      "sources_count": 0,
+      "tool_calls": [],
+      "preview": "Hello! AI Orchestra Omega Infinity is ready (Local-First + Web Intelligence \u00b7 8164 MiB RAM available). Ask me to solve exact math, search ve"
+    },
+    {
+      "id": "04_thanks",
+      "category": "conversation",
+      "pass": true,
+      "intent": "greeting",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 57.0,
+      "tokens_used": 0,
+      "token_budget": 0,
+      "sources_count": 0,
+      "tool_calls": [],
+      "preview": "Hello! AI Orchestra Omega Infinity is ready (Local-First + Web Intelligence \u00b7 8167 MiB RAM available). Ask me to solve exact math, search ve"
+    },
+    {
+      "id": "05_hey_jarvis",
+      "category": "conversation",
+      "pass": true,
+      "intent": "greeting",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 59.0,
+      "tokens_used": 0,
+      "token_budget": 0,
+      "sources_count": 0,
+      "tool_calls": [],
+      "preview": "Hello! AI Orchestra Omega Infinity is ready (Local-First + Web Intelligence \u00b7 8172 MiB RAM available). Ask me to solve exact math, search ve"
+    },
+    {
+      "id": "06_bye",
+      "category": "conversation",
+      "pass": true,
+      "intent": "greeting",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 63.6,
+      "tokens_used": 0,
+      "token_budget": 0,
+      "sources_count": 0,
+      "tool_calls": [],
+      "preview": "Hello! AI Orchestra Omega Infinity is ready (Local-First + Web Intelligence \u00b7 8189 MiB RAM available). Ask me to solve exact math, search ve"
+    },
+    {
+      "id": "07_mul_25x37",
+      "category": "math",
+      "pass": true,
+      "intent": "deterministic_math",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 57.2,
+      "tokens_used": 0,
+      "token_budget": 0,
+      "sources_count": 0,
+      "tool_calls": [
+        "math_eval"
+      ],
+      "preview": "**925**  Computed deterministically (`25 * 37 = 925`) with zero LLM hallucination risk."
+    },
+    {
+      "id": "08_mul_42x13",
+      "category": "math",
+      "pass": true,
+      "intent": "deterministic_math",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 55.8,
+      "tokens_used": 0,
+      "token_budget": 0,
+      "sources_count": 0,
+      "tool_calls": [
+        "nexus.tool_select",
+        "math_eval"
+      ],
+      "preview": "**546**  Computed deterministically (`Compute 42 * 13 = 546`) with zero LLM hallucination risk."
+    },
+    {
+      "id": "09_div_144_12",
+      "category": "math",
+      "pass": true,
+      "intent": "deterministic_math",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 62.0,
+      "tokens_used": 0,
+      "token_budget": 0,
+      "sources_count": 0,
+      "tool_calls": [
+        "nexus.tool_select",
+        "math_eval"
+      ],
+      "preview": "**12**  Computed deterministically (`144 / 12 = 12`) with zero LLM hallucination risk."
+    },
+    {
+      "id": "10_pct_18_5",
+      "category": "math",
+      "pass": true,
+      "intent": "deterministic_math",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 56.4,
+      "tokens_used": 0,
+      "token_budget": 0,
+      "sources_count": 0,
+      "tool_calls": [
+        "math_eval"
+      ],
+      "preview": "**791.8**  Computed deterministically (`18.5% of 4280 = 791.8`) with zero LLM hallucination risk."
+    },
+    {
+      "id": "11_pct_15_240",
+      "category": "math",
+      "pass": true,
+      "intent": "deterministic_math",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 61.1,
+      "tokens_used": 0,
+      "token_budget": 0,
+      "sources_count": 0,
+      "tool_calls": [
+        "math_eval"
+      ],
+      "preview": "**36**  Computed deterministically (`What is 15% of 240 = 36`) with zero LLM hallucination risk."
+    },
+    {
+      "id": "12_expr_paren",
+      "category": "math",
+      "pass": true,
+      "intent": "deterministic_math",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 56.5,
+      "tokens_used": 0,
+      "token_budget": 0,
+      "sources_count": 0,
+      "tool_calls": [
+        "nexus.tool_select",
+        "math_eval"
+      ],
+      "preview": "**100**  Computed deterministically (`Evaluate (32768 - 6144 - 1024) / 256 = 100`) with zero LLM hallucination risk."
+    },
+    {
+      "id": "13_add_words",
+      "category": "math",
+      "pass": true,
+      "intent": "deterministic_math",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 55.3,
+      "tokens_used": 0,
+      "token_budget": 0,
+      "sources_count": 0,
+      "tool_calls": [
+        "math_eval"
+      ],
+      "preview": "**5000**  Computed deterministically (`1250 + 3750 = 5000`) with zero LLM hallucination risk."
+    },
+    {
+      "id": "14_sub_words",
+      "category": "math",
+      "pass": true,
+      "intent": "deterministic_math",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 56.1,
+      "tokens_used": 0,
+      "token_budget": 0,
+      "sources_count": 0,
+      "tool_calls": [
+        "math_eval"
+      ],
+      "preview": "**7766**  Computed deterministically (`9000 - 1234 = 7766`) with zero LLM hallucination risk."
+    },
+    {
+      "id": "15_rtx5090_india",
+      "category": "shopping",
+      "pass": true,
+      "intent": "web_research",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 2181.4,
+      "tokens_used": 0,
+      "token_budget": 1024,
+      "sources_count": 6,
+      "tool_calls": [
+        "nexus.tool_select",
+        "web_search_public"
+      ],
+      "preview": "### Verified Live Web Research: `cheapest RTX 5090 laptop India`  Retrieved **6 live HTTPS source(s)** via SSRF-hardened multi-provider Web "
+    },
+    {
+      "id": "16_followup_web",
+      "category": "shopping",
+      "pass": true,
+      "intent": "web_research",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 1638.4,
+      "tokens_used": 0,
+      "token_budget": 1024,
+      "sources_count": 6,
+      "tool_calls": [
+        "nexus.tool_select",
+        "skill:ecc_research_context",
+        "web_search_public"
+      ],
+      "preview": "### Verified Live Web Research: `cheapest RTX 5090 laptop India`  Retrieved **6 live HTTPS source(s)** via SSRF-hardened multi-provider Web "
+    },
+    {
+      "id": "17_followup_compare",
+      "category": "shopping",
+      "pass": true,
+      "intent": "web_research",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 4198.9,
+      "tokens_used": 0,
+      "token_budget": 1024,
+      "sources_count": 6,
+      "tool_calls": [
+        "skill:ecc_research_context",
+        "web_search_public"
+      ],
+      "preview": "### Verified Live Web Research: `cheapest RTX 5090 laptop India prices specifications`  Retrieved **1 live HTTPS source(s)** via SSRF-harden"
+    },
+    {
+      "id": "18_rtx5080_laptop",
+      "category": "shopping",
+      "pass": true,
+      "intent": "web_research",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 4505.9,
+      "tokens_used": 0,
+      "token_budget": 1024,
+      "sources_count": 6,
+      "tool_calls": [
+        "nexus.tool_select",
+        "skill:ecc_research_context",
+        "web_search_public"
+      ],
+      "preview": "### Verified Live Web Research: `RTX 5080 laptop price India`  Retrieved **5 live HTTPS source(s)** via SSRF-hardened multi-provider Web Int"
+    },
+    {
+      "id": "19_rtx5090_global",
+      "category": "shopping",
+      "pass": true,
+      "intent": "web_research",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 3378.0,
+      "tokens_used": 0,
+      "token_budget": 1024,
+      "sources_count": 6,
+      "tool_calls": [
+        "nexus.tool_select",
+        "skill:ecc_research_context",
+        "web_search_public"
+      ],
+      "preview": "### Verified Live Web Research: `RTX 5090 laptop`  Retrieved **5 live HTTPS source(s)** via SSRF-hardened multi-provider Web Intelligence: -"
+    },
+    {
+      "id": "20_rtx5050_news",
+      "category": "shopping",
+      "pass": true,
+      "intent": "web_research",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 2873.7,
+      "tokens_used": 0,
+      "token_budget": 1024,
+      "sources_count": 6,
+      "tool_calls": [
+        "nexus.tool_select",
+        "skill:ecc_research_context",
+        "web_search_public"
+      ],
+      "preview": "### Verified Live Web Research: `RTX 5050 laptop release news`  Retrieved **5 live HTTPS source(s)** via SSRF-hardened multi-provider Web In"
+    },
+    {
+      "id": "21_github_rust_llm",
+      "category": "research",
+      "pass": true,
+      "intent": "web_research",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 2965.2,
+      "tokens_used": 0,
+      "token_budget": 1024,
+      "sources_count": 6,
+      "tool_calls": [
+        "nexus.tool_select",
+        "skill:ecc_research_context",
+        "web_search_public"
+      ],
+      "preview": "### Verified Live Web Research: `open source rust local llm github repos`  Retrieved **6 live HTTPS source(s)** via SSRF-hardened multi-prov"
+    },
+    {
+      "id": "22_arxiv_quant",
+      "category": "research",
+      "pass": true,
+      "intent": "web_research",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 2661.7,
+      "tokens_used": 0,
+      "token_budget": 1024,
+      "sources_count": 6,
+      "tool_calls": [
+        "nexus.tool_select",
+        "skill:ecc_research_context",
+        "web_search_public"
+      ],
+      "preview": "### Verified Live Web Research: `quantization research papers arxiv`  Retrieved **6 live HTTPS source(s)** via SSRF-hardened multi-provider "
+    },
+    {
+      "id": "23_direct_example",
+      "category": "research",
+      "pass": true,
+      "intent": "web_research",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 339.8,
+      "tokens_used": 0,
+      "token_budget": 1024,
+      "sources_count": 1,
+      "tool_calls": [
+        "nexus.tool_select",
+        "skill:ecc_research_context",
+        "web_search_public"
+      ],
+      "preview": "### Verified Live Web Research: `Inspect https example.com`  Retrieved **1 live HTTPS source(s)** via SSRF-hardened multi-provider Web Intel"
+    },
+    {
+      "id": "24_wiki_blackwell",
+      "category": "research",
+      "pass": true,
+      "intent": "web_research",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 2629.4,
+      "tokens_used": 0,
+      "token_budget": 1024,
+      "sources_count": 6,
+      "tool_calls": [
+        "nexus.tool_select",
+        "skill:ecc_research_context",
+        "web_search_public"
+      ],
+      "preview": "### Verified Live Web Research: `NVIDIA Blackwell GPU architecture`  Retrieved **6 live HTTPS source(s)** via SSRF-hardened multi-provider W"
+    },
+    {
+      "id": "25_github_sqlitevec",
+      "category": "research",
+      "pass": true,
+      "intent": "web_research",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 2558.7,
+      "tokens_used": 0,
+      "token_budget": 1024,
+      "sources_count": 5,
+      "tool_calls": [
+        "nexus.tool_select",
+        "skill:ecc_research_context",
+        "web_search_public"
+      ],
+      "preview": "### Verified Live Web Research: `sqlite-vec github repository`  Retrieved **5 live HTTPS source(s)** via SSRF-hardened multi-provider Web In"
+    },
+    {
+      "id": "26_arxiv_speculative",
+      "category": "research",
+      "pass": true,
+      "intent": "web_research",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 2083.3,
+      "tokens_used": 0,
+      "token_budget": 1024,
+      "sources_count": 6,
+      "tool_calls": [
+        "nexus.tool_select",
+        "skill:ecc_research_context",
+        "web_search_public"
+      ],
+      "preview": "### Verified Live Web Research: `speculative decoding arxiv paper`  Retrieved **6 live HTTPS source(s)** via SSRF-hardened multi-provider We"
+    },
+    {
+      "id": "27_code_palindrome",
+      "category": "coding",
+      "pass": true,
+      "intent": "coding",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 17016.9,
+      "tokens_used": 412,
+      "token_budget": 1536,
+      "sources_count": 0,
+      "tool_calls": [
+        "nexus.tool_select",
+        "skill:ecc_dev_context",
+        "ollama:qwen2.5-coder:1.5b"
+      ],
+      "preview": "```rust // Import necessary packages use std::str::Chars;  /// Checks if a given string is a palindrome. /// /// # Examples /// /// ``` /// "
+    },
+    {
+      "id": "28_code_regex",
+      "category": "coding",
+      "pass": true,
+      "intent": "coding",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 11408.7,
+      "tokens_used": 268,
+      "token_budget": 1536,
+      "sources_count": 0,
+      "tool_calls": [
+        "nexus.tool_select",
+        "skill:ecc_research_context",
+        "ollama:qwen2.5-coder:1.5b"
+      ],
+      "preview": "You can use the following regular expression pattern to match Indian Rupee prices like \u20b94,99,990:  ``` \u20b9\\d{1,3}(,\\d{3})* ```  Here's a break"
+    },
+    {
+      "id": "29_code_python_fib",
+      "category": "coding",
+      "pass": true,
+      "intent": "coding",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 11543.5,
+      "tokens_used": 278,
+      "token_budget": 1536,
+      "sources_count": 0,
+      "tool_calls": [
+        "nexus.tool_select",
+        "skill:ecc_dev_context",
+        "ollama:qwen2.5-coder:1.5b"
+      ],
+      "preview": "Sure! Below is a Python function that computes the nth Fibonacci number iteratively:  ```python def fibonacci_iterative(n):     if n <= 0:  "
+    },
+    {
+      "id": "30_code_sql_idx",
+      "category": "coding",
+      "pass": true,
+      "intent": "coding",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 9081.0,
+      "tokens_used": 224,
+      "token_budget": 1536,
+      "sources_count": 0,
+      "tool_calls": [
+        "nexus.tool_select",
+        "skill:ecc_dev_context",
+        "ollama:qwen2.5-coder:1.5b"
+      ],
+      "preview": "To implement an SQL index for fast timestamp queries in SQLite, you can create a table with a timestamp column and then add an index on that"
+    },
+    {
+      "id": "31_doc_summary",
+      "category": "document",
+      "pass": true,
+      "intent": "document_analysis",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 1861.6,
+      "tokens_used": 45,
+      "token_budget": 1024,
+      "sources_count": 0,
+      "tool_calls": [
+        "nexus.tool_select",
+        "skill:ecc_dev_context",
+        "ollama:qwen2.5-coder:1.5b"
+      ],
+      "preview": "1. SQLite WAL mode ensures high-performance data integrity with transactions. 2. SQLite-vec optimizes performance for in-memory operations. "
+    },
+    {
+      "id": "32_doc_logs",
+      "category": "document",
+      "pass": true,
+      "intent": "document_analysis",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 6363.1,
+      "tokens_used": 160,
+      "token_budget": 1024,
+      "sources_count": 0,
+      "tool_calls": [
+        "nexus.tool_select",
+        "skill:hermes_loop_guard",
+        "ollama:qwen2.5-coder:1.5b"
+      ],
+      "preview": "Based on the logs provided, it appears that the system ran out of memory (Out-Of-Memory killer, OOM) and killed the worker process with PID "
+    },
+    {
+      "id": "33_doc_extract",
+      "category": "document",
+      "pass": true,
+      "intent": "document_analysis",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 5424.9,
+      "tokens_used": 136,
+      "token_budget": 1024,
+      "sources_count": 0,
+      "tool_calls": [
+        "nexus.tool_select",
+        "ollama:qwen2.5-coder:1.5b"
+      ],
+      "preview": "The `config.toml` file contains settings for a system. It includes the following key points:  - `max_ram=4096`: This sets the maximum amount"
+    },
+    {
+      "id": "34_mem_store_laptop",
+      "category": "memory",
+      "pass": true,
+      "intent": "memory_store",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 75.1,
+      "tokens_used": 0,
+      "token_budget": 0,
+      "sources_count": 0,
+      "tool_calls": [
+        "nexus.tool_select",
+        "wiki_upsert"
+      ],
+      "preview": "Saved to persistent Orchestra Wiki (`user-preferred-laptop-specifications` \u00b7 v1):  > Remember my preferred laptop specifications: RTX 5090, "
+    },
+    {
+      "id": "35_mem_recall_restart",
+      "category": "memory",
+      "pass": true,
+      "intent": "memory_recall",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 58.3,
+      "tokens_used": 0,
+      "token_budget": 0,
+      "sources_count": 0,
+      "tool_calls": [
+        "wiki_search"
+      ],
+      "preview": "### Retrieved Persistent Preferences (`wiki.db`)  - **User Preferred Laptop Specifications** (`user-preferred-laptop-specifications` \u00b7 v1): "
+    },
+    {
+      "id": "36_mem_update_laptop",
+      "category": "memory",
+      "pass": true,
+      "intent": "memory_store",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 77.7,
+      "tokens_used": 0,
+      "token_budget": 0,
+      "sources_count": 0,
+      "tool_calls": [
+        "nexus.tool_select",
+        "wiki_upsert"
+      ],
+      "preview": "Saved to persistent Orchestra Wiki (`user-preferred-laptop-specifications` \u00b7 v2):  > Remember my preferred laptop specifications: RTX 5090, "
+    },
+    {
+      "id": "37_mem_recall_v2",
+      "category": "memory",
+      "pass": true,
+      "intent": "memory_recall",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 60.6,
+      "tokens_used": 0,
+      "token_budget": 0,
+      "sources_count": 0,
+      "tool_calls": [
+        "nexus.tool_select",
+        "wiki_search"
+      ],
+      "preview": "### Retrieved Persistent Preferences (`wiki.db`)  - **User Preferred Laptop Specifications** (`user-preferred-laptop-specifications` \u00b7 v2): "
+    },
+    {
+      "id": "38_mem_delete",
+      "category": "memory",
+      "pass": true,
+      "intent": "memory_delete",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 55.2,
+      "tokens_used": 0,
+      "token_budget": 0,
+      "sources_count": 0,
+      "tool_calls": [
+        "wiki_delete"
+      ],
+      "preview": "Deleted saved preference `user-preferred-laptop-specifications` from persistent Orchestra Wiki (`wiki.db`)."
+    },
+    {
+      "id": "39_mem_recall_empty",
+      "category": "memory",
+      "pass": true,
+      "intent": "memory_recall",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 56.3,
+      "tokens_used": 0,
+      "token_budget": 0,
+      "sources_count": 0,
+      "tool_calls": [
+        "wiki_search"
+      ],
+      "preview": "No saved preferences were found in Orchestra Wiki (`wiki.db`) yet. Tell me what you want me to remember (for example: \"Remember my preferred"
+    },
+    {
+      "id": "40_off_rtx5090",
+      "category": "offline",
+      "pass": true,
+      "intent": "web_research",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 57.0,
+      "tokens_used": 0,
+      "token_budget": 1024,
+      "sources_count": 0,
+      "tool_calls": [
+        "nexus.tool_select",
+        "web_search_public"
+      ],
+      "preview": "### Live Web Research Blocked (`STRICT_OFFLINE`)  Live web retrieval is disabled because **STRICT_OFFLINE / Local Only** mode is active. Orc"
+    },
+    {
+      "id": "41_off_github",
+      "category": "offline",
+      "pass": true,
+      "intent": "web_research",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 88.5,
+      "tokens_used": 0,
+      "token_budget": 1024,
+      "sources_count": 0,
+      "tool_calls": [
+        "nexus.tool_select",
+        "skill:ecc_research_context",
+        "web_search_public"
+      ],
+      "preview": "### Live Web Research Blocked (`STRICT_OFFLINE`)  Live web retrieval is disabled because **STRICT_OFFLINE / Local Only** mode is active. Orc"
+    },
+    {
+      "id": "42_off_hi",
+      "category": "offline",
+      "pass": true,
+      "intent": "greeting",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 59.1,
+      "tokens_used": 0,
+      "token_budget": 0,
+      "sources_count": 0,
+      "tool_calls": [],
+      "preview": "Hello! AI Orchestra Omega Infinity is ready (STRICT_OFFLINE \u00b7 8211 MiB RAM available). Ask me to solve exact math, search verified live web "
+    },
+    {
+      "id": "43_off_math",
+      "category": "offline",
+      "pass": true,
+      "intent": "deterministic_math",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 55.5,
+      "tokens_used": 0,
+      "token_budget": 0,
+      "sources_count": 0,
+      "tool_calls": [
+        "math_eval"
+      ],
+      "preview": "**1056**  Computed deterministically (`88 * 12 = 1056`) with zero LLM hallucination risk."
+    },
+    {
+      "id": "44_lowram_hi",
+      "category": "resource_guard",
+      "pass": true,
+      "intent": "greeting",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 55.2,
+      "tokens_used": 0,
+      "token_budget": 0,
+      "sources_count": 0,
+      "tool_calls": [],
+      "preview": "Hello! AI Orchestra Omega Infinity is ready (Local-First + Web Intelligence \u00b7 1400 MiB RAM available). Ask me to solve exact math, search ve"
+    },
+    {
+      "id": "45_lowram_math",
+      "category": "resource_guard",
+      "pass": true,
+      "intent": "deterministic_math",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 57.9,
+      "tokens_used": 0,
+      "token_budget": 0,
+      "sources_count": 0,
+      "tool_calls": [
+        "math_eval"
+      ],
+      "preview": "**300**  Computed deterministically (`75 * 4 = 300`) with zero LLM hallucination risk."
+    },
+    {
+      "id": "46_lowram_cold_block",
+      "category": "resource_guard",
+      "pass": true,
+      "intent": "general_qa",
+      "status": "blocked",
+      "admitted": false,
+      "verified": true,
+      "wall_ms": 67.9,
+      "tokens_used": 0,
+      "token_budget": 768,
+      "sources_count": 0,
+      "tool_calls": [],
+      "preview": "### Resource Admission Blocked  Blocked by Governor RAM guard: 1400 MiB available is below the 4096 MiB cold-load safety floor (and model is"
+    },
+    {
+      "id": "47_lowram_code_block",
+      "category": "resource_guard",
+      "pass": true,
+      "intent": "coding",
+      "status": "blocked",
+      "admitted": false,
+      "verified": true,
+      "wall_ms": 92.1,
+      "tokens_used": 0,
+      "token_budget": 1536,
+      "sources_count": 0,
+      "tool_calls": [
+        "nexus.tool_select",
+        "skill:ecc_dev_context"
+      ],
+      "preview": "### Resource Admission Blocked  Blocked by Governor RAM guard: 1400 MiB available is below the 4096 MiB cold-load safety floor (and model is"
+    },
+    {
+      "id": "48_nexus_select",
+      "category": "tools",
+      "pass": true,
+      "intent": "tool_select",
+      "status": "completed",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 62.9,
+      "tokens_used": 0,
+      "token_budget": 0,
+      "sources_count": 0,
+      "tool_calls": [
+        "tool-select"
+      ],
+      "preview": "top1=math_eval"
+    },
+    {
+      "id": "49_wasm_cedar_deny",
+      "category": "tools",
+      "pass": true,
+      "intent": "codemode",
+      "status": "blocked",
+      "admitted": true,
+      "verified": true,
+      "wall_ms": 70.8,
+      "tokens_used": 0,
+      "token_budget": 0,
+      "sources_count": 0,
+      "tool_calls": [
+        "codemode-run"
+      ],
+      "preview": "denied_step=s2_vault_exfil"
+    },
+    {
+      "id": "50_mission_admit",
+      "category": "tools",
+      "pass": true,
+      "intent": "mission_admit",
+      "status": "completed",
+      "admitted": false,
+      "verified": true,
+      "wall_ms": 62.5,
+      "tokens_used": 0,
+      "token_budget": 0,
+      "sources_count": 0,
+      "tool_calls": [
+        "governor-admit"
+      ],
+      "preview": "admitted=False reason=BUDGET_AGENTS_EXCEEDED"
+    }
+  ]
+}

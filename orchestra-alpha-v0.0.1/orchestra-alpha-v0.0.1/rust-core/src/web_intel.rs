@@ -460,9 +460,125 @@ fn strip_simple_html_tags(input: &str) -> String {
         .replace("&#39;", "'")
 }
 
-/// Live SSRF-hardened, DNS-pinned public web discovery across non-bot-gated public APIs
-/// (Wikipedia MediaWiki API + Hacker News Algolia API). Enforces STRICT_OFFLINE and records
-/// every retrieved source into `EvidenceStore` tagged untrusted external evidence.
+/// Extracts verbatim currency prices (INR `₹` / `Rs.` / `INR` or USD `$`) from retrieved evidence text.
+/// Never invents or estimates prices.
+pub fn extract_verified_prices(text: &str) -> Vec<String> {
+    let mut prices = Vec::new();
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let is_rupee = chars[i] == '₹';
+        let is_dollar = chars[i] == '$';
+        if is_rupee || is_dollar {
+            let mut j = i + 1;
+            while j < chars.len() && chars[j] == ' ' {
+                j += 1;
+            }
+            let num_start = j;
+            while j < chars.len() && (chars[j].is_ascii_digit() || chars[j] == ',' || chars[j] == '.') {
+                j += 1;
+            }
+            if j > num_start {
+                let raw_num: String = chars[num_start..j].iter().collect();
+                if raw_num.chars().filter(|c| c.is_ascii_digit()).count() >= 3 {
+                    let sym = if is_rupee { "₹" } else { "$" };
+                    let p = format!("{sym}{raw_num}");
+                    if !prices.contains(&p) {
+                        prices.push(p);
+                    }
+                }
+            }
+            i = j;
+            continue;
+        }
+        i += 1;
+    }
+    prices
+}
+
+/// Returns true if a listing clearly refers to a standalone desktop GPU / eGPU box rather than a laptop.
+pub fn is_desktop_gpu_card_not_laptop(title_and_snippet: &str) -> bool {
+    let lower = title_and_snippet.to_ascii_lowercase();
+    let has_laptop = lower.contains("laptop")
+        || lower.contains("notebook")
+        || lower.contains("zephyrus")
+        || lower.contains("proart")
+        || lower.contains("alienware")
+        || lower.contains("raider")
+        || lower.contains("titan")
+        || lower.contains("blade ")
+        || lower.contains("legion")
+        || lower.contains("scar ")
+        || lower.contains("strix");
+    if has_laptop {
+        return false;
+    }
+    lower.contains("founders edition")
+        || lower.contains("graphics card")
+        || lower.contains("ai box")
+        || lower.contains("egpu")
+        || lower.contains("pcie")
+        || lower.contains("desktop gpu")
+}
+
+fn parse_rss_items(xml: &str, provider: &str, max_items: usize) -> Vec<WebSearchHit> {
+    let mut hits = Vec::new();
+    let mut rest = xml;
+    while let Some(start) = rest.find("<item>") {
+        let after = &rest[start + 6..];
+        let Some(end) = after.find("</item>") else {
+            break;
+        };
+        let item_xml = &after[..end];
+        rest = &after[end + 7..];
+
+        let extract = |tag: &str| -> String {
+            let open = format!("<{tag}>");
+            let close = format!("</{tag}>");
+            item_xml
+                .split_once(&open)
+                .and_then(|(_, r)| r.split_once(&close))
+                .map(|(v, _)| strip_simple_html_tags(v).trim().to_string())
+                .unwrap_or_default()
+        };
+        let title = extract("title");
+        let link = extract("link");
+        let pub_date = extract("pubDate");
+        if title.is_empty() || !link.starts_with("https://") {
+            continue;
+        }
+        let prices = extract_verified_prices(&title);
+        let price_note = if prices.is_empty() {
+            String::new()
+        } else {
+            format!(" | Price in headline: {}", prices.join(", "))
+        };
+        let snippet = if pub_date.is_empty() {
+            format!("{title}{price_note}")
+        } else {
+            format!("Published {pub_date} — {title}{price_note}")
+        };
+        hits.push(WebSearchHit {
+            title,
+            url: link,
+            snippet,
+            source_provider: provider.to_string(),
+            verified: true,
+        });
+        if hits.len() >= max_items {
+            break;
+        }
+    }
+    hits
+}
+
+/// Live SSRF-hardened, DNS-pinned multi-provider public web discovery:
+/// - Optional configured SearXNG (`ORCHESTRA_SEARXNG_URL`) or Brave Search API (`ORCHESTRA_BRAVE_API_KEY`)
+/// - Google News RSS (region-aware: India `en-IN` when query mentions India/INR, else `en-US`)
+/// - GitHub Public Search API (for code/repo queries)
+/// - arXiv Public Atom API (for paper/research queries)
+/// - Hacker News Algolia API & Wikipedia MediaWiki API
+/// Enforces STRICT_OFFLINE and records every retrieved source into `EvidenceStore`.
 pub fn search_public_web(
     query: &str,
     mode: ExecutionMode,
@@ -480,15 +596,137 @@ pub fn search_public_web(
     if trimmed.is_empty() {
         return Err("Search query must not be empty".into());
     }
+    let lower = trimmed.to_ascii_lowercase();
     let enc = url_encode_query(trimmed);
     let mut hits: Vec<WebSearchHit> = Vec::new();
     let mut seen_urls: HashSet<String> = HashSet::new();
     let mut provider_errors: Vec<String> = Vec::new();
 
-    // 1. Hacker News Algolia public search API (real-time tech/hardware/product links & discussions)
+    // 0a. Optional user-configured SearXNG instance (`ORCHESTRA_SEARXNG_URL`)
+    if let Ok(searx_base) = std::env::var("ORCHESTRA_SEARXNG_URL") {
+        let base = searx_base.trim().trim_end_matches('/');
+        if base.starts_with("https://") {
+            let url = format!("{base}/search?q={enc}&format=json");
+            match fetch_raw_live_https(&url, mode, Some("application/json")) {
+                Ok((dom, body)) => {
+                    if let Ok(val) = serde_json::from_str::<Value>(&body) {
+                        if let Some(arr) = val["results"].as_array() {
+                            for item in arr.iter().take(max_results) {
+                                let title = item["title"].as_str().unwrap_or("").trim();
+                                let item_url = item["url"].as_str().unwrap_or("").trim();
+                                let snippet = item["content"].as_str().unwrap_or(title).trim();
+                                if !title.is_empty()
+                                    && item_url.starts_with("https://")
+                                    && seen_urls.insert(item_url.to_string())
+                                {
+                                    let _ = store.record_source(item_url, &dom, now_ms, snippet);
+                                    hits.push(WebSearchHit {
+                                        title: title.to_string(),
+                                        url: item_url.to_string(),
+                                        snippet: snippet.chars().take(320).collect(),
+                                        source_provider: "searxng_configured".into(),
+                                        verified: true,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+                Err(e) => provider_errors.push(format!("searxng: {e}")),
+            }
+        }
+    }
+
+    // 1. Google News RSS (real-time general web, news, and India/global product & price coverage)
+    let is_india = lower.contains("india") || lower.contains("inr") || lower.contains('₹');
+    let gnews_url = if is_india {
+        format!("https://news.google.com/rss/search?q={enc}&hl=en-IN&gl=IN&ceid=IN:en")
+    } else {
+        format!("https://news.google.com/rss/search?q={enc}&hl=en-US&gl=US&ceid=US:en")
+    };
+    match fetch_raw_live_https(&gnews_url, mode, Some("application/rss+xml")) {
+        Ok((dom, xml)) => {
+            for h in parse_rss_items(&xml, if is_india { "google_news_in_rss" } else { "google_news_rss" }, max_results.clamp(2, 8)) {
+                if seen_urls.insert(h.url.clone()) {
+                    let _ = store.record_source(&h.url, &dom, now_ms, &h.snippet);
+                    hits.push(h);
+                }
+            }
+        }
+        Err(e) => provider_errors.push(format!("google_news_rss: {e}")),
+    }
+
+    // 2. GitHub Public Search API when query looks code/repo/open-source related
+    if lower.contains("github") || lower.contains("repo") || lower.contains("open source") || lower.contains("rust") || lower.contains("library") {
+        let gh_url = format!("https://api.github.com/search/repositories?q={enc}&per_page=3");
+        match fetch_raw_live_https(&gh_url, mode, Some("application/vnd.github+json")) {
+            Ok((dom, body)) => {
+                if let Ok(val) = serde_json::from_str::<Value>(&body) {
+                    if let Some(arr) = val["items"].as_array() {
+                        for item in arr {
+                            let name = item["full_name"].as_str().unwrap_or("").trim();
+                            let html_url = item["html_url"].as_str().unwrap_or("").trim();
+                            let desc = item["description"].as_str().unwrap_or("No description");
+                            let stars = item["stargazers_count"].as_u64().unwrap_or(0);
+                            if !name.is_empty() && html_url.starts_with("https://") && seen_urls.insert(html_url.to_string()) {
+                                let snippet = format!("{stars} stars — {desc}");
+                                let _ = store.record_source(html_url, &dom, now_ms, &snippet);
+                                hits.push(WebSearchHit {
+                                    title: format!("GitHub: {name}"),
+                                    url: html_url.to_string(),
+                                    snippet,
+                                    source_provider: "github_public_api".into(),
+                                    verified: true,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            Err(e) => provider_errors.push(format!("github_api: {e}")),
+        }
+    }
+
+    // 3. arXiv Public API when query is academic/paper/research related
+    if lower.contains("arxiv") || lower.contains("paper") || lower.contains("research") || lower.contains("transformer") || lower.contains("quantization") {
+        let ax_url = format!("https://export.arxiv.org/api/query?search_query=all:{enc}&max_results=3");
+        match fetch_raw_live_https(&ax_url, mode, Some("application/atom+xml")) {
+            Ok((dom, xml)) => {
+                let mut rest = xml.as_str();
+                while let Some(s) = rest.find("<entry>") {
+                    let after = &rest[s + 7..];
+                    let Some(e) = after.find("</entry>") else { break };
+                    let entry = &after[..e];
+                    rest = &after[e + 8..];
+                    let tag = |t: &str| -> String {
+                        entry.split_once(&format!("<{t}>"))
+                            .and_then(|(_, r)| r.split_once(&format!("</{t}>")))
+                            .map(|(v, _)| v.replace('\n', " ").trim().to_string())
+                            .unwrap_or_default()
+                    };
+                    let title = tag("title");
+                    let id_url = tag("id").replace("http://", "https://");
+                    let summary: String = tag("summary").chars().take(220).collect();
+                    if !title.is_empty() && id_url.starts_with("https://") && seen_urls.insert(id_url.clone()) {
+                        let _ = store.record_source(&id_url, &dom, now_ms, &summary);
+                        hits.push(WebSearchHit {
+                            title: format!("arXiv: {title}"),
+                            url: id_url,
+                            snippet: summary,
+                            source_provider: "arxiv_public_api".into(),
+                            verified: true,
+                        });
+                    }
+                }
+            }
+            Err(e) => provider_errors.push(format!("arxiv_api: {e}")),
+        }
+    }
+
+    // 4. Hacker News Algolia public search API
     let hn_url = format!(
         "https://hn.algolia.com/api/v1/search?query={enc}&hitsPerPage={}",
-        max_results.clamp(1, 8)
+        max_results.clamp(1, 5)
     );
     match fetch_raw_live_https(&hn_url, mode, Some("application/json")) {
         Ok((dom, body)) => {
@@ -535,10 +773,9 @@ pub fn search_public_web(
         Err(e) => provider_errors.push(format!("hn_algolia: {e}")),
     }
 
-    // 2. Wikipedia MediaWiki public search API (verified technical specs & encyclopedic references)
+    // 5. Wikipedia MediaWiki public search API
     let wiki_url = format!(
-        "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={enc}&format=json&srlimit={}",
-        max_results.clamp(1, 5)
+        "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={enc}&format=json&srlimit=3"
     );
     match fetch_raw_live_https(&wiki_url, mode, Some("application/json")) {
         Ok((dom, body)) => {
@@ -577,7 +814,7 @@ pub fn search_public_web(
         ));
     }
 
-    hits.truncate(max_results.clamp(1, 10));
+    hits.truncate(max_results.clamp(1, 12));
     Ok(hits)
 }
 

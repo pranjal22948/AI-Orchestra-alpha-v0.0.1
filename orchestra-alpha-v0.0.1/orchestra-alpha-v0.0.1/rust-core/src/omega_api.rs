@@ -1128,6 +1128,13 @@ pub fn dispatch_omega_cli(args: &[String]) -> Result<Value, String> {
             tool_execute_plan(&state_dir, plan_json)
         }
         "tool-stats" => tool_stats(&state_dir),
+        "skill-select" => {
+            let intent = args
+                .get(1)
+                .ok_or("usage: omega skill-select <intent>")?;
+            let sk = crate::tool_compiler::select_and_activate_lazy_skill(intent);
+            serde_json::to_value(sk).map_err(|e| format!("encode skill-select: {e}"))
+        }
         "chat-turn" => {
             let req_json = args
                 .get(1)

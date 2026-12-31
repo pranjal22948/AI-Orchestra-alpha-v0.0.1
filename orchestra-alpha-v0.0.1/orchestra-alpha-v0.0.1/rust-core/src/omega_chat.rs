@@ -23,9 +23,13 @@ use crate::cascade::try_deterministic_solve;
 use crate::ollama::{chat_once, validate_loopback_base, OllamaChatRequest};
 use crate::shield::Policy;
 use crate::tool_compiler::{
-    default_operational_tool_catalog, select_tools_for_intent, ToolReliabilityStore,
+    default_operational_tool_catalog, select_and_activate_lazy_skill, select_tools_for_intent,
+    ToolReliabilityStore,
 };
-use crate::web_intel::{fetch_adaptive_web_page, search_public_web, EvidenceStore, WebSearchHit};
+use crate::web_intel::{
+    extract_verified_prices, fetch_adaptive_web_page, is_desktop_gpu_card_not_laptop,
+    search_public_web, EvidenceStore, WebSearchHit,
+};
 use crate::wiki::{EvidenceCitation, OrchestraWiki, VerificationStatus};
 use orchestra_protocol::ExecutionMode;
 use serde::{Deserialize, Serialize};
@@ -77,7 +81,9 @@ pub enum ChatIntent {
     DeterministicMath,
     MemoryStore,
     MemoryRecall,
+    MemoryDelete,
     WebResearch,
+    DocumentAnalysis,
     Coding,
     GeneralQa,
 }
@@ -196,7 +202,8 @@ pub fn evaluate_chat_admission(
         ChatIntent::Greeting
         | ChatIntent::DeterministicMath
         | ChatIntent::MemoryStore
-        | ChatIntent::MemoryRecall => ChatAdmissionDecision {
+        | ChatIntent::MemoryRecall
+        | ChatIntent::MemoryDelete => ChatAdmissionDecision {
             admitted: true,
             workload_class: "lightweight_zero_llm".into(),
             available_ram_mib,
@@ -214,7 +221,7 @@ pub fn evaluate_chat_admission(
                 "Admitted for SSRF-hardened web retrieval & verified synthesis ({available_ram_mib} MiB RAM available)."
             ),
         },
-        ChatIntent::Coding | ChatIntent::GeneralQa => {
+        ChatIntent::Coding | ChatIntent::DocumentAnalysis | ChatIntent::GeneralQa => {
             if available_ram_mib >= HEAVY_LLM_COLD_RAM_FLOOR_MIB {
                 ChatAdmissionDecision {
                     admitted: true,
@@ -314,9 +321,10 @@ pub fn token_budget_for_intent(intent: ChatIntent) -> u32 {
         ChatIntent::Greeting
         | ChatIntent::DeterministicMath
         | ChatIntent::MemoryStore
-        | ChatIntent::MemoryRecall => 0,
+        | ChatIntent::MemoryRecall
+        | ChatIntent::MemoryDelete => 0,
         ChatIntent::GeneralQa => 768,
-        ChatIntent::WebResearch => 1024,
+        ChatIntent::WebResearch | ChatIntent::DocumentAnalysis => 1024,
         ChatIntent::Coding => 1536,
     }
 }
@@ -361,6 +369,17 @@ pub fn classify_chat_intent(prompt: &str, history: &[ChatHistoryTurn]) -> ChatIn
         return ChatIntent::MemoryStore;
     }
 
+    // 3b. Explicit memory deletion ("Forget my preferred laptop specifications", "Delete my saved preferences")
+    let mem_del_prefixes = [
+        "forget my ", "delete my saved ", "remove my saved ", "clear my preferences",
+    ];
+    if mem_del_prefixes
+        .iter()
+        .any(|p| lower.starts_with(p) || lower.contains(p))
+    {
+        return ChatIntent::MemoryDelete;
+    }
+
     // 4. Explicit memory recall ("What are my preferred laptop specifications?", "recall my...")
     let mem_recall_markers = [
         "my preferred ", "my saved ", "what did i ask you to remember", "recall my",
@@ -390,6 +409,15 @@ pub fn classify_chat_intent(prompt: &str, history: &[ChatHistoryTurn]) -> ChatIn
         })
     {
         return ChatIntent::WebResearch;
+    }
+
+    // 5b. Document analysis ("analyze this document", "summarize this file", "attached file:")
+    let doc_markers = [
+        "analyze this document", "summarize this document", "attached file:",
+        "analyze these logs", "extract key points from this text",
+    ];
+    if doc_markers.iter().any(|m| lower.contains(m)) {
+        return ChatIntent::DocumentAnalysis;
     }
 
     // 6. Coding / software engineering
@@ -474,13 +502,12 @@ pub fn verify_response_against_requirements(
 /// into a concrete search query using the most recent substantive user turn.
 fn build_effective_web_query(prompt: &str, history: &[ChatHistoryTurn]) -> String {
     let lower = prompt.trim().to_ascii_lowercase();
-    let is_short_followup = lower.len() < 55
-        && (lower.contains("find on web")
-            || lower.contains("search on web")
-            || lower.contains("compare the verified")
-            || lower.contains("compare them")
-            || lower.contains("check online")
-            || (!lower.contains("rtx") && !lower.contains("laptop") && !lower.contains("https://")));
+    let is_short_followup = lower.starts_with("find on web")
+        || lower.starts_with("search on web")
+        || lower.starts_with("compare the verified")
+        || lower.starts_with("compare them")
+        || lower.starts_with("check online")
+        || lower == "find links";
 
     if is_short_followup {
         if let Some(prev) = history.iter().rev().find(|h| {
@@ -500,9 +527,11 @@ fn clean_search_keywords(query: &str) -> String {
     let stop = [
         "find", "good", "and", "cheap", "on", "the", "web", "search", "please",
         "compare", "verified", "a", "an", "for", "me", "in", "of", "to", "can", "you",
+        "available", "what", "is", "are",
     ];
-    let toks: Vec<&str> = query
+    let toks: Vec<String> = query
         .split(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-')
+        .map(|w| w.trim_matches(|c: char| c == '.' || c == '-').to_string())
         .filter(|w| !w.is_empty())
         .filter(|w| !stop.contains(&w.to_ascii_lowercase().as_str()))
         .collect();
@@ -520,6 +549,8 @@ fn format_web_research_answer(
     strict_sku: Option<&str>,
 ) -> String {
     let mut lines = Vec::new();
+    let lower_q = effective_query.to_ascii_lowercase();
+    let wants_laptop = lower_q.contains("laptop") || lower_q.contains("notebook");
     lines.push(format!("### Verified Live Web Research: `{search_terms}`"));
     lines.push(String::new());
 
@@ -532,27 +563,54 @@ fn format_web_research_answer(
         return lines.join("\n");
     }
 
-    let matching: Vec<&WebSearchHit> = if let Some(sku) = strict_sku {
-        let exact: Vec<&WebSearchHit> = hits
-            .iter()
-            .filter(|h| {
-                let hay = format!("{} {}", h.title, h.snippet).to_ascii_lowercase();
-                hay.contains(sku) || hay.contains("rtx 50")
-            })
-            .collect();
-        if exact.is_empty() {
-            hits.iter().collect()
-        } else {
-            exact
+    let mut filtered_desktop_count = 0usize;
+    let mut matching: Vec<&WebSearchHit> = Vec::new();
+    for h in hits {
+        let hay = format!("{} {}", h.title, h.snippet);
+        if wants_laptop && is_desktop_gpu_card_not_laptop(&hay) {
+            filtered_desktop_count += 1;
+            continue;
         }
-    } else {
-        hits.iter().collect()
-    };
+        if let Some(sku) = strict_sku {
+            let hl = hay.to_ascii_lowercase();
+            if hl.contains(sku) || hl.contains("rtx 50") || hl.contains("proart") || hl.contains("alienware") || hl.contains("raider") || hl.contains("zephyrus") {
+                matching.push(h);
+            }
+        } else {
+            matching.push(h);
+        }
+    }
+    if matching.is_empty() {
+        matching = hits
+            .iter()
+            .filter(|h| !(wants_laptop && is_desktop_gpu_card_not_laptop(&format!("{} {}", h.title, h.snippet))))
+            .collect();
+    }
+
+    let mut found_prices: Vec<String> = Vec::new();
+    for h in &matching {
+        for p in extract_verified_prices(&format!("{} {}", h.title, h.snippet)) {
+            if !found_prices.contains(&p) {
+                found_prices.push(p);
+            }
+        }
+    }
 
     lines.push(format!(
-        "Retrieved **{} live HTTPS source(s)** via SSRF-hardened Web Intelligence (filtered for requirement alignment):",
-        matching.len()
+        "Retrieved **{} live HTTPS source(s)** via SSRF-hardened multi-provider Web Intelligence{}:",
+        matching.len(),
+        if filtered_desktop_count > 0 {
+            format!(" (filtered out {filtered_desktop_count} standalone desktop GPU / eGPU listing(s))")
+        } else {
+            String::new()
+        }
     ));
+    if !found_prices.is_empty() {
+        lines.push(format!(
+            "- **Verbatim verified prices found in retrieved sources:** {}",
+            found_prices.join(", ")
+        ));
+    }
     lines.push(String::new());
     for (idx, h) in matching.iter().enumerate() {
         lines.push(format!(
@@ -565,14 +623,16 @@ fn format_web_research_answer(
         ));
     }
 
-    let wants_price = effective_query.to_ascii_lowercase().contains("price")
-        || effective_query.to_ascii_lowercase().contains("cheap")
-        || effective_query.to_ascii_lowercase().contains("buy")
-        || effective_query.to_ascii_lowercase().contains("compare");
+    let wants_price = lower_q.contains("price")
+        || lower_q.contains("cheap")
+        || lower_q.contains("cheapest")
+        || lower_q.contains("buy")
+        || lower_q.contains("compare")
+        || lower_q.contains("india");
     if wants_price {
         lines.push(String::new());
         lines.push(
-            "> **Price & Specification Verification Note:** Live retail e-commerce checkout pages are frequently bot-challenged (`CAPTCHA`/`anomaly.js`), which Orchestra never bypasses. Only specifications and discussions actually present in the verified HTTPS sources above are reported; unverified retail prices are intentionally omitted rather than invented."
+            "> **Shopping Verification Note:** Only laptop models, specifications, and prices explicitly present in the verified HTTPS sources above are reported. Standalone desktop graphics cards / eGPU boxes and older unrelated GPU generations are rejected. Direct retail checkout pages gated by anti-bot challenges are never bypassed."
                 .into(),
         );
     }
@@ -630,6 +690,24 @@ pub fn execute_chat_turn(state_dir: &Path, req: &ChatTurnRequest) -> Result<Chat
             status: "ok".into(),
             detail: format!("Selected top-{}: {} (saved {:.1}% schema tokens)", names.len(), names.join(", "), sel.token_savings_pct),
             duration_ms: t_sel.elapsed().as_millis() as u64,
+        });
+    }
+
+    // 2b. Lazy task-specific skill activation (ECC / Nanolize / GStack / Hermes, YARA-X verified)
+    let active_skill = if matches!(
+        intent,
+        ChatIntent::WebResearch | ChatIntent::Coding | ChatIntent::DocumentAnalysis
+    ) {
+        select_and_activate_lazy_skill(prompt)
+    } else {
+        None
+    };
+    if let Some(ref sk) = active_skill {
+        tool_calls.push(ChatToolCallRecord {
+            tool: format!("skill:{}", sk.skill_id),
+            status: "ok".into(),
+            detail: format!("Lazy YARA-X-verified skill activated ({})", sk.provenance),
+            duration_ms: 0,
         });
     }
 
@@ -854,6 +932,44 @@ pub fn execute_chat_turn(state_dir: &Path, req: &ChatTurnRequest) -> Result<Chat
             })
         }
 
+        ChatIntent::MemoryDelete => {
+            let t_mem = Instant::now();
+            let mut wiki = OrchestraWiki::open(&state_dir.join("wiki.db"))?;
+            let slug = if prompt.to_ascii_lowercase().contains("laptop") {
+                "user-preferred-laptop-specifications"
+            } else {
+                "user-saved-preference"
+            };
+            let deleted = wiki.delete_page(slug)?;
+            tool_calls.push(ChatToolCallRecord {
+                tool: "wiki_delete".into(),
+                status: "ok".into(),
+                detail: format!("delete_page('{slug}') -> deleted={deleted}"),
+                duration_ms: t_mem.elapsed().as_millis() as u64,
+            });
+            Ok(ChatTurnResponse {
+                status: "completed".into(),
+                intent,
+                answer: if deleted {
+                    format!("Deleted saved preference `{slug}` from persistent Orchestra Wiki (`wiki.db`).")
+                } else {
+                    format!("No saved preference `{slug}` was present in Orchestra Wiki (`wiki.db`).")
+                },
+                backend: "orchestra_wiki_sqlite".into(),
+                duration_ms: started.elapsed().as_millis() as u64,
+                tokens_used: Some(0),
+                token_budget: 0,
+                truncated: false,
+                verification: "verified (sqlite_delete_confirmed)".into(),
+                verified: true,
+                shield_effect: Some("allow".into()),
+                admission,
+                tool_calls,
+                sources,
+                memories_used,
+            })
+        }
+
         ChatIntent::WebResearch => {
             if !exec_mode.allows_network() {
                 tool_calls.push(ChatToolCallRecord {
@@ -912,7 +1028,29 @@ pub fn execute_chat_turn(state_dir: &Path, req: &ChatTurnRequest) -> Result<Chat
                     Err(e) => Err(e),
                 }
             } else {
-                search_public_web(&search_terms, exec_mode, &store, now_ms(), 6)
+                // Hermes-inspired bounded 1-retry with strategy switch on transient network errors
+                match search_public_web(&search_terms, exec_mode, &store, now_ms(), 6) {
+                    Ok(h) if !h.is_empty() => Ok(h),
+                    first_res => {
+                        let fallback_terms: String = search_terms
+                            .split_whitespace()
+                            .take(4)
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        if !fallback_terms.is_empty() && fallback_terms != search_terms {
+                            tool_calls.push(ChatToolCallRecord {
+                                tool: "hermes.retry_strategy_switch".into(),
+                                status: "ok".into(),
+                                detail: format!("Transient empty/error on '{search_terms}'; retrying simplified '{fallback_terms}'"),
+                                duration_ms: 0,
+                            });
+                            search_public_web(&fallback_terms, exec_mode, &store, now_ms(), 6)
+                                .or(first_res)
+                        } else {
+                            first_res
+                        }
+                    }
+                }
             };
 
             let web_ms = t_web.elapsed().as_millis() as u64;
@@ -990,7 +1128,7 @@ pub fn execute_chat_turn(state_dir: &Path, req: &ChatTurnRequest) -> Result<Chat
             }
         }
 
-        ChatIntent::Coding | ChatIntent::GeneralQa => {
+        ChatIntent::Coding | ChatIntent::DocumentAnalysis | ChatIntent::GeneralQa => {
             // Retrieve relevant persisted memories automatically before invoking local LLM
             let mut memory_context = String::new();
             if let Ok(wiki) = OrchestraWiki::open(&state_dir.join("wiki.db")) {

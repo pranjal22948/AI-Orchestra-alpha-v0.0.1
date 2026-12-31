@@ -1728,6 +1728,90 @@ where
     }
 }
 
+/// Activates the reviewed NVIDIA Nanolize `nano-coding` skill (Apache-2.0, NVlabs/nanolize@7971439b)
+/// inside Orchestra's Dynamic Skill Engine after native YARA-X 1.15.0 inspection.
+pub fn activate_nanolize_coding_skill() -> Result<DynamicSkillRecord, String> {
+    let instructions = "\
+NVlabs Nanolize nano-coding (Apache-2.0, commit 7971439b): \
+1) Map blast radius before editing; read only touched code and callers. \
+2) Prefer stdlib/existing repo code over new abstractions or single-caller wrappers. \
+3) Use flat topology, one greppable table for 3+ data variants, and single-action branches. \
+4) Preserve all public interfaces, security boundaries, overflow checks, and tests; verify once and stop.";
+    activate_reviewed_skill(
+        "nanolize_nano_coding",
+        "1.0.0-nvidia-7971439b",
+        "apache-2.0:https://github.com/NVlabs/nanolize@7971439b",
+        instructions,
+        true,
+    )
+}
+
+/// Lazy, task-specific skill selector covering reviewed Apache-2.0 / MIT skills from
+/// NVlabs/nanolize (7971439b), affaan-m/ECC (e9d7b7fe), garrytan/gstack (9d992431),
+/// and NousResearch/hermes-agent (355036fd). Never loads all skills into context;
+/// activates ONLY the single best matching skill after native YARA-X 1.15.0 inspection.
+pub fn select_and_activate_lazy_skill(intent_text: &str) -> Option<DynamicSkillRecord> {
+    let lower = intent_text.to_ascii_lowercase();
+    let spec: Option<(&str, &str, &str, &str)> = if lower.contains("refactor")
+        || lower.contains("optimize")
+        || lower.contains("simplify")
+        || lower.contains("nanolize")
+    {
+        Some((
+            "nanolize_nano_coding",
+            "1.0.0-nvidia-7971439b",
+            "apache-2.0:https://github.com/NVlabs/nanolize@7971439b",
+            "NVlabs Nanolize nano-coding: map blast radius first, reuse stdlib/existing repo code, flat topology, one greppable table, preserve all interfaces & tests.",
+        ))
+    } else if lower.contains("security") || lower.contains("audit") || lower.contains("review") {
+        Some((
+            "ecc_review_security",
+            "1.0.0-ecc-e9d7b7fe",
+            "mit:https://github.com/affaan-m/ECC@e9d7b7fe",
+            "ECC review & security context: prioritize critical/high defects, check logic/edge-cases/injection/overflow boundaries, suggest concrete minimal fixes.",
+        ))
+    } else if lower.contains("web") || lower.contains("research") || lower.contains("paper") || lower.contains("price") || lower.contains("compare") {
+        Some((
+            "ecc_research_context",
+            "1.0.0-ecc-e9d7b7fe",
+            "mit:https://github.com/affaan-m/ECC@e9d7b7fe",
+            "ECC research context: gather primary evidence first, verify claims against retrieved sources, report uncertainty honestly without inventing facts.",
+        ))
+    } else if lower.contains("plan") || lower.contains("architect") || lower.contains("ship") || lower.contains("release") {
+        Some((
+            "gstack_ship_plan",
+            "1.0.0-gstack-9d992431",
+            "mit:https://github.com/garrytan/gstack@9d992431",
+            "GStack workflow: define explicit acceptance criteria, lock trust boundaries, verify incrementally with real end-to-end checks before shipping.",
+        ))
+    } else if lower.contains("debug") || lower.contains("error") || lower.contains("loop") || lower.contains("retry") {
+        Some((
+            "hermes_loop_guard",
+            "1.0.0-hermes-355036fd",
+            "mit:https://github.com/NousResearch/hermes-agent@355036fd",
+            "Hermes reliability guard: bound retries, detect repeated identical errors, switch strategy once on transient failure, stop early when progress stalls.",
+        ))
+    } else if lower.contains("write a function")
+        || lower.contains("implement")
+        || lower.contains("rust")
+        || lower.contains("python")
+        || lower.contains("sql")
+        || lower.contains("regex")
+    {
+        Some((
+            "ecc_dev_context",
+            "1.0.0-ecc-e9d7b7fe",
+            "mit:https://github.com/affaan-m/ECC@e9d7b7fe",
+            "ECC dev context: get it working, get it right, get it clean; write idiomatic minimal code and verify edge cases.",
+        ))
+    } else {
+        None
+    };
+
+    let (id, ver, prov, instr) = spec?;
+    activate_reviewed_skill(id, ver, prov, instr, true).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2071,6 +2155,37 @@ permit(
         let vault = r#"{"tool": "vault_read_secret", "arguments": {"key_name": "master"}}"#;
         let vres = extract_and_validate_tool_call(vault, &catalog);
         assert!(!vres.valid && vres.security_blocked);
+    }
+
+    #[test]
+    fn nanolize_coding_skill_passes_yara_x_and_activates_cleanly() {
+        let skill = activate_nanolize_coding_skill().expect("Apache-2.0 Nanolize skill must pass YARA-X");
+        assert!(skill.yara_safe && skill.active);
+        assert_eq!(skill.skill_id, "nanolize_nano_coding");
+
+        // Verify lazy single-skill activation across ECC, Nanolize, GStack, Hermes
+        assert_eq!(
+            select_and_activate_lazy_skill("Refactor and simplify rust-core").unwrap().skill_id,
+            "nanolize_nano_coding"
+        );
+        assert_eq!(
+            select_and_activate_lazy_skill("Search the web for RTX 5090 prices").unwrap().skill_id,
+            "ecc_research_context"
+        );
+        assert_eq!(
+            select_and_activate_lazy_skill("Security audit of Cedar policies").unwrap().skill_id,
+            "ecc_review_security"
+        );
+        assert_eq!(
+            select_and_activate_lazy_skill("Plan release architecture").unwrap().skill_id,
+            "gstack_ship_plan"
+        );
+        assert_eq!(
+            select_and_activate_lazy_skill("Debug repeated retry loop").unwrap().skill_id,
+            "hermes_loop_guard"
+        );
+        // Simple greeting loads ZERO skills (0 context overhead)
+        assert!(select_and_activate_lazy_skill("Hi").is_none());
     }
 
     #[test]

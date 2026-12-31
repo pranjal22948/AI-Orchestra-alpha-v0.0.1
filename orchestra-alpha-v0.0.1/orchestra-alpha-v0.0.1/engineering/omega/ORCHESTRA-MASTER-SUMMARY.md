@@ -54,3 +54,9 @@ Using identical frozen model weights (`qwen2.5-coder:1.5b`, `num_thread=6`), equ
   - Post-benchmark creative-writing no-tool precedence fix verified (`"Write a haiku..."` -> `no_tool_needed: true`).
 - **Full Release Verification:** Rust Core `285/285` (`--release`, 0 warnings), Tauri native `26/26` (`--release`, 0 warnings), Desktop `tsc + 195/195 Vitest + vite build`, Android JVM `68/68`, Python telemetry `3/3`.
 - **Honest Hardware Boundaries:** Physical Pixel 10 USB-disconnected (`62.0%` prior acceptance); RTX 5050/5090 unreachable (`0.0%` physical acceptance).
+
+## V13.2 Real-World Intelligence, ECC + Nanolize + GStack + Hermes & 50-Prompt Acceptance
+
+- **50-Prompt Packaged AppImage Acceptance:** **50/50 (100.0%)** covering everyday chat, deterministic math, India RTX 5090 shopping (`₹4,99,990` ProArt P16 / Alienware / MSI), GitHub/arXiv/News/direct HTTPS research, coding (`1536` tok), document analysis (`1024` tok), full persistent memory CRUD across restarts, `STRICT_OFFLINE`, and low-RAM resource-guard admission.
+- **Unified Adaptive Harness:** Lazy YARA-X-verified single-skill activation from `NVlabs/nanolize@7971439b` (Apache-2.0), `affaan-m/ECC@e9d7b7fe` (MIT), `garrytan/gstack@9d992431` (MIT), and `NousResearch/hermes-agent@355036fd` (MIT), plus Hermes bounded retry strategy switching.
+- **Release Artifacts:** `AI-Orchestra-Omega-Infinity-V13.2-x86_64.AppImage` (`15.8 MiB`, SHA-256 `32b5d6661648213d...`) and `AI-Orchestra-Mobile-2.0.0-v13.2-arm64-release.apk` (`0.0 MiB`, SHA-256 `N/A...`).

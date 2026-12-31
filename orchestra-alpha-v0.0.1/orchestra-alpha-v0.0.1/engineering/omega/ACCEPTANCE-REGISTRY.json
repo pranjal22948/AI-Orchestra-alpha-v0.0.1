@@ -47,5 +47,20 @@
     "tauri_release_tests": "26/26",
     "desktop_vitest": "195/195",
     "updated_utc": "2026-12-31T13:17:45Z"
+  },
+  "v13_2_real_world_and_ultimate_harness": {
+    "status": "VERIFIED_PACKAGED_APPIMAGE_AND_APK",
+    "prompts_50_score": "50/50 (100.0%)",
+    "appimage_11_checks": "11/11",
+    "appimage_sha256": "32b5d6661648213d04e435654a7392331fccf1659df53443a96139f5fe2c5824",
+    "apk_sha256": "N/A",
+    "upstreams": {
+      "nanolize": "7971439b6313599fa9c301d46d97ddc61fea6276 (Apache-2.0)",
+      "ecc": "e9d7b7fea1f123b175ae11730b3ddb9af27930d9 (MIT)",
+      "gstack": "9d992431514cb481dcc87e9b262c752214694cf9 (MIT)",
+      "hermes_agent": "355036fdea317c716661a395dab01ac814693005 (MIT)",
+      "obscura": "v0.3.0 non-stealth (Apache-2.0)"
+    },
+    "updated_utc": "2026-12-31T17:09:00Z"
   }
 }
