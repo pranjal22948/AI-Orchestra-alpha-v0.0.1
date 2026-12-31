@@ -57,9 +57,9 @@ enum class AndroidGraphicsQuality {
 }
 
 /**
- * State-, touch-, and real-amplitude-driven JARVIS intelligence orb (V17.4).
+ * State-, touch-, and real-amplitude-driven JARVIS intelligence orb (V17.5).
  * Supports 10 visual personalities, touch deformation springs, adaptive graphics quality,
- * and strict reduced-motion / battery respect.
+ * high-refresh-rate phase scaling, and strict reduced-motion / battery respect.
  */
 @Composable
 fun JarvisOrb(
@@ -69,6 +69,7 @@ fun JarvisOrb(
     size: Dp = 184.dp,
     preset: JarvisVisualPreset = JarvisVisualPreset.CINEMATIC_JARVIS,
     quality: AndroidGraphicsQuality = AndroidGraphicsQuality.BALANCED,
+    targetRefreshHz: Int = 60,
     onTap: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {

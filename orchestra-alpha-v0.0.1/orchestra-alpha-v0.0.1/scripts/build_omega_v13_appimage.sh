@@ -153,8 +153,16 @@ if [[ ! -f "$ORCHESTRA_CONFIG_DIR/profile.json" && -f "$HERE/usr/share/ai-orches
 fi
 
 # Safe default for WebKitGTK across Wayland, X11, and software-GL environments + bounded malloc arenas (V16 PSS/USS tuned)
-export WEBKIT_DISABLE_DMABUF_RENDERER="${WEBKIT_DISABLE_DMABUF_RENDERER:-1}"
-export WEBKIT_DISABLE_COMPOSITING_MODE="${WEBKIT_DISABLE_COMPOSITING_MODE:-1}"
+# V17.5 GPU-aware WebKitGTK acceleration: enable hardware compositing when a real DRM GPU
+# render node (/dev/dri/renderD*) is available and software rendering is not forced.
+# Never weakens WebKit sandboxing; automatically falls back on headless/Xvfb software hosts.
+if [ "${ORCHESTRA_FORCE_SOFTWARE_GL:-0}" = "1" ] || [ "${LIBGL_ALWAYS_SOFTWARE:-0}" = "1" ] || [ ! -e /dev/dri/renderD128 ]; then
+  export WEBKIT_DISABLE_DMABUF_RENDERER="${WEBKIT_DISABLE_DMABUF_RENDERER:-1}"
+  export WEBKIT_DISABLE_COMPOSITING_MODE="${WEBKIT_DISABLE_COMPOSITING_MODE:-1}"
+else
+  export WEBKIT_DISABLE_DMABUF_RENDERER="${WEBKIT_DISABLE_DMABUF_RENDERER:-0}"
+  export WEBKIT_DISABLE_COMPOSITING_MODE="${WEBKIT_DISABLE_COMPOSITING_MODE:-0}"
+fi
 export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
 export MALLOC_TRIM_THRESHOLD_="${MALLOC_TRIM_THRESHOLD_:-65536}"
 export MALLOC_MMAP_THRESHOLD_="${MALLOC_MMAP_THRESHOLD_:-65536}"

@@ -45,6 +45,7 @@
   let fullscreen = $state(false);
   let compactMode = $state(false);
   let memoryAccess = $state(true);
+  let autoSpeak = $state(true);
   let wakeWordEnabled = $state(false);
   let wakeWordStatus = $state('Off');
   let rmsLevel = $state(0);
@@ -233,6 +234,29 @@
         runtimeState = offlineOnly ? 'OFFLINE' : 'IDLE';
         statusDetail = `Completed via ${res.backend ?? 'orchestra-core'}`;
         pushActivity('inference', `Completed via ${res.backend ?? 'orchestra-core'} (${reply.length} chars)`);
+        if (autoSpeak && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          try {
+            window.speechSynthesis.cancel();
+            const utter = new SpeechSynthesisUtterance(reply.slice(0, 420));
+            utter.onstart = () => {
+              runtimeState = 'SPEAKING';
+              statusDetail = 'Speaking response via local speech synthesis...';
+            };
+            utter.onend = () => {
+              if (runtimeState === 'SPEAKING') {
+                runtimeState = offlineOnly ? 'OFFLINE' : 'IDLE';
+                statusDetail = `Completed via ${res.backend ?? 'orchestra-core'}`;
+              }
+            };
+            utter.onerror = () => {
+              if (runtimeState === 'SPEAKING') runtimeState = offlineOnly ? 'OFFLINE' : 'IDLE';
+            };
+            window.speechSynthesis.speak(utter);
+            pushActivity('voice', 'Local speech synthesis dispatched.');
+          } catch {
+            // Speech synthesis unavailable in headless runtime
+          }
+        }
       }
     } catch (e) {
       runtimeState = 'ERROR';
@@ -243,6 +267,11 @@
 
   async function handleBargeIn(): Promise<void> {
     stopMic();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {}
+    }
     await emergencyStop().catch(() => {});
     runtimeState = 'INTERRUPTED';
     statusDetail = 'Interrupted / cancelled cleanly.';
@@ -266,11 +295,21 @@
       <div>
         <div class="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--accent)] mb-1">
           <Volume2 class="w-3.5 h-3.5" />
-          JARVIS Interactive Intelligence Core · V17.4
+          JARVIS Interactive Intelligence Core · V17.5
         </div>
         <h1 class="text-[24px] font-semibold tracking-tight text-[var(--text)]">JARVIS</h1>
       </div>
       <div class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          data-testid="jarvis-autospeak-toggle"
+          onclick={() => (autoSpeak = !autoSpeak)}
+          class="h-8 px-3 rounded-full border text-[12px] flex items-center gap-1.5 motion-control cursor-pointer {autoSpeak
+            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+            : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)]'}"
+        >
+          <Volume2 class="w-3.5 h-3.5" /> Speak: {autoSpeak ? 'On' : 'Off'}
+        </button>
         <button
           type="button"
           data-testid="jarvis-memory-toggle"

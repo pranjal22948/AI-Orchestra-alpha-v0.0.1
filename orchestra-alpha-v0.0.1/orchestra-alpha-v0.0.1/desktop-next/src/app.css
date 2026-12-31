@@ -273,14 +273,24 @@ select option {
 }
 
 /* ============================================================================
-   V17 Premium Glassmorphism, GPU-Composited Backgrounds & Adaptive Quality
+   V17.5 Optical Liquid-Glass, GPU-Composited Backgrounds & Adaptive Quality
+   Replaces expensive per-frame software backdrop-filter readbacks with layered
+   specular glass surfaces; enables lightweight GPU blur only when hardware GPU
+   acceleration is verified in ULTRA mode.
    ============================================================================ */
 .glass-surface {
-  backdrop-filter: blur(var(--glass-blur, 10px));
-  -webkit-backdrop-filter: blur(var(--glass-blur, 10px));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 8px 28px -12px rgba(0, 0, 0, 0.35);
 }
 
-[data-quality="eco"] .glass-surface {
+[data-gpu-accelerated="true"][data-quality="ultra"] .glass-surface {
+  backdrop-filter: blur(min(var(--glass-blur, 8px), 8px));
+  -webkit-backdrop-filter: blur(min(var(--glass-blur, 8px), 8px));
+}
+
+[data-quality="eco"] .glass-surface,
+[data-gpu-accelerated="false"] .glass-surface {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }

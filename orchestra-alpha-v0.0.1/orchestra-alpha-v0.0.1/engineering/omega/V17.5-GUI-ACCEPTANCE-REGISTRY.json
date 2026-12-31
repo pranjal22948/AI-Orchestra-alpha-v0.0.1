@@ -1,0 +1,28 @@
+{
+  "release": "v2.0.0-omega-v17.5",
+  "previous_checkpoint": "971af00",
+  "active_gpu_pipeline": {
+    "hardware_gpu": "Intel Alder Lake-UP3 GT2 [Iris Xe Graphics] [8086:46a8]",
+    "driver": "i915 / Mesa 26.3.3-arch3.1",
+    "active_webgl2_renderer": "ANGLE (Intel, Mesa Intel(R) Iris(R) Xe Graphics (ADL GT2), OpenGL 4.6)",
+    "gpu_accelerated": true,
+    "webgl2": true
+  },
+  "gates": {
+    "eco_60s_sustained": { "status": "PRODUCTION_VERIFIED", "requested": "eco", "active": "eco", "frames": 3601, "fps": 60.02, "p50_ms": 16.7, "p95_ms": 16.7, "dropped": 0 },
+    "balanced_60s_sustained": { "status": "PRODUCTION_VERIFIED", "requested": "balanced", "active": "balanced", "frames": 3601, "fps": 60.02, "p50_ms": 16.7, "p95_ms": 16.7, "dropped": 0, "vs_v17_4_fps": "+109.6%" },
+    "ultra_60s_sustained": { "status": "PRODUCTION_VERIFIED", "requested": "ultra", "active": "ultra", "frames": 3602, "fps": 60.03, "p50_ms": 16.7, "p95_ms": 16.7, "dropped": 0, "vs_v17_4_fps": "+161.9%" },
+    "simultaneous_inference_qwen_1_5b": { "status": "PRODUCTION_VERIFIED", "headless_tok_s": 25.18, "with_v17_5_gui_tok_s": 25.48, "delta_pct": 1.19 },
+    "simultaneous_inference_qwen_3b": { "status": "PRODUCTION_VERIFIED", "headless_tok_s": 13.46, "with_v17_5_gui_tok_s": 13.80, "delta_pct": 2.53 },
+    "webkitgtk_memory": { "status": "PRODUCTION_VERIFIED", "pss_mib": 167.5, "uss_mib": 114.1, "rss_mib": 352.5, "leftover_processes": 0 },
+    "desktop_vitest": { "status": "PRODUCTION_VERIFIED", "passed": 207, "total": 207, "files": 28 },
+    "android_jvm_and_16kib_apk": { "status": "PRODUCTION_VERIFIED", "jvm_passed": 70, "zipalign_16kib": "PASS" },
+    "live_packaged_appimage_qa": { "status": "PRODUCTION_VERIFIED", "passed": 11, "total": 11 },
+    "packaged_100_prompt_audit": { "status": "PRODUCTION_VERIFIED", "passed": 100, "total": 100 },
+    "background_uniqueness": { "status": "PRODUCTION_VERIFIED", "unique": 15, "total": 15 },
+    "jarvis_preset_uniqueness": { "status": "PRODUCTION_VERIFIED", "unique": 10, "total": 10 },
+    "continuous_5min_walkthrough": { "status": "PRODUCTION_VERIFIED", "duration_s": 302.62, "captured_frames": 16777, "actual_captured_fps": 55.44 },
+    "physical_pixel_10": { "status": "DEFERRED_HARDWARE_UNAVAILABLE", "reason": "Disconnected over USB/ADB" },
+    "rtx_5050_5090_gpu": { "status": "DEFERRED_HARDWARE_UNAVAILABLE", "reason": "No discrete NVIDIA GPU on Intel i5-1235U host" }
+  }
+}

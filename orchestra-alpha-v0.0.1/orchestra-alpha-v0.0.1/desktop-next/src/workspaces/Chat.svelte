@@ -32,9 +32,11 @@
     type DiscoveredModel
   } from '../lib/services/backend';
   import { renderSafeMarkdown } from '../lib/utils/sanitize';
+  import { computeVirtualWindow } from '../lib/utils/motion';
 
   const MAX_STREAM_CHARS = 128 * 1024;
-  let visibleWindowCount = $state(60);
+  let feedScrollTop = $state(0);
+  let feedViewportH = $state(720);
   let draggingConvId = $state<string | null>(null);
 
   let search = $state('');
@@ -185,9 +187,18 @@
 
   function onFeedScroll() {
     if (!feedEl) return;
+    feedScrollTop = feedEl.scrollTop;
+    feedViewportH = feedEl.clientHeight || 720;
     const dist = feedEl.scrollHeight - feedEl.scrollTop - feedEl.clientHeight;
     showScrollBottom = dist > 120;
   }
+
+  const virtualWin = $derived(
+    computeVirtualWindow(active.messages.length, feedScrollTop, feedViewportH, 108, 10)
+  );
+  const renderedMessages = $derived(
+    active.messages.slice(virtualWin.start, virtualWin.end)
+  );
 
   function scrollToBottom() {
     feedEl?.scrollTo({ top: feedEl.scrollHeight, behavior: 'smooth' });
@@ -666,19 +677,15 @@
             </div>
           </div>
         {:else}
-          {#if active.messages.length > visibleWindowCount}
-            <div class="flex justify-center pb-2">
-              <button
-                type="button"
-                data-testid="chat-load-earlier"
-                onclick={() => (visibleWindowCount += 60)}
-                class="h-8 px-3.5 rounded-full border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--hover)] text-[12px] text-[var(--text-secondary)] motion-control cursor-pointer"
-              >
-                Load earlier messages ({active.messages.length - visibleWindowCount} virtualized)
-              </button>
+          {#if virtualWin.virtualized}
+            <div class="text-center text-[11px] text-[var(--text-muted)] pb-1" data-testid="chat-virtualized-status">
+              Windowed virtualization active · rendering {renderedMessages.length} of {active.messages.length} messages (rows {virtualWin.start + 1}–{virtualWin.end})
             </div>
           {/if}
-          {#each (active.messages.length > visibleWindowCount ? active.messages.slice(-visibleWindowCount) : active.messages) as msg (msg.id)}
+          {#if virtualWin.topPadPx > 0}
+            <div style="height: {virtualWin.topPadPx}px;" aria-hidden="true"></div>
+          {/if}
+          {#each renderedMessages as msg (msg.id)}
             {#if msg.role === 'user'}
               <div class="flex flex-col items-end gap-1.5 motion-message">
                 {#if editingMsgId === msg.id}
@@ -846,6 +853,9 @@
               </div>
             {/if}
           {/each}
+          {#if virtualWin.bottomPadPx > 0}
+            <div style="height: {virtualWin.bottomPadPx}px;" aria-hidden="true"></div>
+          {/if}
           {#if appStore.busy && active.id === activeStreamConvId}
             <div class="space-y-1.5 motion-message" data-testid="chat-streaming-bubble">
               <div class="orch-prose text-[15px] leading-relaxed text-[var(--text)]">

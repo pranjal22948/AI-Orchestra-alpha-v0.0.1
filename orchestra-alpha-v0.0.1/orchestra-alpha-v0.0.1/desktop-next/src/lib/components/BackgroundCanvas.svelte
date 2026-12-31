@@ -1,18 +1,33 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { appearanceStore } from '../stores/appearance.svelte';
+  import { appStore } from '../stores/app.svelte';
+  import { sharedMotionScheduler } from '../utils/motion';
+  import {
+    createWebGLBackground,
+    detectGraphicsCapabilities,
+    type WebGLBackgroundHandle
+  } from '../utils/graphics-engine';
 
   let canvasEl: HTMLCanvasElement | null = $state(null);
   let parallaxX = $state(0);
   let parallaxY = $state(0);
+  let webglFallback = $state(false);
 
   const cfg = $derived(appearanceStore.config);
-  const isCanvasMode = $derived(
+  const isCanvas2DMode = $derived(
     cfg.backgroundMode === 'starfield' ||
       cfg.backgroundMode === 'particles' ||
       cfg.backgroundMode === 'neural' ||
       cfg.backgroundMode === 'waves'
   );
+  const isShaderMode = $derived(
+    !webglFallback &&
+      cfg.quality === 'ultra' &&
+      (cfg.backgroundMode === 'aurora' || cfg.backgroundMode === 'liquid' || cfg.backgroundMode === 'nebula') &&
+      detectGraphicsCapabilities().hardwareAccelerated
+  );
+  const usesCanvas = $derived(isCanvas2DMode || isShaderMode);
 
   onMount(() => {
     const onMove = (e: PointerEvent) => {
@@ -30,32 +45,80 @@
     return () => window.removeEventListener('pointermove', onMove);
   });
 
-  // Reactive Svelte 5 $effect: adaptive-resolution Canvas2D for starfield, particles, neural & waves
-  // Pauses completely on document.hidden and caches CSS palette (zero per-frame style recalc).
+  // V17.5 Coordinated GPU/Canvas2D Background Engine:
+  // - Uses sharedMotionScheduler (zero redundant rAF loops)
+  // - Optional WebGL2 GLSL ES 3.00 shader in ULTRA when real hardware GPU is verified
+  // - Intelligently throttles competing background repaints when JARVIS workspace is active
+  // - Adaptive resolution + cached CSS palette + instant pause on document.hidden
   $effect(() => {
     const canvas = canvasEl;
     const mode = cfg.backgroundMode;
     const quality = cfg.quality;
     const themeId = cfg.themeId;
-    if (!canvas || !isCanvasMode) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    const shaderActive = isShaderMode;
+    if (!canvas || !usesCanvas) return;
 
-    let raf = 0;
-    let running = true;
-    let t = 0;
-
-    // Cache CSS palette once per effect run (instead of 60x/sec getComputedStyle)
     void themeId;
     const style = getComputedStyle(document.documentElement);
     const accent = style.getPropertyValue('--accent').trim() || '#a78bfa';
     const gradA = style.getPropertyValue('--grad-a').trim() || '#7c3aed';
     const gradB = style.getPropertyValue('--grad-b').trim() || '#06b6d4';
 
-    // Adaptive resolution scale: saves ~44% backing-store RAM in BALANCED, 75% in ECO
-    const resScale = quality === 'ultra' ? 1.0 : quality === 'balanced' ? 0.75 : 0.5;
+    const caps = detectGraphicsCapabilities();
+    const resScale =
+      quality === 'eco'
+        ? 0.45
+        : quality === 'balanced'
+          ? caps.hardwareAccelerated
+            ? 0.75
+            : 0.5
+          : caps.hardwareAccelerated
+            ? 0.9
+            : 0.65;
+
     let w = 1;
     let h = 1;
+    let t = 0;
+    let frameSkipCounter = 0;
+
+    if (shaderActive && (mode === 'aurora' || mode === 'liquid' || mode === 'nebula')) {
+      const handle: WebGLBackgroundHandle | null = createWebGLBackground(
+        canvas,
+        mode,
+        gradA,
+        gradB,
+        accent,
+        () => {
+          webglFallback = true;
+        }
+      );
+      if (handle) {
+        const resize = () => {
+          w = Math.max(1, Math.round(window.innerWidth * resScale));
+          h = Math.max(1, Math.round(window.innerHeight * resScale));
+          handle.resize(w, h);
+        };
+        resize();
+        window.addEventListener('resize', resize);
+        handle.render(0);
+
+        const unsub = sharedMotionScheduler.subscribe((_now, dtSec) => {
+          const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+          if (reduced || quality === 'eco') return;
+          if (appStore.workspace === 'jarvis' && (++frameSkipCounter % 3 !== 0)) return;
+          t += dtSec * Math.max(0.25, cfg.bgSpeed);
+          handle.render(t);
+        });
+        return () => {
+          unsub();
+          window.removeEventListener('resize', resize);
+          handle.dispose();
+        };
+      }
+    }
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
 
     const resize = () => {
       w = Math.max(1, Math.round(window.innerWidth * resScale));
@@ -69,47 +132,39 @@
     const count =
       mode === 'starfield'
         ? quality === 'ultra'
-          ? 140
+          ? 120
           : quality === 'balanced'
-            ? 95
-            : 60
+            ? 84
+            : 56
         : mode === 'neural'
           ? quality === 'ultra'
-            ? 52
+            ? 44
+            : quality === 'balanced'
+              ? 32
+              : 24
+          : quality === 'ultra'
+            ? 56
             : quality === 'balanced'
               ? 38
-              : 28
-          : quality === 'ultra'
-            ? 64
-            : quality === 'balanced'
-              ? 44
-              : 30;
+              : 26;
 
-    // Deterministic initial distribution so frame 1 is immediately rich & balanced
     const pts = Array.from({ length: count }, (_, i) => ({
       x: ((i * 0.61803398875) % 1) * w,
-      y: (((i * 0.38196601125 + 0.17) * (i % 7 + 1)) % 1) * h,
+      y: (((i * 0.38196601125 + 0.17) * ((i % 7) + 1)) % 1) * h,
       vx: mode === 'starfield' ? (i % 2 === 0 ? 0.08 : -0.06) : ((i % 11) - 5) * 0.08,
       vy: mode === 'starfield' ? 0.14 + (i % 5) * 0.06 : ((i % 9) - 4) * 0.08,
       r: mode === 'starfield' ? (1.0 + (i % 4) * 0.55) * resScale : (2.2 + (i % 4) * 0.9) * resScale,
       phase: i * 0.7
     }));
 
-    const draw = () => {
-      if (!running) return;
-      raf = 0;
-      if (document.hidden) return; // Resumed by visibilitychange
-
-      const reduced =
-        typeof window !== 'undefined' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const drawFrame = (dtSec: number, isInitial = false) => {
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       const speed = reduced ? 0 : Math.max(0.25, cfg.bgSpeed);
-      t += 0.014 * speed;
+      t += dtSec * 0.85 * speed;
 
       ctx.clearRect(0, 0, w, h);
 
       if (mode === 'waves') {
-        // Multi-layered translucent sinusoidal ocean/silk waves
         const layers = [
           { yFrac: 0.42, amp: 28 * resScale, freq: 0.0055, color: gradA, alpha: 0.28, phase: t * 0.9 },
           { yFrac: 0.58, amp: 34 * resScale, freq: 0.0042, color: gradB, alpha: 0.24, phase: -t * 0.7 + 1.4 },
@@ -118,7 +173,7 @@
         for (const l of layers) {
           ctx.beginPath();
           ctx.moveTo(0, h);
-          const step = Math.max(12, Math.round(w / 48));
+          const step = Math.max(14, Math.round(w / 40));
           for (let x = 0; x <= w + step; x += step) {
             const y =
               h * l.yFrac +
@@ -134,13 +189,16 @@
         }
         ctx.globalAlpha = 1;
       } else {
-        for (const p of pts) {
-          p.x = (p.x + p.vx * speed + w) % w;
-          p.y = (p.y + p.vy * speed + h) % h;
+        if (!isInitial) {
+          const stepScale = dtSec * 60 * speed;
+          for (const p of pts) {
+            p.x = (p.x + p.vx * stepScale + w) % w;
+            p.y = (p.y + p.vy * stepScale + h) % h;
+          }
         }
 
         if (mode === 'particles' || mode === 'neural') {
-          const maxDist = (mode === 'neural' ? 190 : 155) * resScale;
+          const maxDist = (mode === 'neural' ? 185 : 150) * resScale;
           const maxDistSq = maxDist * maxDist;
           ctx.strokeStyle = mode === 'neural' ? gradB : accent;
           ctx.lineWidth = (mode === 'neural' ? 1.1 : 0.85) * resScale;
@@ -158,47 +216,51 @@
           ctx.globalAlpha = mode === 'neural' ? 0.34 : 0.28;
           ctx.stroke();
 
+          ctx.fillStyle = accent;
+          ctx.globalAlpha = 0.86;
+          ctx.beginPath();
           for (const p of pts) {
-            const pulse = 0.65 + 0.35 * Math.sin(t * 2 + p.phase);
-            ctx.fillStyle = mode === 'neural' && p.phase % 2 > 1 ? gradB : accent;
-            ctx.globalAlpha = 0.72 * pulse + 0.2;
-            ctx.beginPath();
-            ctx.arc(p.x, p.y, p.r * (mode === 'neural' ? 1.15 : 1), 0, Math.PI * 2);
-            ctx.fill();
-          }
-        } else {
-          // Starfield with subtle warm/cool starlight variation & glow
-          for (let i = 0; i < pts.length; i++) {
-            const p = pts[i];
-            const twinkle = 0.55 + 0.45 * Math.sin(t * 2.2 + p.phase);
-            ctx.fillStyle = i % 5 === 0 ? accent : i % 7 === 0 ? gradB : '#f1f5f9';
-            ctx.globalAlpha = twinkle;
-            ctx.beginPath();
+            ctx.moveTo(p.x + p.r, p.y);
             ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-            ctx.fill();
           }
+          ctx.fill();
+        } else {
+          ctx.fillStyle = '#f1f5f9';
+          ctx.globalAlpha = 0.88;
+          ctx.beginPath();
+          for (const p of pts) {
+            ctx.moveTo(p.x + p.r, p.y);
+            ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          }
+          ctx.fill();
         }
         ctx.globalAlpha = 1;
       }
-
-      if (!reduced && quality !== 'eco') {
-        raf = requestAnimationFrame(draw);
-      }
     };
 
-    const onVisibility = () => {
-      if (!document.hidden && running && !raf) {
-        draw();
+    drawFrame(0, true);
+
+    if (quality === 'eco') {
+      return () => {
+        window.removeEventListener('resize', resize);
+      };
+    }
+
+    const unsub = sharedMotionScheduler.subscribe((_now, dtSec) => {
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (reduced) return;
+      // When JARVIS core is actively rendering in foreground, throttle competing full-screen
+      // background repaints (every 4th frame on software GL, every 2nd on GPU) to lock 60 FPS.
+      if (appStore.workspace === 'jarvis') {
+        const mod = caps.hardwareAccelerated ? 2 : 4;
+        if (++frameSkipCounter % mod !== 0) return;
       }
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    draw();
+      drawFrame(dtSec, false);
+    });
 
     return () => {
-      running = false;
-      if (raf) cancelAnimationFrame(raf);
+      unsub();
       window.removeEventListener('resize', resize);
-      document.removeEventListener('visibilitychange', onVisibility);
     };
   });
 </script>
@@ -209,7 +271,9 @@
     aria-hidden="true"
     style="opacity: {cfg.bgOpacity}; filter: brightness({cfg.bgBrightness}) saturate({cfg.bgSaturation ?? 1}) blur({cfg.bgBlur}px); transform: translate3d({parallaxX}px, {parallaxY}px, 0);"
   >
-    {#if cfg.backgroundMode === 'aurora'}
+    {#if usesCanvas}
+      <canvas bind:this={canvasEl} class="w-full h-full block"></canvas>
+    {:else if cfg.backgroundMode === 'aurora'}
       <div class="orch-bg-aurora {cfg.quality === 'eco' ? 'orch-bg-static' : ''}"></div>
     {:else if cfg.backgroundMode === 'liquid'}
       <div class="orch-bg-liquid {cfg.quality === 'eco' ? 'orch-bg-static' : ''}"></div>
@@ -234,8 +298,6 @@
       ></div>
     {:else if cfg.backgroundMode === 'custom-image' && cfg.backgroundImageUrl}
       <img src={cfg.backgroundImageUrl} alt="" class="w-full h-full object-cover" />
-    {:else if isCanvasMode}
-      <canvas bind:this={canvasEl} class="w-full h-full block"></canvas>
     {/if}
   </div>
 {/if}

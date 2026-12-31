@@ -236,3 +236,41 @@ export class CoordinatedMotionScheduler {
 }
 
 export const sharedMotionScheduler = new CoordinatedMotionScheduler();
+
+export interface VirtualWindow {
+  start: number;
+  end: number;
+  topPadPx: number;
+  bottomPadPx: number;
+  virtualized: boolean;
+}
+
+/**
+ * Genuine viewport-tracked scroll virtualizer for long conversations (2,000–10,000+ messages).
+ * Keeps rendered DOM nodes bounded to the visible viewport + overscan while preserving exact
+ * scroll range from message #1 to message #N.
+ */
+export function computeVirtualWindow(
+  totalCount: number,
+  scrollTop: number,
+  viewportHeight: number,
+  estimatedItemHeight = 108,
+  overscan = 10
+): VirtualWindow {
+  if (totalCount <= 80) {
+    return { start: 0, end: totalCount, topPadPx: 0, bottomPadPx: 0, virtualized: false };
+  }
+  const safeRow = Math.max(32, estimatedItemHeight);
+  const safeView = Math.max(240, viewportHeight);
+  const firstVisible = Math.floor(Math.max(0, scrollTop) / safeRow);
+  const visibleCount = Math.ceil(safeView / safeRow);
+  const start = Math.max(0, firstVisible - overscan);
+  const end = Math.min(totalCount, firstVisible + visibleCount + overscan);
+  return {
+    start,
+    end,
+    topPadPx: start * safeRow,
+    bottomPadPx: Math.max(0, (totalCount - end) * safeRow),
+    virtualized: true
+  };
+}
