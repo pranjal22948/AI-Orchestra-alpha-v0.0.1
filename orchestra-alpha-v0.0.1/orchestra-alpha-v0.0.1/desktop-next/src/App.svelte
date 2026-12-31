@@ -18,7 +18,9 @@
     OctagonX
   } from 'lucide-svelte';
   import { appStore, applyThemeToDocument, type UiMode } from './lib/stores/app.svelte';
+  import { appearanceStore } from './lib/stores/appearance.svelte';
   import { emergencyStop, getHardware } from './lib/services/backend';
+  import BackgroundCanvas from './lib/components/BackgroundCanvas.svelte';
   import CommandPalette from './lib/components/shell/CommandPalette.svelte';
   import FirstRunWizard from './lib/components/FirstRunWizard.svelte';
   import Chat from './workspaces/Chat.svelte';
@@ -70,6 +72,7 @@
       }
     };
     window.addEventListener('keydown', onKey);
+    appearanceStore.init();
     return () => window.removeEventListener('keydown', onKey);
   });
 
@@ -80,10 +83,11 @@
   }
 </script>
 
-<div class="flex flex-col w-full h-full bg-[var(--bg)] text-[var(--text)] overflow-hidden">
+<div class="relative flex flex-col w-full h-full bg-[var(--bg)] text-[var(--text)] overflow-hidden" style="font-family: var(--active-font-sans, var(--font-sans)); font-size: var(--base-font-size, 14px);">
+  <BackgroundCanvas />
   <!-- 48px Top Toolbar -->
   <header
-    class="h-12 shrink-0 flex items-center justify-between gap-2 px-4 border-b border-[var(--border)] bg-[var(--sidebar)]"
+    class="relative z-10 h-12 shrink-0 flex items-center justify-between gap-2 px-4 border-b border-[var(--border)] bg-[var(--sidebar)] glass-surface"
   >
     <div class="flex items-center gap-2.5 min-w-0 shrink-0">
       <div
@@ -94,7 +98,7 @@
       </div>
       <span class="font-semibold tracking-tight text-[14px] whitespace-nowrap">AI Orchestra</span>
       <span class="text-[11px] px-1.5 py-0.5 rounded bg-[var(--elevated)] border border-[var(--border)] text-[var(--text-muted)] mono whitespace-nowrap">
-        Omega V14
+        Omega V17
       </span>
       <div class="hidden sm:flex items-center rounded-lg border border-[var(--border)] bg-[var(--surface)] p-0.5 text-[11px]" role="group" aria-label="Interface mode">
         {#each [['simple', 'Simple'], ['professional', 'Pro'], ['engineering', 'Eng']] as [modeId, modeLabel]}
@@ -196,9 +200,9 @@
   </header>
 
   <!-- Main horizontal split: 60px icon rail + workspace + optional inspector -->
-  <div class="flex flex-1 min-h-0 overflow-hidden">
+  <div class="relative z-10 flex flex-1 min-h-0 overflow-hidden {appearanceStore.config.sidebarPosition === 'right' ? 'flex-row-reverse' : ''}">
     <nav
-      class="w-[60px] shrink-0 flex flex-col items-center py-2.5 gap-1 border-r border-[var(--border)] bg-[var(--sidebar)] overflow-y-auto"
+      class="w-[60px] shrink-0 flex flex-col items-center py-2.5 gap-1 border-r border-[var(--border)] bg-[var(--sidebar)] glass-surface overflow-y-auto"
       aria-label="Primary workspaces"
     >
       {#each navItems as item}

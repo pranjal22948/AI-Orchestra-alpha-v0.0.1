@@ -1,6 +1,8 @@
 <script lang="ts">
   import { Moon, Search, Sun } from 'lucide-svelte';
   import { appStore } from '../lib/stores/app.svelte';
+  import AppearanceEditor from '../lib/components/AppearanceEditor.svelte';
+  import JarvisOrbDesktop from '../lib/components/JarvisOrbDesktop.svelte';
 
   let query = $state('');
   const show = (keywords: string) =>
@@ -26,6 +28,14 @@
         />
       </div>
     </div>
+
+    {#if show('theme appearance dark light color background glassmorphism quality eco ultra preset catppuccin nord dracula')}
+      <AppearanceEditor />
+    {/if}
+
+    {#if show('jarvis voice microphone orb audio')}
+      <JarvisOrbDesktop />
+    {/if}
 
     {#if show('theme appearance dark light color')}
       <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-4">

@@ -1,0 +1,98 @@
+{
+  "version": "V17",
+  "base_checkpoint": "9dc064a",
+  "desktop": {
+    "themes_implemented": 15,
+    "theme_ids": [
+      "orchestra-omega",
+      "obsidian-glass",
+      "aurora",
+      "midnight-amoled",
+      "minimal-light",
+      "arctic",
+      "cyberpunk",
+      "catppuccin-mocha",
+      "catppuccin-latte",
+      "nord",
+      "dracula",
+      "solarized-dark",
+      "gruvbox-dark",
+      "forest",
+      "system"
+    ],
+    "background_modes": 11,
+    "quality_profiles": [
+      "eco",
+      "balanced",
+      "ultra"
+    ],
+    "glassmorphism_with_eco_fallback": true,
+    "appearance_editor_export_import_reset": true,
+    "jarvis_real_webaudio_orb": true,
+    "vitest_passed": "198/198 (26 files)",
+    "tsc_errors": 0,
+    "svelte_warnings": 0,
+    "appimage_qa": "11/11 PASS",
+    "packaged_100prompt_audit": "100/100 PASS",
+    "live_memory_mib": {
+      "rss": 411.4,
+      "pss": 213.5,
+      "uss": 149.2
+    },
+    "v16_baseline_memory_mib": {
+      "rss": 411.6,
+      "pss": 212.3,
+      "uss": 148.5
+    },
+    "leftover_processes": 0
+  },
+  "android": {
+    "material3_presets": 7,
+    "amoled_true_black_verified": true,
+    "dynamic_color_android12_plus": true,
+    "graphics_quality_enum": [
+      "ECO",
+      "BALANCED",
+      "ULTRA"
+    ],
+    "jvm_tests": "69/69 PASS (12 suites)",
+    "apk_size_mib": 14.02,
+    "zipalign_16k_pass": true,
+    "elf_16k_compliance": "8/8 (100%)",
+    "physical_pixel10_status": "DEFERRED_USB_DISCONNECTED"
+  },
+  "upstream_attributions": [
+    {
+      "name": "Catppuccin Mocha & Latte palettes",
+      "license": "MIT"
+    },
+    {
+      "name": "Nord palette",
+      "license": "MIT"
+    },
+    {
+      "name": "Dracula palette",
+      "license": "MIT"
+    },
+    {
+      "name": "Solarized palette",
+      "license": "MIT"
+    },
+    {
+      "name": "Gruvbox palette",
+      "license": "MIT"
+    },
+    {
+      "name": "Obsidian Minimal design inspiration",
+      "license": "MIT"
+    },
+    {
+      "name": "lucide-svelte icons",
+      "license": "ISC"
+    },
+    {
+      "name": "Svelte 5 + Tailwind CSS + Tauri 2",
+      "license": "MIT/Apache-2.0"
+    }
+  ]
+}
