@@ -27,7 +27,7 @@ use process_control::{
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -2711,8 +2711,8 @@ async fn cancel_request(
 #[tauri::command]
 async fn get_observatory_live() -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(|| {
-        let adapters = run_core_json(&["adapters", "status"], "adapters-status")?;
-        let sandbox = run_core_json(&["shield", "sandbox-probe"], "shield-sandbox-probe")?;
+        let adapters = run_core_json(["adapters", "status"], "adapters-status")?;
+        let sandbox = run_core_json(["shield", "sandbox-probe"], "shield-sandbox-probe")?;
         Ok(serde_json::json!({
             "observatory": "orchestra-observatory/2.0",
             "adapters": adapters,
@@ -2725,7 +2725,7 @@ async fn get_observatory_live() -> Result<serde_json::Value, String> {
 
 #[tauri::command]
 async fn omega_governor_get() -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(|| run_core_json(&["omega", "governor-get"], "omega-governor-get"))
+    tauri::async_runtime::spawn_blocking(|| run_core_json(["omega", "governor-get"], "omega-governor-get"))
         .await
         .map_err(|e| format!("omega_governor_get failed: {e}"))?
 }
@@ -2789,7 +2789,7 @@ async fn omega_wiki_search(query: String) -> Result<serde_json::Value, String> {
 
 #[tauri::command]
 async fn omega_wiki_canvas() -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(|| run_core_json(&["omega", "wiki-canvas"], "omega-wiki-canvas"))
+    tauri::async_runtime::spawn_blocking(|| run_core_json(["omega", "wiki-canvas"], "omega-wiki-canvas"))
         .await
         .map_err(|e| format!("omega_wiki_canvas failed: {e}"))?
 }
@@ -2814,7 +2814,7 @@ async fn omega_codemode_run(scenario: String) -> Result<serde_json::Value, Strin
 
 #[tauri::command]
 async fn omega_cloud_status() -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(|| run_core_json(&["omega", "cloud-status"], "omega-cloud-status"))
+    tauri::async_runtime::spawn_blocking(|| run_core_json(["omega", "cloud-status"], "omega-cloud-status"))
         .await
         .map_err(|e| format!("omega_cloud_status failed: {e}"))?
 }

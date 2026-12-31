@@ -954,7 +954,7 @@ pub fn plan_predictive_residency(
                                     .unwrap_or(std::cmp::Ordering::Equal)
                             })
                     })
-                    .unwrap()
+                    .unwrap_or(&ready_indices[0])
             } else {
                 // No ready task matches current model -> pick highest priority / earliest deadline ready task
                 *ready_indices
@@ -970,7 +970,7 @@ pub fn plan_predictive_residency(
                                     .unwrap_or(std::cmp::Ordering::Equal)
                             })
                     })
-                    .unwrap()
+                    .unwrap_or(&ready_indices[0])
             }
         };
 
@@ -1135,11 +1135,13 @@ pub fn derive_and_shadow_evaluate_policy(
             continue;
         }
         // Select cheapest (lowest J/correct) mode within 2pp of best accuracy
-        let winner = eligible
+        let Some(winner) = eligible
             .iter()
             .filter(|x| x.1 >= best_acc - 0.02)
             .min_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal))
-            .unwrap();
+        else {
+            continue;
+        };
 
         let baseline_acc = eligible.iter().map(|x| x.1).fold(1.0_f64, f64::min);
         total_acc_gain += winner.1 - baseline_acc;

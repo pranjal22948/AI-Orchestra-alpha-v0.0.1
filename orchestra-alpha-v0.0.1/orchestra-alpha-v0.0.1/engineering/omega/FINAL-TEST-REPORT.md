@@ -1,8 +1,26 @@
-# AI Orchestra Omega Infinity — Final Master Test Report (V13.3)
+# AI Orchestra Omega Infinity — V15 Final Verification & Test Report
 
-- **Timestamp (UTC):** 2026-12-31T17:21:11Z
-- **Total Automated Regression Tests Passing:** **598 / 599 executed** (`289` Rust Core `--release` + `6` protocol + `7` network + `26` Tauri + `195` Desktop Vitest + `75/76` Python, `1` Windows-only skip; `0` failures, `0` compiler warnings) + **`100 / 100 (100.0%)`** Master Packaged AppImage Audit + **`11 / 11`** AppImage GUI/FUSE/Extract QA + live `--ignored` HTTPS web intelligence test PASS.
-- **Ignored / Skipped Tests Accounted For:**
-  - `rust-core`: `3` `#[ignore]` live tests (`singularity 1.5b`, `singularity 3b`, `live_https_web_intel` — verified live).
-  - `tests/test_v002_features.py`: `1` skipped (`Windows PowerShell installer check` on Linux).
-- **Physical Pixel 10 ADB Verification:** Connected (`58051FDCR00A4Z`, `frankel_beta`, Android 17 / SDK 37 / Preview 3802, `29.1°C`, `1.98 GiB` free RAM), `dev.aiorchestra.mobile` `v2.0.0-omega.9` (`arm64-v8a`) confirmed installed.
+| Suite | Result | Details |
+|---|---:|---|
+| `rust-core` (`cargo test --release -j 1`) | **290/290 PASS** | 261 unit + 28 integration + 1 new V15 non-object JSON regression test |
+| `crates/orchestra-protocol` (`--release`) | **6/6 PASS** | `0` Clippy warnings |
+| `crates/orchestra-network` (`--release`) | **7/7 PASS** | `0` Clippy warnings |
+| `crates/orchestra-ffi-android` (`--release`) | **3/3 PASS** | `0` Clippy warnings |
+| `desktop-next/src-tauri` (`--features tauri/custom-protocol`) | **26/26 PASS** | **`0` Clippy warnings** (down from 6) |
+| `desktop-next` TypeScript (`tsc --noEmit`) | **0 errors** | Clean production `vite build` (`4.98s`) |
+| `desktop-next` Vitest | **195/195 PASS** | 25/25 test files in `1.48s` |
+| Python regression suite (`unittest`) | **75/76 PASS** | 1 Windows-only skip |
+| Android JVM (`gradle testDebugUnitTest --rerun-tasks`) | **68/68 PASS** | 1100/1001 suites, `0` failures, `0` errors |
+| Android 16 KiB ELF Alignment Audit | **8/8 (100%)** | All `.so` libraries in V15 APK are `0x4000` aligned (`14.02 MiB`) |
+| Packaged V15 Linux AppImage QA | **1100/1001 PASS** | Live GUI launch, `416.3 MiB` idle RSS, `0` leftovers |
+| Packaged V15 AppImage 100-Prompt Audit | **100/100 PASS** | Full real-world chat, math, web, shopping, memory, skills, offline |
+| **Total Automated Software Assertions** | **670/671** | 1 Windows-only skip; **0 failures** |
+
+## Honest Hardware Blockers (Unchanged)
+- **Physical Pixel 10 (`adb devices -l` empty):** Prior verified hardware acceptance remains `64.0%`; V15 16 KiB APK is built and verified on host, awaiting USB reconnect for on-device install.
+- **RTX 5050 / RTX 5090:** Unavailable in this environment (`0.0%` physical GPU acceptance).
+
+## Verified V15 Release Artifacts
+- **Linux AppImage:** `AI-Orchestra-Omega-Infinity-V15-x86_64.AppImage` (`15.79 MiB`) — SHA-256: `ec389905a23b6d93c424e715d06832e59d7c3b68b56f99eba2a0fde27bf906cd`
+- **Linux Portable Tarball:** `ai-orchestra-2.0.0-v15-linux-x86_64.tar.gz` (`15.76 MiB`) — SHA-256: `2ad7bbfa1171fcff58d264f7e403c59c5734cff1f21d99d9bd42377583cc479c`
+- **Android ARM64 Release APK:** `AI-Orchestra-Mobile-2.0.0-v15-arm64-release.apk` (`14.02 MiB`, 8/8 16 KiB ELF) — SHA-256: `41c014b32376f0e042b4463e5eb0ba193bbaecccbce0b59bee921def503022a0`

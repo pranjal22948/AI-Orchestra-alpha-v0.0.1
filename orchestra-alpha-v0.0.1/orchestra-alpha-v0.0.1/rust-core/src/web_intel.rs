@@ -232,7 +232,7 @@ pub fn scout_public_github_repo(
         full_name, description, license_spdx, stars, default_branch
     );
     let _ = store.record_source(&api_url, &dom, now_ms, &summary_text)?;
-    let _ = store.add_graph_edge(&full_name, "has_license", &license_spdx, &api_url, now_ms)?;
+    store.add_graph_edge(&full_name, "has_license", &license_spdx, &api_url, now_ms)?;
 
     Ok(TechScoutFinding {
         repo_full_name: full_name,
@@ -578,6 +578,7 @@ fn parse_rss_items(xml: &str, provider: &str, max_items: usize) -> Vec<WebSearch
 /// - GitHub Public Search API (for code/repo queries)
 /// - arXiv Public Atom API (for paper/research queries)
 /// - Hacker News Algolia API & Wikipedia MediaWiki API
+///
 /// Enforces STRICT_OFFLINE and records every retrieved source into `EvidenceStore`.
 pub fn search_public_web(
     query: &str,

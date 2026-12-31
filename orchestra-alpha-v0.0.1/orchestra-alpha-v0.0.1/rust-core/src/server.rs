@@ -1037,7 +1037,7 @@ where
                         if req.method == "POST" && req.path == "/api/chat/stream" {
                             // Authorize + replay check before opening stream (SEC-08)
                             let auth_err = {
-                                let mut g = state.lock().unwrap();
+                                let mut g = state.lock().unwrap_or_else(|e| e.into_inner());
                                 g.total_requests = g.total_requests.saturating_add(1);
                                 if !g.check_rate_limit() {
                                     Some((429, "Too Many Requests", json!({"error": "rate_limit_exceeded"})))

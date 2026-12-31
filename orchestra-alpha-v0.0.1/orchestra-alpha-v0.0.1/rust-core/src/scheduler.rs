@@ -504,7 +504,8 @@ impl AdaptiveScheduler {
 /// Deterministic scheduler simulation without GPU hardware (labeled simulated).
 pub fn simulate_schedule() -> Value {
     let mut sched = AdaptiveScheduler::new(SchedulerPolicy::default());
-    let mut hw = crate::resource::simulation_profile("legion-32").unwrap();
+    let mut hw = crate::resource::simulation_profile("legion-32")
+        .expect("built-in legion-32 simulation profile");
     let mut trace = Vec::new();
     let scenarios: &[(&str, OperatingProfile, Option<u64>, Option<u64>)] = &[
         (

@@ -16,7 +16,6 @@ use crate::storage::{atomic_write_bytes, StorageConfig};
 use fs2::FileExt;
 use serde_json::{json, Value};
 use std::fs::{self, OpenOptions};
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -34,20 +33,7 @@ fn now_unix_secs() -> u64 {
 }
 
 fn generate_random_hex(n_bytes: usize) -> String {
-    #[cfg(unix)]
-    {
-        let mut f = fs::File::open("/dev/urandom")
-            .expect("SEC-07 fail-closed: OS cryptographic randomness (/dev/urandom) unavailable");
-        let mut buf = vec![0u8; n_bytes];
-        f.read_exact(&mut buf)
-            .expect("SEC-07 fail-closed: failed to read OS cryptographic randomness");
-        return buf.iter().map(|b| format!("{b:02x}")).collect();
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = n_bytes;
-        panic!("SEC-07 fail-closed: OS-backed CSPRNG required on non-Unix platforms");
-    }
+    crate::enforce::random_hex(n_bytes)
 }
 
 pub fn resolve_vault_state_path(data_root: Option<&Path>) -> PathBuf {

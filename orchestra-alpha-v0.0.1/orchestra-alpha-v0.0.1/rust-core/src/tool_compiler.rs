@@ -397,7 +397,7 @@ where
             };
         }
     };
-    let module = match wasmtime::Module::new(&engine, wasm_bytes) {
+    let module = match wasmtime::Module::new(engine, wasm_bytes) {
         Ok(m) => m,
         Err(e) => {
             return CodeModeReport {
@@ -426,7 +426,7 @@ where
     }
 
     let mut store = wasmtime::Store::new(
-        &engine,
+        engine,
         WasmHostState {
             policy: cedar_policy.to_string(),
             principal: principal.to_string(),
@@ -452,7 +452,7 @@ where
         };
     }
 
-    let mut linker = wasmtime::Linker::new(&engine);
+    let mut linker = wasmtime::Linker::new(engine);
     if let Err(e) = linker.func_wrap(
         "env",
         "orchestra_call",
@@ -1293,10 +1293,8 @@ fn find_closest_tool_name(requested: &str, catalog: &[ToolCatalogEntry]) -> Opti
             .iter()
             .filter(|t| cand_toks.contains(t) || entry.keywords.contains(t))
             .count();
-        if overlap > 0 {
-            if best.as_ref().map(|(s, _)| overlap > *s).unwrap_or(true) {
-                best = Some((overlap, entry.tool_id.clone()));
-            }
+        if overlap > 0 && best.as_ref().map(|(s, _)| overlap > *s).unwrap_or(true) {
+            best = Some((overlap, entry.tool_id.clone()));
         }
     }
     best.map(|(_, id)| id)
@@ -1344,7 +1342,19 @@ pub fn extract_and_validate_tool_call(
         }
     };
 
-    let obj = parsed.as_object().unwrap();
+    let Some(obj) = parsed.as_object() else {
+        return ToolCallValidationResult {
+            valid: false,
+            repaired: false,
+            security_blocked: false,
+            tool_name: None,
+            arguments: Value::Null,
+            coercions_applied: Vec::new(),
+            errors: vec!["Tool call payload must be a JSON object, not an array or scalar".into()],
+            suggested_tool: None,
+            retry_hint: Some("Return a single JSON object: {\"tool\": \"<tool_id>\", \"arguments\": {...}}".into()),
+        };
+    };
     // Normalize OpenAI/MCP/Orchestra tool call shapes
     let (tool_name_opt, raw_args_val) = if let Some(func) = obj.get("function").and_then(|v| v.as_object()) {
         repaired = true;
@@ -2288,5 +2298,15 @@ permit(
         assert!(!blocked.ok);
         assert_eq!(blocked.unauthorized_blocked, 1);
         assert!(!unauthorized_dispatched, "Unauthorized tool MUST NEVER dispatch");
+    }
+
+    #[test]
+    fn non_object_json_tool_output_returns_structured_error_without_panic() {
+        let catalog = default_operational_tool_catalog();
+        for malformed in ["[1, 2, 3]", "\"just a string\"", "42", "null", "true"] {
+            let res = extract_and_validate_tool_call(malformed, &catalog);
+            assert!(!res.valid, "Non-object JSON `{malformed}` must be rejected cleanly");
+            assert!(!res.errors.is_empty());
+        }
     }
 }

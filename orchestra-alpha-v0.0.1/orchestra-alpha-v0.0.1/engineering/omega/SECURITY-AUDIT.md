@@ -1,7 +1,9 @@
-# AI Orchestra Omega Infinity — Security & Privacy Audit (V13.3)
+# AI Orchestra Omega Infinity — V15 Security Audit
 
-- **Integer Overflow Safety:** `overflow-checks = true` enforced across all Cargo release/dev profiles (verified by `rust_core_release_enforces_integer_overflow_checks`).
-- **Per-Callback Authorization:** Cedar 4.16.0 enforces default-deny on every Wasmtime 40.0.4 Code Mode callback (`s2_vault_exfil` denied, `0` unauthorized executions) and every V13 tool plan step.
-- **Malicious Skill & Tool Hygiene:** YARA-X 1.15.0 scans all dynamic skills (including NVlabs Nanolize, ECC, GStack, Hermes) before activation; hidden Unicode tags (`U+E0000..=U+E007F`) and prompt injections are stripped; path traversal (`../../etc/shadow`), fabricated credentials (`YOUR_API_KEY`), and `Reviewed`-only `vault_read_secret` are blocked (`8/8` security audit cases PASS).
-- **Memory & Evidence Integrity:** Forged Wiki verifier attestations (`0000...`) rejected (`mem_07_forged_attest` PASS); Loro CRDT corruption, replay, and revocation verified (`7/7` `orchestra-network` tests PASS).
-- **Network & Privacy:** `STRICT_OFFLINE` blocks all outbound web calls cleanly (`10/10` PASS); SSRF DNS-pinning blocks loopback/RFC1918/metadata; Obscura runs strictly non-stealth with `--obey-robots` (never bypassing CAPTCHAs).
+## Verified Security Invariants
+1. **Integer Overflow Protection:** `overflow-checks = true` verified active across all 6 Cargo roots (`dev` and `release`).
+2. **Untrusted LLM Input Hardening (`V15-DEF-01`):** Non-object JSON tool payloads (`[1,2,3]`, scalars, `null`) now return structured retryable validation errors instead of panicking `orchestra-core`.
+3. **Server Availability (`V15-DEF-02`):** Eliminated poisoned-mutex panic in `/api/chat/stream`.
+4. **CSPRNG Consolidation:** Single audited OS-backed `/dev/urandom` fail-closed CSPRNG in `enforce::random_hex` shared by `enforce`, `shield`, and `vault`.
+5. **Unsafe Block Audit:** All `35` `unsafe` lines across 71.5K lines of Rust are strictly confined to audited OS/FFI boundaries (`forge_fs.rs` `openat`/`O_NOFOLLOW`/`mkdirat`, `nvml.rs` dynamic FFI, `vex.rs` `sqlite-vec` registration, `storage.rs`/`main.rs` Windows/POSIX syscalls, and `orchestra-ffi-android`).
+6. **Sandbox, Privacy & Policy Enforcement:** Wasmtime fuel exhaustion trap verified live in V15 AppImage; Cedar deny-by-default blocks unauthorized vault/shell tool execution; `STRICT_OFFLINE` blocks all network requests; zero hardcoded credentials.

@@ -295,7 +295,7 @@ pub(crate) fn run_shield_cli(a: &[String]) -> Result<CliOutcome, String> {
             let idx = a.iter().position(|s| s == "--");
             let (before, argv): (&[String], Vec<String>) = match idx {
                 Some(i) => (&a[..i], a[i + 1..].to_vec()),
-                None => (&a[..], Vec::new()),
+                None => (a, Vec::new()),
             };
             if before.len() < 2 || argv.is_empty() {
                 return Err(APPROVE_EXEC_USAGE.to_string());

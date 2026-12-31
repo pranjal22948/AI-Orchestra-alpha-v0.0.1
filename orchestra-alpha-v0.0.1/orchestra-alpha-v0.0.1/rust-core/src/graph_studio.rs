@@ -522,7 +522,9 @@ pub fn validate_and_sort_layers(wf: &WorkflowGraph) -> Result<WorkflowLayers, Ve
         let wave_len = q.len();
         let mut layer = Vec::with_capacity(wave_len);
         for _ in 0..wave_len {
-            let u = q.pop_front().unwrap();
+            let Some(u) = q.pop_front() else {
+                break;
+            };
             order.push(u.to_string());
             layer.push(u.to_string());
             if let Some(nexts) = adj.get(u) {

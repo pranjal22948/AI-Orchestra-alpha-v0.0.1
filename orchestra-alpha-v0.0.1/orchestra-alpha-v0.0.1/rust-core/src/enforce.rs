@@ -107,7 +107,7 @@ pub fn random_hex(n_bytes: usize) -> String {
         let mut buf = vec![0u8; n_bytes];
         f.read_exact(&mut buf)
             .expect("SEC-07 fail-closed: failed to read OS cryptographic randomness");
-        return hex_encode(&buf);
+        hex_encode(&buf)
     }
     #[cfg(not(unix))]
     {

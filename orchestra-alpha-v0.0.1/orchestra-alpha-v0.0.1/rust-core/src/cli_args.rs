@@ -125,7 +125,7 @@ mod tests {
     #[test]
     fn sec01_cli_flag_parser_blocks_injection_duplicates_and_unknown_options() {
         // Positional prompt that looks like a trusted flag is never passed into opts slice
-        let argv = vec![
+        let argv = [
             "ollama-stream".to_string(),
             "--url".to_string(),
             "http://evil.invalid".to_string(),
