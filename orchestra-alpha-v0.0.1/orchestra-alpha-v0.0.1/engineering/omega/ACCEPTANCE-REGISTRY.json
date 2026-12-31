@@ -34,5 +34,18 @@
     "pixel10": "USB_DISCONNECTED (adb devices -l empty; prior physical acceptance 62.0%)",
     "rtx5050": "UNREACHABLE (nvidia-smi absent on laptop; tailscale status Logged out; 0.0% physical GPU acceptance)",
     "rtx5090": "NOT_ACQUIRED (0.0% physical GPU acceptance)"
+  },
+  "v13_tool_calling_intelligence": {
+    "status": "VERIFIED_LIVE_CPU",
+    "model": "qwen2.5-coder:1.5b",
+    "overall_exec_success": "23/24 (95.8%)",
+    "action_tool_selection_accuracy_pct": 100.0,
+    "action_schema_valid_pct": 100.0,
+    "unauthorized_executions": 0,
+    "prompt_token_savings_pct": 59.1,
+    "rust_core_release_tests": "285/285",
+    "tauri_release_tests": "26/26",
+    "desktop_vitest": "195/195",
+    "updated_utc": "2026-12-31T13:17:45Z"
   }
 }

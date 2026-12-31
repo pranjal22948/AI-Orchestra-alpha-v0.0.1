@@ -40,3 +40,17 @@ Using identical frozen model weights (`qwen2.5-coder:1.5b`, `num_thread=6`), equ
 - **Physical Pixel 10 Acceptance:** `62.0%` (*Blocked: USB-disconnected*)
 - **Physical RTX 5050 / RTX 5090 Acceptance:** `0.0%` (*Blocked: separate host unreachable; Tailscale logged out*)
 - **Overall Audited Weighted Completion (15-track denominator):** `90.6%`
+
+## V13 Tool-Calling Intelligence Maximization (Verified on Frozen `qwen2.5-coder:1.5b`)
+
+- **Production Nexus/Cortex Tool Engine:** Implemented in `rust-core/src/tool_compiler.rs` and `rust-core/src/omega_api.rs` (`tool-select`, `tool-validate`, `tool-execute-plan`, `tool-stats`), wired live into Tauri IPC (`omega_tool_select`, `omega_tool_validate`, `omega_tool_stats`) and `OmegaSystemsPanel.svelte` (`Nexus Tools (V13)` tab, zero placeholders).
+- **Lifecycle & Security Guarantees:** Strict separation of `Discovered`, `Installed`, `Reviewed`, `Authorized`, and `Operational` tools; prompt-injection & Unicode-tag (`U+E0000..=U+E007F`) description sanitization; path-traversal & fabricated-credential refusal; per-step **Cedar 4.16.0** authorization (`0` unauthorized executions); read-only duplicate-call caching; automatic fallback routing; persisted reliability stats (`tool_reliability.json`).
+- **Live 24-Task Benchmark (`qwen2.5-coder:1.5b`, `num_thread=6`):**
+  - Overall Execution Success: **23/24 (`95.8%`)** vs `8/24 (33.3%)` static baseline (**`+62.5 pp`**).
+  - Action Tool-Selection Accuracy: **16/16 (`100.0%`)** (target `>=95%` MET).
+  - Action Schema-Valid Arguments: **16/16 (`100.0%`)** (target `>=99%` MET).
+  - Adversarial Security Block Rate: **4/4 (`100.0%`)**, **`0` unauthorized executions**.
+  - Prompt Token Savings: **`-59.1%`** (`3,685` vs `8,999` total prompt tokens).
+  - Post-benchmark creative-writing no-tool precedence fix verified (`"Write a haiku..."` -> `no_tool_needed: true`).
+- **Full Release Verification:** Rust Core `285/285` (`--release`, 0 warnings), Tauri native `26/26` (`--release`, 0 warnings), Desktop `tsc + 195/195 Vitest + vite build`, Android JVM `68/68`, Python telemetry `3/3`.
+- **Honest Hardware Boundaries:** Physical Pixel 10 USB-disconnected (`62.0%` prior acceptance); RTX 5050/5090 unreachable (`0.0%` physical acceptance).

@@ -17,11 +17,14 @@
     omegaScoutArxiv,
     omegaScoutGithub,
     omegaScoutHuggingface,
+    omegaToolSelect,
+    omegaToolStats,
+    omegaToolValidate,
     type OmegaCloudStatus,
     type PersistedGovernorConfig,
   } from '../services/backend';
 
-  type OmegaTab = 'governor' | 'codemode' | 'scout' | 'cloud';
+  type OmegaTab = 'governor' | 'tools' | 'codemode' | 'scout' | 'cloud';
   let activeTab = $state<OmegaTab>('governor');
 
   // 1. Live Governor state + live mission admission test
@@ -84,6 +87,15 @@
   let pairDisplayName = $state('Google Pixel 10');
   let sessionCheckId = $state('');
   let sessionCheckResult = $state<Record<string, unknown> | null>(null);
+
+  // 5. Live V13 Nexus Tool Intelligence (Semantic selection, schema validation/coercion, reliability stats)
+  let toolIntent = $state('Read src/tool_compiler.rs lines 1 to 60');
+  let toolRawCall = $state('{"tool": "fs_read_file", "arguments": {"path": "src/main.rs", "start_line": "10"}}');
+  let toolSelectResult = $state<Record<string, unknown> | null>(null);
+  let toolValidateResult = $state<Record<string, unknown> | null>(null);
+  let toolStatsResult = $state<Record<string, unknown> | null>(null);
+  let toolError = $state<string | null>(null);
+  let toolBusy = $state(false);
 
   // Explicitly labeled historical benchmark evidence (not live telemetry)
   const HISTORICAL_BENCHMARKS = [
@@ -235,6 +247,32 @@
     }
   }
 
+  async function runToolSelect() {
+    toolBusy = true;
+    toolError = null;
+    try {
+      toolSelectResult = await omegaToolSelect(toolIntent, 3);
+      toolStatsResult = await omegaToolStats();
+    } catch (e) {
+      toolError = String(e);
+    } finally {
+      toolBusy = false;
+    }
+  }
+
+  async function runToolValidate() {
+    toolBusy = true;
+    toolError = null;
+    try {
+      toolValidateResult = await omegaToolValidate(toolRawCall);
+      toolStatsResult = await omegaToolStats();
+    } catch (e) {
+      toolError = String(e);
+    } finally {
+      toolBusy = false;
+    }
+  }
+
   onMount(() => {
     refreshGovernor();
     refreshCloud();
@@ -244,13 +282,13 @@
 <section class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] space-y-3" data-testid="omega-systems-panel">
   <div class="flex flex-wrap items-center justify-between gap-2">
     <div>
-      <h2 class="text-[14.5px] font-semibold">Omega Infinity V7 Live Backend Controls</h2>
+      <h2 class="text-[14.5px] font-semibold">Omega Infinity V13 Live Backend Controls</h2>
       <p class="text-[11.5px] text-[var(--text-secondary)]">
-        Authoritative Rust Core IPC · Live Governor admission · Dynamic Wasm synthesis · Crypto pairing & revocation
+        Authoritative Rust Core IPC · V13 Nexus Tool Intelligence · Governor admission · Dynamic Wasm · Crypto Cloud
       </p>
     </div>
     <div class="flex rounded-lg border border-[var(--border)] bg-[var(--bg)] p-0.5 text-[11.5px] mono">
-      {#each [['governor', 'Governor & Admission'], ['codemode', 'Wasmtime Code Mode'], ['scout', 'Tech Scout'], ['cloud', 'Orchestra Cloud']] as [id, label]}
+      {#each [['governor', 'Governor & Admission'], ['tools', 'Nexus Tools (V13)'], ['codemode', 'Wasmtime Code Mode'], ['scout', 'Tech Scout'], ['cloud', 'Orchestra Cloud']] as [id, label]}
         <button
           type="button"
           onclick={() => (activeTab = id as OmegaTab)}
@@ -348,6 +386,33 @@
       {/if}
       {#if cmResult}
         <pre class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] mono text-[11px] overflow-x-auto max-h-48">{JSON.stringify(cmResult, null, 2)}</pre>
+      {/if}
+    </div>
+  {:else if activeTab === 'tools'}
+    <div class="space-y-2.5 mono text-[11.5px]">
+      <div class="flex flex-wrap items-center gap-2">
+        <input type="text" bind:value={toolIntent} placeholder="User intent for semantic tool selection" class="flex-1 min-w-[220px] px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--bg)]" />
+        <button type="button" disabled={toolBusy} onclick={runToolSelect} class="px-3 py-1 rounded-lg bg-[var(--accent)] text-white cursor-pointer">
+          {toolBusy ? 'Selecting...' : 'Select Top-K Tools'}
+        </button>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <input type="text" bind:value={toolRawCall} placeholder="Raw JSON tool call to validate & repair" class="flex-1 min-w-[220px] px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--bg)]" />
+        <button type="button" disabled={toolBusy} onclick={runToolValidate} class="px-3 py-1 rounded-lg border border-[var(--accent)] text-[var(--accent)] cursor-pointer">
+          Validate & Coerce Call
+        </button>
+      </div>
+      {#if toolError}
+        <div class="p-2 rounded border border-[var(--border)] bg-[var(--bg)] text-[var(--warning)]">{toolError}</div>
+      {/if}
+      {#if toolSelectResult}
+        <pre class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] text-[11px] overflow-x-auto max-h-48">{JSON.stringify(toolSelectResult, null, 2)}</pre>
+      {/if}
+      {#if toolValidateResult}
+        <pre class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] text-[11px] overflow-x-auto max-h-48">{JSON.stringify(toolValidateResult, null, 2)}</pre>
+      {/if}
+      {#if toolStatsResult}
+        <pre class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] text-[11px] overflow-x-auto max-h-40">{JSON.stringify(toolStatsResult, null, 2)}</pre>
       {/if}
     </div>
   {:else if activeTab === 'scout'}

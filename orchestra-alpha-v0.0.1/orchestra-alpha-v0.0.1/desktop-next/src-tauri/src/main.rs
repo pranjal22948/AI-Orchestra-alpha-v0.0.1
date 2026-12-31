@@ -3094,6 +3094,40 @@ async fn omega_cloud_revoke(device_id: String) -> Result<serde_json::Value, Stri
     .map_err(|e| format!("omega_cloud_revoke failed: {e}"))?
 }
 
+#[tauri::command]
+async fn omega_tool_select(intent: String, max_tools: Option<usize>) -> Result<serde_json::Value, String> {
+    let k = max_tools.unwrap_or(3).to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        run_core_json(
+            &["omega".to_string(), "tool-select".to_string(), intent, k],
+            "omega-tool-select",
+        )
+    })
+    .await
+    .map_err(|e| format!("omega_tool_select failed: {e}"))?
+}
+
+#[tauri::command]
+async fn omega_tool_validate(raw_call: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_core_json(
+            &["omega".to_string(), "tool-validate".to_string(), raw_call],
+            "omega-tool-validate",
+        )
+    })
+    .await
+    .map_err(|e| format!("omega_tool_validate failed: {e}"))?
+}
+
+#[tauri::command]
+async fn omega_tool_stats() -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_core_json(&["omega".to_string(), "tool-stats".to_string()], "omega-tool-stats")
+    })
+    .await
+    .map_err(|e| format!("omega_tool_stats failed: {e}"))?
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(ActiveRequests::new())
@@ -3154,7 +3188,10 @@ fn main() {
             omega_cloud_verify_session,
             omega_cloud_pair,
             omega_cloud_revoke,
-            omega_blackwell_admit
+            omega_blackwell_admit,
+            omega_tool_select,
+            omega_tool_validate,
+            omega_tool_stats
         ])
         .run(tauri::generate_context!())
         .expect("error while running AI Orchestra Tauri app");

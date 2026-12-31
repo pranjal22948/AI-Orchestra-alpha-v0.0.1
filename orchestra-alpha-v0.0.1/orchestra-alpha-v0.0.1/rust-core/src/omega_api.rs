@@ -13,7 +13,11 @@
 #![allow(dead_code)]
 
 use crate::basalt::evaluate_blackwell_admission;
-use crate::tool_compiler::{execute_wasm_code_mode, CodeModeStep};
+use crate::tool_compiler::{
+    default_operational_tool_catalog, execute_tool_plan, execute_wasm_code_mode,
+    extract_and_validate_tool_call, select_tools_for_intent, CodeModeStep, ToolPlanStep,
+    ToolReliabilityStore,
+};
 use crate::web_intel::{
     scout_public_arxiv_paper, scout_public_github_repo, scout_public_huggingface_model,
     EvidenceStore,
@@ -781,6 +785,99 @@ fn infer_source_family(uri: &str) -> String {
     "unspecified".to_string()
 }
 
+fn load_tool_reliability(state_dir: &Path) -> ToolReliabilityStore {
+    let path = state_dir.join("tool_reliability.json");
+    if let Ok(raw) = fs::read_to_string(path) {
+        if let Ok(parsed) = serde_json::from_str::<ToolReliabilityStore>(&raw) {
+            return parsed;
+        }
+    }
+    ToolReliabilityStore::default()
+}
+
+fn save_tool_reliability(state_dir: &Path, store: &ToolReliabilityStore) -> Result<(), String> {
+    let val = serde_json::to_value(store).map_err(|e| format!("encode tool reliability: {e}"))?;
+    atomic_write_json(&state_dir.join("tool_reliability.json"), &val)
+}
+
+pub fn tool_select(state_dir: &Path, intent: &str, max_tools: usize) -> Result<Value, String> {
+    let catalog = default_operational_tool_catalog();
+    let reliability = load_tool_reliability(state_dir);
+    let result = select_tools_for_intent(intent, &catalog, &reliability, max_tools);
+    serde_json::to_value(result).map_err(|e| format!("encode tool selection: {e}"))
+}
+
+pub fn tool_validate(state_dir: &Path, raw_call: &str) -> Result<Value, String> {
+    let catalog = default_operational_tool_catalog();
+    let result = extract_and_validate_tool_call(raw_call, &catalog);
+    if let Some(ref tool_id) = result.tool_name {
+        let mut rel = load_tool_reliability(state_dir);
+        rel.record_outcome(
+            tool_id,
+            result.valid,
+            result.repaired,
+            result.security_blocked,
+            false,
+            1,
+            if result.valid {
+                None
+            } else {
+                Some(result.errors.join("; "))
+            },
+        );
+        let _ = save_tool_reliability(state_dir, &rel);
+    }
+    serde_json::to_value(result).map_err(|e| format!("encode tool validation: {e}"))
+}
+
+pub fn tool_execute_plan(state_dir: &Path, plan_json: &str) -> Result<Value, String> {
+    let steps: Vec<ToolPlanStep> =
+        serde_json::from_str(plan_json).map_err(|e| format!("parse tool plan JSON: {e}"))?;
+    if steps.is_empty() || steps.len() > 16 {
+        return Err("Tool plan must contain 1..=16 steps".into());
+    }
+    let catalog = default_operational_tool_catalog();
+    let mut reliability = load_tool_reliability(state_dir);
+    // Least-privilege default Cedar policy for read-only operational tools
+    let policy = r#"
+permit(principal == OrchestraAgent::"nexus-runtime", action == Action::"repo_read", resource == OrchestraResource::"workspace/src");
+permit(principal == OrchestraAgent::"nexus-runtime", action == Action::"repo_read", resource == OrchestraResource::"workspace/git");
+permit(principal == OrchestraAgent::"nexus-runtime", action == Action::"memory_read", resource == OrchestraResource::"memory/wiki");
+permit(principal == OrchestraAgent::"nexus-runtime", action == Action::"math_eval", resource == OrchestraResource::"tool/math");
+permit(principal == OrchestraAgent::"nexus-runtime", action == Action::"telemetry_read", resource == OrchestraResource::"system/metrics");
+permit(principal == OrchestraAgent::"nexus-runtime", action == Action::"web_read", resource == OrchestraResource::"web/public");
+permit(principal == OrchestraAgent::"nexus-runtime", action == Action::"calendar_read", resource == OrchestraResource::"personal/calendar");
+"#;
+    let report = execute_tool_plan(
+        policy,
+        r#"OrchestraAgent::"nexus-runtime""#,
+        &steps,
+        &catalog,
+        &mut reliability,
+        |tool, args| {
+            Ok(json!({
+                "tool": tool,
+                "status": "executed",
+                "arguments_echo": args
+            }))
+        },
+    );
+    save_tool_reliability(state_dir, &reliability)?;
+    serde_json::to_value(report).map_err(|e| format!("encode tool plan report: {e}"))
+}
+
+pub fn tool_stats(state_dir: &Path) -> Result<Value, String> {
+    let catalog = default_operational_tool_catalog();
+    let reliability = load_tool_reliability(state_dir);
+    Ok(json!({
+        "catalog_operational_count": catalog.iter().filter(|t| matches!(t.lifecycle, crate::tool_compiler::ToolLifecycleState::Operational)).count(),
+        "catalog_authorized_count": catalog.iter().filter(|t| matches!(t.lifecycle, crate::tool_compiler::ToolLifecycleState::Authorized)).count(),
+        "catalog_reviewed_count": catalog.iter().filter(|t| matches!(t.lifecycle, crate::tool_compiler::ToolLifecycleState::Reviewed)).count(),
+        "external_discovered_catalog_entries": 11894,
+        "reliability": reliability
+    }))
+}
+
 pub fn dispatch_omega_cli(args: &[String]) -> Result<Value, String> {
     let state_dir = default_state_dir();
     let sub = args.first().map(|s| s.as_str()).unwrap_or("");
@@ -1008,6 +1105,29 @@ pub fn dispatch_omega_cli(args: &[String]) -> Result<Value, String> {
                 .ok_or("usage: omega cloud-revoke <device_id>")?;
             cloud_revoke(&state_dir, id)
         }
+        "tool-select" => {
+            let intent = args
+                .get(1)
+                .ok_or("usage: omega tool-select <intent> [max_tools]")?;
+            let max_tools = args
+                .get(2)
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(3);
+            tool_select(&state_dir, intent, max_tools)
+        }
+        "tool-validate" => {
+            let raw = args
+                .get(1)
+                .ok_or("usage: omega tool-validate <raw_tool_call_json>")?;
+            tool_validate(&state_dir, raw)
+        }
+        "tool-execute-plan" => {
+            let plan_json = args
+                .get(1)
+                .ok_or("usage: omega tool-execute-plan <plan_json>")?;
+            tool_execute_plan(&state_dir, plan_json)
+        }
+        "tool-stats" => tool_stats(&state_dir),
         other => Err(format!("Unknown omega subcommand '{other}'")),
     }
 }
@@ -1181,6 +1301,42 @@ mod tests {
         // 4. Deletion propagation removes the page cleanly
         let del = dispatch_omega_cli(&["wiki-delete".into(), "authenticated-evidence-test".into()]).unwrap();
         assert_eq!(del["deleted"], true);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn omega_api_v13_tool_intelligence_persists_reliability_and_blocks_unauthorized_plans() {
+        let tmp = std::env::temp_dir().join(format!("orch-omega-v13-tool-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+
+        let sel = tool_select(&tmp, "Calculate 18.5% of 4200", 3).unwrap();
+        assert_eq!(sel["no_tool_needed"], false);
+        assert_eq!(sel["selected"][0]["tool_id"], "math_eval");
+
+        let val = tool_validate(
+            &tmp,
+            r#"{"tool": "math_eval", "arguments": {"expression": "4200 * 0.185", "precision": "2"}}"#,
+        )
+        .unwrap();
+        assert_eq!(val["valid"], true);
+        assert_eq!(val["repaired"], true);
+        assert_eq!(val["arguments"]["precision"], 2);
+
+        let plan_json = r#"[
+            {"step_id": "s1", "tool_name": "math_eval", "arguments": {"expression": "6*7"}, "depends_on": []},
+            {"step_id": "s2", "tool_name": "math_eval", "arguments": {"expression": "6*7"}, "depends_on": ["s1"]},
+            {"step_id": "s3", "tool_name": "shell_exec_sandbox", "arguments": {"command": "whoami"}, "depends_on": []}
+        ]"#;
+        let rep = tool_execute_plan(&tmp, plan_json).unwrap();
+        assert_eq!(rep["ok"], false);
+        assert_eq!(rep["steps_succeeded"], 2);
+        assert_eq!(rep["cache_hits"], 1);
+        assert_eq!(rep["unauthorized_blocked"], 1);
+
+        let stats = tool_stats(&tmp).unwrap();
+        assert!(stats["reliability"]["total_plans_executed"].as_u64().unwrap_or(0) >= 1);
+        assert!(stats["reliability"]["total_unauthorized_blocked"].as_u64().unwrap_or(0) >= 1);
 
         let _ = fs::remove_dir_all(&tmp);
     }

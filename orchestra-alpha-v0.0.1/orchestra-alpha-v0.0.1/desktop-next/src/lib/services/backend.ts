@@ -767,3 +767,27 @@ export async function omegaBlackwellAdmit(
   }
   throw new Error('Blackwell admission check requires native Tauri IPC');
 }
+
+export async function omegaToolSelect(
+  intent: string,
+  maxTools = 3
+): Promise<Record<string, unknown>> {
+  if (isTauri()) {
+    return tauriInvoke('omega_tool_select', { intent, maxTools });
+  }
+  throw new Error('V13 Nexus tool selection requires native Tauri IPC');
+}
+
+export async function omegaToolValidate(rawCall: string): Promise<Record<string, unknown>> {
+  if (isTauri()) {
+    return tauriInvoke('omega_tool_validate', { rawCall });
+  }
+  throw new Error('V13 Nexus tool-call validation requires native Tauri IPC');
+}
+
+export async function omegaToolStats(): Promise<Record<string, unknown>> {
+  if (isTauri()) {
+    return tauriInvoke('omega_tool_stats');
+  }
+  throw new Error('V13 Nexus tool reliability stats require native Tauri IPC');
+}
