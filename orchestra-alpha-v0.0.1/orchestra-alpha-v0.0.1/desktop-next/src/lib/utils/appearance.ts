@@ -23,11 +23,13 @@ export type ThemePresetId =
 export type BackgroundMode =
   | 'solid'
   | 'aurora'
+  | 'liquid'
   | 'mesh'
   | 'orbs'
   | 'starfield'
   | 'particles'
   | 'waves'
+  | 'silk'
   | 'geometric'
   | 'noise'
   | 'wallpaper'
@@ -412,9 +414,11 @@ export interface AppearanceConfig {
   backgroundMode: BackgroundMode;
   backgroundImageUrl: string;
   bgBrightness: number; // 0.4 - 1.4
+  bgSaturation: number; // 0.5 - 1.6
   bgBlur: number; // 0 - 24 px
   bgOpacity: number; // 0.1 - 1.0
   bgSpeed: number; // 0.25 - 2.0
+  cursorParallax: boolean;
   glassEnabled: boolean;
   panelOpacity: number; // 0.72 - 1.0
   blurIntensity: number; // 0 - 20 px
@@ -433,9 +437,11 @@ export const DEFAULT_APPEARANCE: AppearanceConfig = {
   backgroundMode: 'aurora',
   backgroundImageUrl: '',
   bgBrightness: 1.0,
+  bgSaturation: 1.05,
   bgBlur: 0,
   bgOpacity: 0.45,
   bgSpeed: 1.0,
+  cursorParallax: true,
   glassEnabled: true,
   panelOpacity: 0.88,
   blurIntensity: 10,

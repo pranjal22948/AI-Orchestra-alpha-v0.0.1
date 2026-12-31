@@ -3,6 +3,8 @@
   import { appearanceStore } from '../stores/appearance.svelte';
 
   let canvasEl: HTMLCanvasElement | null = $state(null);
+  let parallaxX = $state(0);
+  let parallaxY = $state(0);
 
   const cfg = $derived(appearanceStore.config);
   const isCanvasMode = $derived(
@@ -11,6 +13,18 @@
   );
 
   onMount(() => {
+    const onMove = (e: PointerEvent) => {
+      if (!cfg.cursorParallax || cfg.quality === 'eco' || document.hidden) {
+        parallaxX = 0;
+        parallaxY = 0;
+        return;
+      }
+      const nx = e.clientX / Math.max(window.innerWidth, 1) - 0.5;
+      const ny = e.clientY / Math.max(window.innerHeight, 1) - 0.5;
+      parallaxX = Number((nx * -14).toFixed(1));
+      parallaxY = Number((ny * -14).toFixed(1));
+    };
+    window.addEventListener('pointermove', onMove, { passive: true });
     let raf = 0;
     let running = true;
 
@@ -69,6 +83,7 @@
     const cleanup = startCanvas();
     return () => {
       running = false;
+      window.removeEventListener('pointermove', onMove);
       if (raf) cancelAnimationFrame(raf);
       cleanup?.();
     };
@@ -77,18 +92,22 @@
 
 {#if cfg.backgroundMode !== 'solid'}
   <div
-    class="pointer-events-none fixed inset-0 z-0 overflow-hidden select-none"
+    class="pointer-events-none fixed inset-0 z-0 overflow-hidden select-none transition-transform duration-300 ease-out"
     aria-hidden="true"
-    style="opacity: {cfg.bgOpacity}; filter: brightness({cfg.bgBrightness}) blur({cfg.bgBlur}px);"
+    style="opacity: {cfg.bgOpacity}; filter: brightness({cfg.bgBrightness}) saturate({cfg.bgSaturation ?? 1}) blur({cfg.bgBlur}px); transform: translate3d({parallaxX}px, {parallaxY}px, 0);"
   >
     {#if cfg.backgroundMode === 'aurora'}
       <div class="orch-bg-aurora {cfg.quality === 'eco' ? 'orch-bg-static' : ''}"></div>
+    {:else if cfg.backgroundMode === 'liquid'}
+      <div class="orch-bg-liquid {cfg.quality === 'eco' ? 'orch-bg-static' : ''}"></div>
     {:else if cfg.backgroundMode === 'mesh'}
       <div class="orch-bg-mesh {cfg.quality === 'eco' ? 'orch-bg-static' : ''}"></div>
     {:else if cfg.backgroundMode === 'orbs'}
       <div class="orch-bg-orbs {cfg.quality === 'eco' ? 'orch-bg-static' : ''}"></div>
     {:else if cfg.backgroundMode === 'waves'}
       <div class="orch-bg-waves {cfg.quality === 'eco' ? 'orch-bg-static' : ''}"></div>
+    {:else if cfg.backgroundMode === 'silk'}
+      <div class="orch-bg-silk {cfg.quality === 'eco' ? 'orch-bg-static' : ''}"></div>
     {:else if cfg.backgroundMode === 'geometric'}
       <div class="orch-bg-geometric"></div>
     {:else if cfg.backgroundMode === 'noise'}

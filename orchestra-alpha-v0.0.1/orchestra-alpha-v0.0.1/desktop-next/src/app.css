@@ -350,6 +350,25 @@ select option {
   background: linear-gradient(135deg, var(--bg) 0%, var(--grad-a, #7c3aed) 55%, var(--grad-b, #06b6d4) 100%);
 }
 
+.orch-bg-liquid {
+  position: absolute;
+  inset: -25%;
+  background:
+    conic-gradient(from 120deg at 35% 40%, var(--grad-a, #7c3aed), transparent 45%, var(--grad-b, #06b6d4), transparent 85%);
+  will-change: transform;
+  animation: orch-aurora-drift var(--bg-speed, 22s) ease-in-out infinite alternate;
+}
+
+.orch-bg-silk {
+  position: absolute;
+  inset: -15%;
+  background:
+    radial-gradient(60% 35% at 30% 25%, var(--accent-soft, rgba(167, 139, 250, 0.2)), transparent 70%),
+    linear-gradient(115deg, transparent 20%, var(--accent-soft, rgba(167, 139, 250, 0.14)) 50%, transparent 80%);
+  will-change: transform;
+  animation: orch-aurora-drift var(--bg-speed, 26s) ease-in-out infinite alternate;
+}
+
 .orch-bg-static {
   animation: none !important;
   will-change: auto;

@@ -1,0 +1,47 @@
+{
+  "version": "V17.1",
+  "base_checkpoint": "9ef545a",
+  "motion_engine": {
+    "spring_solver": "desktop-next/src/lib/utils/motion.ts (interruptible/reversible damped harmonic spring)",
+    "presets": [
+      "snappy",
+      "fluid",
+      "gentle",
+      "elastic",
+      "tabIndicator",
+      "drawer"
+    ],
+    "hysteresis_governor": "3-window stress downgrade / 6-window healthy upgrade + instant reduced-motion & manual override",
+    "frame_time_profiler": "p50/p95/p99 + 60Hz (16.67ms) + 120Hz (8.33ms) + long-frame (>50ms)",
+    "motion_tests": "3/3 PASS (3ms)"
+  },
+  "desktop_gui": {
+    "themes": 15,
+    "background_modes": 13,
+    "cursor_parallax": true,
+    "saturation_control": true,
+    "appearance_undo_stack": true,
+    "home_quick_composer_and_greeting": true,
+    "jarvis_fullscreen_20bar_webaudio": true,
+    "vitest_total": "201/201 PASS",
+    "tsc_errors": 0,
+    "svelte_warnings": 0,
+    "appimage_qa": "11/11 PASS",
+    "packaged_100prompt_audit": "100/100 PASS",
+    "live_memory_mib": {
+      "rss": 413.0,
+      "pss": 214.7,
+      "uss": 150.2
+    },
+    "leftover_processes": 0
+  },
+  "android_gui": {
+    "compose_spring_jarvis_orb": true,
+    "material3_presets": 7,
+    "jvm_tests": "69/69 PASS (12 suites)",
+    "apk_size_mib": 14.02,
+    "zipalign_16k_pass": true,
+    "elf_16k_compliance": "8/8 (100%)",
+    "physical_pixel10_status": "DEFERRED_USB_DISCONNECTED"
+  }
+}

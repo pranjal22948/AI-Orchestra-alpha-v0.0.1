@@ -1,10 +1,14 @@
 package dev.aiorchestra.mobile.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
@@ -35,7 +39,7 @@ fun JarvisOrb(
     modifier: Modifier = Modifier
 ) {
     val primary = MaterialTheme.colorScheme.primary
-    val accent = when (state) {
+    val targetAccent = when (state) {
         JarvisVoiceState.LISTENING -> Color(0xFF34D399)
         JarvisVoiceState.TRANSCRIBING -> Color(0xFF38BDF8)
         JarvisVoiceState.PROCESSING -> Color(0xFFA78BFA)
@@ -43,6 +47,19 @@ fun JarvisOrb(
         JarvisVoiceState.ERROR, JarvisVoiceState.UNAVAILABLE -> Color(0xFFF87171)
         else -> primary
     }
+    val accent by animateColorAsState(
+        targetValue = targetAccent,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "orb_accent_spring"
+    )
+    val smoothAmp by animateFloatAsState(
+        targetValue = if (reducedMotion) 0f else rmsLevel.coerceIn(0f, 1f),
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "orb_rms_spring"
+    )
 
     val transition = rememberInfiniteTransition(label = "jarvis_orb")
     val phase by transition.animateFloat(
@@ -63,7 +80,7 @@ fun JarvisOrb(
         label = "orb_phase"
     )
     val effectivePhase = if (reducedMotion) 0f else phase
-    val amp = if (reducedMotion) 0f else rmsLevel.coerceIn(0f, 1f)
+    val amp = smoothAmp
 
     Canvas(modifier = modifier.size(size)) {
         val c = Offset(this.size.width / 2f, this.size.height / 2f)

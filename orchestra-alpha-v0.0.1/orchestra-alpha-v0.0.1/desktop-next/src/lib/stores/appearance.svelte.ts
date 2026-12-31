@@ -47,6 +47,11 @@ function loadSaved(): AppearanceConfig {
 
 class AppearanceStore {
   config = $state<AppearanceConfig>(loadSaved());
+  private undoStack = $state<AppearanceConfig[]>([]);
+
+  get canUndo(): boolean {
+    return this.undoStack.length > 0;
+  }
 
   private persist(): void {
     applyAppearanceToDocument(this.config);
@@ -60,14 +65,30 @@ class AppearanceStore {
   }
 
   init(): void { applyAppearanceToDocument(this.config); }
-  update(patch: Partial<AppearanceConfig>): void { this.config = { ...this.config, ...patch }; this.persist(); }
+  update(patch: Partial<AppearanceConfig>): void {
+    this.undoStack = [...this.undoStack.slice(-19), { ...this.config }];
+    this.config = { ...this.config, ...patch };
+    this.persist();
+  }
+  undo(): void {
+    if (this.undoStack.length === 0) return;
+    const prev = this.undoStack[this.undoStack.length - 1];
+    this.undoStack = this.undoStack.slice(0, -1);
+    this.config = prev;
+    this.persist();
+  }
   setPreset(preset: ThemePresetId): void { this.update({ preset, customAccent: '' }); }
   setQuality(quality: GraphicsQuality): void { this.update({ quality }); }
-  reset(): void { this.config = { ...DEFAULT_APPEARANCE }; this.persist(); }
+  reset(): void {
+    this.undoStack = [...this.undoStack.slice(-19), { ...this.config }];
+    this.config = { ...DEFAULT_APPEARANCE };
+    this.persist();
+  }
   exportJson(): string { return exportAppearanceJson(this.config); }
   importJson(raw: string): boolean {
     const parsed = importAppearanceJson(raw);
     if (!parsed) return false;
+    this.undoStack = [...this.undoStack.slice(-19), { ...this.config }];
     this.config = parsed;
     this.persist();
     return true;

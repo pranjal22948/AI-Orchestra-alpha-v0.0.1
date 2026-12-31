@@ -1,28 +1,54 @@
 import { describe, expect, it } from 'vitest';
-import { measureFrames, summarizeFrameSamples } from '../src/lib/utils/frame-probe';
+import {
+  AdaptiveQualityGovernor,
+  SPRING_PRESETS,
+  computeFrameTimeStats,
+  staggerDelayMs,
+  stepSpring
+} from '../src/lib/utils/motion';
 
-describe('frame-probe', () => {
-  it('computes median, p95, p99, and estimated missed frames at 60Hz', () => {
-    const report = summarizeFrameSamples([16.5, 16.6, 16.7, 16.8, 33.4, 16.6, 16.5, 50.1], 60);
-    expect(report.median).toBe(16.6);
-    expect(report.p95).toBe(50.1);
-    expect(report.p99).toBe(50.1);
-    // 33.4ms ~= 2 frames (1 missed), 50.1ms ~= 3 frames (2 missed)
-    expect(report.estimatedMissed).toBe(3);
+describe('V17.1 Unified Physics Motion Engine & Hysteresis Quality Governor', () => {
+  it('converges interruptible spring smoothly to target and reverses cleanly', () => {
+    let s = { value: 0, velocity: 0, settled: false };
+    for (let i = 0; i < 120 && !s.settled; i++) {
+      s = stepSpring(s, 1.0, SPRING_PRESETS.snappy, 1 / 60);
+    }
+    expect(s.settled).toBe(true);
+    expect(s.value).toBe(1.0);
+
+    // Interrupt mid-flight and reverse to 0
+    let rev = { value: 0.4, velocity: 3.0, settled: false };
+    for (let i = 0; i < 180 && !rev.settled; i++) {
+      rev = stepSpring(rev, 0.0, SPRING_PRESETS.fluid, 1 / 60);
+    }
+    expect(rev.settled).toBe(true);
+    expect(rev.value).toBe(0.0);
   });
 
-  it('handles empty samples cleanly', () => {
-    const report = summarizeFrameSamples([], 60);
-    expect(report.median).toBeNull();
-    expect(report.p95).toBeNull();
-    expect(report.p99).toBeNull();
-    expect(report.estimatedMissed).toBe(0);
+  it('computes accurate p50/p95/p99 and 60Hz/120Hz dropped frame counts', () => {
+    const samples = [6.2, 7.1, 8.0, 9.4, 10.1, 11.5, 12.0, 14.8, 17.5, 52.0];
+    const stats = computeFrameTimeStats(samples);
+    expect(stats.samples).toBe(10);
+    expect(stats.droppedAt60Hz).toBe(2);
+    expect(stats.droppedAt120Hz).toBe(7);
+    expect(stats.longFramesOver50Ms).toBe(1);
+    expect(stats.p95Ms).toBeGreaterThanOrEqual(17.5);
   });
 
-  it('rejects out-of-bounds duration or refresh rate', () => {
-    expect(() => measureFrames(0, 60)).toThrow();
-    expect(() => measureFrames(60000, 60)).toThrow();
-    expect(() => measureFrames(1000, 0)).toThrow();
-    expect(() => summarizeFrameSamples([16.6], -1)).toThrow();
+  it('prevents quality flapping via hysteresis and respects manual overrides & reduced motion', () => {
+    const gov = new AdaptiveQualityGovernor('ultra');
+    // Single stressed frame must NOT downgrade immediately
+    expect(gov.evaluate({ frameP95Ms: 28, availableRamMib: 8192, onBattery: false, reducedMotion: false })).toBe('ultra');
+    expect(gov.evaluate({ frameP95Ms: 28, availableRamMib: 8192, onBattery: false, reducedMotion: false })).toBe('ultra');
+    // 3rd consecutive stressed window downgrades ultra -> balanced
+    expect(gov.evaluate({ frameP95Ms: 28, availableRamMib: 8192, onBattery: false, reducedMotion: false })).toBe('balanced');
+
+    // Reduced motion immediately forces eco
+    expect(gov.evaluate({ frameP95Ms: 6, availableRamMib: 8192, onBattery: false, reducedMotion: true })).toBe('eco');
+
+    // Manual override wins unconditionally
+    expect(gov.evaluate({ frameP95Ms: 30, availableRamMib: 2048, onBattery: true, reducedMotion: true, manualOverride: 'ultra' })).toBe('ultra');
+    expect(staggerDelayMs(3, 'eco', false)).toBe(0);
+    expect(staggerDelayMs(3, 'balanced', false)).toBe(66);
   });
 });

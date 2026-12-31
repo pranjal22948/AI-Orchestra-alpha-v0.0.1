@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Check, Download, RotateCcw, Sparkles, Upload } from 'lucide-svelte';
+  import { Check, Download, RotateCcw, Sparkles, Undo2, Upload } from 'lucide-svelte';
   import {
     appearanceStore,
     THEME_LIST,
@@ -13,11 +13,13 @@
   const BG_MODES: Array<{ id: BackgroundMode; label: string }> = [
     { id: 'solid', label: 'Solid' },
     { id: 'aurora', label: 'Aurora' },
+    { id: 'liquid', label: 'Liquid' },
     { id: 'mesh', label: 'Soft Mesh' },
     { id: 'orbs', label: 'Glowing Orbs' },
     { id: 'starfield', label: 'Starfield' },
     { id: 'particles', label: 'Particles' },
     { id: 'waves', label: 'Fluid Waves' },
+    { id: 'silk', label: 'Silk' },
     { id: 'geometric', label: 'Geometric' },
     { id: 'noise', label: 'Minimal Noise' },
     { id: 'wallpaper', label: 'Wallpaper' },
@@ -95,6 +97,15 @@
         Import
         <input type="file" accept="application/json" onchange={handleImportFile} class="hidden" />
       </label>
+      <button
+        type="button"
+        disabled={!appearanceStore.canUndo}
+        onclick={() => appearanceStore.undo()}
+        class="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:bg-[var(--hover)] disabled:opacity-40 text-[12px] flex items-center gap-1.5 motion-control cursor-pointer"
+      >
+        <Undo2 class="w-3.5 h-3.5" />
+        Undo
+      </button>
       <button
         type="button"
         data-testid="appearance-reset-btn"
@@ -237,6 +248,27 @@
           oninput={(e) => appearanceStore.update({ bgSpeed: Number((e.target as HTMLInputElement).value) })}
           class="w-full accent-[var(--accent)]"
         />
+      </label>
+      <label class="space-y-1">
+        <span class="text-[var(--text-secondary)]">Saturation ({Math.round((cfg.bgSaturation ?? 1) * 100)}%)</span>
+        <input
+          type="range"
+          min="0.5"
+          max="1.6"
+          step="0.05"
+          value={cfg.bgSaturation ?? 1}
+          oninput={(e) => appearanceStore.update({ bgSaturation: Number((e.target as HTMLInputElement).value) })}
+          class="w-full accent-[var(--accent)]"
+        />
+      </label>
+      <label class="flex items-center gap-2 pt-4 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={cfg.cursorParallax}
+          onchange={(e) => appearanceStore.update({ cursorParallax: (e.target as HTMLInputElement).checked })}
+          class="accent-[var(--accent)]"
+        />
+        <span>Cursor Parallax</span>
       </label>
     </div>
   </div>
