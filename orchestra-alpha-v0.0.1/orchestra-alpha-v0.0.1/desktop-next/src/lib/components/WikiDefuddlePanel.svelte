@@ -95,7 +95,7 @@
     <textarea bind:value={markdown} rows="3" placeholder="Markdown body (supports [[wikilinks]]; scanned by YARA-X in Rust)" class="w-full p-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] mono text-[12px]"></textarea>
     <div class="grid grid-cols-2 gap-2">
       <input type="text" bind:value={citationUri} placeholder="Citation URI (optional)" class="px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--bg)] mono text-[11px]" />
-      <input type="text" bind:value={citationPassage} placeholder="Supporting passage (>=12 chars for Verified)" class="px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--bg)] mono text-[11px]" />
+      <input type="text" bind:value={citationPassage} placeholder="Supporting passage (>=12 chars; web URL -> reported_claim, verifier:// or local-test:// -> verified)" class="px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--bg)] mono text-[11px]" />
     </div>
     <div class="flex flex-wrap items-center gap-2">
       <button type="button" disabled={wikiBusy} onclick={saveToSqliteWiki} class="px-3 py-1 rounded-lg bg-[var(--accent)] text-white text-[12px] cursor-pointer">

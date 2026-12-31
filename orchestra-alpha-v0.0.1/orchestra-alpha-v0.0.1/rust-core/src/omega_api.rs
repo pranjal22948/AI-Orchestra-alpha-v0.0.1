@@ -771,8 +771,12 @@ fn infer_source_family(uri: &str) -> String {
             .unwrap_or("web")
             .to_ascii_lowercase();
     }
-    if trimmed.starts_with("procedural://") || trimmed.starts_with("local://") {
-        return "local-procedural".to_string();
+    if trimmed.starts_with("verifier://")
+        || trimmed.starts_with("local-test://")
+        || trimmed.starts_with("adb://")
+        || trimmed.starts_with("mission://")
+    {
+        return "local-verifier".to_string();
     }
     "unspecified".to_string()
 }
@@ -823,11 +827,14 @@ pub fn dispatch_omega_cli(args: &[String]) -> Result<Value, String> {
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| infer_source_family(uri));
 
-            // Strict V7 Evidence Policy: a single arbitrary web URL can NEVER auto-promote
-            // to VerifiedProceduralResult; it is classified as ReportedClaim.
+            // Strict V7/V8 Evidence Policy: a single arbitrary web URL can NEVER auto-promote
+            // to VerifiedProceduralResult; only independent verifier URIs (verifier://, local-test://,
+            // adb://, mission://) accepted by wiki.rs qualify.
             let (status, confidence, citations) = if !uri.trim().is_empty() && passage.trim().len() >= 12 {
-                let is_procedural =
-                    uri.starts_with("procedural://") || uri.starts_with("local://");
+                let is_procedural = uri.starts_with("verifier://")
+                    || uri.starts_with("local-test://")
+                    || uri.starts_with("adb://")
+                    || uri.starts_with("mission://");
                 let st = if is_procedural {
                     VerificationStatus::VerifiedProceduralResult
                 } else {
@@ -1088,5 +1095,38 @@ mod tests {
         assert_eq!(res["step_count"], 3);
         assert_eq!(res["steps_executed"], 3);
         assert_eq!(res["outputs"].as_object().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn omega_api_wiki_upsert_aligns_verifier_uri_schemes_with_wiki_policy() {
+        let tmp = std::env::temp_dir().join(format!("orch-omega-wiki-uri-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        std::env::set_var("ORCHESTRA_STATE_DIR", &tmp);
+
+        let web = dispatch_omega_cli(&[
+            "wiki-upsert".into(),
+            "URI Scheme Alignment".into(),
+            "research".into(),
+            "Initial web observation.".into(),
+            "https://example.org/post".into(),
+            "A single web URL passage that is sufficiently long.".into(),
+        ])
+        .unwrap();
+        assert_eq!(web["page"]["verification_status"], "reported_claim");
+
+        let ver = dispatch_omega_cli(&[
+            "wiki-upsert".into(),
+            "URI Scheme Alignment".into(),
+            "research".into(),
+            "Confirmed by independent verifier.".into(),
+            "verifier://local/v8-regression".into(),
+            "Independent Rust test suite confirmed expected behavior.".into(),
+        ])
+        .unwrap();
+        assert_eq!(ver["outcome"]["consolidated_into_existing"], true);
+        assert_eq!(ver["outcome"]["new_version"], 2);
+        assert_eq!(ver["page"]["verification_status"], "verified_procedural_result");
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

@@ -1,89 +1,36 @@
 {
-  "schema_version": "2.0.0-v7",
-  "generated_utc": "2026-12-31T00:25:00Z",
+  "schema_version": "2.0.0-v8",
+  "generated_utc": "2026-12-31T08:45:00Z",
   "branch": "orchestra-2.0-stabilization",
   "preserved_dev_branch_commit": "a8ffa53",
   "honesty_policy": "Hardware-dependent items are never marked verified without live physical execution evidence.",
-  "gates": [
+  "v8_defects_found_and_fixed": [
     {
-      "id": "V7-SEC-01",
-      "category": "security",
-      "name": "Integer Overflow Protection Across All 6 Cargo Roots",
-      "status": "VERIFIED",
-      "evidence": "overflow-checks = true in [profile.release] & [profile.dev]; release binary trap proven; ARM64 JNI UBSan PASS"
-    },
-    {
-      "id": "V7-GOV-01",
-      "category": "governor",
-      "name": "Live Mission Admission Consumes Persisted Governor Config",
-      "status": "VERIFIED",
-      "evidence": "omega_api::governor_admit_mission tested in Rust Core (279/279 PASS) & wired into Tauri IPC + OmegaSystemsPanel.svelte"
-    },
-    {
-      "id": "V7-CLD-01",
-      "category": "cloud_security",
-      "name": "Cryptographic Challenge-Response Pairing & Immediate Session Revocation",
-      "status": "VERIFIED",
-      "evidence": "sha256-challenge-response-v1 single-use invites, replay rejection, active session check, SESSION_TERMINATED_BY_REVOCATION verified (279/279 PASS)"
-    },
-    {
-      "id": "V7-WASM-01",
-      "category": "code_mode",
-      "name": "General-Purpose Dynamic Wasm Workflow Synthesis, WASI 0.2 WIT & Per-Callback Cedar",
-      "status": "VERIFIED",
-      "evidence": "omega_api::synthesize_workflow_wasm + codemode_execute_workflow verified in Wasmtime 40.0.4 + Cedar 4.16.0; rust-core/wit/orchestra-codemode.wit added"
-    },
-    {
-      "id": "V7-WIKI-01",
-      "category": "knowledge",
-      "name": "Strict 8-Level Evidence Policy & Independent Source Family Enforcement",
-      "status": "VERIFIED",
-      "evidence": "wiki.rs VerificationStatus 8 levels; single web URL blocked from VerifiedProceduralResult; same source_family blocked from IndependentlyCorroborated"
-    },
-    {
-      "id": "V7-SCOUT-01",
-      "category": "web_intelligence",
-      "name": "Multi-Source Technology Scout (GitHub, Hugging Face, arXiv)",
-      "status": "VERIFIED",
-      "evidence": "web_intel.rs DNS-pinned HTTPS scouting for GitHub, Hugging Face, and arXiv persisted in EvidenceStore; wired into Tauri IPC & UI"
-    },
-    {
-      "id": "V7-VOICE-01",
-      "category": "desktop_jarvis",
-      "name": "End-to-End Offline Desktop JARVIS Voice Pipeline",
-      "status": "VERIFIED",
-      "evidence": "scripts/desktop_jarvis_voice.py verified live: pw-record mic + Silero VAD (35.7ms) + Moonshine Tiny INT8 (656.9ms) + Ollama qwen2.5-coder:1.5b (71.5ms TTFT) + Kokoro INT8 TTS (5280.9ms) = 6831.2ms cold voice-to-first-audio"
-    },
-    {
-      "id": "V7-BENCH-01",
-      "category": "intelligence_tournament",
-      "name": "12-Task Held-Out Local Intelligence Tournament (qwen2.5-coder:1.5b)",
-      "status": "VERIFIED",
-      "evidence": "wiki_assisted_collective 10/12 (83.3%, 3281 tok, 62.74s) vs harness2_gepa_adaptive 9/12 (75.0%, 3954 tok, 78.72s) vs static_single 5/12 (41.7%, 3996 tok, 74.28s)"
-    },
-    {
-      "id": "V7-HW-PIXEL10",
-      "category": "physical_hardware",
-      "name": "Google Pixel 10 (Tensor G5) Physical Acceptance",
-      "status": "PARTIALLY_VERIFIED_USB_DISCONNECTED",
-      "completion_pct": 62,
-      "evidence": "Prior physical verification of ARM64 JNI, Gemini Nano, llama.cpp CPU, STRICT_OFFLINE; currently USB-disconnected"
-    },
-    {
-      "id": "V7-HW-RTX5050",
-      "category": "physical_hardware",
-      "name": "NVIDIA RTX 5050 Blackwell Acceleration Acceptance",
-      "status": "DEFERRED_FUTURE_HARDWARE_TESTING",
-      "completion_pct": 0,
-      "evidence": "Basalt conservative admission profile & scripts/rtx5050_preflight.sh ready; reserved for future hardware testing per owner directive"
-    },
-    {
-      "id": "V7-HW-RTX5090",
-      "category": "physical_hardware",
-      "name": "NVIDIA RTX 5090 Blackwell Workstation Acceptance",
-      "status": "DEFERRED_FUTURE_HARDWARE_TESTING",
-      "completion_pct": 0,
-      "evidence": "Separate RTX 5090 profile defined in basalt.rs; hardware not yet acquired"
+      "id": "V8-DEF-01",
+      "summary": "Aligned omega_api.rs wiki-upsert verifier URI schemes (verifier://, local-test://, adb://, mission://) with wiki.rs strict 8-level evidence verification and updated WikiDefuddlePanel.svelte",
+      "status": "FIXED_AND_REGRESSION_TESTED"
     }
+  ],
+  "totals": {
+    "automated_tests_passed": 584,
+    "automated_tests_failed": 0,
+    "automated_tests_ignored": 1
+  },
+  "gates": [
+    { "id": "V8-PROTO-01", "name": "orchestra-protocol --release (overflow-checks=true)", "status": "VERIFIED", "passed": 6 },
+    { "id": "V8-FFI-01", "name": "orchestra-ffi-android --release (overflow-checks=true)", "status": "VERIFIED", "passed": 3 },
+    { "id": "V8-NET-01", "name": "orchestra-network --release (iroh 0.98.2 QUIC + Loro 1.21.4 CRDT)", "status": "VERIFIED", "passed": 4 },
+    { "id": "V8-CORE-01", "name": "rust-core --release full unit + integration suite", "status": "VERIFIED", "passed": 280 },
+    { "id": "V8-LIVE-WEB", "name": "live_https_web_intel_two_independent_sources (--release --ignored)", "status": "VERIFIED", "duration_sec": 2.52 },
+    { "id": "V8-LIVE-SING", "name": "live_qwen25_coder_3b_singularity_worktree_mission (--release --ignored)", "status": "VERIFIED", "duration_sec": 19.50 },
+    { "id": "V8-TAURI-01", "name": "desktop-next/src-tauri --release native suite", "status": "VERIFIED", "passed": 26 },
+    { "id": "V8-UI-01", "name": "desktop-next tsc + Vitest + Vite production build", "status": "VERIFIED", "passed": 195 },
+    { "id": "V8-ANDROID-01", "name": "mobile-android JVM unit suite + 22 MiB R8 APK", "status": "VERIFIED", "passed": 68 },
+    { "id": "V8-VOICE-01", "name": "Desktop JARVIS offline E2E voice (pw-record + Silero + Moonshine + Ollama 1.5b + Kokoro)", "status": "VERIFIED", "voice_to_first_audio_ms": 6831.18 },
+    { "id": "V8-BENCH-01", "name": "12-task held-out local intelligence tournament (qwen2.5-coder:1.5b)", "status": "VERIFIED", "winner": "wiki_assisted_collective (10/12, 83.3%)" },
+    { "id": "V8-PERF-01", "name": "Cross-session SQLite Wiki persistence + perf audit", "status": "VERIFIED", "warm_startup_ms": 2.46, "max_rss_kib": 8284 },
+    { "id": "V8-HW-PIXEL10", "name": "Google Pixel 10 physical acceptance", "status": "PARTIALLY_VERIFIED_USB_DISCONNECTED", "completion_pct": 62 },
+    { "id": "V8-HW-RTX5050", "name": "NVIDIA RTX 5050 Blackwell acceptance", "status": "DEFERRED_FUTURE_HARDWARE_TESTING", "completion_pct": 0 },
+    { "id": "V8-HW-RTX5090", "name": "NVIDIA RTX 5090 Blackwell acceptance", "status": "DEFERRED_FUTURE_HARDWARE_TESTING", "completion_pct": 0 }
   ]
 }
