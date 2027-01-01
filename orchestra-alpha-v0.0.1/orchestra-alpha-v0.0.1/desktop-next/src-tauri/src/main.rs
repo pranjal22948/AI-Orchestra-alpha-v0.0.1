@@ -3110,6 +3110,28 @@ async fn omega_jarvis_voice_status() -> Result<serde_json::Value, String> {
     .map_err(|e| format!("omega_jarvis_voice_status failed: {e}"))?
 }
 
+#[tauri::command]
+async fn omega_jarvis_voice_turn(
+    input_wav: String,
+    model: Option<String>,
+    speaker_sink: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let mut args = vec![
+        "omega".to_string(),
+        "jarvis-voice-turn".to_string(),
+        input_wav,
+        model.unwrap_or_else(|| "qwen2.5-coder:1.5b".to_string()),
+    ];
+    if let Some(sink) = speaker_sink {
+        if !sink.trim().is_empty() {
+            args.push(sink);
+        }
+    }
+    tauri::async_runtime::spawn_blocking(move || run_core_json(&args, "omega-jarvis-voice-turn"))
+        .await
+        .map_err(|e| format!("omega_jarvis_voice_turn failed: {e}"))?
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(ActiveRequests::new())
@@ -3182,7 +3204,8 @@ fn main() {
             omega_asset_pack_status,
             omega_asset_pack_install,
             omega_asset_pack_remove,
-            omega_jarvis_voice_status
+            omega_jarvis_voice_status,
+            omega_jarvis_voice_turn
         ])
         .run(tauri::generate_context!())
         .expect("error while running AI Orchestra Tauri app");

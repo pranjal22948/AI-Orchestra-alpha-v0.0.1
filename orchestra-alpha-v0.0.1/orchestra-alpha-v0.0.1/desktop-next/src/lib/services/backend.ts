@@ -885,7 +885,25 @@ export interface JarvisVoiceStatus {
   kokoro_tts_present: boolean;
   microphone_capture_available: boolean;
   offline_voice_ready: boolean;
+  audio_sinks?: string[];
+  audio_sources?: string[];
+  wake_word_engine?: string;
   full_length_streamed_tts: boolean;
+}
+
+export async function omegaJarvisVoiceTurn(
+  inputWav: string,
+  model = 'qwen2.5-coder:1.5b',
+  speakerSink?: string
+): Promise<Record<string, unknown>> {
+  if (isTauri()) {
+    return tauriInvoke('omega_jarvis_voice_turn', {
+      inputWav,
+      model,
+      speakerSink: speakerSink ?? null
+    });
+  }
+  throw new Error('Offline Silero+Moonshine+Kokoro voice turn requires native Tauri IPC');
 }
 
 export async function omegaOpicCompile(

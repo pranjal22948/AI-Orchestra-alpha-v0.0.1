@@ -1,0 +1,106 @@
+{
+  "track": "B",
+  "generated_at": "2027-01-01T18:29:55Z",
+  "arms": [
+    {
+      "arm": "A",
+      "completed": 7,
+      "target": 100,
+      "complete": false,
+      "passed": 6,
+      "accuracy_pct": 85.7,
+      "avg_wall_ms": 1607.5,
+      "avg_eval_tokens": 32.6
+    },
+    {
+      "arm": "B",
+      "completed": 7,
+      "target": 100,
+      "complete": false,
+      "passed": 4,
+      "accuracy_pct": 57.1,
+      "avg_wall_ms": 4712.9,
+      "avg_eval_tokens": 43.0
+    },
+    {
+      "arm": "C",
+      "completed": 7,
+      "target": 100,
+      "complete": false,
+      "passed": 6,
+      "accuracy_pct": 85.7,
+      "avg_wall_ms": 2107.6,
+      "avg_eval_tokens": 33.4
+    },
+    {
+      "arm": "D",
+      "completed": 7,
+      "target": 100,
+      "complete": false,
+      "passed": 6,
+      "accuracy_pct": 85.7,
+      "avg_wall_ms": 19281.9,
+      "avg_eval_tokens": 257.3
+    },
+    {
+      "arm": "E",
+      "completed": 7,
+      "target": 100,
+      "complete": false,
+      "passed": 6,
+      "accuracy_pct": 85.7,
+      "avg_wall_ms": 12742.8,
+      "avg_eval_tokens": 105.1
+    },
+    {
+      "arm": "F",
+      "completed": 7,
+      "target": 100,
+      "complete": false,
+      "passed": 5,
+      "accuracy_pct": 71.4,
+      "avg_wall_ms": 24726.0,
+      "avg_eval_tokens": 220.6
+    },
+    {
+      "arm": "G",
+      "completed": 7,
+      "target": 100,
+      "complete": false,
+      "passed": 6,
+      "accuracy_pct": 85.7,
+      "avg_wall_ms": 23596.3,
+      "avg_eval_tokens": 232.7
+    },
+    {
+      "arm": "H",
+      "completed": 7,
+      "target": 100,
+      "complete": false,
+      "passed": 5,
+      "accuracy_pct": 71.4,
+      "avg_wall_ms": 31056.3,
+      "avg_eval_tokens": 328.7
+    },
+    {
+      "arm": "I",
+      "completed": 7,
+      "target": 100,
+      "complete": false,
+      "passed": 4,
+      "accuracy_pct": 57.1,
+      "avg_wall_ms": 43757.8,
+      "avg_eval_tokens": 536.6
+    },
+    {
+      "arm": "J",
+      "completed": 7,
+      "target": 100,
+      "complete": false,
+      "passed": 5,
+      "accuracy_pct": 71.4,
+      "avg_wall_ms": 6060.4,
+      "avg_eval_tokens": 59.0
+    }
+  ]
+}

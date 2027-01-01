@@ -26,13 +26,31 @@
   );
   let localZipPath = $state('/home/rd/Downloads/AI-ORCHESTRA-PREMIUM-BRAND-ASSET-PACK.zip');
   let installingPack = $state(false);
+  let installedWallpaperPaths = $state<Record<string, string>>({});
+
+  function resolveWallpaperSrc(w: OfficialWallpaper): string {
+    const installedPath = installedWallpaperPaths[w.id];
+    if (installedPath) {
+      const tauri = (typeof window !== 'undefined' ? (window as unknown as Record<string, unknown>).__TAURI__ : null) as
+        | { core?: { convertFileSrc?: (p: string) => string } }
+        | null;
+      if (tauri?.core?.convertFileSrc) {
+        return tauri.core.convertFileSrc(installedPath);
+      }
+      return `file://${installedPath}`;
+    }
+    return w.fullUrl;
+  }
 
   onMount(() => {
     omegaAssetPackStatus()
       .then((st) => {
         if (st && st.installed) {
           installedPackName = `${st.pack_name} (${st.asset_count ?? st.wallpaper_count} assets persisted)`;
-          packStatus = `Persisted offline asset pack active at ${st.install_dir}`;
+          if (st.wallpaper_paths && typeof st.wallpaper_paths === 'object') {
+            installedWallpaperPaths = st.wallpaper_paths as Record<string, string>;
+          }
+          packStatus = `Persisted offline asset pack active (${Object.keys(installedWallpaperPaths).length} HD wallpapers verified)`;
         }
       })
       .catch(() => {});
@@ -48,11 +66,14 @@
     installingPack = true;
     try {
       const res = await omegaAssetPackInstall(localZipPath.trim());
-      installedPackName = `${res.pack_name} (${res.asset_count} assets extracted & verified)`;
+      installedPackName = `${res.pack_name} (${res.asset_count} assets SHA-256 verified)`;
+      if (res.wallpaper_paths && typeof res.wallpaper_paths === 'object') {
+        installedWallpaperPaths = res.wallpaper_paths as Record<string, string>;
+      }
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem(INSTALLED_PACK_STORAGE_KEY, installedPackName);
       }
-      packStatus = `Installed persistently: ${installedPackName}`;
+      packStatus = `Installed atomically & SHA-256 verified: ${Object.keys(installedWallpaperPaths).length} HD wallpapers ready offline`;
     } catch (e) {
       packError = e instanceof Error ? e.message : String(e);
     } finally {
@@ -89,7 +110,7 @@
   function applyWallpaper(w: OfficialWallpaper, applyRecommendedTheme = false) {
     appearanceStore.update({
       backgroundMode: 'custom-image',
-      backgroundImageUrl: w.fullUrl,
+      backgroundImageUrl: resolveWallpaperSrc(w),
       ...(applyRecommendedTheme ? { themeId: w.recommendedTheme as typeof cfg.themeId } : {})
     });
   }
@@ -155,6 +176,7 @@
 
   async function removePack() {
     installedPackName = '';
+    installedWallpaperPaths = {};
     packStatus = 'Restored bundled default brand assets.';
     packError = '';
     if (typeof localStorage !== 'undefined') {

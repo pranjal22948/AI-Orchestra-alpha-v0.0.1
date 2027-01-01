@@ -229,6 +229,38 @@ pub const SPECIALIST_DEPARTMENTS: &[&str] = &[
     "Synthesis",
 ];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ExecutionStrategy {
+    Direct,
+    PromptCompiled,
+    DraftRefineSynthesize,
+    StrategicSequential,
+    StrategicParallel,
+    FullHierarchical,
+}
+
+/// Governor-level adaptive strategy selector based on task complexity & profile.
+pub fn select_execution_strategy(compiled: &CompiledPrompt, profile: IntelligenceProfile) -> ExecutionStrategy {
+    if compiled.bypassed_for_speed || profile == IntelligenceProfile::Instant {
+        return ExecutionStrategy::Direct;
+    }
+    match profile {
+        IntelligenceProfile::Fast => ExecutionStrategy::PromptCompiled,
+        IntelligenceProfile::Balanced => {
+            if compiled.authorized_tools.is_empty() && compiled.complexity == crate::opic::ComplexityTier::Moderate {
+                ExecutionStrategy::DraftRefineSynthesize
+            } else {
+                ExecutionStrategy::StrategicSequential
+            }
+        }
+        IntelligenceProfile::Deep => ExecutionStrategy::StrategicSequential,
+        IntelligenceProfile::Ultra => ExecutionStrategy::StrategicParallel,
+        IntelligenceProfile::Omega => ExecutionStrategy::FullHierarchical,
+        IntelligenceProfile::Instant => ExecutionStrategy::Direct,
+    }
+}
+
 /// V18.1 Explicit 12-state execution lifecycle (Section 9).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -283,6 +315,10 @@ pub struct TaskDagNode {
     pub verification_kind: String,
     pub acceptance_criteria: String,
     pub failure_recovery: String,
+    #[serde(default)]
+    pub expected_json_keys: Vec<String>,
+    #[serde(default)]
+    pub expected_json_values: HashMap<String, String>,
     pub priority: u8,
     pub token_budget: u32,
     pub deadline_ms: u64,
@@ -754,6 +790,8 @@ Original user input: {}\nCompiled objective: {}\nMemory refs: {:?}",
             } else {
                 t.failure_recovery.trim().chars().take(160).collect()
             },
+            expected_json_keys: vec![],
+            expected_json_values: HashMap::new(),
             priority: (idx + 1).min(255) as u8,
             token_budget: t
                 .token_budget
@@ -800,6 +838,8 @@ fn build_deterministic_fallback_dag(compiled: &CompiledPrompt, policy: &ProfileP
         verification_kind: vkind.into(),
         acceptance_criteria: "Satisfy task objective with verifiable evidence".into(),
         failure_recovery: "Escalate to Strategic Brain".into(),
+        expected_json_keys: vec![],
+        expected_json_values: HashMap::new(),
         priority: prio,
         token_budget: (policy.max_tokens / 3).max(192),
         deadline_ms: (policy.max_wall_ms / 2).max(10_000),
@@ -1053,9 +1093,49 @@ fn execute_single_worker(
     }
 }
 
-/// Level 6: Genuine task-specific independent verification.
-/// Never promotes `SimulatedTestOnly` or unprovable claims to `Verified`.
-fn verify_node_independently(node: &mut TaskDagNode) {
+/// V18.2 VERIFY-01: Extract the final parsed numeric value from model output
+/// (never substring matching, so "17770" or "not 777, it is 888" fails when expected=777).
+pub fn extract_final_number(text: &str) -> Option<f64> {
+    let mut last: Option<f64> = None;
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i] as char;
+        let is_start = c.is_ascii_digit()
+            || ((c == '-' || c == '+')
+                && i + 1 < bytes.len()
+                && (bytes[i + 1] as char).is_ascii_digit());
+        if is_start {
+            let start = i;
+            i += 1;
+            let mut has_dot = false;
+            while i < bytes.len() {
+                let ch = bytes[i] as char;
+                if ch.is_ascii_digit() || ch == ',' {
+                    i += 1;
+                } else if ch == '.' && !has_dot && i + 1 < bytes.len() && (bytes[i + 1] as char).is_ascii_digit() {
+                    has_dot = true;
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            let cleaned = text[start..i].replace(',', "");
+            if let Ok(v) = cleaned.parse::<f64>() {
+                if v.is_finite() {
+                    last = Some(v);
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    last
+}
+
+/// Level 6: Genuine task-specific independent verification (V18.2 hardened: VERIFY-01..03).
+/// Never promotes `SimulatedTestOnly`, substring matches, syntax-only JSON, or bare tool calls to `Verified`.
+pub fn verify_node_independently(node: &mut TaskDagNode) {
     if matches!(
         node.state,
         TaskNodeState::SimulatedTestOnly | TaskNodeState::Failed | TaskNodeState::Cancelled | TaskNodeState::Blocked
@@ -1082,41 +1162,85 @@ fn verify_node_independently(node: &mut TaskDagNode) {
 
     match node.verification_kind.as_str() {
         "structured_json" => match serde_json::from_str::<Value>(output) {
-            Ok(v) if v.is_object() || v.is_array() => {
+            Ok(v) if v.is_object() => {
+                // VERIFY-02: Require semantic schema & expected value validation (not syntax-only!)
+                if node.expected_json_keys.is_empty() && node.expected_json_values.is_empty() {
+                    node.state = TaskNodeState::ExecutedUnverified;
+                    node.verification_evidence.push(
+                        "UNVERIFIED: JSON syntax valid, but no semantic contract keys/values specified".into(),
+                    );
+                    node.confidence = None;
+                    return;
+                }
+                for key in &node.expected_json_keys {
+                    if v.get(key).is_none() || v.get(key) == Some(&Value::Null) {
+                        node.state = TaskNodeState::Failed;
+                        node.verification_evidence
+                            .push(format!("FAIL: required JSON key '{key}' missing"));
+                        node.confidence = None;
+                        return;
+                    }
+                }
+                for (k, exp_val) in &node.expected_json_values {
+                    let actual_str = match v.get(k) {
+                        Some(Value::String(s)) => s.trim().to_string(),
+                        Some(Value::Number(n)) => n.to_string(),
+                        Some(Value::Bool(b)) => b.to_string(),
+                        _ => String::new(),
+                    };
+                    if !actual_str.eq_ignore_ascii_case(exp_val.trim()) {
+                        node.state = TaskNodeState::Failed;
+                        node.verification_evidence.push(format!(
+                            "FAIL: JSON key '{k}' expected '{exp_val}', got '{actual_str}'"
+                        ));
+                        node.confidence = None;
+                        return;
+                    }
+                }
                 node.state = TaskNodeState::Verified;
                 node.verification_evidence
-                    .push("PASS: output parsed as valid structured JSON".into());
-                node.confidence = Some(1.0);
+                    .push("PASS: JSON schema and semantic expected values verified".into());
+                node.confidence = None;
             }
             _ => {
                 node.state = TaskNodeState::Failed;
                 node.verification_evidence
-                    .push("FAIL: expected valid structured JSON".into());
-                node.confidence = Some(0.0);
+                    .push("FAIL: expected valid JSON object".into());
+                node.confidence = None;
             }
         },
         "math" => {
+            // VERIFY-01: Compare parsed final numeric value against deterministic math_eval (never substring!)
             if let Some(math_res) = node
                 .tool_results
                 .iter()
                 .find(|r| r["tool"] == "math_eval" && r["ok"] == true)
             {
-                let expected = math_res["value"].as_str().unwrap_or("");
-                if !expected.is_empty() && output.contains(expected) {
-                    node.state = TaskNodeState::Verified;
-                    node.verification_evidence.push(format!(
-                        "PASS: worker output matches deterministic math_eval ({expected})"
-                    ));
-                    node.confidence = Some(1.0);
-                } else {
-                    node.state = TaskNodeState::Failed;
-                    node.verification_evidence.push(format!(
-                        "FAIL: worker output did not match deterministic math_eval ({expected})"
-                    ));
-                    node.confidence = Some(0.0);
+                let exp_opt = math_res["value"].as_str().and_then(|s| s.trim().parse::<f64>().ok());
+                let act_opt = extract_final_number(output);
+                match (exp_opt, act_opt) {
+                    (Some(exp_num), Some(act_num)) if (act_num - exp_num).abs() <= 1e-6 => {
+                        node.state = TaskNodeState::Verified;
+                        node.verification_evidence.push(format!(
+                            "PASS: parsed final number {act_num} matches deterministic math_eval {exp_num}"
+                        ));
+                        node.confidence = None;
+                    }
+                    (Some(exp_num), Some(act_num)) => {
+                        node.state = TaskNodeState::Failed;
+                        node.verification_evidence.push(format!(
+                            "FAIL: parsed final number {act_num} != expected deterministic math_eval {exp_num}"
+                        ));
+                        node.confidence = None;
+                    }
+                    _ => {
+                        node.state = TaskNodeState::Failed;
+                        node.verification_evidence
+                            .push("FAIL: could not parse final numeric answer for math verification".into());
+                        node.confidence = None;
+                    }
                 }
             } else {
-                // No deterministic reference available -> keep EXECUTED_UNVERIFIED honestly!
                 node.state = TaskNodeState::ExecutedUnverified;
                 node.verification_evidence
                     .push("UNVERIFIED: no deterministic math expression extracted to cross-check".into());
@@ -1124,22 +1248,33 @@ fn verify_node_independently(node: &mut TaskDagNode) {
             }
         }
         "tool" => {
-            if !node.tool_results.is_empty() && node.tool_results.iter().all(|r| r["ok"] == true) {
+            // VERIFY-03: Tool invocation alone is NOT sufficient; verify actual tool payload reflects in output
+            if node.tool_results.is_empty() || !node.tool_results.iter().all(|r| r["ok"] == true) {
+                node.state = TaskNodeState::Failed;
+                node.verification_evidence
+                    .push("FAIL: required authorized tool execution did not succeed".into());
+                node.confidence = None;
+                return;
+            }
+            let has_substantive_payload = node.tool_results.iter().any(|r| {
+                r.get("value").and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false)
+                    || r.get("hits").and_then(|h| h.as_array()).map(|a| !a.is_empty()).unwrap_or(false)
+            });
+            if has_substantive_payload && output.len() >= 8 {
                 node.state = TaskNodeState::Verified;
                 node.verification_evidence.push(format!(
-                    "PASS: {} authorized tool invocation(s) succeeded",
+                    "PASS: {} authorized tool invocation(s) produced verified non-empty evidence",
                     node.tool_results.len()
                 ));
-                node.confidence = Some(1.0);
             } else {
                 node.state = TaskNodeState::ExecutedUnverified;
-                node.verification_evidence
-                    .push("UNVERIFIED: no verified tool execution evidence attached".into());
-                node.confidence = None;
+                node.verification_evidence.push(
+                    "UNVERIFIED: tool call returned ok but lacked verifiable state/data payload".into(),
+                );
             }
+            node.confidence = None;
         }
         _ => {
-            // General reasoning cannot be deterministically proven from nonempty text alone!
             node.state = TaskNodeState::ExecutedUnverified;
             node.verification_evidence.push(
                 "EXECUTED_UNVERIFIED: passed Shield redaction check; independent factual truth not deterministically proven".into(),
@@ -1325,31 +1460,32 @@ pub fn execute_ohic_mission(state_dir: &Path, req: &OhicMissionRequest) -> Resul
 
     // Level 3 & 4: Wave-by-wave topological DAG execution with REAL dependency output propagation
     for wave in waves {
-        // Build prerequisite context map for each node in this wave
+        // VERIFY-04: Dependent tasks MUST NOT consume unverified or failed prerequisites as established facts!
         let mut wave_contexts: Vec<(usize, String, bool)> = Vec::new();
         for idx in wave {
-            let mut dep_failed = false;
+            let mut dep_blocked = false;
             let mut parts = Vec::new();
             for dep_id in &dag[idx].depends_on {
                 if let Some(dep_node) = dag.iter().find(|n| &n.node_id == dep_id) {
-                    if dep_node.state == TaskNodeState::Failed || dep_node.state == TaskNodeState::Blocked {
-                        dep_failed = true;
-                    }
-                    if let Some(ref out) = dep_node.output_summary {
-                        parts.push(format!("[{} ({:?})]: {}", dep_node.node_id, dep_node.state, out));
+                    if dep_node.state != TaskNodeState::Verified {
+                        dep_blocked = true;
+                    } else if let Some(ref out) = dep_node.output_summary {
+                        parts.push(format!("[{} (VERIFIED)]: {}", dep_node.node_id, out));
                     }
                 }
             }
-            wave_contexts.push((idx, parts.join("\n"), dep_failed));
+            wave_contexts.push((idx, parts.join("\n"), dep_blocked));
         }
 
         // Execute ready nodes in wave (concurrently if effective_workers > 1 and multiple ready nodes)
         let ready_items: Vec<(usize, String)> = wave_contexts
             .into_iter()
-            .filter_map(|(idx, ctx, dep_failed)| {
-                if dep_failed {
+            .filter_map(|(idx, ctx, dep_blocked)| {
+                if dep_blocked {
                     dag[idx].state = TaskNodeState::Blocked;
-                    dag[idx].output_summary = Some("Blocked: prerequisite dependency failed".into());
+                    dag[idx].output_summary = Some(
+                        "Blocked (VERIFY-04): prerequisite dependency is not VERIFIED".into(),
+                    );
                     None
                 } else {
                     dag[idx].state = TaskNodeState::Ready;
@@ -1725,12 +1861,75 @@ mod tests {
         assert!(!report.verification.passed);
         assert_eq!(report.plan_source, "deterministic_fallback");
         for node in &report.task_dag {
-            assert_eq!(node.state, TaskNodeState::SimulatedTestOnly);
+            if node.depends_on.is_empty() {
+                assert_eq!(node.state, TaskNodeState::SimulatedTestOnly);
+            } else {
+                // VERIFY-04: Dependent node MUST be BLOCKED when prerequisite is not VERIFIED
+                assert_eq!(node.state, TaskNodeState::Blocked);
+            }
             assert_eq!(node.confidence, None);
         }
         let recovered = load_ohic_checkpoint(&dir, &report.mission_id).expect("checkpoint reload");
         assert_eq!(recovered.status, "SIMULATED_TEST_ONLY");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn v18_2_regression_verify_01_02_03_reject_substrings_syntax_only_json_and_empty_tool_calls() {
+        let mut base = TaskDagNode {
+            node_id: "v_test".into(),
+            department: "Tooling".into(),
+            assigned_model: "qwen2.5-coder:1.5b".into(),
+            objective: "test".into(),
+            depends_on: vec![],
+            required_tools: vec![],
+            verification_kind: "math".into(),
+            acceptance_criteria: "exact".into(),
+            failure_recovery: "retry".into(),
+            expected_json_keys: vec![],
+            expected_json_values: HashMap::new(),
+            priority: 1,
+            token_budget: 128,
+            deadline_ms: 5000,
+            state: TaskNodeState::ExecutedUnverified,
+            worker_id: None,
+            start_ms: None,
+            end_ms: None,
+            prompt_tokens: 0,
+            eval_tokens: 0,
+            tool_results: vec![json!({"tool": "math_eval", "ok": true, "value": "777"})],
+            output_summary: Some("The answer is 17770".into()), // contains "777" as substring but WRONG!
+            verification_evidence: vec![],
+            confidence: None,
+            elapsed_ms: 0,
+            escalated: false,
+        };
+        // VERIFY-01: Must FAIL because 17770 != 777
+        verify_node_independently(&mut base);
+        assert_eq!(base.state, TaskNodeState::Failed);
+
+        // VERIFY-01: Exact numeric answer passes
+        base.state = TaskNodeState::ExecutedUnverified;
+        base.output_summary = Some("The exact result is 777.".into());
+        verify_node_independently(&mut base);
+        assert_eq!(base.state, TaskNodeState::Verified);
+
+        // VERIFY-02: Valid JSON with WRONG semantic value MUST FAIL
+        base.verification_kind = "structured_json".into();
+        base.expected_json_keys = vec!["service".into(), "port".into()];
+        base.expected_json_values.insert("port".into(), "8017".into());
+        base.state = TaskNodeState::ExecutedUnverified;
+        base.output_summary = Some(r#"{"service": "orch-node-1", "port": 9999}"#.into());
+        verify_node_independently(&mut base);
+        assert_eq!(base.state, TaskNodeState::Failed);
+
+        // VERIFY-03: Tool ok=true with empty hits MUST stay EXECUTED_UNVERIFIED (never VERIFIED)
+        base.verification_kind = "tool".into();
+        base.tool_results = vec![json!({"tool": "memory_search", "ok": true, "hits": []})];
+        base.state = TaskNodeState::ExecutedUnverified;
+        base.output_summary = Some("Searched memory".into());
+        verify_node_independently(&mut base);
+        assert_eq!(base.state, TaskNodeState::ExecutedUnverified);
     }
 
     #[test]
@@ -1745,6 +1944,8 @@ mod tests {
             verification_kind: "general".into(),
             acceptance_criteria: "ok".into(),
             failure_recovery: "retry".into(),
+            expected_json_keys: vec![],
+            expected_json_values: HashMap::new(),
             priority: 1,
             token_budget: 128,
             deadline_ms: 5000,

@@ -1,0 +1,100 @@
+{
+  "generated_at": "2027-01-01T17:51:29Z",
+  "asset_verification": {
+    "real_pack_size_mib": 141.36,
+    "internal_manifest_verified": true,
+    "extracted_asset_count": 229,
+    "wallpaper_count": 40,
+    "all_40_hd_files_exist_on_disk": true,
+    "corrupted_replacement_rejected": true,
+    "corrupted_error_preview": "Error: Custom { kind: Other, error: \"Asset pack rejected (previous installation preserved intact): {\\\"ok\\\": false, \\\"error\\\": \\\"ASSET-01: Integrity verification failed\\\", \\\"mismatches\\\": [{\\\"name\\\": \\\"02-OPTIMIZED-WEBP/d",
+    "previous_valid_pack_preserved_after_failed_update": true,
+    "clean_removal_ok": true
+  },
+  "voice_conversation_verification": {
+    "all_speech_detected_and_transcribed": true,
+    "real_llm_inference_occurred": true,
+    "wake_word_positive_and_negative_passed": true,
+    "audio_sinks_detected": [
+      "alsa_output.pci-0000_00_1f.3.analog-stereo",
+      "bluez_output.00_A4_1C_39_32_BB.1"
+    ],
+    "audio_sources_detected": [
+      "alsa_output.pci-0000_00_1f.3.analog-stereo.monitor",
+      "alsa_input.pci-0000_00_1f.3.analog-stereo",
+      "bluez_input.00:A4:1C:39:32:BB",
+      "bluez_output.00_A4_1C_39_32_BB.1.monitor"
+    ],
+    "turns": [
+      {
+        "tag": "pos_math",
+        "expected_transcript": "Hey Orchestra, what is twelve times twelve?",
+        "actual_transcript": "Hey Orchestra, what is 128 to Ms.",
+        "vad_segments": 1,
+        "expected_wake_word": true,
+        "wake_word_detected": true,
+        "llm_reply": "128 is 128.",
+        "llm_total_ms": 3558.43,
+        "tts_ms": 1454.2,
+        "output_wav": "/tmp/orch-v18.2-av-cwt8h91q/reply_pos_math.wav",
+        "output_wav_bytes": 29390,
+        "latencies_ms": {
+          "vad_ms": 32.46,
+          "asr_ms": 82.3,
+          "llm_ttft_ms": 3244.2,
+          "llm_first_clause_ms": 3558.31,
+          "llm_total_ms": 3558.43,
+          "tts_ms": 1454.2,
+          "voice_to_first_audio_ms": 5133.07
+        },
+        "wer": 0.429
+      },
+      {
+        "tag": "pos_sqlite",
+        "expected_transcript": "Hey Orchestra, is offline voice ready?",
+        "actual_transcript": "Hey Orchestra is Offline Voice Ready.",
+        "vad_segments": 1,
+        "expected_wake_word": true,
+        "wake_word_detected": true,
+        "llm_reply": "I'm sorry,",
+        "llm_total_ms": 889.46,
+        "tts_ms": 1895.39,
+        "output_wav": "/tmp/orch-v18.2-av-cwt8h91q/reply_pos_sqlite.wav",
+        "output_wav_bytes": 32634,
+        "latencies_ms": {
+          "vad_ms": 14.67,
+          "asr_ms": 120.36,
+          "llm_ttft_ms": 726.83,
+          "llm_first_clause_ms": 888.87,
+          "llm_total_ms": 889.46,
+          "tts_ms": 1895.39,
+          "voice_to_first_audio_ms": 2924.16
+        },
+        "wer": 0.0
+      },
+      {
+        "tag": "neg_control",
+        "expected_transcript": "The yellow lamps lit up the street.",
+        "actual_transcript": "The yellow lamps lit up the street.",
+        "vad_segments": 1,
+        "expected_wake_word": false,
+        "wake_word_detected": false,
+        "llm_reply": "The street is illuminated",
+        "llm_total_ms": 827.91,
+        "tts_ms": 1752.74,
+        "output_wav": "/tmp/orch-v18.2-av-cwt8h91q/reply_neg_control.wav",
+        "output_wav_bytes": 74872,
+        "latencies_ms": {
+          "vad_ms": 14.33,
+          "asr_ms": 71.14,
+          "llm_ttft_ms": 708.72,
+          "llm_first_clause_ms": 827.88,
+          "llm_total_ms": 827.91,
+          "tts_ms": 1752.74,
+          "voice_to_first_audio_ms": 2671.66
+        },
+        "wer": 0.0
+      }
+    ]
+  }
+}

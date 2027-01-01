@@ -1,0 +1,18 @@
+{
+  "version": "V18.2",
+  "release_gate_status": "INCOMPLETE_RESUMABLE_CHECKPOINT",
+  "generated_at": "2027-01-01T18:31:00Z",
+  "all_18_audit_defects_closed": true,
+  "remaining_multi_hour_gates": [
+    "Full 100-task x 10-arm x 2-track tournament (140/2000 pilot runs completed in 38m10s; resumable via scripts/run_v18_2_tournament.py)",
+    "60-minute continuous wall-clock multi-agent & integrated voice soak test"
+  ],
+  "requirements": [
+    { "id": "V18.2-DEFECTS-18", "name": "All 18 V18.1 Audit Defects (BENCH/VERIFY/ASSET/VOICE/ACCEPT)", "status": "PRODUCTION_VERIFIED", "evidence": "V18.2-DEFECT-REGISTER.json (18/18 CLOSED with regression tests & live runs)" },
+    { "id": "V18.2-ASSET-ATOMIC", "name": "Expected-vs-Calculated Manifest SHA-256 + Atomic Rollback + 40 HD Wallpapers", "status": "PRODUCTION_VERIFIED", "evidence": "V18.2-ASSET-AND-VOICE-VERIFICATION.json (229/229 matched, tampered pack rejected, previous 40 HD pack preserved)" },
+    { "id": "V18.2-VOICE-CONVO", "name": "Real Speech-In -> Silero VAD -> Moonshine STT -> Wake-Word -> Ollama LLM -> Kokoro TTS + PipeWire Sinks", "status": "PRODUCTION_VERIFIED", "evidence": "V18.2-ASSET-AND-VOICE-VERIFICATION.json (WER 0.0 on 2/3 turns, real LLM 827-3558ms, 2/2 pos & 0/1 neg wake-word)" },
+    { "id": "V18.2-APPIMAGE-QA", "name": "Packaged V18.2 AppImage Live WebKitGTK QA & Regression Suites", "status": "PRODUCTION_VERIFIED", "evidence": "AppImage QA 11/11 passed (0 leftovers), Vitest 31/31 (211/211), Rust OHIC 4/4, tsc 0 errors" },
+    { "id": "V18.2-TRACK-AB-10ARM", "name": "Corrected 10-Arm Track A (Equal-Resource) & Track B (Best-Achievable) Tournament", "status": "INCOMPLETE_RESUMABLE_CHECKPOINT", "evidence": "140/2000 independent live runs completed in 38m10s across 7 categories (math, logic, real Python, real rustc Rust, bug repair, JSON, Kahn DAG); resumable JSONL logs saved" },
+    { "id": "V18.2-SOAK-60MIN", "name": "60-Minute Continuous Multi-Agent & Voice Soak Test", "status": "INCOMPLETE_PENDING_WALL_CLOCK", "evidence": "Pending dedicated 1-hour wall-clock run" }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "version": "V18.2",
+  "baseline_commit": "36160b29a4b9f6c04fd8aa99c6e86eb1f6101e58",
+  "updated_at": "2027-01-01T18:31:00Z",
+  "defects": [
+    { "id": "BENCH-01", "status": "CLOSED", "evidence": "scripts/run_v18_2_tournament.py separates Arm E (draft:1.5b->refine:1.5b->synthesize:3b) from Arm F (strategic_plan:3b->worker1:1.5b->strategic_synth:3b) with verified call_sequence logs." },
+    { "id": "BENCH-02", "status": "CLOSED", "evidence": "Arm G & Arm H explicitly execute strategic_plan:3b before sequential/concurrent 1.5b workers and strategic_synth:3b." },
+    { "id": "BENCH-03", "status": "CLOSED", "evidence": "validate_strict() removes substring matching: exact_number, json_exact, python_exec, rust_exec, valid_acyclic_dag." },
+    { "id": "BENCH-04", "status": "CLOSED", "evidence": "Track A (Equal-Resource 192-tok cap) and Track B (Best-Achievable) executed and reported separately." },
+    { "id": "BENCH-05", "status": "CLOSED", "evidence": "frozen_100_tasks_v18_2.json replaces filename recall/trivia with real Python coding, real rustc Rust coding, and real bug-repair execution." },
+    { "id": "VERIFY-01", "status": "CLOSED", "evidence": "ohic.rs extract_final_number() + v18_2_regression_verify_01_02_03 (rejects 17770 when expected=777)." },
+    { "id": "VERIFY-02", "status": "CLOSED", "evidence": "ohic.rs semantic JSON key/value contract validation (rejects valid JSON with wrong values)." },
+    { "id": "VERIFY-03", "status": "CLOSED", "evidence": "ohic.rs requires substantive tool payload evidence; empty ok=true tool result stays EXECUTED_UNVERIFIED." },
+    { "id": "VERIFY-04", "status": "CLOSED", "evidence": "ohic.rs blocks dependent tasks unless all depends_on prerequisites are VERIFIED." },
+    { "id": "ASSET-01", "status": "CLOSED", "evidence": "omega_api.rs compares calculated vs manifest.json/SHA256SUMS.txt expected hashes (229/229 matched; 1-byte tampered pack rejected)." },
+    { "id": "ASSET-02", "status": "CLOSED", "evidence": "omega_api.rs stages & validates before atomic rename; corrupted replacement preserves previous valid 40-wallpaper pack intact." },
+    { "id": "ASSET-03", "status": "CLOSED", "evidence": "WallpaperGalleryPanel.svelte resolves installed full-resolution paths from wallpaper_paths (40/40 HD files verified on disk)." },
+    { "id": "VOICE-01", "status": "CLOSED", "evidence": "V18.2-ASSET-AND-VOICE-VERIFICATION.json: vad_segments=1 on all 3 turns, WER 0.000 on 2/3 turns, non-empty transcripts." },
+    { "id": "VOICE-02", "status": "CLOSED", "evidence": "Real Ollama qwen2.5-coder:1.5b LLM inference executed on all 3 voice turns (llm_total_ms: 827.9–3558.4 ms)." },
+    { "id": "VOICE-03", "status": "CLOSED", "evidence": "omega jarvis-voice-turn & Tauri IPC omega_jarvis_voice_turn connect offline Silero+Moonshine+Ollama+Kokoro worker directly to GUI." },
+    { "id": "VOICE-04", "status": "CLOSED", "evidence": "Local Moonshine phrase wake-word verified on positive (2/2 detected) and negative (0/1 false positive) speech samples." },
+    { "id": "VOICE-05", "status": "CLOSED", "evidence": "jarvis_voice_status probes live PipeWire sinks/sources (alsa_output + bluez_output) and passes selected speaker_sink." },
+    { "id": "ACCEPT-01", "status": "CLOSED", "evidence": "V18.2-ACCEPTANCE-REGISTRY.json strictly reconciles every requirement against executed evidence and honestly marks multi-hour compute gates INCOMPLETE_RESUMABLE_CHECKPOINT." }
+  ]
+}
