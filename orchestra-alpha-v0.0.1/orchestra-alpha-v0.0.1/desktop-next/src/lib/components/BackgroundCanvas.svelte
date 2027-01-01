@@ -297,7 +297,7 @@
         style="background: linear-gradient({cfg.gradientAngle ?? 135}deg, {(cfg.gradientStops ?? []).map((s) => `${s.color} ${s.pos}%`).join(', ')});"
       ></div>
     {:else if cfg.backgroundMode === 'custom-image' && cfg.backgroundImageUrl}
-      <img src={cfg.backgroundImageUrl} alt="" class="w-full h-full object-cover" />
+      <img src={cfg.backgroundImageUrl} alt="" decoding="async" class="w-full h-full object-cover" />
     {/if}
   </div>
 {/if}

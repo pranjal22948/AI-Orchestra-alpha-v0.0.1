@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Check, Download, Plus, Redo2, RotateCcw, Sparkles, Trash2, Undo2, Upload } from 'lucide-svelte';
+  import WallpaperGalleryPanel from './WallpaperGalleryPanel.svelte';
   import {
     appearanceStore,
     THEME_LIST,
@@ -455,4 +456,6 @@
       <span>Glassmorphism</span>
     </label>
   </div>
+
+  <WallpaperGalleryPanel />
 </section>

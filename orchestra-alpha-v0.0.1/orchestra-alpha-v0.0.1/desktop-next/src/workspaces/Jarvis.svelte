@@ -295,7 +295,7 @@
       <div>
         <div class="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--accent)] mb-1">
           <Volume2 class="w-3.5 h-3.5" />
-          JARVIS Interactive Intelligence Core · V17.5
+          JARVIS Interactive Intelligence Core · V17.6
         </div>
         <h1 class="text-[24px] font-semibold tracking-tight text-[var(--text)]">JARVIS</h1>
       </div>

@@ -1,0 +1,33 @@
+{
+  "release": "v2.0.0-omega-v17.6",
+  "previous_checkpoint": "8625e4a",
+  "source_collection": {
+    "file": "/home/rd/Documents/AI Orchestra photos.zip",
+    "sha256": "05da6e096dd4e0f0d070369851a8b43b8ee57307a48f81fd51d0453d6dfe8229",
+    "total_assets": 136,
+    "base_public_brand_kib": 921.9
+  },
+  "gates": {
+    "asset_inventory_136": { "status": "PRODUCTION_VERIFIED", "total": 136, "visually_inspected": 136 },
+    "official_svg_logos_and_icons": { "status": "PRODUCTION_VERIFIED", "svg_variants": 6, "linux_tauri_icons": true, "android_adaptive_icons": true },
+    "animated_logo_reveal": { "status": "PRODUCTION_VERIFIED", "interruptible": true, "reduced_motion_bypass": true },
+    "premium_40_wallpaper_gallery": { "status": "PRODUCTION_VERIFIED", "total": 40, "desktop": 20, "mobile": 20, "bundled_hd": 6, "hd_unique_sha256": 6 },
+    "secure_offline_asset_pack_manager": { "status": "PRODUCTION_VERIFIED", "traversal_blocked": true, "svg_script_blocked": true, "pack_zip_verified": true },
+    "branded_onboarding_wizard": { "status": "PRODUCTION_VERIFIED", "steps": 4, "illustrations": ["#97", "#98", "#100", "#103"] },
+    "eco_60s_sustained": { "status": "PRODUCTION_VERIFIED", "frames": 3601, "fps": 60.02, "p50_ms": 16.7, "p95_ms": 16.7, "dropped": 0 },
+    "balanced_60s_sustained": { "status": "PRODUCTION_VERIFIED", "frames": 3602, "fps": 60.03, "p50_ms": 16.7, "p95_ms": 16.7, "dropped": 0 },
+    "ultra_60s_sustained": { "status": "PRODUCTION_VERIFIED", "frames": 3602, "fps": 60.03, "p50_ms": 16.7, "p95_ms": 16.8, "dropped": 0 },
+    "webkitgtk_memory": { "status": "PRODUCTION_VERIFIED", "pss_mib": 161.6, "uss_mib": 105.5, "rss_mib": 352.1, "leftover_processes": 0 },
+    "simultaneous_inference": {
+      "status": "PRODUCTION_VERIFIED",
+      "qwen_1_5b": { "headless_tok_s": 23.18, "with_gui_tok_s": 23.52, "delta_pct": 1.47 },
+      "qwen_3b": { "headless_tok_s": 12.73, "with_gui_tok_s": 12.20, "delta_pct": -4.16 }
+    },
+    "desktop_vitest": { "status": "PRODUCTION_VERIFIED", "passed": 210, "total": 210, "files": 29 },
+    "android_jvm_and_16kib_apk": { "status": "PRODUCTION_VERIFIED", "jvm_passed": 70, "zipalign_16kib": "PASS" },
+    "live_packaged_appimage_qa": { "status": "PRODUCTION_VERIFIED", "passed": 11, "total": 11 },
+    "packaged_100_prompt_audit": { "status": "PRODUCTION_VERIFIED", "passed": 100, "total": 100 },
+    "physical_pixel_10": { "status": "DEFERRED_HARDWARE_UNAVAILABLE", "reason": "Disconnected over USB/ADB" },
+    "rtx_5050_5090_gpu": { "status": "DEFERRED_HARDWARE_UNAVAILABLE", "reason": "No discrete NVIDIA GPU on Intel i5-1235U host" }
+  }
+}

@@ -24,6 +24,8 @@
   import { AdaptiveQualityGovernor, computeFrameTimeStats, runViewTransition } from './lib/utils/motion';
   import { emergencyStop, getHardware } from './lib/services/backend';
   import BackgroundCanvas from './lib/components/BackgroundCanvas.svelte';
+  import BrandLaunchReveal from './lib/components/BrandLaunchReveal.svelte';
+  import OrchestraLogo from './lib/components/OrchestraLogo.svelte';
   import CommandPalette from './lib/components/shell/CommandPalette.svelte';
   import FirstRunWizard from './lib/components/FirstRunWizard.svelte';
   import Chat from './workspaces/Chat.svelte';
@@ -139,6 +141,7 @@
 </script>
 
 <div class="relative flex flex-col w-full h-full bg-[var(--bg)] text-[var(--text)] overflow-hidden" style="font-family: var(--active-font-sans, var(--font-sans)); font-size: var(--base-font-size, 14px);">
+  <BrandLaunchReveal />
   <BackgroundCanvas />
   <!-- 48px Top Toolbar -->
   <header
@@ -146,14 +149,14 @@
   >
     <div class="flex items-center gap-2.5 min-w-0 shrink-0">
       <div
-        class="w-6 h-6 rounded-md flex items-center justify-center border border-[var(--border)] bg-[var(--accent-soft)] text-[var(--accent)] shrink-0"
+        class="w-7 h-7 rounded-lg flex items-center justify-center border border-[var(--border)] bg-[var(--elevated)] shrink-0"
         aria-hidden="true"
       >
-        <Network class="w-3.5 h-3.5" />
+        <OrchestraLogo size={22} variant="iridescent" />
       </div>
       <span class="font-semibold tracking-tight text-[14px] whitespace-nowrap">AI Orchestra</span>
       <span class="text-[11px] px-1.5 py-0.5 rounded bg-[var(--elevated)] border border-[var(--border)] text-[var(--text-muted)] mono whitespace-nowrap">
-        Omega V17.5
+        Omega V17.6
       </span>
       <div class="hidden sm:flex items-center rounded-lg border border-[var(--border)] bg-[var(--surface)] p-0.5 text-[11px]" role="group" aria-label="Interface mode">
         {#each [['simple', 'Simple'], ['professional', 'Pro'], ['engineering', 'Eng']] as [modeId, modeLabel]}

@@ -13,6 +13,8 @@
     Workflow
   } from 'lucide-svelte';
   import { appStore } from '../lib/stores/app.svelte';
+  import { appearanceStore } from '../lib/stores/appearance.svelte';
+  import OrchestraLogo from '../lib/components/OrchestraLogo.svelte';
   import type { WorkspaceId } from '../lib/types/orchestra';
 
   let quickPrompt = $state('');
@@ -83,17 +85,22 @@
     <!-- Consumer-First Hero & Floating Liquid-Glass Composer -->
     <section class="p-7 sm:p-8 rounded-3xl border border-[var(--border)] bg-[var(--surface)]/80 glass-surface shadow-sm space-y-5">
       <div class="flex flex-wrap items-start justify-between gap-4">
-        <div class="space-y-1">
-          <div class="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--accent)]">
-            <Sparkles class="w-3.5 h-3.5" />
-            AI Orchestra · Personal Intelligence
+        <div class="flex items-center gap-3.5">
+          <div class="w-12 h-12 rounded-2xl border border-[var(--border)] bg-[var(--elevated)]/80 flex items-center justify-center shrink-0 shadow-sm">
+            <OrchestraLogo size={38} variant="iridescent" animated />
           </div>
-          <h1 class="text-[30px] font-semibold tracking-tight text-[var(--text)] leading-tight">
-            {greeting}
-          </h1>
-          <p class="text-[14px] text-[var(--text-secondary)]">
-            Private, local-first assistance across chat, voice, research, and memory.
-          </p>
+          <div class="space-y-0.5">
+            <div class="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--accent)]">
+              <Sparkles class="w-3.5 h-3.5" />
+              AI Orchestra · Omega Infinity
+            </div>
+            <h1 class="text-[28px] font-semibold tracking-tight text-[var(--text)] leading-tight">
+              {greeting}
+            </h1>
+            <p class="text-[13.5px] text-[var(--text-secondary)]">
+              Private, local-first assistance across chat, voice, research, and memory.
+            </p>
+          </div>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <button

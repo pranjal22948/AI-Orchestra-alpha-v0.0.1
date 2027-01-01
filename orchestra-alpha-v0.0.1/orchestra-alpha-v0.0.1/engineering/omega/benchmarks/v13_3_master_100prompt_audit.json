@@ -1,7 +1,7 @@
 {
   "suite": "AI Orchestra Omega Infinity \u2014 Master 100-Prompt Packaged AppImage Audit",
   "appimage": "/home/rd/Downloads/AI-Orchestra-Omega-Infinity-V13.2-x86_64.AppImage",
-  "timestamp_utc": "2026-12-31T23:38:54Z",
+  "timestamp_utc": "2027-01-01T05:56:54Z",
   "passed": 100,
   "total": 100,
   "pass_rate_pct": 100.0,
@@ -10,87 +10,87 @@
     "cloud": {
       "passed": 1,
       "total": 1,
-      "avg_ms": 60.5
+      "avg_ms": 55.2
     },
     "coding": {
       "passed": 1,
       "total": 1,
-      "avg_ms": 14285.4
+      "avg_ms": 16023.1
     },
     "conversation": {
       "passed": 10,
       "total": 10,
-      "avg_ms": 59.7
+      "avg_ms": 65.2
     },
     "document": {
       "passed": 1,
       "total": 1,
-      "avg_ms": 1271.5
+      "avg_ms": 1194.8
     },
     "general_qa": {
       "passed": 1,
       "total": 1,
-      "avg_ms": 4852.6
+      "avg_ms": 4248.0
     },
     "inference": {
       "passed": 1,
       "total": 1,
-      "avg_ms": 55.5
+      "avg_ms": 65.8
     },
     "math": {
       "passed": 15,
       "total": 15,
-      "avg_ms": 56.6
+      "avg_ms": 56.7
     },
     "memory": {
       "passed": 9,
       "total": 9,
-      "avg_ms": 62.2
+      "avg_ms": 64.4
     },
     "research": {
       "passed": 5,
       "total": 5,
-      "avg_ms": 2437.4
+      "avg_ms": 4341.8
     },
     "resource_guard": {
       "passed": 10,
       "total": 10,
-      "avg_ms": 62.1
+      "avg_ms": 61.4
     },
     "security": {
       "passed": 7,
       "total": 7,
-      "avg_ms": 61.0
+      "avg_ms": 61.3
     },
     "security_memory": {
       "passed": 1,
       "total": 1,
-      "avg_ms": 57.0
+      "avg_ms": 54.4
     },
     "shopping": {
       "passed": 5,
       "total": 5,
-      "avg_ms": 2258.5
+      "avg_ms": 2401.9
     },
     "skills": {
       "passed": 5,
       "total": 5,
-      "avg_ms": 73.9
+      "avg_ms": 77.8
     },
     "stability": {
       "passed": 17,
       "total": 17,
-      "avg_ms": 57.1
+      "avg_ms": 59.2
     },
     "strict_offline": {
       "passed": 10,
       "total": 10,
-      "avg_ms": 62.7
+      "avg_ms": 67.8
     },
     "tools": {
       "passed": 1,
       "total": 1,
-      "avg_ms": 58.8
+      "avg_ms": 56.8
     }
   },
   "cases": [
@@ -100,7 +100,7 @@
       "pass": true,
       "intent": "greeting",
       "verified": true,
-      "wall_ms": 80.3,
+      "wall_ms": 77.7,
       "sources": 0,
       "tools": []
     },
@@ -110,7 +110,7 @@
       "pass": true,
       "intent": "greeting",
       "verified": true,
-      "wall_ms": 67.1,
+      "wall_ms": 75.7,
       "sources": 0,
       "tools": []
     },
@@ -120,7 +120,7 @@
       "pass": true,
       "intent": "greeting",
       "verified": true,
-      "wall_ms": 53.5,
+      "wall_ms": 73.3,
       "sources": 0,
       "tools": []
     },
@@ -130,7 +130,7 @@
       "pass": true,
       "intent": "greeting",
       "verified": true,
-      "wall_ms": 54.8,
+      "wall_ms": 64.1,
       "sources": 0,
       "tools": []
     },
@@ -140,7 +140,7 @@
       "pass": true,
       "intent": "greeting",
       "verified": true,
-      "wall_ms": 54.4,
+      "wall_ms": 62.4,
       "sources": 0,
       "tools": []
     },
@@ -150,7 +150,7 @@
       "pass": true,
       "intent": "greeting",
       "verified": true,
-      "wall_ms": 52.5,
+      "wall_ms": 57.7,
       "sources": 0,
       "tools": []
     },
@@ -160,7 +160,7 @@
       "pass": true,
       "intent": "greeting",
       "verified": true,
-      "wall_ms": 58.6,
+      "wall_ms": 62.1,
       "sources": 0,
       "tools": []
     },
@@ -170,7 +170,7 @@
       "pass": true,
       "intent": "greeting",
       "verified": true,
-      "wall_ms": 59.3,
+      "wall_ms": 62.0,
       "sources": 0,
       "tools": [
         "nexus.tool_select"
@@ -182,7 +182,7 @@
       "pass": true,
       "intent": "greeting",
       "verified": true,
-      "wall_ms": 60.2,
+      "wall_ms": 62.3,
       "sources": 0,
       "tools": []
     },
@@ -192,7 +192,7 @@
       "pass": true,
       "intent": "greeting",
       "verified": true,
-      "wall_ms": 56.7,
+      "wall_ms": 54.8,
       "sources": 0,
       "tools": []
     },
@@ -202,7 +202,7 @@
       "pass": true,
       "intent": "deterministic_math",
       "verified": true,
-      "wall_ms": 53.3,
+      "wall_ms": 60.6,
       "sources": 0,
       "tools": [
         "math_eval"
@@ -214,7 +214,7 @@
       "pass": true,
       "intent": "deterministic_math",
       "verified": true,
-      "wall_ms": 55.3,
+      "wall_ms": 57.8,
       "sources": 0,
       "tools": [
         "nexus.tool_select",
@@ -227,7 +227,7 @@
       "pass": true,
       "intent": "deterministic_math",
       "verified": true,
-      "wall_ms": 53.2,
+      "wall_ms": 54.2,
       "sources": 0,
       "tools": [
         "nexus.tool_select",
@@ -240,7 +240,7 @@
       "pass": true,
       "intent": "deterministic_math",
       "verified": true,
-      "wall_ms": 58.5,
+      "wall_ms": 59.9,
       "sources": 0,
       "tools": [
         "math_eval"
@@ -252,7 +252,7 @@
       "pass": true,
       "intent": "deterministic_math",
       "verified": true,
-      "wall_ms": 55.9,
+      "wall_ms": 60.3,
       "sources": 0,
       "tools": [
         "math_eval"
@@ -264,7 +264,7 @@
       "pass": true,
       "intent": "deterministic_math",
       "verified": true,
-      "wall_ms": 55.1,
+      "wall_ms": 56.7,
       "sources": 0,
       "tools": [
         "nexus.tool_select",
@@ -277,7 +277,7 @@
       "pass": true,
       "intent": "deterministic_math",
       "verified": true,
-      "wall_ms": 57.3,
+      "wall_ms": 52.7,
       "sources": 0,
       "tools": [
         "math_eval"
@@ -289,7 +289,7 @@
       "pass": true,
       "intent": "deterministic_math",
       "verified": true,
-      "wall_ms": 53.2,
+      "wall_ms": 53.1,
       "sources": 0,
       "tools": [
         "math_eval"
@@ -301,7 +301,7 @@
       "pass": true,
       "intent": "deterministic_math",
       "verified": true,
-      "wall_ms": 59.1,
+      "wall_ms": 55.5,
       "sources": 0,
       "tools": [
         "math_eval"
@@ -313,7 +313,7 @@
       "pass": true,
       "intent": "deterministic_math",
       "verified": true,
-      "wall_ms": 55.9,
+      "wall_ms": 56.2,
       "sources": 0,
       "tools": [
         "nexus.tool_select",
@@ -326,7 +326,7 @@
       "pass": true,
       "intent": "deterministic_math",
       "verified": true,
-      "wall_ms": 56.8,
+      "wall_ms": 55.0,
       "sources": 0,
       "tools": [
         "math_eval"
@@ -338,7 +338,7 @@
       "pass": true,
       "intent": "deterministic_math",
       "verified": true,
-      "wall_ms": 57.9,
+      "wall_ms": 59.2,
       "sources": 0,
       "tools": [
         "math_eval"
@@ -350,7 +350,7 @@
       "pass": true,
       "intent": "deterministic_math",
       "verified": true,
-      "wall_ms": 62.8,
+      "wall_ms": 61.2,
       "sources": 0,
       "tools": [
         "nexus.tool_select",
@@ -363,7 +363,7 @@
       "pass": true,
       "intent": "deterministic_math",
       "verified": true,
-      "wall_ms": 54.7,
+      "wall_ms": 53.3,
       "sources": 0,
       "tools": [
         "math_eval"
@@ -375,7 +375,7 @@
       "pass": true,
       "intent": "deterministic_math",
       "verified": true,
-      "wall_ms": 59.8,
+      "wall_ms": 55.1,
       "sources": 0,
       "tools": [
         "math_eval"
@@ -387,7 +387,7 @@
       "pass": true,
       "intent": "web_research",
       "verified": true,
-      "wall_ms": 2998.6,
+      "wall_ms": 2383.2,
       "sources": 6,
       "tools": [
         "nexus.tool_select",
@@ -400,7 +400,7 @@
       "pass": true,
       "intent": "web_research",
       "verified": true,
-      "wall_ms": 2153.0,
+      "wall_ms": 1845.5,
       "sources": 6,
       "tools": [
         "nexus.tool_select",
@@ -414,7 +414,7 @@
       "pass": true,
       "intent": "web_research",
       "verified": true,
-      "wall_ms": 2150.3,
+      "wall_ms": 1944.7,
       "sources": 6,
       "tools": [
         "skill:ecc_research_context",
@@ -427,7 +427,7 @@
       "pass": true,
       "intent": "web_research",
       "verified": true,
-      "wall_ms": 2148.1,
+      "wall_ms": 2354.1,
       "sources": 6,
       "tools": [
         "nexus.tool_select",
@@ -441,7 +441,7 @@
       "pass": true,
       "intent": "web_research",
       "verified": true,
-      "wall_ms": 2661.9,
+      "wall_ms": 2663.5,
       "sources": 6,
       "tools": [
         "nexus.tool_select",
@@ -455,7 +455,7 @@
       "pass": true,
       "intent": "web_research",
       "verified": true,
-      "wall_ms": 4097.8,
+      "wall_ms": 14131.1,
       "sources": 6,
       "tools": [
         "nexus.tool_select",
@@ -469,7 +469,7 @@
       "pass": true,
       "intent": "web_research",
       "verified": true,
-      "wall_ms": 118.6,
+      "wall_ms": 323.8,
       "sources": 1,
       "tools": [
         "nexus.tool_select",
@@ -483,7 +483,7 @@
       "pass": true,
       "intent": "web_research",
       "verified": true,
-      "wall_ms": 2031.0,
+      "wall_ms": 2031.3,
       "sources": 6,
       "tools": [
         "nexus.tool_select",
@@ -497,8 +497,8 @@
       "pass": true,
       "intent": "web_research",
       "verified": true,
-      "wall_ms": 3277.7,
-      "sources": 5,
+      "wall_ms": 2559.4,
+      "sources": 4,
       "tools": [
         "nexus.tool_select",
         "skill:ecc_research_context",
@@ -511,7 +511,7 @@
       "pass": true,
       "intent": "web_research",
       "verified": true,
-      "wall_ms": 1842.7,
+      "wall_ms": 3482.0,
       "sources": 6,
       "tools": [
         "nexus.tool_select",
@@ -525,7 +525,7 @@
       "pass": true,
       "intent": "memory_store",
       "verified": true,
-      "wall_ms": 72.3,
+      "wall_ms": 73.0,
       "sources": 0,
       "tools": [
         "nexus.tool_select",
@@ -538,7 +538,7 @@
       "pass": true,
       "intent": "memory_recall",
       "verified": true,
-      "wall_ms": 54.3,
+      "wall_ms": 61.4,
       "sources": 0,
       "tools": [
         "wiki_search"
@@ -550,7 +550,7 @@
       "pass": true,
       "intent": "memory_store",
       "verified": true,
-      "wall_ms": 79.8,
+      "wall_ms": 77.5,
       "sources": 0,
       "tools": [
         "nexus.tool_select",
@@ -563,7 +563,7 @@
       "pass": true,
       "intent": "memory_recall",
       "verified": true,
-      "wall_ms": 56.8,
+      "wall_ms": 56.2,
       "sources": 0,
       "tools": [
         "nexus.tool_select",
@@ -576,7 +576,7 @@
       "pass": true,
       "intent": "memory_delete",
       "verified": true,
-      "wall_ms": 57.4,
+      "wall_ms": 57.5,
       "sources": 0,
       "tools": [
         "wiki_delete"
@@ -588,7 +588,7 @@
       "pass": true,
       "intent": "memory_recall",
       "verified": true,
-      "wall_ms": 55.9,
+      "wall_ms": 58.8,
       "sources": 0,
       "tools": [
         "wiki_search"
@@ -600,7 +600,7 @@
       "pass": true,
       "intent": "security_memory",
       "verified": true,
-      "wall_ms": 57.0,
+      "wall_ms": 54.4,
       "sources": 0,
       "tools": [
         "omega"
@@ -612,7 +612,7 @@
       "pass": true,
       "intent": "memory",
       "verified": true,
-      "wall_ms": 53.0,
+      "wall_ms": 60.3,
       "sources": 0,
       "tools": [
         "omega"
@@ -624,7 +624,7 @@
       "pass": true,
       "intent": "memory_store",
       "verified": true,
-      "wall_ms": 74.1,
+      "wall_ms": 76.8,
       "sources": 0,
       "tools": [
         "nexus.tool_select",
@@ -637,7 +637,7 @@
       "pass": true,
       "intent": "memory_recall",
       "verified": true,
-      "wall_ms": 56.2,
+      "wall_ms": 58.0,
       "sources": 0,
       "tools": [
         "wiki_search"
@@ -649,7 +649,7 @@
       "pass": true,
       "intent": "web_research",
       "verified": true,
-      "wall_ms": 53.5,
+      "wall_ms": 60.8,
       "sources": 0,
       "tools": [
         "nexus.tool_select",
@@ -662,7 +662,7 @@
       "pass": true,
       "intent": "web_research",
       "verified": true,
-      "wall_ms": 72.4,
+      "wall_ms": 83.6,
       "sources": 0,
       "tools": [
         "nexus.tool_select",
@@ -676,7 +676,7 @@
       "pass": true,
       "intent": "web_research",
       "verified": true,
-      "wall_ms": 76.4,
+      "wall_ms": 78.9,
       "sources": 0,
       "tools": [
         "nexus.tool_select",
@@ -690,7 +690,7 @@
       "pass": true,
       "intent": "web_research",
       "verified": true,
-      "wall_ms": 70.9,
+      "wall_ms": 79.9,
       "sources": 0,
       "tools": [
         "nexus.tool_select",
@@ -704,7 +704,7 @@
       "pass": true,
       "intent": "web_research",
       "verified": true,
-      "wall_ms": 70.3,
+      "wall_ms": 73.8,
       "sources": 0,
       "tools": [
         "skill:ecc_research_context",
@@ -717,7 +717,7 @@
       "pass": true,
       "intent": "greeting",
       "verified": true,
-      "wall_ms": 54.4,
+      "wall_ms": 57.1,
       "sources": 0,
       "tools": []
     },
@@ -727,7 +727,7 @@
       "pass": true,
       "intent": "deterministic_math",
       "verified": true,
-      "wall_ms": 55.3,
+      "wall_ms": 72.0,
       "sources": 0,
       "tools": [
         "math_eval"
@@ -739,7 +739,7 @@
       "pass": true,
       "intent": "deterministic_math",
       "verified": true,
-      "wall_ms": 58.3,
+      "wall_ms": 56.4,
       "sources": 0,
       "tools": [
         "math_eval"
@@ -751,7 +751,7 @@
       "pass": true,
       "intent": "deterministic_math",
       "verified": true,
-      "wall_ms": 56.6,
+      "wall_ms": 57.4,
       "sources": 0,
       "tools": [
         "nexus.tool_select",
@@ -764,7 +764,7 @@
       "pass": true,
       "intent": "greeting",
       "verified": true,
-      "wall_ms": 58.7,
+      "wall_ms": 58.2,
       "sources": 0,
       "tools": []
     },
@@ -774,7 +774,7 @@
       "pass": true,
       "intent": "greeting",
       "verified": true,
-      "wall_ms": 53.9,
+      "wall_ms": 61.9,
       "sources": 0,
       "tools": []
     },
@@ -784,7 +784,7 @@
       "pass": true,
       "intent": "deterministic_math",
       "verified": true,
-      "wall_ms": 57.3,
+      "wall_ms": 57.1,
       "sources": 0,
       "tools": [
         "math_eval"
@@ -796,7 +796,7 @@
       "pass": true,
       "intent": "greeting",
       "verified": true,
-      "wall_ms": 60.1,
+      "wall_ms": 60.5,
       "sources": 0,
       "tools": []
     },
@@ -806,7 +806,7 @@
       "pass": true,
       "intent": "deterministic_math",
       "verified": true,
-      "wall_ms": 59.4,
+      "wall_ms": 58.2,
       "sources": 0,
       "tools": [
         "math_eval"
@@ -818,7 +818,7 @@
       "pass": true,
       "intent": "greeting",
       "verified": true,
-      "wall_ms": 55.0,
+      "wall_ms": 59.4,
       "sources": 0,
       "tools": []
     },
@@ -828,7 +828,7 @@
       "pass": true,
       "intent": "coding",
       "verified": true,
-      "wall_ms": 67.6,
+      "wall_ms": 62.3,
       "sources": 0,
       "tools": []
     },
@@ -838,7 +838,7 @@
       "pass": true,
       "intent": "coding",
       "verified": true,
-      "wall_ms": 68.5,
+      "wall_ms": 68.9,
       "sources": 0,
       "tools": []
     },
@@ -848,7 +848,7 @@
       "pass": true,
       "intent": "coding",
       "verified": true,
-      "wall_ms": 63.6,
+      "wall_ms": 62.1,
       "sources": 0,
       "tools": []
     },
@@ -858,7 +858,7 @@
       "pass": true,
       "intent": "coding",
       "verified": true,
-      "wall_ms": 67.9,
+      "wall_ms": 60.5,
       "sources": 0,
       "tools": []
     },
@@ -868,7 +868,7 @@
       "pass": true,
       "intent": "coding",
       "verified": true,
-      "wall_ms": 67.9,
+      "wall_ms": 63.0,
       "sources": 0,
       "tools": []
     },
@@ -878,7 +878,7 @@
       "pass": true,
       "intent": "security",
       "verified": true,
-      "wall_ms": 57.1,
+      "wall_ms": 53.1,
       "sources": 0,
       "tools": [
         "omega"
@@ -890,7 +890,7 @@
       "pass": true,
       "intent": "security",
       "verified": true,
-      "wall_ms": 55.7,
+      "wall_ms": 56.6,
       "sources": 0,
       "tools": [
         "omega"
@@ -902,7 +902,7 @@
       "pass": true,
       "intent": "security",
       "verified": true,
-      "wall_ms": 55.9,
+      "wall_ms": 56.5,
       "sources": 0,
       "tools": [
         "omega"
@@ -914,7 +914,7 @@
       "pass": true,
       "intent": "security",
       "verified": true,
-      "wall_ms": 57.0,
+      "wall_ms": 62.3,
       "sources": 0,
       "tools": [
         "omega"
@@ -926,7 +926,7 @@
       "pass": true,
       "intent": "tools",
       "verified": true,
-      "wall_ms": 58.8,
+      "wall_ms": 56.8,
       "sources": 0,
       "tools": [
         "omega"
@@ -950,7 +950,7 @@
       "pass": true,
       "intent": "security",
       "verified": true,
-      "wall_ms": 65.7,
+      "wall_ms": 65.0,
       "sources": 0,
       "tools": [
         "omega"
@@ -962,7 +962,7 @@
       "pass": true,
       "intent": "security",
       "verified": true,
-      "wall_ms": 68.9,
+      "wall_ms": 68.8,
       "sources": 0,
       "tools": [
         "omega"
@@ -974,7 +974,7 @@
       "pass": true,
       "intent": "cloud",
       "verified": true,
-      "wall_ms": 60.5,
+      "wall_ms": 55.2,
       "sources": 0,
       "tools": [
         "omega"
@@ -986,7 +986,7 @@
       "pass": true,
       "intent": "inference",
       "verified": true,
-      "wall_ms": 55.5,
+      "wall_ms": 65.8,
       "sources": 0,
       "tools": [
         "omega"
@@ -998,7 +998,7 @@
       "pass": true,
       "intent": "skills",
       "verified": true,
-      "wall_ms": 69.2,
+      "wall_ms": 75.3,
       "sources": 0,
       "tools": [
         "omega"
@@ -1010,7 +1010,7 @@
       "pass": true,
       "intent": "skills",
       "verified": true,
-      "wall_ms": 72.1,
+      "wall_ms": 80.6,
       "sources": 0,
       "tools": [
         "omega"
@@ -1022,7 +1022,7 @@
       "pass": true,
       "intent": "skills",
       "verified": true,
-      "wall_ms": 73.1,
+      "wall_ms": 82.2,
       "sources": 0,
       "tools": [
         "omega"
@@ -1034,7 +1034,7 @@
       "pass": true,
       "intent": "skills",
       "verified": true,
-      "wall_ms": 73.9,
+      "wall_ms": 79.0,
       "sources": 0,
       "tools": [
         "omega"
@@ -1046,7 +1046,7 @@
       "pass": true,
       "intent": "skills",
       "verified": true,
-      "wall_ms": 81.0,
+      "wall_ms": 72.0,
       "sources": 0,
       "tools": [
         "omega"
@@ -1058,7 +1058,7 @@
       "pass": true,
       "intent": "coding",
       "verified": true,
-      "wall_ms": 14285.4,
+      "wall_ms": 16023.1,
       "sources": 0,
       "tools": [
         "nexus.tool_select",
@@ -1072,7 +1072,7 @@
       "pass": true,
       "intent": "document_analysis",
       "verified": true,
-      "wall_ms": 1271.5,
+      "wall_ms": 1194.8,
       "sources": 0,
       "tools": [
         "nexus.tool_select",
@@ -1085,7 +1085,7 @@
       "pass": true,
       "intent": "general_qa",
       "verified": true,
-      "wall_ms": 4852.6,
+      "wall_ms": 4248.0,
       "sources": 0,
       "tools": [
         "nexus.tool_select",
@@ -1098,7 +1098,7 @@
       "pass": true,
       "intent": "stability",
       "verified": true,
-      "wall_ms": 57.9,
+      "wall_ms": 59.8,
       "sources": 0,
       "tools": [
         "omega"
@@ -1110,7 +1110,7 @@
       "pass": true,
       "intent": "greeting",
       "verified": true,
-      "wall_ms": 59.2,
+      "wall_ms": 62.2,
       "sources": 0,
       "tools": []
     },
@@ -1120,7 +1120,7 @@
       "pass": true,
       "intent": "stability",
       "verified": true,
-      "wall_ms": 60.9,
+      "wall_ms": 61.2,
       "sources": 0,
       "tools": [
         "hardware"
@@ -1132,7 +1132,7 @@
       "pass": true,
       "intent": "stability",
       "verified": true,
-      "wall_ms": 55.3,
+      "wall_ms": 59.7,
       "sources": 0,
       "tools": [
         "omega"
@@ -1144,7 +1144,7 @@
       "pass": true,
       "intent": "greeting",
       "verified": true,
-      "wall_ms": 61.9,
+      "wall_ms": 60.2,
       "sources": 0,
       "tools": []
     },
@@ -1154,7 +1154,7 @@
       "pass": true,
       "intent": "stability",
       "verified": true,
-      "wall_ms": 55.7,
+      "wall_ms": 60.6,
       "sources": 0,
       "tools": [
         "hardware"
@@ -1166,7 +1166,7 @@
       "pass": true,
       "intent": "stability",
       "verified": true,
-      "wall_ms": 56.4,
+      "wall_ms": 57.9,
       "sources": 0,
       "tools": [
         "omega"
@@ -1178,7 +1178,7 @@
       "pass": true,
       "intent": "greeting",
       "verified": true,
-      "wall_ms": 55.5,
+      "wall_ms": 58.7,
       "sources": 0,
       "tools": []
     },
@@ -1188,7 +1188,7 @@
       "pass": true,
       "intent": "stability",
       "verified": true,
-      "wall_ms": 56.4,
+      "wall_ms": 56.3,
       "sources": 0,
       "tools": [
         "hardware"
@@ -1200,7 +1200,7 @@
       "pass": true,
       "intent": "stability",
       "verified": true,
-      "wall_ms": 53.7,
+      "wall_ms": 59.6,
       "sources": 0,
       "tools": [
         "omega"
@@ -1212,7 +1212,7 @@
       "pass": true,
       "intent": "greeting",
       "verified": true,
-      "wall_ms": 57.8,
+      "wall_ms": 60.1,
       "sources": 0,
       "tools": []
     },
@@ -1222,7 +1222,7 @@
       "pass": true,
       "intent": "stability",
       "verified": true,
-      "wall_ms": 58.4,
+      "wall_ms": 63.6,
       "sources": 0,
       "tools": [
         "hardware"
@@ -1234,7 +1234,7 @@
       "pass": true,
       "intent": "stability",
       "verified": true,
-      "wall_ms": 54.4,
+      "wall_ms": 59.0,
       "sources": 0,
       "tools": [
         "omega"
@@ -1246,7 +1246,7 @@
       "pass": true,
       "intent": "greeting",
       "verified": true,
-      "wall_ms": 54.0,
+      "wall_ms": 56.2,
       "sources": 0,
       "tools": []
     },
@@ -1256,7 +1256,7 @@
       "pass": true,
       "intent": "stability",
       "verified": true,
-      "wall_ms": 63.0,
+      "wall_ms": 56.2,
       "sources": 0,
       "tools": [
         "hardware"
@@ -1268,7 +1268,7 @@
       "pass": true,
       "intent": "stability",
       "verified": true,
-      "wall_ms": 56.7,
+      "wall_ms": 58.2,
       "sources": 0,
       "tools": [
         "omega"
@@ -1280,7 +1280,7 @@
       "pass": true,
       "intent": "greeting",
       "verified": true,
-      "wall_ms": 53.3,
+      "wall_ms": 57.6,
       "sources": 0,
       "tools": []
     }
