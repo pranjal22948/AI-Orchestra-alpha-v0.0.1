@@ -1,0 +1,134 @@
+{
+  "upstream_repository": "https://github.com/Bennettxai/FounderOS",
+  "upstream_commit": "f44c33bcec0ced76df3ebbfec32be7d7115a166b",
+  "evaluated_against_orchestra_commit": "f167d270512d9420c09e2122260eaf44cbe1d459",
+  "integration_status": "RESEARCH_ONLY_DEFERRED_UNTIL_V18_2_GATE",
+  "entries": [
+    {
+      "id": "FOS-01",
+      "component": "Paradev Split-Pane Layout Engine",
+      "upstream_paths": [
+        "web/src/modules/terminals/panes/core/types.ts",
+        "web/src/modules/terminals/panes/core/layout.ts",
+        "web/src/modules/terminals/panes/core/utils.ts",
+        "web/src/modules/terminals/panes/core/layout.test.ts"
+      ],
+      "license": "MIT (Copyright (c) 2025-2026 Superset Inc. / ParadevAI)",
+      "disposition": "REUSE_PORT_TO_SVELTE5",
+      "target_orchestra_module": "desktop-next/src/lib/workspace-os/panes/",
+      "notes": "Framework-agnostic pure TypeScript binary split-pane tree with unit tests; zero React dependency."
+    },
+    {
+      "id": "FOS-02",
+      "component": "Terminal Secret-Stripping Env Denylist & Port Scanner",
+      "upstream_paths": [
+        "desktop/src/main/terminals/env.ts",
+        "desktop/src/main/terminals/ports/scanner.ts",
+        "workspace/src/renderer/terminal/key-translations.ts"
+      ],
+      "license": "MIT (Copyright (c) 2025-2026 Superset Inc. / ParadevAI)",
+      "disposition": "ADAPT_TO_RUST_AND_SVELTE5",
+      "target_orchestra_module": "rust-core/src/sandbox.rs + desktop-next/src/lib/workspace-os/terminal/",
+      "notes": "Prevents leaking host API keys into integrated terminal shells; adapts cleanly into Orchestra Shield."
+    },
+    {
+      "id": "FOS-03",
+      "component": "Canvas & Window JSON Contract Schemas",
+      "upstream_paths": [
+        "contracts/canvas/space.json",
+        "contracts/canvas/window.json",
+        "contracts/canvas/viewport.json",
+        "contracts/canvas/kind-registry.json",
+        "contracts/canvas/props/terminal.json",
+        "contracts/canvas/props/computer.json",
+        "contracts/canvas/props/brain.json"
+      ],
+      "license": "Apache-2.0 (BusinessOS / FounderOS)",
+      "disposition": "ADAPT_AS_ORCHESTRA_SCHEMAS",
+      "target_orchestra_module": "crates/orchestra-protocol/ + desktop-next/src/lib/workspace-os/contracts/",
+      "notes": "Enforces window count caps, 8 KiB props limit, UUIDv7 IDs, and embed URL safety."
+    },
+    {
+      "id": "FOS-04",
+      "component": "Spatial Project Canvas & Draggable Window Model",
+      "upstream_paths": [
+        "workspace/src/renderer/space/space-model.ts",
+        "workspace/src/renderer/space/project-canvases.ts",
+        "workspace/src/renderer/space/TileFrame.tsx",
+        "workspace/src/renderer/space/SpaceCanvas.tsx",
+        "workspace/src/renderer/space/ConductorDock.tsx"
+      ],
+      "license": "Apache-2.0 (FounderOS)",
+      "disposition": "ADAPT_PATTERN_TO_SVELTE5",
+      "target_orchestra_module": "desktop-next/src/lib/workspace-os/",
+      "notes": "Rewrite UI cleanly in Svelte 5 runes (zero React) using Orchestra V17.5 optical liquid-glass and CoordinatedMotionScheduler."
+    },
+    {
+      "id": "FOS-05",
+      "component": "Token Consumption Burn Model & Heatmap",
+      "upstream_paths": [
+        "web/src/modules/burn/model.ts",
+        "web/src/modules/burn/model.test.ts",
+        "web/src/modules/burn/heatmap.tsx"
+      ],
+      "license": "Apache-2.0 (FounderOS)",
+      "disposition": "ADAPT_TO_OBSERVATORY",
+      "target_orchestra_module": "desktop-next/src/workspaces/Observatory.svelte",
+      "notes": "Connect directly to real ohic.rs ModelCallTrace prompt_tokens/eval_tokens (no fake billing)."
+    },
+    {
+      "id": "FOS-06",
+      "component": "One Graph, Four Views Projection Architecture",
+      "upstream_paths": [
+        "ARCHITECTURE.md",
+        "workspace/src/renderer/space/memory-atlas.ts",
+        "workspace/src/renderer/space/MemoryGraph.tsx"
+      ],
+      "license": "Apache-2.0 (FounderOS)",
+      "disposition": "ADAPT_ARCHITECTURE_ONLY",
+      "target_orchestra_module": "desktop-next/src/lib/components/NeuralKnowledgePanel.svelte",
+      "notes": "Project Orchestra's existing SQLite OrchestraWiki + OHIC runtime into 4 views: Knowledge, Skills, Blueprint, Mission Topology."
+    },
+    {
+      "id": "FOS-07",
+      "component": "FounderOS Glass Component Library & Brand Art",
+      "upstream_paths": [
+        "web/src/styles/glass-base.css",
+        "web/src/styles/glass-motion.css",
+        "workspace/src/vendor/founderos-glass/**",
+        "desktop/resources/brand/founderos-app-icon.png"
+      ],
+      "license": "PROPRIETARY / UNLICENSED (© 2026 Brody Glanville. All rights reserved.)",
+      "disposition": "REJECT_PROHIBITED_BY_LICENSE",
+      "target_orchestra_module": "NONE",
+      "notes": "Strictly prohibited to copy. Orchestra preserves its own Apache-2.0 V17.5 optical glass and V17.6 brand assets."
+    },
+    {
+      "id": "FOS-08",
+      "component": "Electron Shell, Go Backend, PostgreSQL, Redis, Elixir OptimalEngine, CINTEL Content Lab",
+      "upstream_paths": [
+        "desktop/",
+        "desktop/backend-go/",
+        "optimal-engine/",
+        "services/content-lab/"
+      ],
+      "license": "Apache-2.0 (plus upstream CINTEL terms)",
+      "disposition": "REJECT_STACK_INCOMPATIBLE",
+      "target_orchestra_module": "NONE",
+      "notes": "Violates Orchestra's Rust + Tauri 2 + Svelte 5 + SQLite language freeze and 4 GiB RAM floor."
+    },
+    {
+      "id": "FOS-09",
+      "component": "Custom Module Builder & Business Funnel/Studio SaaS Workflows",
+      "upstream_paths": [
+        "web/src/modules/studio/",
+        "web/src/modules/funnel/",
+        "contracts/canvas/props/user_module.json"
+      ],
+      "license": "Apache-2.0",
+      "disposition": "DEFER_OR_REJECT",
+      "target_orchestra_module": "NONE (defer declarative user widgets to V19+)",
+      "notes": "Commercial SaaS CRM/funnel/video-agency workflows are outside Orchestra's personal private AI ecosystem mission."
+    }
+  ]
+}
