@@ -1,0 +1,255 @@
+{
+  "mission_id": "ohic-1798821069178-1",
+  "status": "EXECUTED_UNVERIFIED",
+  "profile": "BALANCED",
+  "plan_source": "strategic_model:qwen2.5-coder:3b",
+  "plan_fallback_reason": null,
+  "synthesis_source": "strategic_model:qwen2.5-coder:3b",
+  "governor_admitted": true,
+  "measured_available_ram_mib": 9915,
+  "host_ram_floor_mib": 4096,
+  "concurrency_mode": "sequential",
+  "effective_workers": 2,
+  "compiled_prompt": {
+    "original_user_input": "Calculate 18.5% of 4200 and verify the exact numeric result, and also summarize why Rust overflow-checks = true improves safety.",
+    "sanitized_user_input": "Calculate 18.5% of 4200 and verify the exact numeric result, and also summarize why Rust overflow-checks = true improves safety.",
+    "complexity": "SIMPLE",
+    "inferred_intent": "math_operation",
+    "task_objective": "calculate 18.5% of 4200 and verify the exact numeric result",
+    "constraints": [
+      "Preserve Level 0 Governor resource budgets and Shield security policy",
+      "Never fabricate tool outputs, file contents, citations, or hardware metrics",
+      "STRICT_OFFLINE active: all outbound network access forbidden"
+    ],
+    "relevant_context": [],
+    "assumptions": [
+      "Local-first execution preferred; external network used only when permitted"
+    ],
+    "ambiguities": [],
+    "relevant_memory_references": [],
+    "authorized_tools": [
+      "math_eval"
+    ],
+    "required_capabilities": [
+      "software_engineering",
+      "deterministic_math"
+    ],
+    "proposed_task_decomposition": [
+      "Calculate 18.5% of 4200 using the math_eval tool.",
+      "Verify the exact numeric result by comparing the calculated value with the expected value.",
+      "Summarize why Rust overflow-checks = true improves safety."
+    ],
+    "recommended_model_class": "qwen2.5-coder:1.5b",
+    "reasoning_budget": {
+      "max_tokens": 2048,
+      "max_wall_ms": 45000,
+      "max_steps": 4,
+      "max_agents": 2
+    },
+    "output_format": "The calculated value of 18.5% of 4200 is 771.0.",
+    "verification_criteria": [
+      "The calculated value should be exactly 771.0.",
+      "The Rust overflow-checks = true should improve safety by preventing overflow errors."
+    ],
+    "privacy_classification": "strict_offline",
+    "estimated_resource_cost": {
+      "estimated_ram_mib": 2800,
+      "estimated_latency_ms": 6000,
+      "estimated_tokens": 1536
+    },
+    "confidence_score": null,
+    "bypassed_for_speed": false,
+    "ai_compiled": true,
+    "fallback_used": false,
+    "fallback_reason": null,
+    "sanitized_injections": [],
+    "requires_operator_approval": false,
+    "compiled_by": "ai_model:qwen2.5-coder:1.5b",
+    "inference_trace": {
+      "request_id": "opic-1",
+      "model": "qwen2.5-coder:1.5b",
+      "prompt_tokens": 239,
+      "eval_tokens": 242,
+      "duration_ms": 14993,
+      "repair_attempted": false,
+      "schema_validated": true
+    }
+  },
+  "task_dag": [
+    {
+      "node_id": "t1",
+      "department": "Engineering",
+      "assigned_model": "qwen2.5-coder:1.5b",
+      "objective": "Calculate 18.5% of 4200 and verify the exact numeric result",
+      "depends_on": [],
+      "required_tools": [
+        "math_eval"
+      ],
+      "verification_kind": "math",
+      "acceptance_criteria": "The result should be 771",
+      "failure_recovery": "If the calculation is incorrect, re-run the task.",
+      "priority": 1,
+      "token_budget": 256,
+      "deadline_ms": 45000,
+      "state": "EXECUTED_UNVERIFIED",
+      "worker_id": "worker-1-engineering",
+      "start_ms": 1798821106063,
+      "end_ms": 1798821106962,
+      "prompt_tokens": 84,
+      "eval_tokens": 4,
+      "tool_results": [],
+      "output_summary": "771",
+      "verification_evidence": [
+        "UNVERIFIED: no deterministic math expression extracted to cross-check"
+      ],
+      "confidence": null,
+      "elapsed_ms": 899,
+      "escalated": false
+    }
+  ],
+  "supervision_events": [],
+  "model_call_traces": [
+    {
+      "call_id": "opic-1",
+      "level": 1,
+      "role": "opic_compiler",
+      "model": "qwen2.5-coder:1.5b",
+      "prompt_tokens": 239,
+      "eval_tokens": 242,
+      "start_ms": 1798821069179,
+      "end_ms": 1798821084172,
+      "duration_ms": 14993,
+      "ok": true,
+      "error": null
+    },
+    {
+      "call_id": "call-1",
+      "level": 2,
+      "role": "strategic_planner",
+      "model": "qwen2.5-coder:3b",
+      "prompt_tokens": 260,
+      "eval_tokens": 140,
+      "start_ms": 1798821084172,
+      "end_ms": 1798821106056,
+      "duration_ms": 21884,
+      "ok": true,
+      "error": null
+    },
+    {
+      "call_id": "call-2",
+      "level": 4,
+      "role": "worker:t1",
+      "model": "qwen2.5-coder:1.5b",
+      "prompt_tokens": 84,
+      "eval_tokens": 4,
+      "start_ms": 1798821106063,
+      "end_ms": 1798821106962,
+      "duration_ms": 899,
+      "ok": true,
+      "error": null
+    },
+    {
+      "call_id": "call-3",
+      "level": 2,
+      "role": "strategic_synthesis",
+      "model": "qwen2.5-coder:3b",
+      "prompt_tokens": 156,
+      "eval_tokens": 42,
+      "start_ms": 1798821106962,
+      "end_ms": 1798821113065,
+      "duration_ms": 6102,
+      "ok": true,
+      "error": null
+    }
+  ],
+  "verification": {
+    "passed": false,
+    "verified_nodes": 0,
+    "unverified_nodes": 1,
+    "failed_nodes": 0,
+    "simulated_nodes": 0,
+    "checks_run": [
+      "shield_secret_redaction",
+      "task_specific_independent_verification",
+      "zero_simulated_verified_invariant"
+    ],
+    "evidence": [
+      "t1: UNVERIFIED: no deterministic math expression extracted to cross-check"
+    ],
+    "failures": [],
+    "contradiction_count": 0,
+    "verified_at_ms": 1798821106962
+  },
+  "final_synthesis": "The final answer is 771. Rust overflow-checks = true improves safety by ensuring that operations that could potentially lead to overflow are caught at compile time, preventing runtime errors and potential security vulnerabilities.",
+  "topology_events": [
+    {
+      "seq": 1,
+      "timestamp_ms": 1798821084172,
+      "level": 0,
+      "kind": "governor_admission",
+      "node_id": "L0_GOVERNOR",
+      "parent_id": null,
+      "label": "Level 0 Governor & Shield",
+      "status": "admitted",
+      "detail": "Available RAM: 9915 MiB (floor: 4096 MiB)"
+    },
+    {
+      "seq": 2,
+      "timestamp_ms": 1798821084172,
+      "level": 1,
+      "kind": "opic_compiled",
+      "node_id": "L1_OPIC",
+      "parent_id": "L0_GOVERNOR",
+      "label": "Level 1 OPIC (ai_model:qwen2.5-coder:1.5b)",
+      "status": "ai_compiled",
+      "detail": "Complexity: Simple, Intent: math_operation"
+    },
+    {
+      "seq": 3,
+      "timestamp_ms": 1798821106063,
+      "level": 2,
+      "kind": "strategic_plan",
+      "node_id": "L2_STRATEGIC_BRAIN",
+      "parent_id": "L1_OPIC",
+      "label": "Level 2 Strategic Brain (strategic_model:qwen2.5-coder:3b)",
+      "status": "planned",
+      "detail": "1 DAG node(s) in 1 wave(s), workers=2"
+    },
+    {
+      "seq": 4,
+      "timestamp_ms": 1798821106962,
+      "level": 4,
+      "kind": "worker_completed",
+      "node_id": "t1",
+      "parent_id": "L2_STRATEGIC_BRAIN",
+      "label": "Engineering (qwen2.5-coder:1.5b)",
+      "status": "executedunverified",
+      "detail": "UNVERIFIED: no deterministic math expression extracted to cross-check"
+    },
+    {
+      "seq": 5,
+      "timestamp_ms": 1798821113117,
+      "level": 5,
+      "kind": "memory_recorded",
+      "node_id": "L5_COLLECTIVE_MEMORY",
+      "parent_id": "L2_STRATEGIC_BRAIN",
+      "label": "Level 5 Collective Memory",
+      "status": "stored_unverified",
+      "detail": "Stored observation 'ohic-mission-ohic-1798821069178-1' (strictly separated from verified memory)"
+    },
+    {
+      "seq": 6,
+      "timestamp_ms": 1798821113117,
+      "level": 6,
+      "kind": "verification_council",
+      "node_id": "L6_VERIFICATION_COUNCIL",
+      "parent_id": "L2_STRATEGIC_BRAIN",
+      "label": "Level 6 Independent Verification Council",
+      "status": "executed_unverified",
+      "detail": "verified=0, unverified=1, failed=0, simulated=0"
+    }
+  ],
+  "total_elapsed_ms": 43939,
+  "checkpoint_path": "/tmp/orch-v18.1-suite-ktzlmotm/ohic-missions/ohic-1798821069178-1.json",
+  "memory_observation_slug": "ohic-mission-ohic-1798821069178-1"
+}

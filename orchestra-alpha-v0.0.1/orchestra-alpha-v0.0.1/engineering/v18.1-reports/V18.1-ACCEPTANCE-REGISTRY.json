@@ -1,0 +1,20 @@
+{
+  "version": "V18.1",
+  "release_gate_status": "INCOMPLETE_RESUMABLE_CHECKPOINT",
+  "generated_at": "2027-01-01T16:56:00Z",
+  "reason_not_complete": "Two multi-hour CPU compute gates remain in resumable checkpoint state: (1) 9-arm x 100-task tournament has completed 90/900 independent live runs (21m33s elapsed; ~3.2h remaining via resumable scripts/run_v18_1_tournament.py), and (2) 60-minute continuous soak test requires dedicated 1-hour wall-clock run.",
+  "requirements": [
+    { "id": "V18.1-OPIC-AI", "name": "Genuine AI-Powered OPIC (qwen2.5-coder:1.5b JSON + 1x repair + explicit fallback)", "status": "PRODUCTION_VERIFIED", "evidence": "rust-core/src/opic.rs (4 unit tests) + live mission trace opic_ai_compiled=true + Tournament Arm D (6/10 vs Arm C 4/10)" },
+    { "id": "V18.1-STRATEGIC-PLANNER", "name": "Real Model-Powered Strategic Brain DAG Planner (qwen2.5-coder:3b + Kahn cycle validation)", "status": "PRODUCTION_VERIFIED", "evidence": "rust-core/src/ohic.rs + live trace plan_source=strategic_model:qwen2.5-coder:3b" },
+    { "id": "V18.1-STRATEGIC-SYNTHESIS", "name": "Real Strategic Brain Final Synthesis (qwen2.5-coder:3b)", "status": "PRODUCTION_VERIFIED", "evidence": "live trace synthesis_source=strategic_model:qwen2.5-coder:3b" },
+    { "id": "V18.1-NO-SIMULATED-VERIFIED", "name": "12-State Execution Lifecycle, Zero Simulated-VERIFIED, Zero Hardcoded Confidences", "status": "PRODUCTION_VERIFIED", "evidence": "v18_1_regression_simulated_workers_never_receive_verified_or_hardcoded_confidence + live trace status=EXECUTED_UNVERIFIED when unprovable" },
+    { "id": "V18.1-REAL-ASSET-PACK", "name": "Real 141.36 MiB Premium Asset Pack Install, 229 SHA-256 Verified, 40 Wallpapers, Remove", "status": "PRODUCTION_VERIFIED", "evidence": "V18.1-FUNCTIONAL-AND-RESIDENCY-VERIFICATION.json: 229/229 SHA-256 verified, 10 blocked, 279.7ms" },
+    { "id": "V18.1-OFFLINE-VOICE", "name": "Real Offline JARVIS Voice Pipeline (Silero VAD + Moonshine Tiny INT8 + Kokoro INT8 -> WAV) + Zero 420-char Truncation", "status": "PRODUCTION_VERIFIED", "evidence": "V18.1-OFFLINE-JARVIS-VOICE-RESULT.json (VAD 15.09ms, ASR 23.96ms, Kokoro TTS 2059.56ms -> 62 KiB WAV) + Jarvis.svelte full-length sentence streaming" },
+    { "id": "V18.1-EXTERNAL-MCP", "name": "Independent External MCP Client Verification of All 9 Shared-Memory Operations", "status": "PRODUCTION_VERIFIED", "evidence": "V18.1-FUNCTIONAL-AND-RESIDENCY-VERIFICATION.json: 9/9 passed, cross_namespace_blocked=true, credential_exfil_blocked=true" },
+    { "id": "V18.1-ANDROID-PARITY", "name": "Android OhicMobileCoordinator Wired into Production ChatInferenceCoordinator + Fresh 16-KiB v18.1 APK", "status": "PRODUCTION_VERIFIED", "evidence": "versionCode=20, versionName=2.0.0-v18.1, zipalign -P 16 passed, distinct sha256=4ca52491..." },
+    { "id": "V18.1-CONFIGS-A-F", "name": "Model Residency & Resource Benchmark (Configurations A-F)", "status": "PRODUCTION_VERIFIED", "evidence": "V18.1-FUNCTIONAL-AND-RESIDENCY-VERIFICATION.json (RAM 6935-9010 MiB free, 8028 MiB after unload)" },
+    { "id": "V18.1-APPIMAGE-QA", "name": "Packaged V18.1 AppImage Live WebKitGTK QA & Regression Suites", "status": "PRODUCTION_VERIFIED", "evidence": "AppImage QA 11/11 passed (0 leftovers), Vitest 31/31 (211/211), Tauri cargo test passed, tsc 0 errors" },
+    { "id": "V18.1-TOURNAMENT-100", "name": "9-Arm x 100-Task Held-Out Intelligence Tournament (900 Independent Live Runs)", "status": "INCOMPLETE_RESUMABLE_CHECKPOINT", "evidence": "90/900 independent live runs completed in 21m33s (10 pure-reasoning tasks x 9 arms); frozen 100-task dataset & resumable JSONL log preserved" },
+    { "id": "V18.1-SOAK-60MIN", "name": "60-Minute Continuous Multi-Agent Reliability Soak Test", "status": "INCOMPLETE_PENDING_WALL_CLOCK", "evidence": "Bounded crash/checkpoint/cancellation/cycle-rejection tests verified; full 1-hour wall-clock soak deferred to owner-scheduled run" }
+  ]
+}

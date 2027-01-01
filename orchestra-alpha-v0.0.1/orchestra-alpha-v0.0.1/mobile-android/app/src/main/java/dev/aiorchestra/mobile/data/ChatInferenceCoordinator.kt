@@ -181,8 +181,13 @@ class ChatInferenceCoordinator(
     }
 
     suspend fun dispatch(req: ChatDispatchRequest, sink: ChatMessageSink) {
-        val clean = req.prompt.trim()
-        if (clean.isEmpty()) return
+        val rawClean = req.prompt.trim()
+        if (rawClean.isEmpty()) return
+        val opicCompiled = OhicMobileCoordinator.compilePrompt(
+            rawInput = rawClean,
+            strictOffline = req.jarvisSettings.privacyMode == OperatingPrivacyMode.STRICT_OFFLINE
+        )
+        val clean = opicCompiled.sanitizedInput.ifEmpty { rawClean }
 
         val requestSeq = activeRequestSeq.incrementAndGet()
         activeCancelFlag = req.cancelFlag

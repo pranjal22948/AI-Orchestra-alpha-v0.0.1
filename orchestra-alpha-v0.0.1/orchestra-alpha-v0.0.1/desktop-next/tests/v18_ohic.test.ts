@@ -24,7 +24,8 @@ describe('V18 OPIC & OHIC Hierarchical Intelligence IPC Bridge', () => {
       requested_concurrency: 2
     });
     expect(report.governor_admitted).toBe(true);
-    expect(report.verification.passed).toBe(true);
+    expect(report.status).toBe('SIMULATED_TEST_ONLY');
+    expect(report.verification.passed).toBe(false);
     expect(report.topology_events.length).toBeGreaterThanOrEqual(4);
 
     const models = await omegaOhicModels();

@@ -849,6 +849,8 @@ export interface OhicMissionReport {
   mission_id: string;
   status: string;
   profile: IntelligenceProfileId;
+  plan_source?: string;
+  synthesis_source?: string;
   governor_admitted: boolean;
   measured_available_ram_mib: number;
   host_ram_floor_mib: number;
@@ -856,8 +858,14 @@ export interface OhicMissionReport {
   effective_workers: number;
   compiled_prompt: Record<string, unknown>;
   task_dag: OhicTaskDagNode[];
+  supervision_events?: Record<string, unknown>[];
+  model_call_traces?: Record<string, unknown>[];
   verification: {
     passed: boolean;
+    verified_nodes?: number;
+    unverified_nodes?: number;
+    failed_nodes?: number;
+    simulated_nodes?: number;
     checks_run: string[];
     failures: string[];
     contradiction_count: number;
@@ -917,14 +925,16 @@ export async function omegaOhicRun(request: {
   const now = Date.now();
   return {
     mission_id: `ohic-preview-${now}`,
-    status: 'VERIFIED',
+    status: 'SIMULATED_TEST_ONLY',
     profile: request.profile ?? 'BALANCED',
+    plan_source: 'preview_non_tauri',
+    synthesis_source: 'preview_non_tauri',
     governor_admitted: true,
     measured_available_ram_mib: 8700,
     host_ram_floor_mib: 4096,
-    concurrency_mode: 'concurrent_multi_worker',
+    concurrency_mode: 'simulated_test_only',
     effective_workers: request.requested_concurrency ?? 2,
-    compiled_prompt: { original_user_input: request.prompt, complexity: 'AGENTIC' },
+    compiled_prompt: { original_user_input: request.prompt, complexity: 'AGENTIC', ai_compiled: false },
     task_dag: [
       {
         node_id: 't1_analysis',
@@ -935,22 +945,26 @@ export async function omegaOhicRun(request: {
         priority: 1,
         token_budget: 512,
         deadline_ms: 30000,
-        state: 'verified',
+        state: 'SIMULATED_TEST_ONLY',
         worker_id: 'worker-1-analysis',
-        output_summary: 'Preview analysis completed',
-        confidence: 0.9,
-        elapsed_ms: 12,
+        output_summary: 'Preview only — launch Tauri desktop for live Ollama execution',
+        confidence: 0,
+        elapsed_ms: 1,
         escalated: false
       }
     ],
     verification: {
-      passed: true,
-      checks_run: ['schema_completeness', 'non_empty_synthesis'],
-      failures: [],
+      passed: false,
+      verified_nodes: 0,
+      unverified_nodes: 0,
+      failed_nodes: 0,
+      simulated_nodes: 1,
+      checks_run: ['preview_mode_guard'],
+      failures: ['Browser preview mode cannot run live local Ollama inference'],
       contradiction_count: 0,
       verified_at_ms: now
     },
-    final_synthesis: `Preview OHIC mission completed for: ${request.prompt}`,
+    final_synthesis: `Preview mode (SIMULATED_TEST_ONLY) for: ${request.prompt}`,
     topology_events: [
       { seq: 1, timestamp_ms: now, level: 0, kind: 'governor_admission', node_id: 'L0_GOVERNOR', parent_id: null, label: 'Level 0 Governor & Shield', status: 'admitted', detail: 'Available RAM >= 4096 MiB' },
       { seq: 2, timestamp_ms: now + 2, level: 1, kind: 'opic_compiled', node_id: 'L1_OPIC', parent_id: 'L0_GOVERNOR', label: 'Level 1 OPIC Compiler', status: 'completed', detail: 'Compiled prompt safely' },

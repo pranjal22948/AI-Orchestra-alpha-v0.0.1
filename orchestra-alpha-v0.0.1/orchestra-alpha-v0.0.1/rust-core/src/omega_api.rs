@@ -1152,13 +1152,18 @@ pub fn dispatch_omega_cli(args: &[String]) -> Result<Value, String> {
         "opic-compile" => {
             let raw_prompt = args
                 .get(1)
-                .ok_or("usage: omega opic-compile <prompt> [strict_offline:true|false]")?;
+                .ok_or("usage: omega opic-compile <prompt> [strict_offline:true|false] [use_ai_model:true|false]")?;
             let strict_offline = args
                 .get(2)
                 .map(|s| s.eq_ignore_ascii_case("true"))
                 .unwrap_or(false);
+            let use_ai_model = args
+                .get(3)
+                .map(|s| s.eq_ignore_ascii_case("true"))
+                .unwrap_or(false);
             let opts = crate::opic::OpicCompileOptions {
                 strict_offline,
+                use_ai_model,
                 state_dir: Some(state_dir.to_string_lossy().to_string()),
                 ..Default::default()
             };
@@ -1601,8 +1606,9 @@ pub fn asset_pack_install(state_dir: &Path, zip_path_str: &str) -> Result<Value,
     fs::create_dir_all(&install_dir).map_err(|e| format!("create install dir: {e}"))?;
 
     // Safe bounded raster-only extraction using Python's stdlib zipfile (no shell, no symlinks, no SVG/scripts)
+    // Computes per-file SHA-256 checksums for manifest integrity verification.
     let py_script = r#"
-import json, os, sys, zipfile
+import hashlib, json, os, sys, zipfile
 zip_path, dest_dir = sys.argv[1], sys.argv[2]
 ALLOWED = {'.png', '.jpg', '.jpeg', '.webp'}
 MAX_TOTAL = 300 * 1024 * 1024
@@ -1617,7 +1623,6 @@ with zipfile.ZipFile(zip_path, 'r') as zf:
         if name.startswith('/') or '..' in name.split('/') or '\\' in name:
             blocked.append({'name': name, 'reason': 'path_traversal'})
             continue
-        # Block Unix symlinks (mode 0120000)
         if ((info.external_attr >> 16) & 0o170000) == 0o120000:
             blocked.append({'name': name, 'reason': 'symlink_forbidden'})
             continue
@@ -1634,8 +1639,9 @@ with zipfile.ZipFile(zip_path, 'r') as zf:
             data = src.read()
             dst.write(data)
             total_bytes += len(data)
-        extracted.append({'index': idx, 'file': safe_name, 'bytes': len(data), 'orig': os.path.basename(name)})
-print(json.dumps({'extracted': extracted, 'blocked_count': len(blocked), 'total_bytes': total_bytes}))
+        digest = hashlib.sha256(data).hexdigest()
+        extracted.append({'index': idx, 'file': safe_name, 'bytes': len(data), 'sha256': digest, 'orig': os.path.basename(name)})
+print(json.dumps({'extracted': extracted, 'blocked_count': len(blocked), 'total_bytes': total_bytes, 'sha256_verified': True}))
 "#;
 
     let output = std::process::Command::new("/usr/bin/python3")

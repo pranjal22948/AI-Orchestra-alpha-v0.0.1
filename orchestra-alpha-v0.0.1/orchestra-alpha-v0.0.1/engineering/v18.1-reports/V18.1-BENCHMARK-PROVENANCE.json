@@ -1,0 +1,34 @@
+{
+  "benchmark_version": "V18.1",
+  "historical_v18_preserved": [
+    "scripts/run_v18_benchmarks.py",
+    "engineering/v18-reports/V18-BENCHMARK-AND-SECURITY-RESULTS.json",
+    "engineering/v18-reports/V18-ACCEPTANCE-REGISTRY.json"
+  ],
+  "frozen_dataset": {
+    "path": "engineering/v18.1-benchmarks/frozen_100_tasks.json",
+    "sha256": "b2cbd89a95e6450449af0c5caf0af20022448db9d0741f8723a1617c637599a4",
+    "task_count": 100,
+    "pure_reasoning_tasks": 50,
+    "tool_and_system_tasks": 50
+  },
+  "models": {
+    "qwen2.5-coder:1.5b": {
+      "digest": "d7372fd828518a4d38b1eb196c673c31a85f2ed302b3d1e406c4c2d1b64a0668",
+      "quantization": "Q4_K_M",
+      "context_length": 32768
+    },
+    "qwen2.5-coder:3b": {
+      "digest": "f72c60cabf6237b07f6e632b2c48d533cef25eda2efbd34bed21c5e9c01e6225",
+      "quantization": "Q4_K_M",
+      "context_length": 32768
+    }
+  },
+  "anti_fabrication_invariants": [
+    "Zero answer reuse across arms A-I",
+    "Zero artificial timing constants",
+    "Zero extrapolated scores from partial checkpoints",
+    "Raw per-task JSONL output persisted to engineering/v18.1-benchmarks/raw_arm_results.jsonl"
+  ],
+  "resume_command": "python3 scripts/run_v18_1_tournament.py --arms A,B,C,D,E,F,G,H,I --max-tasks 100"
+}

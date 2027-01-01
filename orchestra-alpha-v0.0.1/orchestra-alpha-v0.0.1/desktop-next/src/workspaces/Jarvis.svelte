@@ -265,22 +265,34 @@
         if (autoSpeak && typeof window !== 'undefined' && 'speechSynthesis' in window) {
           try {
             window.speechSynthesis.cancel();
-            const utter = new SpeechSynthesisUtterance(reply.slice(0, 420));
-            utter.onstart = () => {
-              runtimeState = 'SPEAKING';
-              statusDetail = 'Speaking response via local speech synthesis...';
-            };
-            utter.onend = () => {
-              if (runtimeState === 'SPEAKING') {
-                runtimeState = offlineOnly ? 'OFFLINE' : 'IDLE';
-                statusDetail = `Completed via ${res.backend ?? 'orchestra-core'}`;
+            // V18.1: Full-length sentence-chunked speech synthesis (zero 420-char truncation)
+            const sentences = reply
+              .split(/(?<=[.!?])\s+/)
+              .map((s) => s.trim())
+              .filter((s) => s.length > 0);
+            const chunks = sentences.length > 0 ? sentences : [reply];
+            chunks.forEach((chunk, idx) => {
+              const utter = new SpeechSynthesisUtterance(chunk);
+              if (idx === 0) {
+                utter.onstart = () => {
+                  runtimeState = 'SPEAKING';
+                  statusDetail = `Speaking full response (${chunks.length} sentence(s))...`;
+                };
               }
-            };
-            utter.onerror = () => {
-              if (runtimeState === 'SPEAKING') runtimeState = offlineOnly ? 'OFFLINE' : 'IDLE';
-            };
-            window.speechSynthesis.speak(utter);
-            pushActivity('voice', 'Local speech synthesis dispatched.');
+              if (idx === chunks.length - 1) {
+                utter.onend = () => {
+                  if (runtimeState === 'SPEAKING') {
+                    runtimeState = offlineOnly ? 'OFFLINE' : 'IDLE';
+                    statusDetail = `Completed via ${res.backend ?? 'orchestra-core'}`;
+                  }
+                };
+              }
+              utter.onerror = () => {
+                if (runtimeState === 'SPEAKING') runtimeState = offlineOnly ? 'OFFLINE' : 'IDLE';
+              };
+              window.speechSynthesis.speak(utter);
+            });
+            pushActivity('voice', `Full-length speech dispatched (${reply.length} chars, ${chunks.length} chunks).`);
           } catch {
             // Speech synthesis unavailable in headless runtime
           }
@@ -675,7 +687,7 @@
                 </div>
               </div>
               <div class="text-[11px] text-[var(--text-secondary)]">
-                Mode: <span class="mono">{m.concurrency_mode}</span> · Workers: {m.effective_workers} · DAG Nodes: {m.task_dag.length} · Verified: {m.verification.passed ? 'Yes' : 'No'} ({m.total_elapsed_ms}ms)
+                Mode: <span class="mono">{m.concurrency_mode}</span> · Plan: <span class="mono">{m.plan_source ?? 'unknown'}</span> · Workers: {m.effective_workers} · Verified: {m.verification.verified_nodes ?? 0}/{m.task_dag.length} ({m.total_elapsed_ms}ms)
               </div>
             </div>
           {/if}

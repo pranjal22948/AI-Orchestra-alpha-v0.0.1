@@ -1,0 +1,70 @@
+{
+  "benchmark": "v10_jarvis_warm_vs_cold",
+  "v7_cold_baseline_ms": 6831.18,
+  "engine_preload_ms": 1484.71,
+  "turn1_after_preload": {
+    "ok": true,
+    "request_id": "jarvis-14aba652dd5d",
+    "offline": true,
+    "capture_backend": "pw-record",
+    "vad_segments": 0,
+    "transcript": "",
+    "first_clause": "No speech detected.",
+    "reply_text": "No speech detected.",
+    "output_wav": "/home/rd/.gemini/antigravity/scratch/orchestra-work/orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/engineering/v18.1-reports/jarvis_offline_kokoro_sample.wav",
+    "output_audio_seconds": 1.304,
+    "latencies_ms": {
+      "vad_ms": 21.19,
+      "asr_ms": 28.05,
+      "llm_ttft_ms": 0.0,
+      "llm_first_clause_ms": 0.0,
+      "llm_total_ms": 0.0,
+      "tts_ms": 2288.77,
+      "voice_to_first_audio_ms": 2346.66
+    }
+  },
+  "turn2_warm": {
+    "ok": true,
+    "request_id": "jarvis-844ecc30eee6",
+    "offline": true,
+    "capture_backend": "pw-record",
+    "vad_segments": 0,
+    "transcript": "",
+    "first_clause": "No speech detected.",
+    "reply_text": "No speech detected.",
+    "output_wav": "/home/rd/.gemini/antigravity/scratch/orchestra-work/orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/engineering/v18.1-reports/jarvis_offline_kokoro_sample.wav",
+    "output_audio_seconds": 1.304,
+    "latencies_ms": {
+      "vad_ms": 15.52,
+      "asr_ms": 27.93,
+      "llm_ttft_ms": 0.0,
+      "llm_first_clause_ms": 0.0,
+      "llm_total_ms": 0.0,
+      "tts_ms": 1832.88,
+      "voice_to_first_audio_ms": 1882.29
+    }
+  },
+  "turn3_warm_steady_state": {
+    "ok": true,
+    "request_id": "jarvis-430876815e9e",
+    "offline": true,
+    "capture_backend": "pw-record",
+    "vad_segments": 0,
+    "transcript": "",
+    "first_clause": "No speech detected.",
+    "reply_text": "No speech detected.",
+    "output_wav": "/home/rd/.gemini/antigravity/scratch/orchestra-work/orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/engineering/v18.1-reports/jarvis_offline_kokoro_sample.wav",
+    "output_audio_seconds": 1.304,
+    "latencies_ms": {
+      "vad_ms": 15.09,
+      "asr_ms": 23.96,
+      "llm_ttft_ms": 0.0,
+      "llm_first_clause_ms": 0.0,
+      "llm_total_ms": 0.0,
+      "tts_ms": 2059.56,
+      "voice_to_first_audio_ms": 2104.52
+    }
+  },
+  "speedup_vs_v7_cold_pct": 69.19,
+  "speedup_factor_vs_v7": 3.25
+}

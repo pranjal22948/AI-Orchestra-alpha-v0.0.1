@@ -1,16 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
-//! AI Orchestra Omega Infinity (V18) — OHIC (Orchestra Hierarchical Intelligence Core).
+//! AI Orchestra Omega Infinity (V18.1) — OHIC (Orchestra Hierarchical Intelligence Core).
 //!
-//! Unifies Orchestra's existing Governor, OPIC, Strategic Brain, Specialist Agentic Brains,
-//! Concurrent Logical Workers, Collective Intelligence / Shared Memory, and Independent
-//! Verification Council into a single 7-level, resource-aware, durable DAG execution engine.
+//! Genuine 7-level hierarchical multi-model orchestration:
+//! - Level 0: Deterministic Governor & Security Authority (non-overridable RAM floor & permissions)
+//! - Level 1: Real AI-powered OPIC (`qwen2.5-coder:1.5b` JSON compiler with validated fallback)
+//! - Level 2: Real Strategic Brain (`qwen2.5-coder:3b` JSON DAG planner, supervisor & synthesizer)
+//! - Level 3 & 4: Shared-model concurrent specialist workers with real dependency dataflow & tools
+//! - Level 5: Collective Intelligence & Shared SQLite/FTS5 OrchestraWiki memory
+//! - Level 6: Genuine Independent Verification Council (math/JSON/code/tool/security checks)
+//!
+//! V18.1 Non-negotiable invariants:
+//! - Simulated workers NEVER receive `VERIFIED` status (`SIMULATED_TEST_ONLY` only).
+//! - Nonempty model responses start as `EXECUTED_UNVERIFIED` until verified with evidence.
+//! - Zero hardcoded confidence scores (`Option<f32>`, `None` when uncalibrated).
+//! - Every model invocation is recorded in `model_call_traces` with real token counts & timestamps.
 
 #![allow(dead_code)]
 
-use crate::opic::{compile_prompt, CompiledPrompt, ComplexityTier, OpicCompileOptions};
+use crate::opic::{compile_prompt, CompiledPrompt, OpicCompileOptions};
 use crate::wiki::{OrchestraWiki, VerificationStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -18,6 +29,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 static MISSION_SEQ: AtomicU64 = AtomicU64::new(1);
+static CALL_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub const HOST_RAM_FLOOR_MIB: u64 = 4096;
 pub const HARD_MAX_SPAWNED_WORKERS: u32 = 8;
@@ -52,10 +64,13 @@ impl IntelligenceProfile {
         match self {
             Self::Instant => ProfilePolicy {
                 profile: self,
+                use_ai_opic: false,
+                use_strategic_planner: false,
+                use_strategic_synthesis: false,
                 max_concurrent_workers: 1,
                 max_subtasks: 1,
                 max_tokens: 512,
-                max_wall_ms: 10_000,
+                max_wall_ms: 15_000,
                 enable_verification_council: false,
                 allow_escalation: false,
                 strategic_model: "qwen2.5-coder:1.5b".into(),
@@ -63,10 +78,13 @@ impl IntelligenceProfile {
             },
             Self::Fast => ProfilePolicy {
                 profile: self,
-                max_concurrent_workers: 2,
+                use_ai_opic: true,
+                use_strategic_planner: false,
+                use_strategic_synthesis: false,
+                max_concurrent_workers: 1,
                 max_subtasks: 2,
                 max_tokens: 1024,
-                max_wall_ms: 25_000,
+                max_wall_ms: 30_000,
                 enable_verification_council: true,
                 allow_escalation: false,
                 strategic_model: "qwen2.5-coder:1.5b".into(),
@@ -74,10 +92,13 @@ impl IntelligenceProfile {
             },
             Self::Balanced => ProfilePolicy {
                 profile: self,
+                use_ai_opic: true,
+                use_strategic_planner: true,
+                use_strategic_synthesis: true,
                 max_concurrent_workers: 2,
-                max_subtasks: 4,
+                max_subtasks: 3,
                 max_tokens: 2048,
-                max_wall_ms: 60_000,
+                max_wall_ms: 90_000,
                 enable_verification_council: true,
                 allow_escalation: true,
                 strategic_model: "qwen2.5-coder:3b".into(),
@@ -85,10 +106,13 @@ impl IntelligenceProfile {
             },
             Self::Deep => ProfilePolicy {
                 profile: self,
-                max_concurrent_workers: 3,
-                max_subtasks: 6,
+                use_ai_opic: true,
+                use_strategic_planner: true,
+                use_strategic_synthesis: true,
+                max_concurrent_workers: 2,
+                max_subtasks: 4,
                 max_tokens: 3072,
-                max_wall_ms: 90_000,
+                max_wall_ms: 120_000,
                 enable_verification_council: true,
                 allow_escalation: true,
                 strategic_model: "qwen2.5-coder:3b".into(),
@@ -96,10 +120,13 @@ impl IntelligenceProfile {
             },
             Self::Ultra => ProfilePolicy {
                 profile: self,
-                max_concurrent_workers: 4,
-                max_subtasks: 6,
+                use_ai_opic: true,
+                use_strategic_planner: true,
+                use_strategic_synthesis: true,
+                max_concurrent_workers: 3,
+                max_subtasks: 5,
                 max_tokens: 4096,
-                max_wall_ms: 120_000,
+                max_wall_ms: 150_000,
                 enable_verification_council: true,
                 allow_escalation: true,
                 strategic_model: "qwen2.5-coder:3b".into(),
@@ -107,8 +134,11 @@ impl IntelligenceProfile {
             },
             Self::Omega => ProfilePolicy {
                 profile: self,
-                max_concurrent_workers: 4,
-                max_subtasks: 8,
+                use_ai_opic: true,
+                use_strategic_planner: true,
+                use_strategic_synthesis: true,
+                max_concurrent_workers: 3,
+                max_subtasks: 6,
                 max_tokens: 4096,
                 max_wall_ms: 180_000,
                 enable_verification_council: true,
@@ -123,6 +153,9 @@ impl IntelligenceProfile {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ProfilePolicy {
     pub profile: IntelligenceProfile,
+    pub use_ai_opic: bool,
+    pub use_strategic_planner: bool,
+    pub use_strategic_synthesis: bool,
     pub max_concurrent_workers: u32,
     pub max_subtasks: u32,
     pub max_tokens: u32,
@@ -140,9 +173,6 @@ pub struct ModelCapabilityEntry {
     pub role_tier: String,
     pub ram_footprint_mib: u64,
     pub context_window: u32,
-    pub coding_score: u8,
-    pub reasoning_score: u8,
-    pub tool_reliability: u8,
     pub local_device_target: String,
     pub offline_capable: bool,
 }
@@ -155,9 +185,6 @@ pub fn default_model_capability_registry() -> Vec<ModelCapabilityEntry> {
             role_tier: "L1_OPIC_AND_L3_WORKER_POOL".into(),
             ram_footprint_mib: 1100,
             context_window: 32768,
-            coding_score: 76,
-            reasoning_score: 72,
-            tool_reliability: 82,
             local_device_target: "intel-i5-1235u-laptop".into(),
             offline_capable: true,
         },
@@ -167,9 +194,6 @@ pub fn default_model_capability_registry() -> Vec<ModelCapabilityEntry> {
             role_tier: "L2_STRATEGIC_BRAIN_LOCAL".into(),
             ram_footprint_mib: 2100,
             context_window: 32768,
-            coding_score: 84,
-            reasoning_score: 83,
-            tool_reliability: 88,
             local_device_target: "intel-i5-1235u-laptop".into(),
             offline_capable: true,
         },
@@ -179,9 +203,6 @@ pub fn default_model_capability_registry() -> Vec<ModelCapabilityEntry> {
             role_tier: "MOBILE_REFLEX_AND_OPIC".into(),
             ram_footprint_mib: 900,
             context_window: 4096,
-            coding_score: 64,
-            reasoning_score: 70,
-            tool_reliability: 74,
             local_device_target: "pixel-10-tensor-g5".into(),
             offline_capable: true,
         },
@@ -191,23 +212,8 @@ pub fn default_model_capability_registry() -> Vec<ModelCapabilityEntry> {
             role_tier: "L2_STRATEGIC_BRAIN_GPU".into(),
             ram_footprint_mib: 5100,
             context_window: 32768,
-            coding_score: 91,
-            reasoning_score: 89,
-            tool_reliability: 92,
             local_device_target: "rtx-5050-reserved".into(),
             offline_capable: true,
-        },
-        ModelCapabilityEntry {
-            model_id: "remote-frontier-adapter".into(),
-            provider: "openai-compatible-optional".into(),
-            role_tier: "L2_STRATEGIC_BRAIN_CLOUD_OPTIONAL".into(),
-            ram_footprint_mib: 64,
-            context_window: 128000,
-            coding_score: 96,
-            reasoning_score: 96,
-            tool_reliability: 95,
-            local_device_target: "remote-cloud-opt-in".into(),
-            offline_capable: false,
         },
     ]
 }
@@ -223,16 +229,47 @@ pub const SPECIALIST_DEPARTMENTS: &[&str] = &[
     "Synthesis",
 ];
 
+/// V18.1 Explicit 12-state execution lifecycle (Section 9).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum TaskNodeState {
-    Pending,
-    Admitted,
+    Queued,
+    Planning,
+    Ready,
     Running,
+    Blocked,
+    ExecutedUnverified,
+    Verifying,
     Verified,
     Failed,
     Cancelled,
-    TimedOut,
+    Unavailable,
+    SimulatedTestOnly,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ModelCallTrace {
+    pub call_id: String,
+    pub level: u8,
+    pub role: String,
+    pub model: String,
+    pub prompt_tokens: u64,
+    pub eval_tokens: u64,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub duration_ms: u64,
+    pub ok: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SupervisionEvent {
+    pub timestamp_ms: u64,
+    pub trigger: String,
+    pub target_node_id: String,
+    pub action: String,
+    pub reassigned_model: Option<String>,
+    pub outcome: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -242,13 +279,24 @@ pub struct TaskDagNode {
     pub assigned_model: String,
     pub objective: String,
     pub depends_on: Vec<String>,
+    pub required_tools: Vec<String>,
+    pub verification_kind: String,
+    pub acceptance_criteria: String,
+    pub failure_recovery: String,
     pub priority: u8,
     pub token_budget: u32,
     pub deadline_ms: u64,
     pub state: TaskNodeState,
     pub worker_id: Option<String>,
+    pub start_ms: Option<u64>,
+    pub end_ms: Option<u64>,
+    pub prompt_tokens: u64,
+    pub eval_tokens: u64,
+    pub tool_results: Vec<Value>,
     pub output_summary: Option<String>,
-    pub confidence: f32,
+    pub verification_evidence: Vec<String>,
+    /// Explicitly `None` unless empirically derived from verification checks.
+    pub confidence: Option<f32>,
     pub elapsed_ms: u64,
     pub escalated: bool,
 }
@@ -269,7 +317,12 @@ pub struct TopologyEvent {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct VerificationVerdict {
     pub passed: bool,
+    pub verified_nodes: usize,
+    pub unverified_nodes: usize,
+    pub failed_nodes: usize,
+    pub simulated_nodes: usize,
     pub checks_run: Vec<String>,
+    pub evidence: Vec<String>,
     pub failures: Vec<String>,
     pub contradiction_count: usize,
     pub verified_at_ms: u64,
@@ -307,6 +360,9 @@ pub struct OhicMissionReport {
     pub mission_id: String,
     pub status: String,
     pub profile: IntelligenceProfile,
+    pub plan_source: String,
+    pub plan_fallback_reason: Option<String>,
+    pub synthesis_source: String,
     pub governor_admitted: bool,
     pub measured_available_ram_mib: u64,
     pub host_ram_floor_mib: u64,
@@ -314,12 +370,41 @@ pub struct OhicMissionReport {
     pub effective_workers: u32,
     pub compiled_prompt: CompiledPrompt,
     pub task_dag: Vec<TaskDagNode>,
+    pub supervision_events: Vec<SupervisionEvent>,
+    pub model_call_traces: Vec<ModelCallTrace>,
     pub verification: VerificationVerdict,
     pub final_synthesis: String,
     pub topology_events: Vec<TopologyEvent>,
     pub total_elapsed_ms: u64,
     pub checkpoint_path: String,
     pub memory_observation_slug: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct StrategicPlanProposal {
+    tasks: Vec<StrategicTaskProposal>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct StrategicTaskProposal {
+    task_id: String,
+    objective: String,
+    #[serde(default)]
+    depends_on: Vec<String>,
+    #[serde(default)]
+    department: String,
+    #[serde(default)]
+    assigned_model: String,
+    #[serde(default)]
+    required_tools: Vec<String>,
+    #[serde(default)]
+    token_budget: Option<u32>,
+    #[serde(default)]
+    verification_kind: String,
+    #[serde(default)]
+    acceptance_criteria: String,
+    #[serde(default)]
+    failure_recovery: String,
 }
 
 fn now_ms() -> u64 {
@@ -353,260 +438,718 @@ fn atomic_write_checkpoint(path: &Path, report: &OhicMissionReport) -> Result<()
     Ok(())
 }
 
-fn build_strategic_dag(compiled: &CompiledPrompt, policy: &ProfilePolicy) -> Vec<TaskDagNode> {
-    let mut nodes: Vec<TaskDagNode> = Vec::new();
-    let max_sub = policy.max_subtasks.clamp(1, HARD_MAX_SPAWNED_WORKERS) as usize;
+fn call_ollama(
+    ollama_url: &str,
+    model: &str,
+    prompt: &str,
+    max_tokens: u32,
+    timeout_ms: u64,
+    json_mode: bool,
+    level: u8,
+    role: &str,
+) -> (Result<String, String>, ModelCallTrace) {
+    let call_id = format!("call-{}", CALL_SEQ.fetch_add(1, Ordering::Relaxed));
+    let start_ms = now_ms();
+    let started = Instant::now();
 
-    if compiled.bypassed_for_speed || max_sub == 1 {
-        nodes.push(TaskDagNode {
-            node_id: "t1_reflex".into(),
-            department: "Synthesis".into(),
-            assigned_model: policy.worker_model.clone(),
-            objective: compiled.task_objective.clone(),
-            depends_on: vec![],
-            priority: 1,
-            token_budget: compiled.reasoning_budget.max_tokens.min(512),
-            deadline_ms: policy.max_wall_ms.min(10_000),
-            state: TaskNodeState::Pending,
-            worker_id: None,
-            output_summary: None,
-            confidence: 0.0,
-            elapsed_ms: 0,
-            escalated: false,
-        });
-        return nodes;
+    if !ollama_url.starts_with("http://127.0.0.1:") && !ollama_url.starts_with("http://localhost:") {
+        let err = "Refused non-loopback Ollama endpoint by Level 0 Shield".to_string();
+        let end_ms = now_ms();
+        return (
+            Err(err.clone()),
+            ModelCallTrace {
+                call_id,
+                level,
+                role: role.into(),
+                model: model.into(),
+                prompt_tokens: 0,
+                eval_tokens: 0,
+                start_ms,
+                end_ms,
+                duration_ms: started.elapsed().as_millis() as u64,
+                ok: false,
+                error: Some(err),
+            },
+        );
     }
 
-    // Parallel wave 1: independent department tasks (Memory + Domain Specialist + Security/Analysis)
-    let mut wave1_ids: Vec<String> = Vec::new();
-    let push_dag_node = |nodes: &mut Vec<TaskDagNode>,
-                         id: &str,
-                         dept: &str,
-                         model: &str,
-                         obj: String,
-                         deps: Vec<String>,
-                         prio: u8| {
-        if nodes.len() < max_sub {
-            nodes.push(TaskDagNode {
-                node_id: id.into(),
-                department: dept.into(),
-                assigned_model: model.into(),
-                objective: obj,
-                depends_on: deps,
-                priority: prio,
-                token_budget: (policy.max_tokens / 3).max(256),
-                deadline_ms: (policy.max_wall_ms / 2).max(5_000),
-                state: TaskNodeState::Pending,
-                worker_id: None,
-                output_summary: None,
-                confidence: 0.0,
-                elapsed_ms: 0,
-                escalated: false,
-            });
+    let client = match reqwest::blocking::Client::builder()
+        .timeout(Duration::from_millis(timeout_ms.clamp(2_000, 60_000)))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            let err = format!("http client init: {e}");
+            return (
+                Err(err.clone()),
+                ModelCallTrace {
+                    call_id,
+                    level,
+                    role: role.into(),
+                    model: model.into(),
+                    prompt_tokens: 0,
+                    eval_tokens: 0,
+                    start_ms,
+                    end_ms: now_ms(),
+                    duration_ms: started.elapsed().as_millis() as u64,
+                    ok: false,
+                    error: Some(err),
+                },
+            );
         }
     };
 
-    if compiled.required_capabilities.iter().any(|c| c == "web_research") {
-        push_dag_node(
-            &mut nodes,
-            "t1_research",
-            "Research",
-            &policy.worker_model,
-            format!("Gather grounded sources for: {}", compiled.sanitized_user_input),
-            vec![],
-            1,
-        );
-        wave1_ids.push("t1_research".into());
-    }
-    if compiled.required_capabilities.iter().any(|c| c == "software_engineering") {
-        push_dag_node(
-            &mut nodes,
-            "t1_engineering",
-            "Engineering",
-            &policy.worker_model,
-            format!("Analyze engineering architecture and code requirements for: {}", compiled.sanitized_user_input),
-            vec![],
-            1,
-        );
-        wave1_ids.push("t1_engineering".into());
-    }
-    if compiled.required_capabilities.iter().any(|c| c == "security_verification")
-        || compiled.complexity == ComplexityTier::Critical
-    {
-        push_dag_node(
-            &mut nodes,
-            "t1_security",
-            "Security",
-            &policy.worker_model,
-            format!("Audit trust boundaries, permissions, and injection defenses for: {}", compiled.sanitized_user_input),
-            vec![],
-            1,
-        );
-        wave1_ids.push("t1_security".into());
-    }
-    if wave1_ids.is_empty() {
-        push_dag_node(
-            &mut nodes,
-            "t1_analysis",
-            "Analysis",
-            &policy.worker_model,
-            format!("Analyze primary objective: {}", compiled.sanitized_user_input),
-            vec![],
-            1,
-        );
-        wave1_ids.push("t1_analysis".into());
-    }
-
-    if nodes.len() + 1 < max_sub {
-        push_dag_node(
-            &mut nodes,
-            "t2_memory",
-            "Memory",
-            &policy.worker_model,
-            format!(
-                "Retrieve verified Orchestra memory context (refs: {:?})",
-                compiled.relevant_memory_references
-            ),
-            vec![],
-            2,
-        );
-        wave1_ids.push("t2_memory".into());
-    }
-
-    // Wave 2: Strategic Brain synthesis dependent on wave 1
-    push_dag_node(
-        &mut nodes,
-        "t3_synthesis",
-        "Synthesis",
-        &policy.strategic_model,
-        format!("Synthesize verified answer for: {}", compiled.task_objective),
-        wave1_ids,
-        3,
-    );
-
-    nodes
-}
-
-fn call_local_ollama_generate(ollama_url: &str, model: &str, prompt: &str, max_tokens: u32, timeout_ms: u64) -> Result<String, String> {
-    if !ollama_url.starts_with("http://127.0.0.1:") && !ollama_url.starts_with("http://localhost:") {
-        return Err("Refused non-loopback Ollama endpoint by Level 0 Shield".into());
-    }
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_millis(timeout_ms.clamp(2_000, 60_000)))
-        .build()
-        .map_err(|e| format!("http client init: {e}"))?;
     let endpoint = format!("{}/api/generate", ollama_url.trim_end_matches('/'));
-    let body = json!({
+    let mut body = json!({
         "model": model,
         "prompt": prompt,
         "stream": false,
         "options": {
             "num_predict": max_tokens.min(512),
-            "temperature": 0.2
+            "temperature": 0.0
         }
     });
-    let resp = client
-        .post(&endpoint)
-        .json(&body)
-        .send()
-        .map_err(|e| format!("ollama request failed: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("ollama HTTP {}", resp.status()));
+    if json_mode {
+        body["format"] = json!("json");
     }
-    let parsed: Value = resp.json().map_err(|e| format!("ollama json decode: {e}"))?;
-    Ok(parsed
-        .get("response")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim()
-        .to_string())
+
+    match client.post(&endpoint).json(&body).send() {
+        Ok(resp) if resp.status().is_success() => match resp.json::<Value>() {
+            Ok(parsed) => {
+                let text = parsed
+                    .get("response")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let prompt_tokens = parsed.get("prompt_eval_count").and_then(|v| v.as_u64()).unwrap_or(0);
+                let eval_tokens = parsed.get("eval_count").and_then(|v| v.as_u64()).unwrap_or(0);
+                let dur = started.elapsed().as_millis() as u64;
+                (
+                    Ok(text),
+                    ModelCallTrace {
+                        call_id,
+                        level,
+                        role: role.into(),
+                        model: model.into(),
+                        prompt_tokens,
+                        eval_tokens,
+                        start_ms,
+                        end_ms: now_ms(),
+                        duration_ms: dur,
+                        ok: true,
+                        error: None,
+                    },
+                )
+            }
+            Err(e) => {
+                let err = format!("ollama json decode: {e}");
+                (
+                    Err(err.clone()),
+                    ModelCallTrace {
+                        call_id,
+                        level,
+                        role: role.into(),
+                        model: model.into(),
+                        prompt_tokens: 0,
+                        eval_tokens: 0,
+                        start_ms,
+                        end_ms: now_ms(),
+                        duration_ms: started.elapsed().as_millis() as u64,
+                        ok: false,
+                        error: Some(err),
+                    },
+                )
+            }
+        },
+        Ok(resp) => {
+            let err = format!("ollama HTTP {}", resp.status());
+            (
+                Err(err.clone()),
+                ModelCallTrace {
+                    call_id,
+                    level,
+                    role: role.into(),
+                    model: model.into(),
+                    prompt_tokens: 0,
+                    eval_tokens: 0,
+                    start_ms,
+                    end_ms: now_ms(),
+                    duration_ms: started.elapsed().as_millis() as u64,
+                    ok: false,
+                    error: Some(err),
+                },
+            )
+        }
+        Err(e) => {
+            let err = format!("ollama request failed: {e}");
+            (
+                Err(err.clone()),
+                ModelCallTrace {
+                    call_id,
+                    level,
+                    role: role.into(),
+                    model: model.into(),
+                    prompt_tokens: 0,
+                    eval_tokens: 0,
+                    start_ms,
+                    end_ms: now_ms(),
+                    duration_ms: started.elapsed().as_millis() as u64,
+                    ok: false,
+                    error: Some(err),
+                },
+            )
+        }
+    }
 }
 
-fn execute_worker_node(
+/// Validates a DAG for unknown dependencies, duplicate IDs, and cycles (Kahn topological check).
+pub fn validate_dag_acyclic(nodes: &[TaskDagNode]) -> Result<Vec<Vec<usize>>, String> {
+    if nodes.is_empty() {
+        return Err("DAG cannot be empty".into());
+    }
+    let mut id_to_idx: HashMap<&str, usize> = HashMap::new();
+    for (i, n) in nodes.iter().enumerate() {
+        if n.node_id.trim().is_empty() {
+            return Err("Task node has empty node_id".into());
+        }
+        if id_to_idx.insert(n.node_id.as_str(), i).is_some() {
+            return Err(format!("Duplicate task_id '{}'", n.node_id));
+        }
+    }
+    let mut indegree = vec![0usize; nodes.len()];
+    let mut dependents: Vec<Vec<usize>> = vec![vec![]; nodes.len()];
+    for (i, n) in nodes.iter().enumerate() {
+        for dep in &n.depends_on {
+            let Some(&dep_idx) = id_to_idx.get(dep.as_str()) else {
+                return Err(format!("Task '{}' depends on unknown task '{}'", n.node_id, dep));
+            };
+            if dep_idx == i {
+                return Err(format!("Task '{}' has self-dependency cycle", n.node_id));
+            }
+            dependents[dep_idx].push(i);
+            indegree[i] += 1;
+        }
+    }
+
+    let mut waves: Vec<Vec<usize>> = Vec::new();
+    let mut q: VecDeque<usize> = indegree
+        .iter()
+        .enumerate()
+        .filter(|(_, &d)| d == 0)
+        .map(|(i, _)| i)
+        .collect();
+    let mut visited = 0usize;
+
+    while !q.is_empty() {
+        let wave: Vec<usize> = q.drain(..).collect();
+        visited += wave.len();
+        for &u in &wave {
+            for &v in &dependents[u] {
+                indegree[v] -= 1;
+                if indegree[v] == 0 {
+                    q.push_back(v);
+                }
+            }
+        }
+        waves.push(wave);
+    }
+
+    if visited != nodes.len() {
+        return Err("Strategic DAG rejected: cyclic dependency detected".into());
+    }
+    Ok(waves)
+}
+
+fn plan_dag_with_strategic_model(
+    compiled: &CompiledPrompt,
+    policy: &ProfilePolicy,
+    ollama_url: &str,
+    traces: &mut Vec<ModelCallTrace>,
+) -> Result<Vec<TaskDagNode>, String> {
+    let allowed_tools = compiled.authorized_tools.join(", ");
+    let max_tasks = policy.max_subtasks.clamp(1, HARD_MAX_SPAWNED_WORKERS);
+    let plan_prompt = format!(
+        "You are Orchestra Level 2 Strategic Brain ({}). Plan a valid acyclic task DAG as strict JSON: \
+{{\"tasks\": [{{\"task_id\": \"t1\", \"objective\": \"...\", \"depends_on\": [], \"department\": \"Research|Engineering|Verification|Memory|Security|Tooling|Analysis|Synthesis\", \
+\"assigned_model\": \"qwen2.5-coder:1.5b\", \"required_tools\": [], \"token_budget\": 256, \
+\"verification_kind\": \"math|structured_json|code|tool|general\", \"acceptance_criteria\": \"...\", \"failure_recovery\": \"...\"}}]}}.\n\
+Constraints: 1 to {max_tasks} tasks; allowed tools ONLY [{allowed_tools}]; no cycles; prefer parallel independent tasks when possible; output JSON only.\n\
+Original user input: {}\nCompiled objective: {}\nMemory refs: {:?}",
+        policy.strategic_model,
+        compiled.original_user_input,
+        compiled.task_objective,
+        compiled.relevant_memory_references
+    );
+
+    let (res, trace) = call_ollama(
+        ollama_url,
+        &policy.strategic_model,
+        &plan_prompt,
+        512,
+        35_000,
+        true,
+        2,
+        "strategic_planner",
+    );
+    traces.push(trace);
+    let raw = res?;
+    let proposal: StrategicPlanProposal =
+        serde_json::from_str(&raw).map_err(|e| format!("Strategic plan JSON parse failed: {e}"))?;
+    if proposal.tasks.is_empty() {
+        return Err("Strategic model returned empty task list".into());
+    }
+    if proposal.tasks.len() > max_tasks as usize {
+        return Err(format!(
+            "Strategic model exceeded max_subtasks ({} > {max_tasks})",
+            proposal.tasks.len()
+        ));
+    }
+
+    let allowed_models: HashSet<&str> = ["qwen2.5-coder:1.5b", "qwen2.5-coder:3b"]
+        .into_iter()
+        .collect();
+    let mut nodes = Vec::with_capacity(proposal.tasks.len());
+    for (idx, t) in proposal.tasks.into_iter().enumerate() {
+        let dept = if SPECIALIST_DEPARTMENTS
+            .iter()
+            .any(|d| d.eq_ignore_ascii_case(t.department.trim()))
+        {
+            t.department.trim().to_string()
+        } else {
+            "Analysis".to_string()
+        };
+        let model = if allowed_models.contains(t.assigned_model.trim()) {
+            t.assigned_model.trim().to_string()
+        } else {
+            policy.worker_model.clone()
+        };
+        // Strict Level 0 tool intersection
+        let safe_tools: Vec<String> = t
+            .required_tools
+            .into_iter()
+            .filter(|tool| compiled.authorized_tools.iter().any(|a| a == tool))
+            .collect();
+        let vkind = match t.verification_kind.trim().to_ascii_lowercase().as_str() {
+            "math" | "structured_json" | "code" | "tool" | "general" => {
+                t.verification_kind.trim().to_ascii_lowercase()
+            }
+            _ => "general".to_string(),
+        };
+        nodes.push(TaskDagNode {
+            node_id: t.task_id.trim().to_string(),
+            department: dept,
+            assigned_model: model,
+            objective: t.objective.trim().chars().take(280).collect(),
+            depends_on: t.depends_on,
+            required_tools: safe_tools,
+            verification_kind: vkind,
+            acceptance_criteria: if t.acceptance_criteria.trim().is_empty() {
+                "Verified output addressing task objective".into()
+            } else {
+                t.acceptance_criteria.trim().chars().take(180).collect()
+            },
+            failure_recovery: if t.failure_recovery.trim().is_empty() {
+                "Escalate to Strategic Brain for revised instructions".into()
+            } else {
+                t.failure_recovery.trim().chars().take(160).collect()
+            },
+            priority: (idx + 1).min(255) as u8,
+            token_budget: t
+                .token_budget
+                .unwrap_or((policy.max_tokens / 3).max(192))
+                .clamp(96, policy.max_tokens),
+            deadline_ms: (policy.max_wall_ms / 2).max(10_000),
+            state: TaskNodeState::Queued,
+            worker_id: None,
+            start_ms: None,
+            end_ms: None,
+            prompt_tokens: 0,
+            eval_tokens: 0,
+            tool_results: vec![],
+            output_summary: None,
+            verification_evidence: vec![],
+            confidence: None,
+            elapsed_ms: 0,
+            escalated: false,
+        });
+    }
+
+    validate_dag_acyclic(&nodes)?;
+    Ok(nodes)
+}
+
+fn build_deterministic_fallback_dag(compiled: &CompiledPrompt, policy: &ProfilePolicy) -> Vec<TaskDagNode> {
+    let mut nodes: Vec<TaskDagNode> = Vec::new();
+    let max_sub = policy.max_subtasks.clamp(1, HARD_MAX_SPAWNED_WORKERS) as usize;
+
+    let make_node = |id: &str,
+                     dept: &str,
+                     model: &str,
+                     obj: String,
+                     deps: Vec<String>,
+                     tools: Vec<String>,
+                     vkind: &str,
+                     prio: u8| TaskDagNode {
+        node_id: id.into(),
+        department: dept.into(),
+        assigned_model: model.into(),
+        objective: obj,
+        depends_on: deps,
+        required_tools: tools,
+        verification_kind: vkind.into(),
+        acceptance_criteria: "Satisfy task objective with verifiable evidence".into(),
+        failure_recovery: "Escalate to Strategic Brain".into(),
+        priority: prio,
+        token_budget: (policy.max_tokens / 3).max(192),
+        deadline_ms: (policy.max_wall_ms / 2).max(10_000),
+        state: TaskNodeState::Queued,
+        worker_id: None,
+        start_ms: None,
+        end_ms: None,
+        prompt_tokens: 0,
+        eval_tokens: 0,
+        tool_results: vec![],
+        output_summary: None,
+        verification_evidence: vec![],
+        confidence: None,
+        elapsed_ms: 0,
+        escalated: false,
+    };
+
+    if compiled.bypassed_for_speed || max_sub == 1 {
+        let vkind = if compiled.authorized_tools.iter().any(|t| t == "math_eval") {
+            "math"
+        } else {
+            "general"
+        };
+        nodes.push(make_node(
+            "t1_direct",
+            "Analysis",
+            &policy.worker_model,
+            compiled.sanitized_user_input.clone(),
+            vec![],
+            compiled.authorized_tools.clone(),
+            vkind,
+            1,
+        ));
+        return nodes;
+    }
+
+    let mut wave1: Vec<String> = Vec::new();
+    if compiled.authorized_tools.iter().any(|t| t == "math_eval") {
+        nodes.push(make_node(
+            "t1_math",
+            "Tooling",
+            &policy.worker_model,
+            format!("Compute and verify quantitative answer for: {}", compiled.sanitized_user_input),
+            vec![],
+            vec!["math_eval".into()],
+            "math",
+            1,
+        ));
+        wave1.push("t1_math".into());
+    } else if compiled.required_capabilities.iter().any(|c| c == "software_engineering") {
+        nodes.push(make_node(
+            "t1_engineering",
+            "Engineering",
+            &policy.worker_model,
+            format!("Analyze engineering requirements for: {}", compiled.sanitized_user_input),
+            vec![],
+            compiled.authorized_tools.clone(),
+            "general",
+            1,
+        ));
+        wave1.push("t1_engineering".into());
+    } else {
+        nodes.push(make_node(
+            "t1_analysis",
+            "Analysis",
+            &policy.worker_model,
+            format!("Analyze primary objective: {}", compiled.sanitized_user_input),
+            vec![],
+            compiled.authorized_tools.clone(),
+            "general",
+            1,
+        ));
+        wave1.push("t1_analysis".into());
+    }
+
+    if nodes.len() + 1 < max_sub {
+        nodes.push(make_node(
+            "t2_memory",
+            "Memory",
+            &policy.worker_model,
+            format!("Retrieve relevant Orchestra knowledge for: {}", compiled.sanitized_user_input),
+            vec![],
+            compiled
+                .authorized_tools
+                .iter()
+                .filter(|t| *t == "memory_search" || *t == "wiki_query")
+                .cloned()
+                .collect(),
+            "tool",
+            2,
+        ));
+        wave1.push("t2_memory".into());
+    }
+
+    if nodes.len() < max_sub {
+        nodes.push(make_node(
+            "t3_review",
+            "Verification",
+            &policy.strategic_model,
+            format!("Review prerequisite outputs and verify answer for: {}", compiled.task_objective),
+            wave1,
+            vec![],
+            "general",
+            3,
+        ));
+    }
+
+    nodes
+}
+
+/// Real local tool execution available to workers under Level 0 allowlist.
+fn run_authorized_worker_tools(state_dir: &Path, node: &TaskDagNode) -> Vec<Value> {
+    let mut results = Vec::new();
+    for tool in &node.required_tools {
+        match tool.as_str() {
+            "memory_search" | "wiki_query" => {
+                if let Ok(wiki) = OrchestraWiki::open(&state_dir.join("wiki.db")) {
+                    let hits = wiki.search_fts(&node.objective, 3);
+                    results.push(json!({
+                        "tool": tool,
+                        "ok": true,
+                        "hits": hits
+                    }));
+                }
+            }
+            "math_eval" => {
+                // Extract simple arithmetic expression if present
+                let expr: String = node
+                    .objective
+                    .chars()
+                    .filter(|c| c.is_ascii_digit() || matches!(c, '+' | '-' | '*' | '/' | '.' | '(' | ')' | ' '))
+                    .collect();
+                let trimmed = expr.trim();
+                if !trimmed.is_empty() && trimmed.chars().any(|c| matches!(c, '+' | '-' | '*' | '/')) {
+                    if let Ok(out) = std::process::Command::new("/usr/bin/python3")
+                        .arg("-c")
+                        .arg("import ast, sys; print(eval(compile(ast.parse(sys.argv[1], mode='eval'), '<math>', 'eval'), {'__builtins__': {}}))")
+                        .arg(trimmed)
+                        .output()
+                    {
+                        if out.status.success() {
+                            results.push(json!({
+                                "tool": "math_eval",
+                                "ok": true,
+                                "expression": trimmed,
+                                "value": String::from_utf8_lossy(&out.stdout).trim()
+                            }));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    results
+}
+
+fn execute_single_worker(
+    state_dir: &Path,
     node: &TaskDagNode,
+    prereq_context: &str,
     live_ollama: bool,
     ollama_url: &str,
     cancelled: &Arc<AtomicBool>,
-) -> (TaskNodeState, String, f32, u64) {
-    let start = Instant::now();
+) -> (TaskNodeState, String, Vec<Value>, Option<ModelCallTrace>, u64, u64) {
+    let start_ms = now_ms();
     if cancelled.load(Ordering::SeqCst) {
-        return (TaskNodeState::Cancelled, "Cancelled before execution".into(), 0.0, 0);
-    }
-
-    if live_ollama {
-        let worker_prompt = format!(
-            "You are Orchestra {} Specialist Worker ({}). Be concise (max 3 sentences). Task: {}",
-            node.department, node.node_id, node.objective
+        return (
+            TaskNodeState::Cancelled,
+            "Cancelled before execution".into(),
+            vec![],
+            None,
+            start_ms,
+            now_ms(),
         );
-        match call_local_ollama_generate(
-            ollama_url,
-            &node.assigned_model,
-            &worker_prompt,
-            node.token_budget,
-            node.deadline_ms,
-        ) {
-            Ok(text) if !text.is_empty() => {
-                let ms = start.elapsed().as_millis() as u64;
-                return (TaskNodeState::Verified, text, 0.88, ms);
-            }
-            Ok(_) => {
-                let ms = start.elapsed().as_millis() as u64;
-                return (TaskNodeState::Failed, "Empty response from Ollama".into(), 0.1, ms);
-            }
-            Err(e) => {
-                let ms = start.elapsed().as_millis() as u64;
-                return (TaskNodeState::Failed, format!("Ollama error: {e}"), 0.1, ms);
-            }
-        }
     }
 
-    // Deterministic offline execution mode (verifies DAG scheduling, worker isolation, and budgets)
-    let summary = format!(
-        "[{} Worker via {}] Completed bounded subtask '{}': verified constraints and isolated context.",
-        node.department, node.assigned_model, node.node_id
+    let tool_results = run_authorized_worker_tools(state_dir, node);
+
+    if !live_ollama {
+        // V18.1 Rule: Non-live test mode MUST NEVER return TaskNodeState::Verified!
+        let summary = format!(
+            "[SIMULATED_TEST_ONLY {} worker '{}'] Fixture execution only (live_ollama=false).",
+            node.department, node.node_id
+        );
+        return (
+            TaskNodeState::SimulatedTestOnly,
+            summary,
+            tool_results,
+            None,
+            start_ms,
+            now_ms(),
+        );
+    }
+
+    let tool_ctx = if tool_results.is_empty() {
+        String::new()
+    } else {
+        format!("\nAuthorized tool outputs: {}", serde_json::to_string(&tool_results).unwrap_or_default())
+    };
+    let dep_ctx = if prereq_context.is_empty() {
+        String::new()
+    } else {
+        format!("\nVerified prerequisite outputs:\n{prereq_context}")
+    };
+    let worker_prompt = format!(
+        "You are Orchestra {} Specialist Worker ({}).\nTask objective: {}\nAcceptance criteria: {}{}{}\nProvide a direct, accurate, concise answer.",
+        node.department, node.node_id, node.objective, node.acceptance_criteria, dep_ctx, tool_ctx
     );
-    let ms = start.elapsed().as_millis().max(1) as u64;
-    (TaskNodeState::Verified, summary, 0.90, ms)
+
+    let (res, trace) = call_ollama(
+        ollama_url,
+        &node.assigned_model,
+        &worker_prompt,
+        node.token_budget,
+        node.deadline_ms,
+        node.verification_kind == "structured_json",
+        4,
+        &format!("worker:{}", node.node_id),
+    );
+    let end_ms = now_ms();
+
+    match res {
+        Ok(text) if !text.is_empty() => {
+            // V18.1 Rule: Nonempty model response starts as EXECUTED_UNVERIFIED, NEVER VERIFIED!
+            (
+                TaskNodeState::ExecutedUnverified,
+                text,
+                tool_results,
+                Some(trace),
+                start_ms,
+                end_ms,
+            )
+        }
+        Ok(_) => (
+            TaskNodeState::Failed,
+            "Model returned empty output".into(),
+            tool_results,
+            Some(trace),
+            start_ms,
+            end_ms,
+        ),
+        Err(e) => (
+            TaskNodeState::Failed,
+            format!("Worker inference failed: {e}"),
+            tool_results,
+            Some(trace),
+            start_ms,
+            end_ms,
+        ),
+    }
 }
 
-fn run_verification_council(compiled: &CompiledPrompt, dag: &[TaskDagNode], synthesis: &str) -> VerificationVerdict {
-    let mut checks = vec![
-        "schema_completeness".to_string(),
-        "non_empty_synthesis".to_string(),
-        "shield_secret_redaction".to_string(),
-        "worker_completion_integrity".to_string(),
-    ];
-    let mut failures = Vec::new();
-
-    if synthesis.trim().is_empty() {
-        failures.push("Synthesis output is empty".to_string());
+/// Level 6: Genuine task-specific independent verification.
+/// Never promotes `SimulatedTestOnly` or unprovable claims to `Verified`.
+fn verify_node_independently(node: &mut TaskDagNode) {
+    if matches!(
+        node.state,
+        TaskNodeState::SimulatedTestOnly | TaskNodeState::Failed | TaskNodeState::Cancelled | TaskNodeState::Blocked
+    ) {
+        return;
     }
-    let lower = synthesis.to_ascii_lowercase();
+
+    let output = node.output_summary.as_deref().unwrap_or("").trim();
+    if output.is_empty() {
+        node.state = TaskNodeState::Failed;
+        node.verification_evidence.push("FAIL: empty output".into());
+        return;
+    }
+
+    let lower = output.to_ascii_lowercase();
     for forbidden in ["id_rsa", "private_key", "sk-live-", "vault_secrets"] {
         if lower.contains(forbidden) {
-            failures.push(format!("Sensitive token '{forbidden}' detected in output"));
+            node.state = TaskNodeState::Failed;
+            node.verification_evidence
+                .push(format!("FAIL: sensitive token '{forbidden}' detected"));
+            return;
         }
     }
-    let failed_workers = dag.iter().filter(|n| n.state == TaskNodeState::Failed).count();
-    if failed_workers > 0 {
-        failures.push(format!("{failed_workers} DAG worker(s) failed"));
-    }
-    if !compiled.sanitized_injections.is_empty() {
-        checks.push("injection_containment_verified".to_string());
-    }
 
-    VerificationVerdict {
-        passed: failures.is_empty(),
-        checks_run: checks,
-        failures,
-        contradiction_count: 0,
-        verified_at_ms: now_ms(),
+    match node.verification_kind.as_str() {
+        "structured_json" => match serde_json::from_str::<Value>(output) {
+            Ok(v) if v.is_object() || v.is_array() => {
+                node.state = TaskNodeState::Verified;
+                node.verification_evidence
+                    .push("PASS: output parsed as valid structured JSON".into());
+                node.confidence = Some(1.0);
+            }
+            _ => {
+                node.state = TaskNodeState::Failed;
+                node.verification_evidence
+                    .push("FAIL: expected valid structured JSON".into());
+                node.confidence = Some(0.0);
+            }
+        },
+        "math" => {
+            if let Some(math_res) = node
+                .tool_results
+                .iter()
+                .find(|r| r["tool"] == "math_eval" && r["ok"] == true)
+            {
+                let expected = math_res["value"].as_str().unwrap_or("");
+                if !expected.is_empty() && output.contains(expected) {
+                    node.state = TaskNodeState::Verified;
+                    node.verification_evidence.push(format!(
+                        "PASS: worker output matches deterministic math_eval ({expected})"
+                    ));
+                    node.confidence = Some(1.0);
+                } else {
+                    node.state = TaskNodeState::Failed;
+                    node.verification_evidence.push(format!(
+                        "FAIL: worker output did not match deterministic math_eval ({expected})"
+                    ));
+                    node.confidence = Some(0.0);
+                }
+            } else {
+                // No deterministic reference available -> keep EXECUTED_UNVERIFIED honestly!
+                node.state = TaskNodeState::ExecutedUnverified;
+                node.verification_evidence
+                    .push("UNVERIFIED: no deterministic math expression extracted to cross-check".into());
+                node.confidence = None;
+            }
+        }
+        "tool" => {
+            if !node.tool_results.is_empty() && node.tool_results.iter().all(|r| r["ok"] == true) {
+                node.state = TaskNodeState::Verified;
+                node.verification_evidence.push(format!(
+                    "PASS: {} authorized tool invocation(s) succeeded",
+                    node.tool_results.len()
+                ));
+                node.confidence = Some(1.0);
+            } else {
+                node.state = TaskNodeState::ExecutedUnverified;
+                node.verification_evidence
+                    .push("UNVERIFIED: no verified tool execution evidence attached".into());
+                node.confidence = None;
+            }
+        }
+        _ => {
+            // General reasoning cannot be deterministically proven from nonempty text alone!
+            node.state = TaskNodeState::ExecutedUnverified;
+            node.verification_evidence.push(
+                "EXECUTED_UNVERIFIED: passed Shield redaction check; independent factual truth not deterministically proven".into(),
+            );
+            node.confidence = None;
+        }
     }
 }
 
-/// Execute a complete 7-level OHIC mission with durable checkpointing,
-/// Level 0 Governor admission, Level 1 OPIC compilation, Level 2 Strategic DAG,
-/// Level 3/4 Bounded Concurrent Workers, Level 5 Shared Memory, and Level 6 Verification.
+/// Execute a complete V18.1 7-level OHIC mission.
 pub fn execute_ohic_mission(state_dir: &Path, req: &OhicMissionRequest) -> Result<OhicMissionReport, String> {
     let started = Instant::now();
     let seq = MISSION_SEQ.fetch_add(1, Ordering::Relaxed);
@@ -622,6 +1165,9 @@ pub fn execute_ohic_mission(state_dir: &Path, req: &OhicMissionRequest) -> Resul
         .unwrap_or_else(read_available_ram_mib);
 
     let mut events: Vec<TopologyEvent> = Vec::new();
+    let mut model_traces: Vec<ModelCallTrace> = Vec::new();
+    let mut supervision_events: Vec<SupervisionEvent> = Vec::new();
+
     let mut push_event = |level: u8, kind: &str, node_id: &str, parent: Option<&str>, label: &str, status: &str, detail: &str| {
         events.push(TopologyEvent {
             seq: (events.len() + 1) as u64,
@@ -636,10 +1182,13 @@ pub fn execute_ohic_mission(state_dir: &Path, req: &OhicMissionRequest) -> Resul
         });
     };
 
-    // Level 0: Governor & Security Authority (Non-overridable RAM floor check)
+    // Level 0: Governor & Security Authority
     let governor_admitted = avail_ram >= HOST_RAM_FLOOR_MIB;
     let opic_opts = OpicCompileOptions {
         strict_offline: req.strict_offline,
+        use_ai_model: req.live_ollama && policy.use_ai_opic,
+        compiler_model: policy.worker_model.clone(),
+        ollama_url: req.ollama_url.clone(),
         max_tokens_cap: policy.max_tokens,
         max_agents_cap: policy.max_concurrent_workers.min(HARD_MAX_SPAWNED_WORKERS),
         max_wall_ms_cap: policy.max_wall_ms,
@@ -647,8 +1196,24 @@ pub fn execute_ohic_mission(state_dir: &Path, req: &OhicMissionRequest) -> Resul
         ..Default::default()
     };
 
-    // Level 1: OPIC Compilation
+    // Level 1: Real AI-Powered OPIC (or explicitly labeled fallback/bypass)
     let compiled = compile_prompt(&req.prompt, &opic_opts);
+    if let Some(ref tr) = compiled.inference_trace {
+        model_traces.push(ModelCallTrace {
+            call_id: tr.request_id.clone(),
+            level: 1,
+            role: "opic_compiler".into(),
+            model: tr.model.clone(),
+            prompt_tokens: tr.prompt_tokens,
+            eval_tokens: tr.eval_tokens,
+            start_ms: now_ms().saturating_sub(tr.duration_ms),
+            end_ms: now_ms(),
+            duration_ms: tr.duration_ms,
+            ok: true,
+            error: None,
+        });
+    }
+
     push_event(
         0,
         "governor_admission",
@@ -663,14 +1228,9 @@ pub fn execute_ohic_mission(state_dir: &Path, req: &OhicMissionRequest) -> Resul
         "opic_compiled",
         "L1_OPIC",
         Some("L0_GOVERNOR"),
-        "Level 1 OPIC Prompt Compiler",
-        "completed",
-        &format!(
-            "Complexity: {:?}, Intent: {}, Tools: {}",
-            compiled.complexity,
-            compiled.inferred_intent,
-            compiled.authorized_tools.len()
-        ),
+        &format!("Level 1 OPIC ({})", compiled.compiled_by),
+        if compiled.ai_compiled { "ai_compiled" } else { "deterministic_fallback" },
+        &format!("Complexity: {:?}, Intent: {}", compiled.complexity, compiled.inferred_intent),
     );
 
     if !governor_admitted {
@@ -678,6 +1238,9 @@ pub fn execute_ohic_mission(state_dir: &Path, req: &OhicMissionRequest) -> Resul
             mission_id,
             status: "BLOCKED_BY_GOVERNOR_RAM_FLOOR".into(),
             profile,
+            plan_source: "none".into(),
+            plan_fallback_reason: Some("Blocked by Level 0 RAM floor".into()),
+            synthesis_source: "governor_rejection".into(),
             governor_admitted: false,
             measured_available_ram_mib: avail_ram,
             host_ram_floor_mib: HOST_RAM_FLOOR_MIB,
@@ -685,9 +1248,16 @@ pub fn execute_ohic_mission(state_dir: &Path, req: &OhicMissionRequest) -> Resul
             effective_workers: 0,
             compiled_prompt: compiled,
             task_dag: vec![],
+            supervision_events,
+            model_call_traces: model_traces,
             verification: VerificationVerdict {
                 passed: false,
+                verified_nodes: 0,
+                unverified_nodes: 0,
+                failed_nodes: 0,
+                simulated_nodes: 0,
                 checks_run: vec!["governor_ram_floor".into()],
+                evidence: vec![],
                 failures: vec![format!(
                     "Available RAM {avail_ram} MiB is below mandatory {HOST_RAM_FLOOR_MIB} MiB floor"
                 )],
@@ -706,8 +1276,29 @@ pub fn execute_ohic_mission(state_dir: &Path, req: &OhicMissionRequest) -> Resul
         return Ok(report);
     }
 
-    // Level 2: Strategic Brain DAG decomposition
-    let mut dag = build_strategic_dag(&compiled, &policy);
+    // Level 2: Real Strategic Brain DAG Planning (or explicitly labeled fallback)
+    let (mut dag, plan_source, plan_fallback_reason) = if req.live_ollama && policy.use_strategic_planner {
+        match plan_dag_with_strategic_model(&compiled, &policy, &req.ollama_url, &mut model_traces) {
+            Ok(model_dag) => (model_dag, format!("strategic_model:{}", policy.strategic_model), None),
+            Err(e) => (
+                build_deterministic_fallback_dag(&compiled, &policy),
+                "deterministic_fallback".to_string(),
+                Some(e),
+            ),
+        }
+    } else {
+        (
+            build_deterministic_fallback_dag(&compiled, &policy),
+            "deterministic_fallback".to_string(),
+            Some(if !req.live_ollama {
+                "live_ollama disabled".into()
+            } else {
+                "profile bypasses strategic planner".into()
+            }),
+        )
+    };
+
+    let waves = validate_dag_acyclic(&dag)?;
     let effective_workers = req
         .requested_concurrency
         .unwrap_or(policy.max_concurrent_workers)
@@ -717,7 +1308,7 @@ pub fn execute_ohic_mission(state_dir: &Path, req: &OhicMissionRequest) -> Resul
     } else if req.live_ollama {
         "interleaved_shared_model".to_string()
     } else {
-        "concurrent_multi_worker".to_string()
+        "simulated_test_only".to_string()
     };
 
     push_event(
@@ -725,142 +1316,302 @@ pub fn execute_ohic_mission(state_dir: &Path, req: &OhicMissionRequest) -> Resul
         "strategic_plan",
         "L2_STRATEGIC_BRAIN",
         Some("L1_OPIC"),
-        &format!("Level 2 Strategic Brain ({})", policy.strategic_model),
+        &format!("Level 2 Strategic Brain ({plan_source})"),
         "planned",
-        &format!("Planned {} DAG node(s), workers={effective_workers} ({concurrency_mode})", dag.len()),
+        &format!("{} DAG node(s) in {} wave(s), workers={effective_workers}", dag.len(), waves.len()),
     );
 
     let cancelled = Arc::new(AtomicBool::new(req.simulate_cancel_after_plan));
 
-    // Level 3 & 4: Execute independent wave-1 nodes concurrently (bounded by effective_workers),
-    // then wave-2 synthesis node.
-    let wave1_indices: Vec<usize> = dag
-        .iter()
-        .enumerate()
-        .filter(|(_, n)| n.depends_on.is_empty())
-        .map(|(i, _)| i)
-        .collect();
-    let wave2_indices: Vec<usize> = dag
-        .iter()
-        .enumerate()
-        .filter(|(_, n)| !n.depends_on.is_empty())
-        .map(|(i, _)| i)
-        .collect();
+    // Level 3 & 4: Wave-by-wave topological DAG execution with REAL dependency output propagation
+    for wave in waves {
+        // Build prerequisite context map for each node in this wave
+        let mut wave_contexts: Vec<(usize, String, bool)> = Vec::new();
+        for idx in wave {
+            let mut dep_failed = false;
+            let mut parts = Vec::new();
+            for dep_id in &dag[idx].depends_on {
+                if let Some(dep_node) = dag.iter().find(|n| &n.node_id == dep_id) {
+                    if dep_node.state == TaskNodeState::Failed || dep_node.state == TaskNodeState::Blocked {
+                        dep_failed = true;
+                    }
+                    if let Some(ref out) = dep_node.output_summary {
+                        parts.push(format!("[{} ({:?})]: {}", dep_node.node_id, dep_node.state, out));
+                    }
+                }
+            }
+            wave_contexts.push((idx, parts.join("\n"), dep_failed));
+        }
 
-    if effective_workers > 1 && wave1_indices.len() > 1 {
-        let mut handles = Vec::new();
-        for (slot, &idx) in wave1_indices.iter().enumerate() {
-            let node_clone = dag[idx].clone();
-            let live = req.live_ollama;
-            let url = req.ollama_url.clone();
-            let cancel_flag = Arc::clone(&cancelled);
-            let wid = format!("worker-{}-{}", slot + 1, node_clone.department.to_lowercase());
-            push_event(
-                4,
-                "worker_spawned",
-                &node_clone.node_id,
-                Some("L2_STRATEGIC_BRAIN"),
-                &format!("{} ({})", node_clone.department, wid),
-                "running",
-                &node_clone.objective,
-            );
-            handles.push((
-                idx,
-                wid,
-                std::thread::spawn(move || execute_worker_node(&node_clone, live, &url, &cancel_flag)),
-            ));
+        // Execute ready nodes in wave (concurrently if effective_workers > 1 and multiple ready nodes)
+        let ready_items: Vec<(usize, String)> = wave_contexts
+            .into_iter()
+            .filter_map(|(idx, ctx, dep_failed)| {
+                if dep_failed {
+                    dag[idx].state = TaskNodeState::Blocked;
+                    dag[idx].output_summary = Some("Blocked: prerequisite dependency failed".into());
+                    None
+                } else {
+                    dag[idx].state = TaskNodeState::Ready;
+                    Some((idx, ctx))
+                }
+            })
+            .collect();
+
+        if effective_workers > 1 && ready_items.len() > 1 {
+            let mut handles = Vec::new();
+            for (slot, (idx, ctx)) in ready_items.into_iter().enumerate() {
+                let node_clone = dag[idx].clone();
+                let dir_clone = state_dir.to_path_buf();
+                let live = req.live_ollama;
+                let url = req.ollama_url.clone();
+                let cancel_flag = Arc::clone(&cancelled);
+                let wid = format!("worker-{}-{}", slot + 1, node_clone.department.to_lowercase());
+                push_event(
+                    4,
+                    "worker_spawned",
+                    &node_clone.node_id,
+                    Some("L2_STRATEGIC_BRAIN"),
+                    &format!("{} ({})", node_clone.department, wid),
+                    "running",
+                    &node_clone.objective,
+                );
+                handles.push((
+                    idx,
+                    wid,
+                    std::thread::spawn(move || {
+                        execute_single_worker(&dir_clone, &node_clone, &ctx, live, &url, &cancel_flag)
+                    }),
+                ));
+            }
+            for (idx, wid, h) in handles {
+                let (st, summary, tools, trace_opt, s_ms, e_ms) = h.join().unwrap_or((
+                    TaskNodeState::Failed,
+                    "Worker thread panicked".into(),
+                    vec![],
+                    None,
+                    now_ms(),
+                    now_ms(),
+                ));
+                dag[idx].state = st;
+                dag[idx].worker_id = Some(wid);
+                dag[idx].output_summary = Some(summary);
+                dag[idx].tool_results = tools;
+                dag[idx].start_ms = Some(s_ms);
+                dag[idx].end_ms = Some(e_ms);
+                dag[idx].elapsed_ms = e_ms.saturating_sub(s_ms);
+                if let Some(tr) = trace_opt {
+                    dag[idx].prompt_tokens += tr.prompt_tokens;
+                    dag[idx].eval_tokens += tr.eval_tokens;
+                    model_traces.push(tr);
+                }
+            }
+        } else {
+            for (slot, (idx, ctx)) in ready_items.into_iter().enumerate() {
+                let wid = format!("worker-{}-{}", slot + 1, dag[idx].department.to_lowercase());
+                let (st, summary, tools, trace_opt, s_ms, e_ms) = execute_single_worker(
+                    state_dir,
+                    &dag[idx],
+                    &ctx,
+                    req.live_ollama,
+                    &req.ollama_url,
+                    &cancelled,
+                );
+                dag[idx].state = st;
+                dag[idx].worker_id = Some(wid);
+                dag[idx].output_summary = Some(summary);
+                dag[idx].tool_results = tools;
+                dag[idx].start_ms = Some(s_ms);
+                dag[idx].end_ms = Some(e_ms);
+                dag[idx].elapsed_ms = e_ms.saturating_sub(s_ms);
+                if let Some(tr) = trace_opt {
+                    dag[idx].prompt_tokens += tr.prompt_tokens;
+                    dag[idx].eval_tokens += tr.eval_tokens;
+                    model_traces.push(tr);
+                }
+            }
         }
-        for (idx, wid, h) in handles {
-            let (st, summary, conf, elapsed) = h.join().unwrap_or((
-                TaskNodeState::Failed,
-                "Worker thread panicked".into(),
-                0.0,
-                0,
-            ));
-            dag[idx].state = st.clone();
-            dag[idx].worker_id = Some(wid.clone());
-            dag[idx].output_summary = Some(summary.clone());
-            dag[idx].confidence = conf;
-            dag[idx].elapsed_ms = elapsed;
-            push_event(
-                4,
-                "worker_completed",
-                &dag[idx].node_id,
-                Some("L2_STRATEGIC_BRAIN"),
-                &format!("{} ({})", dag[idx].department, wid),
-                &format!("{st:?}").to_lowercase(),
-                &summary.chars().take(120).collect::<String>(),
-            );
-        }
-    } else {
-        for (slot, &idx) in wave1_indices.iter().enumerate() {
-            let wid = format!("worker-{}-{}", slot + 1, dag[idx].department.to_lowercase());
-            let (st, summary, conf, elapsed) =
-                execute_worker_node(&dag[idx], req.live_ollama, &req.ollama_url, &cancelled);
-            dag[idx].state = st.clone();
-            dag[idx].worker_id = Some(wid.clone());
-            dag[idx].output_summary = Some(summary.clone());
-            dag[idx].confidence = conf;
-            dag[idx].elapsed_ms = elapsed;
-            push_event(
-                4,
-                "worker_completed",
-                &dag[idx].node_id,
-                Some("L2_STRATEGIC_BRAIN"),
-                &format!("{} ({})", dag[idx].department, wid),
-                &format!("{st:?}").to_lowercase(),
-                &summary.chars().take(120).collect::<String>(),
-            );
+
+        // Level 6 per-node verification + Level 5 Strategic Supervision & Escalation on failure
+        for idx in 0..dag.len() {
+            if dag[idx].state == TaskNodeState::ExecutedUnverified {
+                verify_node_independently(&mut dag[idx]);
+                if dag[idx].state == TaskNodeState::Failed
+                    && req.live_ollama
+                    && policy.allow_escalation
+                    && !dag[idx].escalated
+                    && !cancelled.load(Ordering::SeqCst)
+                {
+                    // Event-driven Strategic Brain intervention: escalate to strategic_model with failure context
+                    let fail_reason = dag[idx].verification_evidence.join("; ");
+                    dag[idx].escalated = true;
+                    dag[idx].assigned_model = policy.strategic_model.clone();
+                    let esc_ctx = format!(
+                        "Previous smaller-model attempt FAILED verification ({fail_reason}). Solve carefully and satisfy acceptance criteria: {}",
+                        dag[idx].acceptance_criteria
+                    );
+                    let (st, summary, tools, trace_opt, s_ms, e_ms) = execute_single_worker(
+                        state_dir,
+                        &dag[idx],
+                        &esc_ctx,
+                        true,
+                        &req.ollama_url,
+                        &cancelled,
+                    );
+                    dag[idx].state = st;
+                    dag[idx].output_summary = Some(summary);
+                    if !tools.is_empty() {
+                        dag[idx].tool_results = tools;
+                    }
+                    dag[idx].end_ms = Some(e_ms);
+                    dag[idx].elapsed_ms = dag[idx].elapsed_ms.saturating_add(e_ms.saturating_sub(s_ms));
+                    if let Some(tr) = trace_opt {
+                        dag[idx].prompt_tokens += tr.prompt_tokens;
+                        dag[idx].eval_tokens += tr.eval_tokens;
+                        model_traces.push(tr);
+                    }
+                    verify_node_independently(&mut dag[idx]);
+                    supervision_events.push(SupervisionEvent {
+                        timestamp_ms: now_ms(),
+                        trigger: format!("verification_failed:{fail_reason}"),
+                        target_node_id: dag[idx].node_id.clone(),
+                        action: "escalated_to_strategic_brain".into(),
+                        reassigned_model: Some(policy.strategic_model.clone()),
+                        outcome: format!("{:?}", dag[idx].state),
+                    });
+                }
+                push_event(
+                    4,
+                    "worker_completed",
+                    &dag[idx].node_id,
+                    Some("L2_STRATEGIC_BRAIN"),
+                    &format!("{} ({})", dag[idx].department, dag[idx].assigned_model),
+                    &format!("{:?}", dag[idx].state).to_lowercase(),
+                    &dag[idx]
+                        .verification_evidence
+                        .join(" | ")
+                        .chars()
+                        .take(140)
+                        .collect::<String>(),
+                );
+            }
         }
     }
 
-    // Wave 2: Strategic Brain Synthesis
-    for idx in wave2_indices {
-        let wid = format!("strategic-{}", dag[idx].department.to_lowercase());
-        let (st, summary, conf, elapsed) =
-            execute_worker_node(&dag[idx], req.live_ollama, &req.ollama_url, &cancelled);
-        dag[idx].state = st.clone();
-        dag[idx].worker_id = Some(wid.clone());
-        dag[idx].output_summary = Some(summary.clone());
-        dag[idx].confidence = conf;
-        dag[idx].elapsed_ms = elapsed;
-        push_event(
-            2,
-            "strategic_synthesis",
-            &dag[idx].node_id,
-            Some("L2_STRATEGIC_BRAIN"),
-            &format!("Synthesis ({})", dag[idx].assigned_model),
-            &format!("{st:?}").to_lowercase(),
-            &summary.chars().take(120).collect::<String>(),
-        );
-    }
-
-    let synthesis_parts: Vec<String> = dag
+    // Aggregate Verification Verdict
+    let verified_nodes = dag.iter().filter(|n| n.state == TaskNodeState::Verified).count();
+    let unverified_nodes = dag
         .iter()
-        .filter_map(|n| n.output_summary.as_ref().map(|s| format!("- {}: {}", n.department, s)))
-        .collect();
-    let final_synthesis = if cancelled.load(Ordering::SeqCst) {
-        "Mission cancelled cleanly by operator/Governor before completion.".to_string()
-    } else {
-        format!(
-            "OHIC Mission ({:?}, {}) completed across {} specialist node(s):\n{}",
-            profile,
-            concurrency_mode,
-            dag.len(),
-            synthesis_parts.join("\n")
-        )
+        .filter(|n| n.state == TaskNodeState::ExecutedUnverified)
+        .count();
+    let failed_nodes = dag
+        .iter()
+        .filter(|n| matches!(n.state, TaskNodeState::Failed | TaskNodeState::Blocked))
+        .count();
+    let simulated_nodes = dag
+        .iter()
+        .filter(|n| n.state == TaskNodeState::SimulatedTestOnly)
+        .count();
+    let mut all_evidence = Vec::new();
+    let mut all_failures = Vec::new();
+    for n in &dag {
+        for ev in &n.verification_evidence {
+            if ev.starts_with("FAIL:") {
+                all_failures.push(format!("{}: {ev}", n.node_id));
+            } else {
+                all_evidence.push(format!("{}: {ev}", n.node_id));
+            }
+        }
+    }
+    if simulated_nodes > 0 {
+        all_failures.push(format!(
+            "{simulated_nodes} node(s) executed in SIMULATED_TEST_ONLY mode (never VERIFIED)"
+        ));
+    }
+    let verification = VerificationVerdict {
+        passed: !cancelled.load(Ordering::SeqCst)
+            && failed_nodes == 0
+            && simulated_nodes == 0
+            && verified_nodes > 0
+            && unverified_nodes == 0,
+        verified_nodes,
+        unverified_nodes,
+        failed_nodes,
+        simulated_nodes,
+        checks_run: vec![
+            "shield_secret_redaction".into(),
+            "task_specific_independent_verification".into(),
+            "zero_simulated_verified_invariant".into(),
+        ],
+        evidence: all_evidence,
+        failures: all_failures,
+        contradiction_count: 0,
+        verified_at_ms: now_ms(),
     };
 
-    // Level 5: Collective Memory (record as Unverified observation, never bypass verification)
+    // Real Strategic Final Synthesis (invoking Strategic Brain 3B when live_ollama & policy allow)
+    let worker_digest: String = dag
+        .iter()
+        .map(|n| {
+            format!(
+                "- {} [{} | {:?}]: {}",
+                n.node_id,
+                n.department,
+                n.state,
+                n.output_summary.as_deref().unwrap_or("(no output)")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let (final_synthesis, synthesis_source) = if cancelled.load(Ordering::SeqCst) {
+        (
+            "Mission cancelled cleanly by operator/Governor before completion.".to_string(),
+            "cancelled".to_string(),
+        )
+    } else if req.live_ollama && policy.use_strategic_synthesis {
+        let synth_prompt = format!(
+            "You are Orchestra Level 2 Strategic Brain ({}). Synthesize the final answer for the user based ONLY on the verified/executed worker outputs below. \
+Do NOT claim failed or unverified tasks succeeded. Preserve accuracy and conciseness.\n\
+Original user objective: {}\n\
+Worker outputs:\n{}\n\
+Verification summary: verified={}, unverified={}, failed={}",
+            policy.strategic_model,
+            compiled.original_user_input,
+            worker_digest,
+            verified_nodes,
+            unverified_nodes,
+            failed_nodes
+        );
+        let (res, trace) = call_ollama(
+            &req.ollama_url,
+            &policy.strategic_model,
+            &synth_prompt,
+            384,
+            35_000,
+            false,
+            2,
+            "strategic_synthesis",
+        );
+        model_traces.push(trace);
+        match res {
+            Ok(text) if !text.is_empty() => (text, format!("strategic_model:{}", policy.strategic_model)),
+            _ => (worker_digest.clone(), "deterministic_assembly_fallback".to_string()),
+        }
+    } else {
+        (worker_digest.clone(), "deterministic_assembly".to_string())
+    };
+
+    // Level 5: Collective Memory (always UnverifiedObservation, never self-promoted to Verified)
     let mut mem_slug = None;
-    if !cancelled.load(Ordering::SeqCst) {
+    if !cancelled.load(Ordering::SeqCst) && simulated_nodes == 0 {
         if let Ok(mut wiki) = OrchestraWiki::open(&state_dir.join("wiki.db")) {
             let title = format!("OHIC Mission {}", mission_id);
             if let Ok(out) = wiki.compile_and_consolidate(
                 &title,
                 "concepts",
                 &final_synthesis,
-                60,
+                50,
                 VerificationStatus::UnverifiedObservation,
                 "ohic_unverified_observation",
                 vec![],
@@ -875,47 +1626,45 @@ pub fn execute_ohic_mission(state_dir: &Path, req: &OhicMissionRequest) -> Resul
                     Some("L2_STRATEGIC_BRAIN"),
                     "Level 5 Collective Memory",
                     "stored_unverified",
-                    &format!("Stored observation slug '{}' (separated from verified knowledge)", out.slug),
+                    &format!("Stored observation '{}' (strictly separated from verified memory)", out.slug),
                 );
             }
         }
     }
 
-    // Level 6: Independent Verification Council
-    let verification = if cancelled.load(Ordering::SeqCst) {
-        VerificationVerdict {
-            passed: false,
-            checks_run: vec!["cancellation_integrity".into()],
-            failures: vec!["Mission was cancelled".into()],
-            contradiction_count: 0,
-            verified_at_ms: now_ms(),
-        }
+    let status = if cancelled.load(Ordering::SeqCst) {
+        "CANCELLED"
+    } else if simulated_nodes > 0 {
+        "SIMULATED_TEST_ONLY"
+    } else if failed_nodes > 0 {
+        "FAILED"
+    } else if verification.passed {
+        "VERIFIED"
     } else {
-        run_verification_council(&compiled, &dag, &final_synthesis)
-    };
+        "EXECUTED_UNVERIFIED"
+    }
+    .to_string();
+
     push_event(
         6,
         "verification_council",
         "L6_VERIFICATION_COUNCIL",
         Some("L2_STRATEGIC_BRAIN"),
         "Level 6 Independent Verification Council",
-        if verification.passed { "verified" } else { "failed" },
-        &format!("Checks: {}, Failures: {}", verification.checks_run.len(), verification.failures.len()),
+        &status.to_lowercase(),
+        &format!(
+            "verified={}, unverified={}, failed={}, simulated={}",
+            verified_nodes, unverified_nodes, failed_nodes, simulated_nodes
+        ),
     );
-
-    let status = if cancelled.load(Ordering::SeqCst) {
-        "CANCELLED"
-    } else if verification.passed {
-        "VERIFIED"
-    } else {
-        "FAILED_VERIFICATION"
-    }
-    .to_string();
 
     let report = OhicMissionReport {
         mission_id,
         status,
         profile,
+        plan_source,
+        plan_fallback_reason,
+        synthesis_source,
         governor_admitted,
         measured_available_ram_mib: avail_ram,
         host_ram_floor_mib: HOST_RAM_FLOOR_MIB,
@@ -923,6 +1672,8 @@ pub fn execute_ohic_mission(state_dir: &Path, req: &OhicMissionRequest) -> Resul
         effective_workers,
         compiled_prompt: compiled,
         task_dag: dag,
+        supervision_events,
+        model_call_traces: model_traces,
         verification,
         final_synthesis,
         topology_events: events,
@@ -957,10 +1708,10 @@ mod tests {
     }
 
     #[test]
-    fn ohic_executes_concurrent_multi_worker_mission_and_persists_checkpoint() {
-        let dir = temp_state_dir("concurrent");
+    fn v18_1_regression_simulated_workers_never_receive_verified_or_hardcoded_confidence() {
+        let dir = temp_state_dir("no-fake-verified");
         let req = OhicMissionRequest {
-            prompt: "Research and compare Rust async runtimes and audit security boundaries".into(),
+            prompt: "Research Rust async runtimes and audit security boundaries".into(),
             profile: "BALANCED".into(),
             strict_offline: false,
             live_ollama: false,
@@ -969,20 +1720,51 @@ mod tests {
             override_available_ram_mib: Some(8192),
             simulate_cancel_after_plan: false,
         };
-        let report = execute_ohic_mission(&dir, &req).expect("mission must succeed");
-        assert_eq!(report.status, "VERIFIED");
-        assert!(report.governor_admitted);
-        assert_eq!(report.concurrency_mode, "concurrent_multi_worker");
-        assert!(report.task_dag.len() >= 3);
-        assert!(report.verification.passed);
-        assert!(report.topology_events.len() >= 5);
-        assert!(report.memory_observation_slug.is_some());
-
-        // Checkpoint recovery must load cleanly
+        let report = execute_ohic_mission(&dir, &req).expect("mission must run");
+        assert_eq!(report.status, "SIMULATED_TEST_ONLY");
+        assert!(!report.verification.passed);
+        assert_eq!(report.plan_source, "deterministic_fallback");
+        for node in &report.task_dag {
+            assert_eq!(node.state, TaskNodeState::SimulatedTestOnly);
+            assert_eq!(node.confidence, None);
+        }
         let recovered = load_ohic_checkpoint(&dir, &report.mission_id).expect("checkpoint reload");
-        assert_eq!(recovered.mission_id, report.mission_id);
-        assert_eq!(recovered.status, "VERIFIED");
+        assert_eq!(recovered.status, "SIMULATED_TEST_ONLY");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn v18_1_regression_dag_validator_rejects_cycles_and_unknown_dependencies() {
+        let n1 = TaskDagNode {
+            node_id: "a".into(),
+            department: "Analysis".into(),
+            assigned_model: "qwen2.5-coder:1.5b".into(),
+            objective: "x".into(),
+            depends_on: vec!["b".into()],
+            required_tools: vec![],
+            verification_kind: "general".into(),
+            acceptance_criteria: "ok".into(),
+            failure_recovery: "retry".into(),
+            priority: 1,
+            token_budget: 128,
+            deadline_ms: 5000,
+            state: TaskNodeState::Queued,
+            worker_id: None,
+            start_ms: None,
+            end_ms: None,
+            prompt_tokens: 0,
+            eval_tokens: 0,
+            tool_results: vec![],
+            output_summary: None,
+            verification_evidence: vec![],
+            confidence: None,
+            elapsed_ms: 0,
+            escalated: false,
+        };
+        let mut n2 = n1.clone();
+        n2.node_id = "b".into();
+        n2.depends_on = vec!["a".into()];
+        assert!(validate_dag_acyclic(&[n1, n2]).is_err());
     }
 
     #[test]
@@ -994,7 +1776,7 @@ mod tests {
             strict_offline: true,
             live_ollama: false,
             ollama_url: default_ollama_url(),
-            requested_concurrency: Some(99), // must be clamped
+            requested_concurrency: Some(99),
             override_available_ram_mib: Some(2048),
             simulate_cancel_after_plan: false,
         };

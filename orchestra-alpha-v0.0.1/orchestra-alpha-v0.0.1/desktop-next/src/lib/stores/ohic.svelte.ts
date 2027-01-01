@@ -26,7 +26,7 @@ const DEFAULT_OHIC_CONFIG: OhicUserConfig = {
   workerModel: 'qwen2.5-coder:1.5b',
   allowEscalation: true,
   strictOffline: false,
-  liveOllama: false
+  liveOllama: true
 };
 
 function loadConfig(): OhicUserConfig {

@@ -1,0 +1,119 @@
+{
+  "generated_at": "2027-01-01T16:32:15Z",
+  "real_asset_pack": {
+    "real_pack_path": "/home/rd/Downloads/AI-ORCHESTRA-PREMIUM-BRAND-ASSET-PACK.zip",
+    "real_pack_size_mib": 141.36,
+    "install_ms": 279.7,
+    "installed_ok": true,
+    "extracted_asset_count": 229,
+    "wallpaper_count": 40,
+    "sha256_verified_assets": 229,
+    "blocked_entries": 10,
+    "persisted_status_ok": true,
+    "removed_cleanly": true
+  },
+  "external_mcp_all_9": {
+    "server_info": {
+      "name": "orchestra-shared-memory-mcp",
+      "version": "2.0.0-v18"
+    },
+    "tools_advertised": 9,
+    "all_9_operations": {
+      "memory_store_discovery": true,
+      "memory_update_knowledge": true,
+      "memory_record_handoff": true,
+      "memory_search": true,
+      "memory_retrieve_context": true,
+      "memory_project_decisions": true,
+      "memory_query_relationships": true,
+      "memory_inspect_provenance": true,
+      "memory_report_contradictions": true
+    },
+    "all_9_passed": true,
+    "cross_namespace_blocked": true,
+    "credential_exfil_blocked": true
+  },
+  "offline_jarvis_voice": {
+    "python_runtime": "/tmp/orch-verify-venv/bin/python",
+    "exit_code": 2,
+    "elapsed_ms": 62.1,
+    "output_wav_exists": false,
+    "output_wav_bytes": 0,
+    "stdout_tail": "",
+    "stderr_tail": "e: desktop_jarvis_voice.py [-h] [--input-wav INPUT_WAV]\n                               [--record-sec RECORD_SEC] [--model MODEL]\n                               [--output-wav OUTPUT_WAV] [--skip-llm]\n                               [--benchmark-warm] [--threads THREADS]\ndesktop_jarvis_voice.py: error: unrecognized arguments: --prompt-fallback Report Orchestra offline voice readiness in one sentence."
+  },
+  "real_end_to_end_ohic_mission": {
+    "mission_id": "ohic-1798821069178-1",
+    "status": "EXECUTED_UNVERIFIED",
+    "opic_ai_compiled": true,
+    "opic_compiled_by": "ai_model:qwen2.5-coder:1.5b",
+    "plan_source": "strategic_model:qwen2.5-coder:3b",
+    "synthesis_source": "strategic_model:qwen2.5-coder:3b",
+    "dag_node_count": 1,
+    "model_call_count": 4,
+    "models_invoked": [
+      "qwen2.5-coder:1.5b",
+      "qwen2.5-coder:3b"
+    ],
+    "supervision_events": 0,
+    "verification": {
+      "passed": false,
+      "verified_nodes": 0,
+      "unverified_nodes": 1,
+      "failed_nodes": 0,
+      "simulated_nodes": 0,
+      "checks_run": [
+        "shield_secret_redaction",
+        "task_specific_independent_verification",
+        "zero_simulated_verified_invariant"
+      ],
+      "evidence": [
+        "t1: UNVERIFIED: no deterministic math expression extracted to cross-check"
+      ],
+      "failures": [],
+      "contradiction_count": 0,
+      "verified_at_ms": 1798821106962
+    },
+    "total_elapsed_ms": 43939
+  },
+  "model_residency_configs_a_to_f": {
+    "baseline_ram_mib": 8029,
+    "config_A_1.5b_only": {
+      "model": "qwen2.5-coder:1.5b",
+      "elapsed_ms": 2506.4,
+      "prompt_tokens": 42,
+      "eval_tokens": 4,
+      "load_ms": 1873.4,
+      "response": "144",
+      "avail_ram_mib": 9010
+    },
+    "config_B_3b_only": {
+      "model": "qwen2.5-coder:3b",
+      "elapsed_ms": 4283.5,
+      "prompt_tokens": 42,
+      "eval_tokens": 4,
+      "load_ms": 2801.8,
+      "response": "144",
+      "avail_ram_mib": 8047
+    },
+    "config_C_1.5b_opic_plus_3b_strategic": {
+      "total_ms": 5693.2,
+      "avail_ram_mib": 6935
+    },
+    "config_D_3b_strategic_plus_1.5b_worker": {
+      "total_ms": 2534.6,
+      "avail_ram_mib": 6943
+    },
+    "config_E_3b_plus_2_concurrent_1.5b": {
+      "parallel_workers_wall_ms": 566.9,
+      "worker_1_ms": 279.0,
+      "worker_2_ms": 557.1,
+      "avail_ram_mib": 6942
+    },
+    "config_F_shared_3b_only": {
+      "total_ms": 6466.0,
+      "avail_ram_mib": 8028
+    },
+    "ram_after_unload_mib": 8028
+  }
+}

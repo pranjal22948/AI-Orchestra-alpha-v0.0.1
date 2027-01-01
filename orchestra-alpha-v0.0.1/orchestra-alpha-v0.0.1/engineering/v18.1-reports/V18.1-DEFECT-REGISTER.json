@@ -1,0 +1,85 @@
+{
+  "audit_version": "V18.1",
+  "baseline_commit": "26feeeeb8244cf65a8a2ccb390aa18db05acd0ee",
+  "audited_at": "2027-01-01T16:25:00Z",
+  "historical_v18_artifacts_preserved": true,
+  "defects": [
+    {
+      "id": "V18-DEF-01",
+      "file": "rust-core/src/opic.rs",
+      "severity": "CRITICAL",
+      "summary": "OPIC did not invoke an actual AI prompt-generation model; it only performed deterministic keyword/regex classification.",
+      "remediation": "Implement compile_prompt_ai() calling real Ollama qwen2.5-coder:1.5b with structured JSON output, schema/security validation, bounded repair, inference telemetry, and explicitly labeled deterministic_fallback."
+    },
+    {
+      "id": "V18-DEF-02",
+      "file": "rust-core/src/ohic.rs",
+      "severity": "CRITICAL",
+      "summary": "build_strategic_dag() constructed task graphs programmatically via if-statements rather than invoking the Strategic Brain model (qwen2.5-coder:3b).",
+      "remediation": "Implement plan_dag_with_strategic_model() invoking qwen2.5-coder:3b with structured JSON DAG generation, Kahn cycle/dependency/tool/budget validation, and explicitly labeled deterministic_fallback."
+    },
+    {
+      "id": "V18-DEF-03",
+      "file": "rust-core/src/ohic.rs",
+      "severity": "CRITICAL",
+      "summary": "Simulated non-live workers returned TaskNodeState::Verified.",
+      "remediation": "Add explicit 12-state execution lifecycle including SIMULATED_TEST_ONLY and EXECUTED_UNVERIFIED; simulated workers NEVER receive VERIFIED."
+    },
+    {
+      "id": "V18-DEF-04",
+      "file": "rust-core/src/ohic.rs",
+      "severity": "CRITICAL",
+      "summary": "Nonempty Ollama model responses were immediately marked TaskNodeState::Verified without verifying task correctness.",
+      "remediation": "Nonempty worker responses transition to EXECUTED_UNVERIFIED and only transition to VERIFIED when Level 6 Independent Verification Council verifies task-specific acceptance criteria with concrete evidence."
+    },
+    {
+      "id": "V18-DEF-05",
+      "file": "rust-core/src/opic.rs, rust-core/src/ohic.rs",
+      "severity": "HIGH",
+      "summary": "Worker confidence values were hardcoded (0.88, 0.90) rather than calibrated or marked unknown.",
+      "remediation": "Replace hardcoded floats with confidence: Option<f32> (None/unknown unless computed from actual verification pass ratio)."
+    },
+    {
+      "id": "V18-DEF-06",
+      "file": "rust-core/src/ohic.rs",
+      "severity": "CRITICAL",
+      "summary": "run_verification_council() only checked non-empty output and secret substrings; it did not establish actual task correctness.",
+      "remediation": "Implement task-specific verification (deterministic math evaluation, real code compile/exec, JSON schema validation, tool result checks, and independent reviewer verification for reasoning)."
+    },
+    {
+      "id": "V18-DEF-07",
+      "file": "rust-core/src/ohic.rs",
+      "severity": "CRITICAL",
+      "summary": "Final synthesis concatenated worker summaries instead of invoking the Strategic Brain model.",
+      "remediation": "Invoke qwen2.5-coder:3b with original objective, plan, worker outputs, verification verdicts, and failures for genuine strategic final synthesis."
+    },
+    {
+      "id": "V18-DEF-08",
+      "file": "scripts/run_v18_benchmarks.py",
+      "severity": "CRITICAL",
+      "summary": "Benchmark arms G, H, and I reused the same underlying cached model answers instead of independently executing each architecture.",
+      "remediation": "Preserve run_v18_benchmarks.py for audit history; create scripts/run_v18_1_tournament.py where every arm A-I independently executes its own architecture with zero answer reuse."
+    },
+    {
+      "id": "V18-DEF-09",
+      "file": "scripts/run_v18_benchmarks.py",
+      "severity": "CRITICAL",
+      "summary": "Benchmark wall times included artificial fixed constants (+45.0ms, +82.0ms, +68.0ms, +74.0ms).",
+      "remediation": "Record exclusively measured wall-clock durations from actual end-to-end execution."
+    },
+    {
+      "id": "V18-DEF-10",
+      "file": "scripts/run_v18_benchmarks.py",
+      "severity": "HIGH",
+      "summary": "Intelligence tournament contained only 6 tasks per arm (3 pure + 3 deterministic).",
+      "remediation": "Construct a frozen 100-task held-out evaluation dataset across all 15 required categories, separating pure reasoning from tool-assisted tasks."
+    },
+    {
+      "id": "V18-DEF-11",
+      "file": "rust-core/src/omega_api.rs, scripts/desktop_jarvis_voice.py, mobile-android/",
+      "severity": "HIGH",
+      "summary": "Asset pack tested only with synthetic 1-PNG ZIP, JARVIS voice only probed model files, and Android OhicMobileCoordinator was not wired into production ChatInferenceCoordinator.",
+      "remediation": "Install & verify real 142 MiB AI-ORCHESTRA-PREMIUM-BRAND-ASSET-PACK.zip with SHA-256 manifest; execute real offline Silero+Moonshine+Kokoro voice pipeline; wire OhicMobileCoordinator into Android production chat path and build fresh v18.1 APK."
+    }
+  ]
+}
