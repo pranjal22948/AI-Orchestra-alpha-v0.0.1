@@ -1,0 +1,191 @@
+{
+  "version": "V18.2-UPSTREAM-EVAL-11-REPOS",
+  "baseline_commit": "0627e1ae205d39e09e2258706a86938c3103818a",
+  "scoring_note": "Extends the 8-repo matrix with InfiniBot OS (a54e00b5), RoboVoice OS (e008d238), and FlyPic OS (fdb8f818). Explicitly separates MEASURED vs ASSESSMENT.",
+  "matrix": [
+    {
+      "component": "Orchestra V18.2 Core (Governor, OPIC, OHIC, SQLite/FTS5/vec, Shield, JARVIS, 3D Graph, Android Kotlin)",
+      "repo": "AI Orchestra (first-party)",
+      "decision": "KEEP_ORCHESTRA",
+      "score_type": "MEASURED",
+      "scores": { "correctness": 9, "intelligence_benefit": 9, "performance": 9, "resource_efficiency": 10, "security": 10, "maintainability": 9, "architectural_compatibility": 10, "integration_effort": 10 },
+      "evidence": "Rust 300/300, Tauri 26/26, Vitest 211/211, Android JVM 73/73, MCP 9/9, live offline JARVIS & 40 HD asset rollback verified"
+    },
+    {
+      "component": "FounderOS / Paradev Split-Pane Engine",
+      "repo": "Bennettxai/FounderOS",
+      "decision": "REUSE_DIRECTLY",
+      "score_type": "MEASURED",
+      "scores": { "correctness": 10, "intelligence_benefit": 6, "performance": 10, "resource_efficiency": 10, "security": 9, "maintainability": 9, "architectural_compatibility": 10, "integration_effort": 9 },
+      "evidence": "62/62 Vitest passed in 24ms isolated; MIT; zero React deps"
+    },
+    {
+      "component": "InfiniBot Shared STT Guard (silence-trim, transcript-guard, vocabulary)",
+      "repo": "MrYungCEO/infinibot-os",
+      "decision": "REUSE_DIRECTLY",
+      "score_type": "MEASURED",
+      "scores": { "correctness": 10, "intelligence_benefit": 8, "performance": 10, "resource_efficiency": 10, "security": 9, "maintainability": 9, "architectural_compatibility": 10, "integration_effort": 9 },
+      "evidence": "63/63 Vitest passed in 1.06s isolated; Apache-2.0; zero deps; directly fixes Moonshine/Whisper silence loops & vocabulary mishearings"
+    },
+    {
+      "component": "InfiniBot Voice Fast-Path & Delayed Parallel Ack (voice-fast-path.ts, voice-ack.ts)",
+      "repo": "MrYungCEO/infinibot-os",
+      "decision": "PORT_TO_RUST",
+      "score_type": "MEASURED + ASSESSMENT",
+      "scores": { "correctness": 9, "intelligence_benefit": 8, "performance": 10, "resource_efficiency": 10, "security": 9, "maintainability": 9, "architectural_compatibility": 10, "integration_effort": 9 },
+      "evidence": "Isolated Vitest PASS (2ms); Apache-2.0; skips tool prefill for conversational turns and avoids dead air >700ms"
+    },
+    {
+      "component": "InfiniBot Federation PairingCodeStore (Crockford base32 + rate limiter)",
+      "repo": "MrYungCEO/infinibot-os",
+      "decision": "PORT_TO_RUST",
+      "score_type": "MEASURED",
+      "scores": { "correctness": 10, "intelligence_benefit": 4, "performance": 10, "resource_efficiency": 10, "security": 10, "maintainability": 10, "architectural_compatibility": 10, "integration_effort": 9 },
+      "evidence": "Isolated Vitest PASS (4ms); 127 lines Apache-2.0; 40-bit single-use codes with per-IP & global lockout for iroh pairing"
+    },
+    {
+      "component": "RoboVoice Stage-Scoped Offline Device Tokens (rvl1.ts)",
+      "repo": "MrYungCEO/robovoice-os",
+      "decision": "PORT_TO_RUST",
+      "score_type": "MEASURED",
+      "scores": { "correctness": 10, "intelligence_benefit": 4, "performance": 10, "resource_efficiency": 10, "security": 10, "maintainability": 10, "architectural_compatibility": 10, "integration_effort": 9 },
+      "evidence": "Isolated Vitest PASS (8ms); 95 lines Apache-2.0; HKDF-SHA256 + HMAC-SHA256 + timingSafeEqual"
+    },
+    {
+      "component": "RoboVoice TTS Failover & Sample-Rate Guard (tts/failover.py, audio/output_rate.py)",
+      "repo": "MrYungCEO/robovoice-os",
+      "decision": "ADAPT",
+      "score_type": "MEASURED + ASSESSMENT",
+      "scores": { "correctness": 9, "intelligence_benefit": 6, "performance": 9, "resource_efficiency": 9, "security": 9, "maintainability": 9, "architectural_compatibility": 9, "integration_effort": 8 },
+      "evidence": "Isolated Python classify_tts_error 4/4 PASS; zero LiveKit import in failover.py; prevents silent TTS failures & sample-rate pitch bugs"
+    },
+    {
+      "component": "InfiniBot External Coding CLI Backends & Auto-Verify Recursion Guard",
+      "repo": "MrYungCEO/infinibot-os",
+      "decision": "PORT_TO_RUST",
+      "score_type": "ASSESSMENT",
+      "scores": { "correctness": 9, "intelligence_benefit": 9, "performance": 9, "resource_efficiency": 9, "security": 9, "maintainability": 8, "architectural_compatibility": 9, "integration_effort": 7 },
+      "evidence": "Apache-2.0; clean declarative Claude/Codex/Gemini/Grok/OpenCode descriptors with clearEnv + two-layer verifier recursion guard"
+    },
+    {
+      "component": "InfiniBot Safe Chrome CDP Launcher (safe-launch.ts)",
+      "repo": "MrYungCEO/infinibot-os",
+      "decision": "PORT_TO_RUST",
+      "score_type": "ASSESSMENT",
+      "scores": { "correctness": 9, "intelligence_benefit": 6, "performance": 9, "resource_efficiency": 9, "security": 9, "maintainability": 9, "architectural_compatibility": 9, "integration_effort": 8 },
+      "evidence": "180 lines Apache-2.0; dynamic :0 port, atomic userDataDir, bounded CDP wait, SIGKILL orphan cleanup"
+    },
+    {
+      "component": "FlyPic Streaming GPU Telemetry & Loopback Handoff (gpu.ts, suite-handoff.ts)",
+      "repo": "MrYungCEO/flypic-os",
+      "decision": "PORT_TO_RUST",
+      "score_type": "MEASURED + ASSESSMENT",
+      "scores": { "correctness": 9, "intelligence_benefit": 6, "performance": 9, "resource_efficiency": 9, "security": 9, "maintainability": 8, "architectural_compatibility": 9, "integration_effort": 8 },
+      "evidence": "suite-handoff.ts loopback enforcement verified PASS; gpu.ts streaming nvidia-smi -lms avoids fork stalls with 30s idle auto-stop"
+    },
+    {
+      "component": "FounderOS / Paradev PTY Secret Env Filter",
+      "repo": "Bennettxai/FounderOS",
+      "decision": "PORT_TO_RUST",
+      "score_type": "ASSESSMENT",
+      "scores": { "correctness": 9, "intelligence_benefit": 4, "performance": 10, "resource_efficiency": 10, "security": 10, "maintainability": 9, "architectural_compatibility": 10, "integration_effort": 9 },
+      "evidence": "MIT/Apache-2.0 allowlist + secret denylist maps directly to rust-core/src/sandbox.rs"
+    },
+    {
+      "component": "FounderOS Spatial Canvas Contracts & Window Model",
+      "repo": "Bennettxai/FounderOS",
+      "decision": "PORT_TO_SVELTE",
+      "score_type": "ASSESSMENT",
+      "scores": { "correctness": 9, "intelligence_benefit": 7, "performance": 9, "resource_efficiency": 9, "security": 9, "maintainability": 8, "architectural_compatibility": 9, "integration_effort": 7 },
+      "evidence": "Apache-2.0 JSON contracts (<=8KiB props, window caps) + pure-TS geometry model"
+    },
+    {
+      "component": "Prime Agent Rust RLM Host & Session Engine",
+      "repo": "PrimeIntellect-ai/prime-agent",
+      "decision": "ADAPT",
+      "score_type": "ASSESSMENT",
+      "scores": { "correctness": 9, "intelligence_benefit": 9, "performance": 9, "resource_efficiency": 8, "security": 8, "maintainability": 8, "architectural_compatibility": 9, "integration_effort": 6 },
+      "evidence": "MIT Rust; context-as-variables + native subagent inbox"
+    },
+    {
+      "component": "GBrain Context Folding & Turn-Context Budgeter",
+      "repo": "garrytan/gbrain",
+      "decision": "PORT_TO_RUST",
+      "score_type": "ASSESSMENT",
+      "scores": { "correctness": 8, "intelligence_benefit": 9, "performance": 9, "resource_efficiency": 9, "security": 8, "maintainability": 8, "architectural_compatibility": 8, "integration_effort": 7 },
+      "evidence": "MIT; folding.ts & turn-context.ts improve Cortex compaction without PGLite/Bun"
+    },
+    {
+      "component": "GStack Context-Bill & Skill Contracts",
+      "repo": "garrytan/gstack",
+      "decision": "PORT_TO_RUST",
+      "score_type": "ASSESSMENT",
+      "scores": { "correctness": 8, "intelligence_benefit": 8, "performance": 9, "resource_efficiency": 9, "security": 9, "maintainability": 8, "architectural_compatibility": 9, "integration_effort": 8 },
+      "evidence": "MIT; strict token accounting & typed skill contracts fit tool_compiler.rs"
+    },
+    {
+      "component": "Nanolize Differential Verification & Frozen Jobs",
+      "repo": "NVlabs/nanolize",
+      "decision": "ADAPT",
+      "score_type": "ASSESSMENT",
+      "scores": { "correctness": 9, "intelligence_benefit": 8, "performance": 8, "resource_efficiency": 8, "security": 9, "maintainability": 8, "architectural_compatibility": 8, "integration_effort": 7 },
+      "evidence": "Apache-2.0 NVIDIA; immutable frozen acceptance checks & differential verification"
+    },
+    {
+      "component": "ECC Continuous Learning v2 Instincts",
+      "repo": "affaan-m/ECC",
+      "decision": "ADAPT",
+      "score_type": "ASSESSMENT",
+      "scores": { "correctness": 7, "intelligence_benefit": 7, "performance": 8, "resource_efficiency": 9, "security": 6, "maintainability": 7, "architectural_compatibility": 7, "integration_effort": 8 },
+      "evidence": "MIT; must enforce Orchestra Level 6 verification before promoting instincts"
+    },
+    {
+      "component": "Soup CLI v0.78.0 Layer-Streaming LoRA Trainer",
+      "repo": "MakazhanAlpamys/Soup",
+      "decision": "EXPERIMENTAL",
+      "score_type": "ASSESSMENT",
+      "scores": { "correctness": 9, "intelligence_benefit": 8, "performance": 7, "resource_efficiency": 9, "security": 8, "maintainability": 7, "architectural_compatibility": 7, "integration_effort": 8 },
+      "evidence": "Apache-2.0; v0.73.0 NF4 backward fix verified; optional offline CLI sidecar only"
+    },
+    {
+      "component": "FlyPic ComfyUI Creative Image/Video Sidecar",
+      "repo": "MrYungCEO/flypic-os",
+      "decision": "EXPERIMENTAL",
+      "score_type": "ASSESSMENT",
+      "scores": { "correctness": 7, "intelligence_benefit": 7, "performance": 7, "resource_efficiency": 6, "security": 8, "maintainability": 6, "architectural_compatibility": 6, "integration_effort": 6 },
+      "evidence": "Apache-2.0; ComfyUI workflow JSON adapter only (defer until RTX 5050/5090 authorized; reject Next.js/Electron/Prisma app)"
+    },
+    {
+      "component": "RoboVoice LiveKit Server + Turn-Detector Weights + Electron Stack",
+      "repo": "MrYungCEO/robovoice-os",
+      "decision": "REJECT",
+      "score_type": "ASSESSMENT",
+      "scores": { "correctness": 7, "intelligence_benefit": 4, "performance": 5, "resource_efficiency": 3, "security": 7, "maintainability": 5, "architectural_compatibility": 2, "integration_effort": 2 },
+      "evidence": "Requires external livekit-server + LiveKit Model License weights (non-Apache) + psycopg LGPL-3.0 + Electron bloat"
+    },
+    {
+      "component": "InfiniBot Full Node.js/Electron/Moltbot Gateway & Proprietary Fleet",
+      "repo": "MrYungCEO/infinibot-os",
+      "decision": "REJECT",
+      "score_type": "ASSESSMENT",
+      "scores": { "correctness": 7, "intelligence_benefit": 5, "performance": 5, "resource_efficiency": 3, "security": 7, "maintainability": 4, "architectural_compatibility": 1, "integration_effort": 1 },
+      "evidence": "75 prod npm deps + Electron/Lit; proprietary src/fleet/** excluded; Orchestra Rust Core is vastly leaner"
+    },
+    {
+      "component": "CompanyOS (kortix-ai/CompanyOS)",
+      "repo": "kortix-ai/CompanyOS",
+      "decision": "REJECT",
+      "score_type": "ASSESSMENT",
+      "scores": { "correctness": 7, "intelligence_benefit": 5, "performance": 5, "resource_efficiency": 3, "security": 6, "maintainability": 4, "architectural_compatibility": 1, "integration_effort": 1 },
+      "evidence": "Elastic License 2.0 (ELv2) incompatible with Apache-2.0"
+    },
+    {
+      "component": "FounderOS Glass Kit & Brand Art",
+      "repo": "Bennettxai/FounderOS",
+      "decision": "REJECT",
+      "score_type": "ASSESSMENT",
+      "scores": { "correctness": 8, "intelligence_benefit": 0, "performance": 6, "resource_efficiency": 6, "security": 10, "maintainability": 2, "architectural_compatibility": 0, "integration_effort": 0 },
+      "evidence": "PROPRIETARY / UNLICENSED (© 2026 Brody Glanville); zero bytes permitted"
+    }
+  ]
+}
