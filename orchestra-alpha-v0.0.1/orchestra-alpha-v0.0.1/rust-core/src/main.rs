@@ -44,6 +44,8 @@ mod ollama;
 mod omega_api;
 mod omega_chat;
 mod omega_slice;
+mod opic;
+mod ohic;
 mod openclaw;
 mod optimizer;
 mod platform;
@@ -2152,6 +2154,36 @@ fn main() -> Result<()> {
                 }
                 other => return Err(err(&format!("unknown openclaw subcommand: {other}"))),
             }
+        }
+        Some("mcp") if a.get(1).map(String::as_str) == Some("memory-serve") => {
+            let parsed = parse_cli_flags_multi(
+                &a[2..],
+                &["--client-id", "--state-dir"],
+                &["--namespace"],
+                &["--read-only"],
+            )
+            .map_err(|e| err(&e))?;
+            let client_id = parsed
+                .get("--client-id")
+                .unwrap_or_else(|| "external-mcp-client".into());
+            let mut namespaces = parsed.get_all("--namespace");
+            if namespaces.is_empty() {
+                namespaces.push("general".into());
+            }
+            let read_only = parsed.has("--read-only");
+            let state_dir = parsed
+                .get("--state-dir")
+                .map(PathBuf::from)
+                .unwrap_or_else(omega_api::default_state_dir);
+            let scope = mcp::McpClientScope {
+                client_id,
+                allowed_namespaces: namespaces,
+                allow_read: true,
+                allow_write: !read_only,
+                allow_delete: false,
+                revoked: false,
+            };
+            mcp::serve_mcp_memory_stdio(&state_dir, &scope).map_err(|e| err(&e))?;
         }
         Some("mcp") if a.len() >= 2 => {
             let allowed_vals: &[&str] = match a[1].as_str() {

@@ -12,6 +12,7 @@
   } from 'lucide-svelte';
   import NeuralGraph3DCanvas from './NeuralGraph3DCanvas.svelte';
   import { appStore } from '../stores/app.svelte';
+  import { ohicStore } from '../stores/ohic.svelte';
   import {
     buildLodNeuralGraph,
     NEURAL_NODE_STYLES,
@@ -31,6 +32,7 @@
   let { vexList = [], forgeFiles = [], decisionCount = 0, initialQuery = '' }: Props = $props();
 
   let viewMode = $state<'3d' | '2d'>('3d');
+  let graphMode = $state<'memory' | 'mission'>('memory');
   let focusMode = $state(false);
   let ambientParticles = $state(true);
   let fullscreen = $state(false);
@@ -43,6 +45,55 @@
   const rawGraph = $derived.by(() => {
     const nodes: NeuralNode[] = [];
     const edges: NeuralEdge[] = [];
+
+    if (graphMode === 'mission') {
+      const mission = ohicStore.activeMission;
+      if (mission) {
+        const seen = new Set<string>();
+        for (const ev of mission.topology_events) {
+          const kind: NeuralNodeKind =
+            ev.level === 0
+              ? 'decision'
+              : ev.level === 1
+                ? 'project'
+                : ev.level === 2
+                  ? 'agent'
+                  : ev.level === 5
+                    ? 'memory'
+                    : ev.level === 6
+                      ? ev.status === 'verified'
+                        ? 'document'
+                        : 'conflict'
+                      : 'agent';
+          if (!seen.has(ev.node_id)) {
+            seen.add(ev.node_id);
+            nodes.push({
+              id: ev.node_id,
+              label: ev.label,
+              kind,
+              project: `L${ev.level}`,
+              provenance: ev.status === 'verified' || ev.status === 'admitted' ? 'confirmed' : 'observed',
+              detail: `[L${ev.level} · ${ev.status}] ${ev.detail}`,
+              x: 0, y: 0, z: 0
+            });
+          }
+          if (ev.parent_id) {
+            edges.push({ source: ev.parent_id, target: ev.node_id, relation: ev.kind });
+          }
+        }
+        return { nodes, edges };
+      }
+      nodes.push({
+        id: 'L0_GOVERNOR_IDLE',
+        label: 'Level 0 Governor (Idle)',
+        kind: 'decision',
+        project: 'OHIC',
+        provenance: 'confirmed',
+        detail: 'No active OHIC mission yet. Launch a mission from JARVIS or click "Run Live Mission".',
+        x: 0, y: 0, z: 0
+      });
+      return { nodes, edges };
+    }
 
     // 1. Real project folders
     for (const folder of appStore.projectFolders) {
@@ -180,6 +231,44 @@
           <Layers class="w-3.5 h-3.5" /> 2D Flat
         </button>
       </div>
+
+      <div class="flex items-center rounded-lg border border-[var(--border)] bg-[var(--elevated)] p-0.5 text-[11.5px]">
+        <button
+          type="button"
+          data-testid="neural-graph-memory"
+          onclick={() => (graphMode = 'memory')}
+          class="px-2.5 py-1 rounded-md cursor-pointer {graphMode === 'memory'
+            ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+            : 'text-[var(--text-secondary)]'}"
+        >
+          Memory Graph
+        </button>
+        <button
+          type="button"
+          data-testid="neural-graph-mission"
+          onclick={() => (graphMode = 'mission')}
+          class="px-2.5 py-1 rounded-md cursor-pointer {graphMode === 'mission'
+            ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+            : 'text-[var(--text-secondary)]'}"
+        >
+          Live Mission Topology
+        </button>
+      </div>
+
+      {#if graphMode === 'mission'}
+        <button
+          type="button"
+          data-testid="neural-launch-mission"
+          disabled={ohicStore.running}
+          onclick={() =>
+            ohicStore.launchMission(
+              'Analyze Orchestra architecture, check security boundaries, and synthesize verification summary'
+            )}
+          class="h-8 px-2.5 rounded-lg border border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] text-[11.5px] font-medium cursor-pointer disabled:opacity-50"
+        >
+          {ohicStore.running ? 'Running OHIC...' : 'Run Live Mission'}
+        </button>
+      {/if}
 
       <button
         type="button"

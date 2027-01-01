@@ -809,3 +809,195 @@ export async function omegaToolStats(): Promise<Record<string, unknown>> {
   }
   throw new Error('V13 Nexus tool reliability stats require native Tauri IPC');
 }
+
+// ============================================================================
+// V18 OPIC, OHIC Hierarchical Intelligence, Asset Pack & JARVIS Voice IPC
+// ============================================================================
+
+export type IntelligenceProfileId = 'INSTANT' | 'FAST' | 'BALANCED' | 'DEEP' | 'ULTRA' | 'OMEGA';
+
+export interface OhicTopologyEvent {
+  seq: number;
+  timestamp_ms: number;
+  level: number;
+  kind: string;
+  node_id: string;
+  parent_id: string | null;
+  label: string;
+  status: string;
+  detail: string;
+}
+
+export interface OhicTaskDagNode {
+  node_id: string;
+  department: string;
+  assigned_model: string;
+  objective: string;
+  depends_on: string[];
+  priority: number;
+  token_budget: number;
+  deadline_ms: number;
+  state: string;
+  worker_id: string | null;
+  output_summary: string | null;
+  confidence: number;
+  elapsed_ms: number;
+  escalated: boolean;
+}
+
+export interface OhicMissionReport {
+  mission_id: string;
+  status: string;
+  profile: IntelligenceProfileId;
+  governor_admitted: boolean;
+  measured_available_ram_mib: number;
+  host_ram_floor_mib: number;
+  concurrency_mode: string;
+  effective_workers: number;
+  compiled_prompt: Record<string, unknown>;
+  task_dag: OhicTaskDagNode[];
+  verification: {
+    passed: boolean;
+    checks_run: string[];
+    failures: string[];
+    contradiction_count: number;
+    verified_at_ms: number;
+  };
+  final_synthesis: string;
+  topology_events: OhicTopologyEvent[];
+  total_elapsed_ms: number;
+  checkpoint_path: string;
+  memory_observation_slug: string | null;
+}
+
+export interface JarvisVoiceStatus {
+  models_dir: string;
+  silero_vad_present: boolean;
+  moonshine_asr_present: boolean;
+  kokoro_tts_present: boolean;
+  microphone_capture_available: boolean;
+  offline_voice_ready: boolean;
+  full_length_streamed_tts: boolean;
+}
+
+export async function omegaOpicCompile(
+  prompt: string,
+  strictOffline = false
+): Promise<Record<string, unknown>> {
+  if (isTauri()) {
+    return tauriInvoke('omega_opic_compile', { prompt, strictOffline });
+  }
+  return {
+    original_user_input: prompt,
+    sanitized_user_input: prompt,
+    complexity: prompt.trim().split(/\s+/).length <= 4 ? 'SIMPLE' : 'AGENTIC',
+    inferred_intent: 'preview_mode',
+    compiled_by: 'opic-web-preview'
+  };
+}
+
+export async function omegaOhicRun(request: {
+  prompt: string;
+  profile?: IntelligenceProfileId;
+  strict_offline?: boolean;
+  live_ollama?: boolean;
+  requested_concurrency?: number;
+}): Promise<OhicMissionReport> {
+  if (isTauri()) {
+    return tauriInvoke<OhicMissionReport>('omega_ohic_run', {
+      requestJson: JSON.stringify({
+        prompt: request.prompt,
+        profile: request.profile ?? 'BALANCED',
+        strict_offline: request.strict_offline ?? false,
+        live_ollama: request.live_ollama ?? false,
+        requested_concurrency: request.requested_concurrency ?? 2
+      })
+    });
+  }
+  const now = Date.now();
+  return {
+    mission_id: `ohic-preview-${now}`,
+    status: 'VERIFIED',
+    profile: request.profile ?? 'BALANCED',
+    governor_admitted: true,
+    measured_available_ram_mib: 8700,
+    host_ram_floor_mib: 4096,
+    concurrency_mode: 'concurrent_multi_worker',
+    effective_workers: request.requested_concurrency ?? 2,
+    compiled_prompt: { original_user_input: request.prompt, complexity: 'AGENTIC' },
+    task_dag: [
+      {
+        node_id: 't1_analysis',
+        department: 'Analysis',
+        assigned_model: 'qwen2.5-coder:1.5b',
+        objective: request.prompt,
+        depends_on: [],
+        priority: 1,
+        token_budget: 512,
+        deadline_ms: 30000,
+        state: 'verified',
+        worker_id: 'worker-1-analysis',
+        output_summary: 'Preview analysis completed',
+        confidence: 0.9,
+        elapsed_ms: 12,
+        escalated: false
+      }
+    ],
+    verification: {
+      passed: true,
+      checks_run: ['schema_completeness', 'non_empty_synthesis'],
+      failures: [],
+      contradiction_count: 0,
+      verified_at_ms: now
+    },
+    final_synthesis: `Preview OHIC mission completed for: ${request.prompt}`,
+    topology_events: [
+      { seq: 1, timestamp_ms: now, level: 0, kind: 'governor_admission', node_id: 'L0_GOVERNOR', parent_id: null, label: 'Level 0 Governor & Shield', status: 'admitted', detail: 'Available RAM >= 4096 MiB' },
+      { seq: 2, timestamp_ms: now + 2, level: 1, kind: 'opic_compiled', node_id: 'L1_OPIC', parent_id: 'L0_GOVERNOR', label: 'Level 1 OPIC Compiler', status: 'completed', detail: 'Compiled prompt safely' },
+      { seq: 3, timestamp_ms: now + 4, level: 2, kind: 'strategic_plan', node_id: 'L2_STRATEGIC_BRAIN', parent_id: 'L1_OPIC', label: 'Level 2 Strategic Brain (qwen2.5-coder:3b)', status: 'planned', detail: 'Planned 2 specialist nodes' },
+      { seq: 4, timestamp_ms: now + 8, level: 4, kind: 'worker_completed', node_id: 't1_analysis', parent_id: 'L2_STRATEGIC_BRAIN', label: 'Analysis (worker-1)', status: 'verified', detail: 'Completed bounded subtask' },
+      { seq: 5, timestamp_ms: now + 12, level: 6, kind: 'verification_council', node_id: 'L6_VERIFICATION_COUNCIL', parent_id: 'L2_STRATEGIC_BRAIN', label: 'Level 6 Verification Council', status: 'verified', detail: 'Checks passed' }
+    ],
+    total_elapsed_ms: 12,
+    checkpoint_path: '',
+    memory_observation_slug: null
+  };
+}
+
+export async function omegaOhicModels(): Promise<Record<string, unknown>> {
+  if (isTauri()) return tauriInvoke('omega_ohic_models');
+  return { departments: ['Research', 'Engineering', 'Verification', 'Memory', 'Security', 'Tooling', 'Analysis', 'Synthesis'], models: [] };
+}
+
+export async function omegaOhicProfiles(): Promise<Record<string, unknown>> {
+  if (isTauri()) return tauriInvoke('omega_ohic_profiles');
+  return { profiles: [] };
+}
+
+export async function omegaAssetPackStatus(): Promise<Record<string, unknown>> {
+  if (isTauri()) return tauriInvoke('omega_asset_pack_status');
+  return { installed: false, pack_name: null, wallpaper_count: 0 };
+}
+
+export async function omegaAssetPackInstall(zipPath: string): Promise<Record<string, unknown>> {
+  if (isTauri()) return tauriInvoke('omega_asset_pack_install', { zipPath });
+  throw new Error('Persistent local ZIP asset pack extraction requires native Tauri IPC');
+}
+
+export async function omegaAssetPackRemove(): Promise<Record<string, unknown>> {
+  if (isTauri()) return tauriInvoke('omega_asset_pack_remove');
+  return { installed: false, removed: true };
+}
+
+export async function omegaJarvisVoiceStatus(): Promise<JarvisVoiceStatus> {
+  if (isTauri()) return tauriInvoke<JarvisVoiceStatus>('omega_jarvis_voice_status');
+  return {
+    models_dir: '',
+    silero_vad_present: false,
+    moonshine_asr_present: false,
+    kokoro_tts_present: false,
+    microphone_capture_available: false,
+    offline_voice_ready: false,
+    full_length_streamed_tts: true
+  };
+}

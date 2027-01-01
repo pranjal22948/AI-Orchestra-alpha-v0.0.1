@@ -3016,6 +3016,100 @@ async fn omega_tool_stats() -> Result<serde_json::Value, String> {
     .map_err(|e| format!("omega_tool_stats failed: {e}"))?
 }
 
+#[tauri::command]
+async fn omega_opic_compile(prompt: String, strict_offline: Option<bool>) -> Result<serde_json::Value, String> {
+    let off = if strict_offline.unwrap_or(false) { "true" } else { "false" }.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        run_core_json(
+            &["omega".to_string(), "opic-compile".to_string(), prompt, off],
+            "omega-opic-compile",
+        )
+    })
+    .await
+    .map_err(|e| format!("omega_opic_compile failed: {e}"))?
+}
+
+#[tauri::command]
+async fn omega_ohic_run(request_json: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_core_json(
+            &["omega".to_string(), "ohic-run".to_string(), request_json],
+            "omega-ohic-run",
+        )
+    })
+    .await
+    .map_err(|e| format!("omega_ohic_run failed: {e}"))?
+}
+
+#[tauri::command]
+async fn omega_ohic_checkpoint(mission_id: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_core_json(
+            &["omega".to_string(), "ohic-checkpoint".to_string(), mission_id],
+            "omega-ohic-checkpoint",
+        )
+    })
+    .await
+    .map_err(|e| format!("omega_ohic_checkpoint failed: {e}"))?
+}
+
+#[tauri::command]
+async fn omega_ohic_models() -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_core_json(&["omega".to_string(), "ohic-models".to_string()], "omega-ohic-models")
+    })
+    .await
+    .map_err(|e| format!("omega_ohic_models failed: {e}"))?
+}
+
+#[tauri::command]
+async fn omega_ohic_profiles() -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_core_json(&["omega".to_string(), "ohic-profiles".to_string()], "omega-ohic-profiles")
+    })
+    .await
+    .map_err(|e| format!("omega_ohic_profiles failed: {e}"))?
+}
+
+#[tauri::command]
+async fn omega_asset_pack_status() -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_core_json(&["omega".to_string(), "asset-pack-status".to_string()], "omega-asset-pack-status")
+    })
+    .await
+    .map_err(|e| format!("omega_asset_pack_status failed: {e}"))?
+}
+
+#[tauri::command]
+async fn omega_asset_pack_install(zip_path: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_core_json(
+            &["omega".to_string(), "asset-pack-install".to_string(), zip_path],
+            "omega-asset-pack-install",
+        )
+    })
+    .await
+    .map_err(|e| format!("omega_asset_pack_install failed: {e}"))?
+}
+
+#[tauri::command]
+async fn omega_asset_pack_remove() -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_core_json(&["omega".to_string(), "asset-pack-remove".to_string()], "omega-asset-pack-remove")
+    })
+    .await
+    .map_err(|e| format!("omega_asset_pack_remove failed: {e}"))?
+}
+
+#[tauri::command]
+async fn omega_jarvis_voice_status() -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_core_json(&["omega".to_string(), "jarvis-voice-status".to_string()], "omega-jarvis-voice-status")
+    })
+    .await
+    .map_err(|e| format!("omega_jarvis_voice_status failed: {e}"))?
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(ActiveRequests::new())
@@ -3079,7 +3173,16 @@ fn main() {
             omega_blackwell_admit,
             omega_tool_select,
             omega_tool_validate,
-            omega_tool_stats
+            omega_tool_stats,
+            omega_opic_compile,
+            omega_ohic_run,
+            omega_ohic_checkpoint,
+            omega_ohic_models,
+            omega_ohic_profiles,
+            omega_asset_pack_status,
+            omega_asset_pack_install,
+            omega_asset_pack_remove,
+            omega_jarvis_voice_status
         ])
         .run(tauri::generate_context!())
         .expect("error while running AI Orchestra Tauri app");

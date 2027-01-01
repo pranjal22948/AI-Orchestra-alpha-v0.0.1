@@ -1,8 +1,10 @@
 <script lang="ts">
   import { Moon, Search, Sun } from 'lucide-svelte';
   import { appStore } from '../lib/stores/app.svelte';
+  import { ohicStore } from '../lib/stores/ohic.svelte';
   import AppearanceEditor from '../lib/components/AppearanceEditor.svelte';
   import JarvisOrbDesktop from '../lib/components/JarvisOrbDesktop.svelte';
+  import type { IntelligenceProfileId } from '../lib/services/backend';
 
   let query = $state('');
   const show = (keywords: string) =>
@@ -84,7 +86,73 @@
       </div>
     {/if}
 
-    {#if show('routing profile governor budget intelligence eco balanced performance deep')}
+    {#if show('routing profile governor budget intelligence eco balanced performance deep ohic opic multi-brain workers')}
+      <div
+        class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] space-y-3"
+        data-testid="ohic-settings-panel"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <div class="text-[14px] font-medium">V18 Hierarchical Multi-Brain Intelligence (OPIC + OHIC)</div>
+            <div class="text-[12.5px] text-[var(--text-secondary)]">
+              Adaptive intelligence profile, Strategic/Worker model pool, and Governor-bounded concurrency (Level 0 RAM floor: 4 GiB).
+            </div>
+          </div>
+          <select
+            value={ohicStore.config.profile}
+            onchange={(e) =>
+              ohicStore.updateConfig({
+                profile: (e.currentTarget as HTMLSelectElement).value as IntelligenceProfileId
+              })}
+            aria-label="OHIC Intelligence Profile"
+            data-testid="ohic-profile-select"
+            class="h-9 px-3 rounded-lg border border-[var(--border)] bg-[var(--elevated)] text-[13px]"
+          >
+            <option value="INSTANT">INSTANT (1 worker, reflex)</option>
+            <option value="FAST">FAST (up to 2 workers)</option>
+            <option value="BALANCED">BALANCED (Strategic 3B + 2 workers)</option>
+            <option value="DEEP">DEEP (Strategic 3B + 3 workers)</option>
+            <option value="ULTRA">ULTRA (Strategic 3B + 4 workers)</option>
+            <option value="OMEGA">OMEGA (Full 7-level DAG + 4 workers)</option>
+          </select>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-[var(--border)] text-[12px]">
+          <label class="space-y-1">
+            <span class="text-[var(--text-secondary)]">Strategic Brain Model</span>
+            <input
+              value={ohicStore.config.strategicModel}
+              onchange={(e) =>
+                ohicStore.updateConfig({ strategicModel: (e.currentTarget as HTMLInputElement).value })}
+              class="w-full h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)] mono text-[12px]"
+            />
+          </label>
+          <label class="space-y-1">
+            <span class="text-[var(--text-secondary)]">Specialist Worker Pool Model</span>
+            <input
+              value={ohicStore.config.workerModel}
+              onchange={(e) =>
+                ohicStore.updateConfig({ workerModel: (e.currentTarget as HTMLInputElement).value })}
+              class="w-full h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)] mono text-[12px]"
+            />
+          </label>
+          <label class="space-y-1">
+            <span class="text-[var(--text-secondary)]">Max Concurrent Workers (1–4)</span>
+            <input
+              type="number"
+              min="1"
+              max="4"
+              value={ohicStore.config.maxConcurrentWorkers}
+              onchange={(e) =>
+                ohicStore.updateConfig({
+                  maxConcurrentWorkers: Number((e.currentTarget as HTMLInputElement).value || 2)
+                })}
+              class="w-full h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)] mono text-[12px]"
+            />
+          </label>
+        </div>
+      </div>
+
       <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-4">
         <div>
           <div class="text-[14px] font-medium">Default Routing Profile</div>

@@ -1333,6 +1333,121 @@ pub fn handle_mcp_memory_request(
     }
 }
 
+/// V18 Production Stdio JSON-RPC 2.0 MCP Server for Orchestra's Unified Local Shared Memory.
+/// External MCP clients (Claude Code, Codex, Cursor, or Orchestra's own `McpClient`) can
+/// connect over stdio via `orchestra-core mcp memory-serve --client-id <ID> --namespace <NS>`.
+pub fn serve_mcp_memory_stdio(
+    state_dir: &Path,
+    scope: &McpClientScope,
+) -> std::result::Result<(), String> {
+    use std::io::{BufRead, Write};
+    let mut wiki = crate::wiki::OrchestraWiki::open(&state_dir.join("wiki.db"))?;
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
+
+    for line_res in stdin.lock().lines() {
+        let line = match line_res {
+            Ok(l) => l,
+            Err(_) => break,
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let req: Value = match serde_json::from_str(trimmed) {
+            Ok(v) => v,
+            Err(e) => {
+                let err_resp = json!({
+                    "jsonrpc": "2.0",
+                    "id": Value::Null,
+                    "error": { "code": -32700, "message": format!("Parse error: {e}") }
+                });
+                let _ = writeln!(out, "{err_resp}");
+                let _ = out.flush();
+                continue;
+            }
+        };
+        let id = req.get("id").cloned();
+        let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
+        if method == "notifications/initialized" || id.is_none() {
+            continue;
+        }
+        let resp = match method {
+            "initialize" => json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": { "tools": {} },
+                    "serverInfo": {
+                        "name": "orchestra-shared-memory-mcp",
+                        "version": "2.0.0-v18"
+                    }
+                }
+            }),
+            "tools/list" => {
+                let tools: Vec<Value> = MCP_SHARED_MEMORY_TOOLS
+                    .iter()
+                    .map(|name| {
+                        json!({
+                            "name": name,
+                            "description": format!("Orchestra local-first shared memory operation: {name}"),
+                            "inputSchema": {
+                                "type": "object",
+                                "properties": {
+                                    "namespace": { "type": "string" },
+                                    "query": { "type": "string" },
+                                    "title": { "type": "string" },
+                                    "content": { "type": "string" },
+                                    "slug": { "type": "string" },
+                                    "limit": { "type": "integer" }
+                                }
+                            }
+                        })
+                    })
+                    .collect();
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": { "tools": tools }
+                })
+            }
+            "tools/call" => {
+                let params = req.get("params").cloned().unwrap_or(json!({}));
+                let tool_name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
+                match handle_mcp_memory_request(&mut wiki, scope, tool_name, &arguments) {
+                    Ok(val) => json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "content": [{ "type": "text", "text": val.to_string() }],
+                            "isError": false
+                        }
+                    }),
+                    Err(err_msg) => json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "content": [{ "type": "text", "text": err_msg }],
+                            "isError": true
+                        }
+                    }),
+                }
+            }
+            other => json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": { "code": -32601, "message": format!("Method not found: {other}") }
+            }),
+        };
+        writeln!(out, "{resp}").map_err(|e| format!("stdout write failed: {e}"))?;
+        out.flush().map_err(|e| format!("stdout flush failed: {e}"))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod mcp_memory_gateway_tests {
     use super::*;

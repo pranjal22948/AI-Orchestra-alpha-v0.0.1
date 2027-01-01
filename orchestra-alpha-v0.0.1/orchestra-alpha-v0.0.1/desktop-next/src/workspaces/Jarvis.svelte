@@ -20,11 +20,14 @@
   } from 'lucide-svelte';
   import JarvisCoreCanvas from '../lib/components/JarvisCoreCanvas.svelte';
   import { appStore } from '../lib/stores/app.svelte';
+  import { ohicStore } from '../lib/stores/ohic.svelte';
   import {
     emergencyStop,
     listModels,
+    omegaJarvisVoiceStatus,
     submitChat,
-    type DiscoveredModel
+    type DiscoveredModel,
+    type JarvisVoiceStatus
   } from '../lib/services/backend';
   import {
     JARVIS_PRESET_LIST,
@@ -60,6 +63,8 @@
   let selectedMicId = $state('');
   let selectedSpeakerId = $state('');
   let activityFeed = $state<ActivityLogItem[]>([]);
+  let voiceStatus = $state<JarvisVoiceStatus | null>(null);
+  let missionPrompt = $state('');
 
   let stream: MediaStream | null = null;
   let audioCtx: AudioContext | null = null;
@@ -124,8 +129,31 @@
         models = m;
       })
       .catch(() => {});
+    omegaJarvisVoiceStatus()
+      .then((s) => {
+        voiceStatus = s;
+      })
+      .catch(() => {});
     refreshAudioDevices();
   });
+
+  async function launchOhicMissionFromJarvis() {
+    const goal = (missionPrompt || transcript).trim();
+    if (!goal) return;
+    runtimeState = 'THINKING';
+    statusDetail = `Running OHIC ${ohicStore.config.profile} mission...`;
+    pushActivity('research', `Launched OHIC ${ohicStore.config.profile} mission: ${goal.slice(0, 64)}`);
+    const report = await ohicStore.launchMission(goal, { strictOffline: offlineOnly });
+    if (report) {
+      runtimeState = report.verification.passed ? 'IDLE' : 'ERROR';
+      statusDetail = `Mission ${report.mission_id} ${report.status} (${report.task_dag.length} nodes, ${report.total_elapsed_ms}ms)`;
+      pushActivity('memory', `OHIC ${report.status}: ${report.concurrency_mode} (${report.effective_workers} workers)`);
+      missionPrompt = '';
+    } else {
+      runtimeState = 'ERROR';
+      statusDetail = ohicStore.lastError || 'Mission failed';
+    }
+  }
 
   onDestroy(() => {
     stopMic(true);
@@ -579,6 +607,77 @@
                 </li>
               {/each}
             </ul>
+          {/if}
+        </section>
+
+        <!-- V18 JARVIS Hierarchical Mission Control -->
+        <section
+          class="p-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)]/85 glass-surface space-y-2.5"
+          data-testid="jarvis-mission-control"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5 text-[12.5px] font-semibold">
+              <Cpu class="w-3.5 h-3.5 text-[var(--accent)]" />
+              OHIC Hierarchical Mission Control ({ohicStore.config.profile})
+            </div>
+            {#if voiceStatus}
+              <span class="text-[10.5px] px-2 py-0.5 rounded-full border border-[var(--border)] bg-[var(--elevated)] text-[var(--text-secondary)]">
+                {voiceStatus.offline_voice_ready ? 'Offline Moonshine + Kokoro Ready' : 'Web Speech + Local Voice'}
+              </span>
+            {/if}
+          </div>
+          <div class="flex gap-2">
+            <input
+              bind:value={missionPrompt}
+              placeholder="Assign a multi-agent OHIC mission (e.g., Audit security & compare Rust async)..."
+              aria-label="OHIC mission goal"
+              class="flex-1 h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)] text-[12px] focus:outline-none focus:border-[var(--accent)]"
+            />
+            <button
+              type="button"
+              data-testid="jarvis-launch-ohic"
+              disabled={ohicStore.running || !(missionPrompt.trim() || transcript.trim())}
+              onclick={launchOhicMissionFromJarvis}
+              class="h-8 px-3 rounded-lg bg-[var(--accent)] text-[var(--on-accent)] text-[11.5px] font-medium cursor-pointer disabled:opacity-50"
+            >
+              {ohicStore.running ? 'Running...' : 'Launch Mission'}
+            </button>
+          </div>
+          {#if ohicStore.activeMission}
+            {@const m = ohicStore.activeMission}
+            <div class="p-2.5 rounded-xl border border-[var(--border)] bg-[var(--elevated)]/80 space-y-1.5 text-[11.5px]">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="font-medium text-[var(--text)]">
+                  {m.mission_id} · <span class="text-[var(--accent)]">{m.status}</span>
+                </span>
+                <div class="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onclick={() => ohicStore.togglePause()}
+                    class="px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--surface)] text-[10.5px] cursor-pointer"
+                  >
+                    {ohicStore.paused ? 'Resume' : 'Pause'}
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() => ohicStore.cancelActiveMission()}
+                    class="px-2 py-0.5 rounded border border-rose-500/40 text-rose-400 text-[10.5px] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() => (appStore.workspace = 'knowledge')}
+                    class="px-2 py-0.5 rounded border border-[var(--accent)]/60 bg-[var(--accent-soft)] text-[var(--accent)] text-[10.5px] cursor-pointer"
+                  >
+                    3D Topology
+                  </button>
+                </div>
+              </div>
+              <div class="text-[11px] text-[var(--text-secondary)]">
+                Mode: <span class="mono">{m.concurrency_mode}</span> · Workers: {m.effective_workers} · DAG Nodes: {m.task_dag.length} · Verified: {m.verification.passed ? 'Yes' : 'No'} ({m.total_elapsed_ms}ms)
+              </div>
+            </div>
           {/if}
         </section>
 

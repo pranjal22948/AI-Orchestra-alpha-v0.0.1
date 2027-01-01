@@ -1,6 +1,12 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { Check, FolderArchive, Heart, RotateCcw, Search, ShieldCheck, Sparkles, Upload } from 'lucide-svelte';
   import { appearanceStore } from '../stores/appearance.svelte';
+  import {
+    omegaAssetPackInstall,
+    omegaAssetPackRemove,
+    omegaAssetPackStatus
+  } from '../services/backend';
   import {
     INSTALLED_PACK_STORAGE_KEY,
     OFFICIAL_WALLPAPERS,
@@ -18,6 +24,41 @@
   let installedPackName = $state<string>(
     typeof localStorage !== 'undefined' ? localStorage.getItem(INSTALLED_PACK_STORAGE_KEY) || '' : ''
   );
+  let localZipPath = $state('/home/rd/Downloads/AI-ORCHESTRA-PREMIUM-BRAND-ASSET-PACK.zip');
+  let installingPack = $state(false);
+
+  onMount(() => {
+    omegaAssetPackStatus()
+      .then((st) => {
+        if (st && st.installed) {
+          installedPackName = `${st.pack_name} (${st.asset_count ?? st.wallpaper_count} assets persisted)`;
+          packStatus = `Persisted offline asset pack active at ${st.install_dir}`;
+        }
+      })
+      .catch(() => {});
+  });
+
+  async function installPersistentLocalZip() {
+    packStatus = '';
+    packError = '';
+    if (!localZipPath.trim()) {
+      packError = 'Enter a local .zip path first.';
+      return;
+    }
+    installingPack = true;
+    try {
+      const res = await omegaAssetPackInstall(localZipPath.trim());
+      installedPackName = `${res.pack_name} (${res.asset_count} assets extracted & verified)`;
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(INSTALLED_PACK_STORAGE_KEY, installedPackName);
+      }
+      packStatus = `Installed persistently: ${installedPackName}`;
+    } catch (e) {
+      packError = e instanceof Error ? e.message : String(e);
+    } finally {
+      installingPack = false;
+    }
+  }
 
   const cfg = $derived(appearanceStore.config);
 
@@ -112,12 +153,17 @@
     packStatus = `Verified local archive signature: ${installedPackName}`;
   }
 
-  function removePack() {
+  async function removePack() {
     installedPackName = '';
     packStatus = 'Restored bundled default brand assets.';
     packError = '';
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem(INSTALLED_PACK_STORAGE_KEY);
+    }
+    try {
+      await omegaAssetPackRemove();
+    } catch {
+      // Non-Tauri preview
     }
     resetWallpaper();
   }
@@ -247,6 +293,23 @@
           </button>
         {/if}
       </div>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      <input
+        bind:value={localZipPath}
+        aria-label="Local Premium Asset Pack ZIP Path"
+        placeholder="/path/to/AI-ORCHESTRA-PREMIUM-BRAND-ASSET-PACK.zip"
+        class="flex-1 min-w-[220px] h-7 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--elevated)] mono text-[11px]"
+      />
+      <button
+        type="button"
+        data-testid="asset-pack-install-local"
+        disabled={installingPack}
+        onclick={installPersistentLocalZip}
+        class="h-7 px-2.5 rounded-lg border border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] text-[11.5px] font-medium cursor-pointer disabled:opacity-50"
+      >
+        {installingPack ? 'Extracting...' : 'Extract & Persist Pack'}
+      </button>
     </div>
     <div class="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
       <ShieldCheck class="w-3.5 h-3.5 text-[var(--success)] shrink-0" />

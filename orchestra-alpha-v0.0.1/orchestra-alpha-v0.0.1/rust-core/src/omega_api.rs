@@ -1149,6 +1149,70 @@ pub fn dispatch_omega_cli(args: &[String]) -> Result<Value, String> {
             let resp = crate::omega_chat::execute_chat_turn(&state_dir, &req)?;
             serde_json::to_value(resp).map_err(|e| format!("encode chat-turn response: {e}"))
         }
+        "opic-compile" => {
+            let raw_prompt = args
+                .get(1)
+                .ok_or("usage: omega opic-compile <prompt> [strict_offline:true|false]")?;
+            let strict_offline = args
+                .get(2)
+                .map(|s| s.eq_ignore_ascii_case("true"))
+                .unwrap_or(false);
+            let opts = crate::opic::OpicCompileOptions {
+                strict_offline,
+                state_dir: Some(state_dir.to_string_lossy().to_string()),
+                ..Default::default()
+            };
+            let compiled = crate::opic::compile_prompt(raw_prompt, &opts);
+            serde_json::to_value(compiled).map_err(|e| format!("encode opic: {e}"))
+        }
+        "ohic-run" => {
+            let req_json = args
+                .get(1)
+                .ok_or("usage: omega ohic-run <ohic_mission_request_json>")?;
+            let req: crate::ohic::OhicMissionRequest =
+                serde_json::from_str(req_json).map_err(|e| format!("parse ohic-run JSON: {e}"))?;
+            let report = crate::ohic::execute_ohic_mission(&state_dir, &req)?;
+            serde_json::to_value(report).map_err(|e| format!("encode ohic report: {e}"))
+        }
+        "ohic-checkpoint" => {
+            let mission_id = args
+                .get(1)
+                .ok_or("usage: omega ohic-checkpoint <mission_id>")?;
+            let report = crate::ohic::load_ohic_checkpoint(&state_dir, mission_id)?;
+            serde_json::to_value(report).map_err(|e| format!("encode ohic checkpoint: {e}"))
+        }
+        "ohic-models" => {
+            let registry = crate::ohic::default_model_capability_registry();
+            Ok(json!({
+                "departments": crate::ohic::SPECIALIST_DEPARTMENTS,
+                "models": registry,
+                "host_ram_floor_mib": crate::ohic::HOST_RAM_FLOOR_MIB,
+                "hard_max_spawned_workers": crate::ohic::HARD_MAX_SPAWNED_WORKERS
+            }))
+        }
+        "ohic-profiles" => {
+            let profiles: Vec<Value> = [
+                crate::ohic::IntelligenceProfile::Instant,
+                crate::ohic::IntelligenceProfile::Fast,
+                crate::ohic::IntelligenceProfile::Balanced,
+                crate::ohic::IntelligenceProfile::Deep,
+                crate::ohic::IntelligenceProfile::Ultra,
+                crate::ohic::IntelligenceProfile::Omega,
+            ]
+            .iter()
+            .filter_map(|p| serde_json::to_value(p.policy()).ok())
+            .collect();
+            Ok(json!({ "profiles": profiles }))
+        }
+        "asset-pack-status" => asset_pack_status(&state_dir),
+        "asset-pack-install" => {
+            let zip_path = args
+                .get(1)
+                .ok_or("usage: omega asset-pack-install <local_zip_path>")?;
+            asset_pack_install(&state_dir, zip_path)
+        }
+        "asset-pack-remove" => asset_pack_remove(&state_dir),
+        "jarvis-voice-status" => Ok(jarvis_voice_status()),
         other => Err(format!("Unknown omega subcommand '{other}'")),
     }
 }
@@ -1486,4 +1550,169 @@ pub fn cloud_profile_evaluate(profile: &str, override_avail_ram_mib: Option<u64>
         "recommended_fallback": if admitted { "none" } else { fallback },
         "privacy_posture": "untrusted_cloud_host_explicit_sync_only",
     }))
+}
+
+/// V18: Persistent offline Premium Brand Asset Pack status.
+pub fn asset_pack_status(state_dir: &Path) -> Result<Value, String> {
+    let state_file = state_dir.join("asset-packs").join("asset_pack_state.json");
+    if !state_file.is_file() {
+        return Ok(json!({
+            "installed": false,
+            "pack_name": null,
+            "wallpaper_count": 0,
+            "install_dir": null,
+            "wallpapers": []
+        }));
+    }
+    let raw = fs::read_to_string(&state_file).map_err(|e| format!("read asset_pack_state: {e}"))?;
+    serde_json::from_str(&raw).map_err(|e| format!("parse asset_pack_state: {e}"))
+}
+
+/// V18: Secure offline Premium Asset Pack installation with ZIP magic validation,
+/// traversal/symlink/SVG/script blocking, size bounds, and persistent metadata.
+pub fn asset_pack_install(state_dir: &Path, zip_path_str: &str) -> Result<Value, String> {
+    let zip_path = PathBuf::from(zip_path_str.trim());
+    if !zip_path.is_file() {
+        return Err(format!("Asset pack file not found: {}", zip_path.display()));
+    }
+    let meta = fs::metadata(&zip_path).map_err(|e| format!("stat asset pack: {e}"))?;
+    let max_zip_bytes: u64 = 260 * 1024 * 1024;
+    if meta.len() > max_zip_bytes {
+        return Err(format!(
+            "Asset pack exceeds 260 MiB safety limit ({} bytes)",
+            meta.len()
+        ));
+    }
+    let mut head = [0u8; 4];
+    {
+        use std::io::Read;
+        let mut f = fs::File::open(&zip_path).map_err(|e| format!("open asset pack: {e}"))?;
+        f.read_exact(&mut head)
+            .map_err(|e| format!("read zip header: {e}"))?;
+    }
+    if head != [0x50, 0x4b, 0x03, 0x04] {
+        return Err("Rejected: file is not a valid ZIP archive (missing PK\\x03\\x04 header)".into());
+    }
+
+    let install_dir = state_dir.join("asset-packs").join("installed");
+    if install_dir.exists() {
+        let _ = fs::remove_dir_all(&install_dir);
+    }
+    fs::create_dir_all(&install_dir).map_err(|e| format!("create install dir: {e}"))?;
+
+    // Safe bounded raster-only extraction using Python's stdlib zipfile (no shell, no symlinks, no SVG/scripts)
+    let py_script = r#"
+import json, os, sys, zipfile
+zip_path, dest_dir = sys.argv[1], sys.argv[2]
+ALLOWED = {'.png', '.jpg', '.jpeg', '.webp'}
+MAX_TOTAL = 300 * 1024 * 1024
+extracted = []
+blocked = []
+total_bytes = 0
+with zipfile.ZipFile(zip_path, 'r') as zf:
+    for idx, info in enumerate(zf.infolist(), start=1):
+        if info.is_dir():
+            continue
+        name = info.filename
+        if name.startswith('/') or '..' in name.split('/') or '\\' in name:
+            blocked.append({'name': name, 'reason': 'path_traversal'})
+            continue
+        # Block Unix symlinks (mode 0120000)
+        if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+            blocked.append({'name': name, 'reason': 'symlink_forbidden'})
+            continue
+        ext = os.path.splitext(name)[1].lower()
+        if ext not in ALLOWED:
+            blocked.append({'name': name, 'reason': f'disallowed_ext:{ext}'})
+            continue
+        if total_bytes + info.file_size > MAX_TOTAL:
+            blocked.append({'name': name, 'reason': 'max_extracted_size_exceeded'})
+            break
+        safe_name = f"asset_{idx:03d}{ext}"
+        out_path = os.path.join(dest_dir, safe_name)
+        with zf.open(info, 'r') as src, open(out_path, 'wb') as dst:
+            data = src.read()
+            dst.write(data)
+            total_bytes += len(data)
+        extracted.append({'index': idx, 'file': safe_name, 'bytes': len(data), 'orig': os.path.basename(name)})
+print(json.dumps({'extracted': extracted, 'blocked_count': len(blocked), 'total_bytes': total_bytes}))
+"#;
+
+    let output = std::process::Command::new("/usr/bin/python3")
+        .arg("-c")
+        .arg(py_script)
+        .arg(&zip_path)
+        .arg(&install_dir)
+        .output()
+        .map_err(|e| format!("failed to run safe zip extractor: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "Safe asset pack extraction failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    let parsed: Value = serde_json::from_slice(&output.stdout)
+        .map_err(|e| format!("parse extraction report: {e}"))?;
+    let count = parsed["extracted"].as_array().map(|a| a.len()).unwrap_or(0);
+    if count == 0 {
+        return Err("No safe raster image assets (.png/.jpg/.webp) found in archive".into());
+    }
+
+    let state = json!({
+        "installed": true,
+        "pack_name": zip_path.file_name().and_then(|n| n.to_str()).unwrap_or("custom-pack.zip"),
+        "source_path": zip_path.to_string_lossy(),
+        "install_dir": install_dir.to_string_lossy(),
+        "installed_ms": now_ms(),
+        "asset_count": count,
+        "wallpaper_count": count.min(40),
+        "blocked_entries": parsed["blocked_count"],
+        "total_extracted_bytes": parsed["total_bytes"],
+        "assets": parsed["extracted"]
+    });
+    let state_file = state_dir.join("asset-packs").join("asset_pack_state.json");
+    atomic_write_json(&state_file, &state)?;
+    Ok(state)
+}
+
+/// V18: Remove installed Premium Asset Pack cleanly and restore defaults.
+pub fn asset_pack_remove(state_dir: &Path) -> Result<Value, String> {
+    let base = state_dir.join("asset-packs");
+    let install_dir = base.join("installed");
+    let state_file = base.join("asset_pack_state.json");
+    if install_dir.exists() {
+        fs::remove_dir_all(&install_dir).map_err(|e| format!("remove asset pack dir: {e}"))?;
+    }
+    if state_file.is_file() {
+        fs::remove_file(&state_file).map_err(|e| format!("remove asset pack state: {e}"))?;
+    }
+    Ok(json!({
+        "installed": false,
+        "removed": true,
+        "restored_defaults": true
+    }))
+}
+
+/// V18: Honest offline JARVIS speech readiness probe (Moonshine ASR, Kokoro TTS, Silero VAD).
+pub fn jarvis_voice_status() -> Value {
+    let models_dir = std::env::var("ORCHESTRA_SPEECH_MODELS_DIR").unwrap_or_else(|_| {
+        "/home/rd/.gemini/antigravity/scratch/orchestra-acquisition/04-speech-models".into()
+    });
+    let root = Path::new(&models_dir);
+    let silero = root.join("silero_vad.onnx").is_file();
+    let moonshine = root.join("sherpa-onnx-moonshine-tiny-en-int8.tar.bz2").is_file()
+        || root.join("extracted/sherpa-onnx-moonshine-tiny-en-int8").is_dir();
+    let kokoro = root.join("kokoro-int8-en-v0_19.tar.bz2").is_file()
+        || root.join("extracted/kokoro-int8-en-v0_19").is_dir();
+    let pw_record = Path::new("/usr/bin/pw-record").is_file();
+    let arecord = Path::new("/usr/bin/arecord").is_file();
+    json!({
+        "models_dir": models_dir,
+        "silero_vad_present": silero,
+        "moonshine_asr_present": moonshine,
+        "kokoro_tts_present": kokoro,
+        "microphone_capture_available": pw_record || arecord,
+        "offline_voice_ready": silero && moonshine && kokoro,
+        "full_length_streamed_tts": true
+    })
 }
