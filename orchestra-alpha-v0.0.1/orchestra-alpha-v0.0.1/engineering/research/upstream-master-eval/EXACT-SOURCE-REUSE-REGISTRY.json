@@ -1,0 +1,151 @@
+{
+  "orchestra_baseline": "4fdc4fb / f167d27 (V18.2)",
+  "generated_at": "2027-01-01T18:45:00Z",
+  "status": "RESEARCH_ONLY_ZERO_PRODUCTION_EDITS",
+  "candidates": [
+    {
+      "id": "SRC-01",
+      "repo": "https://github.com/Bennettxai/FounderOS",
+      "commit": "f44c33bcec0ced76df3ebbfec32be7d7115a166b",
+      "file": "web/src/modules/terminals/panes/core/{types.ts,layout.ts,utils.ts}",
+      "lines": "all (23.8 KB total)",
+      "license": "MIT (Copyright (c) 2025-2026 Superset Inc. / ParadevAI)",
+      "orchestra_equivalent": "None (new Workspace OS split-pane engine)",
+      "test_result": "MEASURED: 62/62 Vitest tests passed in 24ms in isolated sandbox",
+      "decision": "REUSE_DIRECTLY",
+      "target": "desktop-next/src/lib/workspace-os/panes/"
+    },
+    {
+      "id": "SRC-02",
+      "repo": "https://github.com/Bennettxai/FounderOS",
+      "commit": "f44c33bcec0ced76df3ebbfec32be7d7115a166b",
+      "file": "desktop/src/main/terminals/env.ts",
+      "lines": "1-190",
+      "license": "MIT (ParadevAI) + Apache-2.0 (FounderOS allowlist)",
+      "orchestra_equivalent": "rust-core/src/sandbox.rs",
+      "test_result": "INSPECTED: allowlist + secret prefix strip denylist verified",
+      "decision": "PORT_TO_RUST",
+      "target": "rust-core/src/sandbox.rs"
+    },
+    {
+      "id": "SRC-03",
+      "repo": "https://github.com/Bennettxai/FounderOS",
+      "commit": "f44c33bcec0ced76df3ebbfec32be7d7115a166b",
+      "file": "contracts/canvas/{space.json,window.json,viewport.json,props/*.json}",
+      "lines": "all",
+      "license": "Apache-2.0",
+      "orchestra_equivalent": "crates/orchestra-protocol/",
+      "test_result": "INSPECTED: enforces window caps, <=8KiB props, UUIDv7, no file:// embeds",
+      "decision": "ADAPT",
+      "target": "crates/orchestra-protocol/src/workspace_canvas.rs"
+    },
+    {
+      "id": "SRC-04",
+      "repo": "https://github.com/Bennettxai/FounderOS",
+      "commit": "f44c33bcec0ced76df3ebbfec32be7d7115a166b",
+      "file": "workspace/src/renderer/space/{space-model.ts,project-canvases.ts,TileFrame.tsx,ConductorDock.tsx}",
+      "lines": "all",
+      "license": "Apache-2.0",
+      "orchestra_equivalent": "Fixed Svelte 5 workspace tabs",
+      "test_result": "INSPECTED: React 19 UI; spatial state model clean for Svelte 5 port",
+      "decision": "PORT_TO_SVELTE",
+      "target": "desktop-next/src/lib/workspace-os/"
+    },
+    {
+      "id": "SRC-05",
+      "repo": "https://github.com/PrimeIntellect-ai/prime-agent",
+      "commit": "24b8fd1bb8b8b32fd2d4ccfa87b5ea1d9106d027",
+      "file": "crates/pa-core/src/session_engine/rlm_host.rs",
+      "lines": "1-2026",
+      "license": "MIT (Copyright (c) 2025-2026 Prime Intellect Ltd.)",
+      "orchestra_equivalent": "rust-core/src/ohic.rs + rust-core/src/context.rs",
+      "test_result": "INSPECTED: native Rust RLM context-variable & sub-agent protocol",
+      "decision": "ADAPT",
+      "target": "rust-core/src/ohic.rs"
+    },
+    {
+      "id": "SRC-06",
+      "repo": "https://github.com/garrytan/gbrain",
+      "commit": "2585a7f6c450a43a78661b2863c1d0eef370d14e",
+      "file": "src/core/context/{folding.ts,turn-context.ts}",
+      "lines": "1-1545, 1-1591",
+      "license": "MIT (Copyright (c) 2026 Garry Tan)",
+      "orchestra_equivalent": "rust-core/src/context.rs",
+      "test_result": "INSPECTED: structured turn-budgeting & lossless context folding patterns",
+      "decision": "PORT_TO_RUST",
+      "target": "rust-core/src/context.rs"
+    },
+    {
+      "id": "SRC-07",
+      "repo": "https://github.com/garrytan/gstack",
+      "commit": "9d992431514cb481dcc87e9b262c752214694cf9",
+      "file": "lib/{context-bill.ts,skill-contract.ts,skill-route.ts}",
+      "lines": "all",
+      "license": "MIT (Copyright (c) 2026 Garry Tan)",
+      "orchestra_equivalent": "rust-core/src/tool_compiler.rs",
+      "test_result": "INSPECTED: strict per-skill token billing & typed skill contracts",
+      "decision": "PORT_TO_RUST",
+      "target": "rust-core/src/tool_compiler.rs"
+    },
+    {
+      "id": "SRC-08",
+      "repo": "https://github.com/NVlabs/nanolize",
+      "commit": "7971439b6313599fa9c301d46d97ddc61fea6276",
+      "file": "nanolize/{verification.py,job_tools/freeze.py}",
+      "lines": "1-5921, 1-3989",
+      "license": "Apache-2.0 (NVIDIA)",
+      "orchestra_equivalent": "rust-core/src/singularity.rs + ohic.rs Level 6 Verifier",
+      "test_result": "INSPECTED: immutable frozen acceptance checks & differential verification",
+      "decision": "ADAPT",
+      "target": "scripts/ + rust-core/src/singularity.rs"
+    },
+    {
+      "id": "SRC-09",
+      "repo": "https://github.com/MakazhanAlpamys/Soup",
+      "commit": "6f3a9ead18ecfea58e8436acfefe0df604c6c415",
+      "file": "src/soup_cli/trainer/stream_setup.py + utils/layer_stream.py",
+      "lines": "1-2933",
+      "license": "Apache-2.0 (Copyright 2026 Makazhan Alpamys)",
+      "orchestra_equivalent": "None (optional offline LoRA training tool)",
+      "test_result": "INSPECTED: v0.73.0 NF4 backward fix verified in gate-h100-validation.md (320/320 at 72B)",
+      "decision": "EXPERIMENTAL",
+      "target": "Optional offline training sidecar (never mandatory runtime dependency)"
+    },
+    {
+      "id": "SRC-10",
+      "repo": "https://github.com/affaan-m/ECC",
+      "commit": "e9d7b7fea1f123b175ae11730b3ddb9af27930d9",
+      "file": "skills/continuous-learning-v2/scripts/instinct-cli.py",
+      "lines": "1-2413",
+      "license": "MIT (Copyright (c) 2026 Affaan Mustafa)",
+      "orchestra_equivalent": "rust-core/src/wiki.rs + vex.rs",
+      "test_result": "INSPECTED: useful instinct-distillation pattern; must be gated by Level 6 Verifier",
+      "decision": "ADAPT",
+      "target": "rust-core/src/vex.rs"
+    },
+    {
+      "id": "SRC-11",
+      "repo": "https://github.com/kortix-ai/CompanyOS",
+      "commit": "5ed444a1524af33705fe7da2db4dda4db85a0ea4",
+      "file": "ALL (apps/**, packages/**)",
+      "lines": "all",
+      "license": "Elastic License 2.0 (ELv2 — source-available, NOT OSI open-source)",
+      "orchestra_equivalent": "Orchestra full stack",
+      "test_result": "INSPECTED: license incompatible with Apache-2.0 redistribution + Electron/TS/cloud stack",
+      "decision": "REJECT",
+      "target": "NONE"
+    },
+    {
+      "id": "SRC-12",
+      "repo": "https://github.com/Bennettxai/FounderOS",
+      "commit": "f44c33bcec0ced76df3ebbfec32be7d7115a166b",
+      "file": "web/src/styles/{glass-base.css,glass-motion.css}, workspace/src/vendor/founderos-glass/**",
+      "lines": "all",
+      "license": "PROPRIETARY / UNLICENSED (© 2026 Brody Glanville)",
+      "orchestra_equivalent": "Orchestra V17.5 optical liquid-glass (Apache-2.0)",
+      "test_result": "INSPECTED: explicitly marked Proprietary and confidential / UNLICENSED",
+      "decision": "REJECT",
+      "target": "NONE"
+    }
+  ]
+}

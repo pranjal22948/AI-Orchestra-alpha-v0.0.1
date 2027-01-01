@@ -1,0 +1,90 @@
+{
+  "version": "V18.2-UPSTREAM-EVAL",
+  "scoring_note": "Scores 0-10 explicitly distinguish measured_evidence vs engineering_assessment.",
+  "matrix": [
+    {
+      "component": "FounderOS / Paradev Split-Pane Engine",
+      "decision": "REUSE_DIRECTLY",
+      "score_type": "MEASURED + ASSESSMENT",
+      "scores": { "correctness": 10, "intelligence_benefit": 6, "performance": 10, "resource_efficiency": 10, "security": 9, "maintainability": 9, "architectural_compatibility": 10, "integration_effort": 9 },
+      "evidence": "62/62 Vitest tests passed in 24ms isolated; MIT licensed; zero React deps"
+    },
+    {
+      "component": "FounderOS / Paradev PTY Secret Env Filter",
+      "decision": "PORT_TO_RUST",
+      "score_type": "ASSESSMENT",
+      "scores": { "correctness": 9, "intelligence_benefit": 4, "performance": 10, "resource_efficiency": 10, "security": 10, "maintainability": 9, "architectural_compatibility": 10, "integration_effort": 9 },
+      "evidence": "Allowlist + secret prefix denylist cleanly maps to rust-core/src/sandbox.rs"
+    },
+    {
+      "component": "FounderOS Spatial Canvas Contracts & Window Model",
+      "decision": "PORT_TO_SVELTE",
+      "score_type": "ASSESSMENT",
+      "scores": { "correctness": 9, "intelligence_benefit": 7, "performance": 9, "resource_efficiency": 9, "security": 9, "maintainability": 8, "architectural_compatibility": 9, "integration_effort": 7 },
+      "evidence": "Apache-2.0 JSON contracts (<=8KiB props, window caps) + pure-TS geometry model"
+    },
+    {
+      "component": "Prime Agent Rust RLM Host & Agent Inbox",
+      "decision": "ADAPT",
+      "score_type": "ASSESSMENT",
+      "scores": { "correctness": 9, "intelligence_benefit": 9, "performance": 9, "resource_efficiency": 8, "security": 8, "maintainability": 8, "architectural_compatibility": 9, "integration_effort": 6 },
+      "evidence": "MIT Rust (1,538 .rs files); context-as-variables + native subagent inbox"
+    },
+    {
+      "component": "GBrain Context Folding & LongMemEval",
+      "decision": "PORT_TO_RUST",
+      "score_type": "ASSESSMENT",
+      "scores": { "correctness": 8, "intelligence_benefit": 9, "performance": 9, "resource_efficiency": 9, "security": 8, "maintainability": 8, "architectural_compatibility": 8, "integration_effort": 7 },
+      "evidence": "MIT; folding.ts & turn-context.ts improve Cortex compaction without adopting PGLite/Bun"
+    },
+    {
+      "component": "GStack Context-Bill & Skill Contracts",
+      "decision": "PORT_TO_RUST",
+      "score_type": "ASSESSMENT",
+      "scores": { "correctness": 8, "intelligence_benefit": 8, "performance": 9, "resource_efficiency": 9, "security": 9, "maintainability": 8, "architectural_compatibility": 9, "integration_effort": 8 },
+      "evidence": "MIT; strict token accounting & typed skill contracts fit tool_compiler.rs"
+    },
+    {
+      "component": "Nanolize Differential Verification & Frozen Jobs",
+      "decision": "ADAPT",
+      "score_type": "ASSESSMENT",
+      "scores": { "correctness": 9, "intelligence_benefit": 8, "performance": 8, "resource_efficiency": 8, "security": 9, "maintainability": 8, "architectural_compatibility": 8, "integration_effort": 7 },
+      "evidence": "Apache-2.0 NVIDIA; strengthens Level 6 Verification Council & Singularity"
+    },
+    {
+      "component": "Soup CLI v0.78.0 Layer-Streaming LoRA Trainer",
+      "decision": "EXPERIMENTAL",
+      "score_type": "ASSESSMENT + UPSTREAM_BENCHMARK_AUDIT",
+      "scores": { "correctness": 9, "intelligence_benefit": 8, "performance": 7, "resource_efficiency": 9, "security": 8, "maintainability": 7, "architectural_compatibility": 7, "integration_effort": 8 },
+      "evidence": "Apache-2.0; v0.73.0 NF4 backward bug fixed (320/320 at 72B); optional offline CLI only"
+    },
+    {
+      "component": "ECC Continuous Learning v2 Instincts",
+      "decision": "ADAPT",
+      "score_type": "ASSESSMENT",
+      "scores": { "correctness": 7, "intelligence_benefit": 7, "performance": 8, "resource_efficiency": 9, "security": 6, "maintainability": 7, "architectural_compatibility": 7, "integration_effort": 8 },
+      "evidence": "MIT; must enforce Orchestra Level 6 verification before promoting instincts"
+    },
+    {
+      "component": "Orchestra V18.2 Core (Governor, OPIC, OHIC, SQLite/FTS5/vec, Shield, JARVIS)",
+      "decision": "KEEP_ORCHESTRA",
+      "score_type": "MEASURED",
+      "scores": { "correctness": 9, "intelligence_benefit": 9, "performance": 9, "resource_efficiency": 10, "security": 10, "maintainability": 9, "architectural_compatibility": 10, "integration_effort": 10 },
+      "evidence": "19 MiB AppImage, 11/11 QA, 100% SQLite local-first, verified offline voice & 40 HD asset rollback"
+    },
+    {
+      "component": "CompanyOS (kortix-ai/CompanyOS)",
+      "decision": "REJECT",
+      "score_type": "ASSESSMENT",
+      "scores": { "correctness": 7, "intelligence_benefit": 5, "performance": 5, "resource_efficiency": 3, "security": 6, "maintainability": 4, "architectural_compatibility": 1, "integration_effort": 1 },
+      "evidence": "Elastic License 2.0 (ELv2) incompatible with Apache-2.0; Electron + cloud SaaS bloat"
+    },
+    {
+      "component": "FounderOS Glass Kit & Brand Art",
+      "decision": "REJECT",
+      "score_type": "ASSESSMENT",
+      "scores": { "correctness": 8, "intelligence_benefit": 0, "performance": 6, "resource_efficiency": 6, "security": 10, "maintainability": 2, "architectural_compatibility": 0, "integration_effort": 0 },
+      "evidence": "PROPRIETARY / UNLICENSED (© 2026 Brody Glanville); zero bytes permitted"
+    }
+  ]
+}
