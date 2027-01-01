@@ -1148,3 +1148,266 @@ pub fn rmcp_stdio_call_authorized(
         }))
     })
 }
+
+// ============================================================================
+// V17.7 Unified Local-First Permission-Scoped MCP Shared Memory Gateway
+// Provider-independent gateway for authorized MCP clients (Claude Code, Codex,
+// Cursor) backed directly by Orchestra's existing SQLite/FTS5 OrchestraWiki.
+// ============================================================================
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct McpClientScope {
+    pub client_id: String,
+    pub allowed_namespaces: Vec<String>,
+    pub allow_read: bool,
+    pub allow_write: bool,
+    pub allow_delete: bool,
+    pub revoked: bool,
+}
+
+const SENSITIVE_MEMORY_PATTERNS: &[&str] = &[
+    ".env", "id_rsa", "id_ed25519", "private_key", "api_key", "secret_key",
+    "password", "bearer ", "shield-audit.jsonl", "agents.md", "cedar_policy",
+];
+
+fn contains_sensitive_material(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    SENSITIVE_MEMORY_PATTERNS.iter().any(|p| lower.contains(p))
+}
+
+pub const MCP_SHARED_MEMORY_TOOLS: &[&str] = &[
+    "memory_search",
+    "memory_retrieve_context",
+    "memory_store_discovery",
+    "memory_update_knowledge",
+    "memory_inspect_provenance",
+    "memory_query_relationships",
+    "memory_project_decisions",
+    "memory_report_contradictions",
+    "memory_record_handoff",
+];
+
+/// Permission-scoped handler for Orchestra's unified local MCP Memory Gateway.
+/// Separates `unverified_agent_observation` from independently `verified_knowledge` and
+/// blocks unauthorized, revoked, cross-namespace, or credential/policy accesses.
+pub fn handle_mcp_memory_request(
+    wiki: &mut crate::wiki::OrchestraWiki,
+    scope: &McpClientScope,
+    tool_name: &str,
+    args: &Value,
+) -> std::result::Result<Value, String> {
+    if scope.revoked {
+        return Err(format!("MCP client '{}' has been revoked", scope.client_id));
+    }
+    if !MCP_SHARED_MEMORY_TOOLS.contains(&tool_name) {
+        return Err(format!("Unknown MCP memory tool '{tool_name}'"));
+    }
+
+    let namespace = args
+        .get("namespace")
+        .and_then(|v| v.as_str())
+        .unwrap_or("general")
+        .trim()
+        .to_ascii_lowercase();
+    if !scope.allowed_namespaces.iter().any(|ns| ns == "*" || ns.eq_ignore_ascii_case(&namespace)) {
+        return Err(format!(
+            "MCP client '{}' is not authorized for private namespace '{}'",
+            scope.client_id, namespace
+        ));
+    }
+
+    let is_write = matches!(
+        tool_name,
+        "memory_store_discovery" | "memory_update_knowledge" | "memory_report_contradictions" | "memory_record_handoff"
+    );
+    if is_write && !scope.allow_write {
+        return Err(format!("MCP client '{}' lacks write authorization", scope.client_id));
+    }
+    if !is_write && !scope.allow_read {
+        return Err(format!("MCP client '{}' lacks read authorization", scope.client_id));
+    }
+
+    if contains_sensitive_material(&args.to_string()) {
+        return Err("Blocked by Shield: credentials, private keys, or trusted policy references are forbidden in external MCP memory operations".into());
+    }
+
+    match tool_name {
+        "memory_search" | "memory_retrieve_context" | "memory_project_decisions" | "memory_query_relationships" => {
+            let query = args.get("query").and_then(|v| v.as_str()).unwrap_or(&namespace);
+            let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(8).min(32) as usize;
+            let slugs = wiki.search_fts(query, limit);
+            let mut safe_hits: Vec<Value> = Vec::new();
+            for slug in slugs {
+                if let Ok(Some(page)) = wiki.get_page(&slug) {
+                    if contains_sensitive_material(&page.title) || contains_sensitive_material(&page.body_markdown) {
+                        continue;
+                    }
+                    let backlinks = wiki.backlinks(&page.slug);
+                    safe_hits.push(json!({
+                        "slug": page.slug,
+                        "title": page.title,
+                        "category": page.category,
+                        "verification_status": page.verification_status.as_str(),
+                        "backlinks": backlinks,
+                        "snippet": page.body_markdown.chars().take(240).collect::<String>(),
+                        "namespace": namespace,
+                        "provenance_store": "orchestra_local_sqlite_wiki"
+                    }));
+                }
+            }
+            Ok(json!({
+                "tool": tool_name,
+                "client_id": scope.client_id,
+                "namespace": namespace,
+                "local_only": true,
+                "count": safe_hits.len(),
+                "results": safe_hits
+            }))
+        }
+        "memory_inspect_provenance" => {
+            let slug = args.get("slug").and_then(|v| v.as_str()).ok_or("missing slug")?;
+            let page = wiki.get_page(slug)?;
+            match page {
+                Some(p) => Ok(json!({
+                    "slug": p.slug,
+                    "title": p.title,
+                    "verification_status": p.verification_status.as_str(),
+                    "citations": p.citations,
+                    "backlinks": wiki.backlinks(&p.slug),
+                    "updated_ms": p.updated_ms
+                })),
+                None => Err(format!("Wiki/memory page '{slug}' not found")),
+            }
+        }
+        "memory_report_contradictions" => {
+            let slug_a = args.get("slug_a").and_then(|v| v.as_str()).ok_or("missing slug_a")?;
+            let slug_b = args.get("slug_b").and_then(|v| v.as_str()).ok_or("missing slug_b")?;
+            let summary = args.get("summary").and_then(|v| v.as_str()).unwrap_or("Reported contradiction via MCP");
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            let id = wiki.record_contradiction(slug_a, slug_b, summary, now)?;
+            Ok(json!({
+                "recorded": true,
+                "contradiction_id": id,
+                "slug_a": slug_a,
+                "slug_b": slug_b,
+                "client_id": scope.client_id
+            }))
+        }
+        "memory_store_discovery" | "memory_update_knowledge" | "memory_record_handoff" => {
+            let title = args
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("External MCP Agent Observation");
+            let content = args.get("content").and_then(|v| v.as_str()).ok_or("missing content")?;
+            let tagged_body = format!(
+                "<!-- mcp_client:{} namespace:{} tool:{} status:unverified_agent_observation -->\n{}",
+                scope.client_id, namespace, tool_name, content
+            );
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            let outcome = wiki.compile_and_consolidate(
+                title,
+                "concepts",
+                &tagged_body,
+                55,
+                crate::wiki::VerificationStatus::Unverified,
+                "external_mcp_unverified",
+                Vec::new(),
+                now,
+                7 * 24 * 3600 * 1000,
+            )?;
+            Ok(json!({
+                "stored": true,
+                "slug": outcome.slug,
+                "version": outcome.new_version,
+                "verification_status": "Unverified (unverified_agent_observation)",
+                "client_id": scope.client_id
+            }))
+        }
+        _ => Err(format!("Unhandled MCP memory tool '{tool_name}'")),
+    }
+}
+
+#[cfg(test)]
+mod mcp_memory_gateway_tests {
+    use super::*;
+    use crate::wiki::OrchestraWiki;
+
+    #[test]
+    fn mcp_gateway_enforces_scope_revocation_sensitive_blocks_and_unverified_separation() {
+        let dir = std::env::temp_dir().join(format!(
+            "orch-mcp-gw-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut wiki = OrchestraWiki::open(&dir.join("wiki.db")).unwrap();
+
+        let authorized = McpClientScope {
+            client_id: "claude-code-local".into(),
+            allowed_namespaces: vec!["engineering".into()],
+            allow_read: true,
+            allow_write: true,
+            allow_delete: false,
+            revoked: false,
+        };
+
+        let stored = handle_mcp_memory_request(
+            &mut wiki,
+            &authorized,
+            "memory_store_discovery",
+            &json!({
+                "namespace": "engineering",
+                "title": "Rust Overflow Note",
+                "content": "All Cargo profiles keep overflow-checks = true."
+            }),
+        )
+        .expect("authorized store must succeed");
+        assert_eq!(stored["stored"], true);
+        assert!(stored["verification_status"].as_str().unwrap().contains("Unverified"));
+
+        let found = handle_mcp_memory_request(
+            &mut wiki,
+            &authorized,
+            "memory_search",
+            &json!({ "namespace": "engineering", "query": "overflow" }),
+        )
+        .expect("authorized search must succeed");
+        assert!(found["count"].as_u64().unwrap() >= 1);
+
+        assert!(handle_mcp_memory_request(
+            &mut wiki,
+            &authorized,
+            "memory_search",
+            &json!({ "namespace": "personal-private", "query": "overflow" })
+        )
+        .is_err());
+
+        assert!(handle_mcp_memory_request(
+            &mut wiki,
+            &authorized,
+            "memory_store_discovery",
+            &json!({ "namespace": "engineering", "title": "leak", "content": "api_key=sk-live-secret-12345" })
+        )
+        .is_err());
+
+        let mut revoked = authorized.clone();
+        revoked.revoked = true;
+        assert!(handle_mcp_memory_request(
+            &mut wiki,
+            &revoked,
+            "memory_search",
+            &json!({ "namespace": "engineering", "query": "overflow" })
+        )
+        .is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

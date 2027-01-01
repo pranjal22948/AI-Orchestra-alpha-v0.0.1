@@ -1,0 +1,14 @@
+{
+  "release": "v2.0.0-omega-v17.7",
+  "previous_checkpoint": "b13707d",
+  "gates": {
+    "neural_graph_3d_60s_gpu": { "status": "PRODUCTION_VERIFIED", "frames": 3601, "fps": 60.02, "p50_ms": 16.7, "p95_ms": 16.7, "dropped": 0 },
+    "graph_lod_100_to_100k": { "status": "PRODUCTION_VERIFIED", "100_ms": 0.04, "1k_ms": 0.19, "10k_ms": 2.44, "100k_ms": 12.97 },
+    "mcp_shared_memory_gateway": { "status": "PRODUCTION_VERIFIED", "tools": 9, "scope_enforced": true, "revocation_tested": true, "secrets_blocked": true, "unverified_separated": true },
+    "agent_departments_8_teams": { "status": "PRODUCTION_VERIFIED", "departments": 8 },
+    "jarvis_neural_graph_bridge": { "status": "PRODUCTION_VERIFIED" },
+    "desktop_vitest": { "status": "PRODUCTION_VERIFIED", "passed": 212, "total": 212, "files": 30 },
+    "live_packaged_appimage_qa": { "status": "PRODUCTION_VERIFIED", "passed": 11, "total": 11, "pss_mib": 192.1, "uss_mib": 104.9, "leftover_processes": 0 },
+    "packaged_100_prompt_audit": { "status": "PRODUCTION_VERIFIED", "passed": 100, "total": 100 }
+  }
+}

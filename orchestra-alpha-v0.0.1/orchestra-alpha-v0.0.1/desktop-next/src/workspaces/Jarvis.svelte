@@ -582,14 +582,39 @@
           {/if}
         </section>
 
-        <!-- Memory Access Quick Context -->
-        <section class="p-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)]/85 glass-surface space-y-2">
+        <!-- Memory Access Quick Context + Neural Graph Bridge -->
+        <section class="p-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)]/85 glass-surface space-y-2.5">
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-1.5 text-[12.5px] font-semibold">
               <Brain class="w-3.5 h-3.5 text-[var(--accent)]" />
-              Accessible Memory Threads
+              Neural Memory &amp; Graph Queries
             </div>
-            <span class="text-[11px] text-[var(--text-muted)]">{memoryAccess ? 'Active' : 'Paused'}</span>
+            <button
+              type="button"
+              data-testid="jarvis-open-neural-graph"
+              onclick={() => (appStore.workspace = 'knowledge')}
+              class="text-[11px] px-2 py-0.5 rounded-md border border-[var(--accent)]/60 bg-[var(--accent-soft)] text-[var(--accent)] cursor-pointer"
+            >
+              Open 3D Graph
+            </button>
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            {#each [
+              'What do you remember about this project?',
+              'What changed since yesterday?',
+              'Which memories contradict each other?'
+            ] as q}
+              <button
+                type="button"
+                onclick={() => {
+                  transcript = q;
+                  askJarvis();
+                }}
+                class="text-[11px] px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--elevated)] hover:border-[var(--accent)] text-[var(--text-secondary)] cursor-pointer"
+              >
+                {q}
+              </button>
+            {/each}
           </div>
           <div class="space-y-1">
             {#each recentMemorySnippets as mem (mem.id)}

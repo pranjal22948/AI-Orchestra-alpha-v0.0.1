@@ -156,7 +156,7 @@
       </div>
       <span class="font-semibold tracking-tight text-[14px] whitespace-nowrap">AI Orchestra</span>
       <span class="text-[11px] px-1.5 py-0.5 rounded bg-[var(--elevated)] border border-[var(--border)] text-[var(--text-muted)] mono whitespace-nowrap">
-        Omega V17.6
+        Omega V17.7
       </span>
       <div class="hidden sm:flex items-center rounded-lg border border-[var(--border)] bg-[var(--surface)] p-0.5 text-[11px]" role="group" aria-label="Interface mode">
         {#each [['simple', 'Simple'], ['professional', 'Pro'], ['engineering', 'Eng']] as [modeId, modeLabel]}

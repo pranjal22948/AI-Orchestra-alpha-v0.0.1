@@ -23,6 +23,7 @@
   import { appStore } from '../lib/stores/app.svelte';
   import MissionControlPanel from '../lib/components/mission/MissionControlPanel.svelte';
   import OmegaSystemsPanel from '../lib/components/OmegaSystemsPanel.svelte';
+  import AgentDepartmentsPanel from '../lib/components/AgentDepartmentsPanel.svelte';
 
   let models = $state<DiscoveredModel[]>([]);
   let auditCount = $state(0);
@@ -52,6 +53,8 @@
         Observable specialist supervision (First Ideology: single shared model, max {nexus.max_concurrent_slots} concurrent bounded slots).
       </p>
     </div>
+
+    <AgentDepartmentsPanel />
 
     <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
       <div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] space-y-1">

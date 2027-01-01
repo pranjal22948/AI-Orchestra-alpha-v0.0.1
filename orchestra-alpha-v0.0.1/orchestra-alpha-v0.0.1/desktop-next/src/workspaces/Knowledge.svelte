@@ -42,8 +42,9 @@
   } from '../lib/types/memory';
   import { appStore } from '../lib/stores/app.svelte';
   import WikiDefuddlePanel from '../lib/components/WikiDefuddlePanel.svelte';
+  import NeuralKnowledgePanel from '../lib/components/NeuralKnowledgePanel.svelte';
 
-  let mode = $state<'graph' | 'chronicle' | 'wiki'>('graph');
+  let mode = $state<'neural' | 'graph' | 'chronicle' | 'wiki'>('neural');
   let chronicleView = $state<'cards' | 'raw'>('cards');
 
   // VEX Knowledge state
@@ -961,10 +962,18 @@
         <div class="flex rounded-lg border border-[var(--border)] bg-[var(--bg)] p-0.5 text-[11.5px]">
           <button
             type="button"
+            data-testid="atlas-neural-tab"
+            onclick={() => (mode = 'neural')}
+            class="px-2.5 h-6 rounded-md cursor-pointer {mode === 'neural' ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium' : 'text-[var(--text-secondary)]'}"
+          >
+            Neural 3D
+          </button>
+          <button
+            type="button"
             onclick={() => (mode = 'graph')}
             class="px-2.5 h-6 rounded-md cursor-pointer {mode === 'graph' ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--text-secondary)]'}"
           >
-            Graph
+            Atlas 2D
           </button>
           <button
             type="button"
@@ -1107,7 +1116,15 @@
       {/if}
     </div>
 
-    {#if mode === 'graph'}
+    {#if mode === 'neural'}
+      <div class="flex-1 min-h-0 p-4 flex flex-col overflow-hidden">
+        <NeuralKnowledgePanel
+          {vexList}
+          {forgeFiles}
+          decisionCount={chronicleRecords.length}
+        />
+      </div>
+    {:else if mode === 'graph'}
       <div class="flex-1 min-h-0 relative overflow-hidden">
         <canvas
           bind:this={canvasEl}
