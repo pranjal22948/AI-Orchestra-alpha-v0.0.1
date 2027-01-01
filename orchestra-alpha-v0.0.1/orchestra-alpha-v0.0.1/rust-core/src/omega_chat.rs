@@ -141,6 +141,101 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Extracts a GitHub username from queries like "can you serch pranjal22948 on github"
+/// or "look up torvalds github profile".
+pub fn extract_github_lookup_username(query: &str) -> Option<String> {
+    let lower = query.to_ascii_lowercase();
+    if !lower.contains("github") {
+        return None;
+    }
+    let stop = [
+        "can", "you", "please", "search", "serch", "seach", "sarch", "find", "look", "up",
+        "lookup", "for", "me", "the", "user", "username", "profile", "account", "repos",
+        "repositories", "repo", "on", "in", "at", "of", "github", "com", "https", "http",
+        "show", "check", "get", "who", "is",
+    ];
+    for raw in query.split(|c: char| c.is_whitespace() || matches!(c, '?' | '!' | ',' | '"' | '\'')) {
+        let tok = raw.trim().trim_start_matches('@');
+        if tok.is_empty() || tok.len() > 39 {
+            continue;
+        }
+        let tl = tok.to_ascii_lowercase();
+        if stop.contains(&tl.as_str()) {
+            continue;
+        }
+        if tok.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            && !tok.starts_with('-')
+            && !tok.ends_with('-')
+        {
+            return Some(tok.to_string());
+        }
+    }
+    None
+}
+
+/// Fetches verified public GitHub user profile + top updated repos via HTTPS-only curl.
+fn fetch_github_user_hits(username: &str) -> Result<Vec<WebSearchHit>, String> {
+    let user_url = format!("https://api.github.com/users/{username}");
+    let out = Command::new("curl")
+        .args([
+            "--silent", "--show-error", "--max-time", "8", "--proto", "=https",
+            "-H", "Accept: application/vnd.github+json",
+            "-H", "User-Agent: AI-Orchestra/2.0",
+            &user_url,
+        ])
+        .output()
+        .map_err(|e| format!("curl failed: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("GitHub API error: {}", String::from_utf8_lossy(&out.stderr)));
+    }
+    let u: Value = serde_json::from_slice(&out.stdout).map_err(|e| format!("Invalid GitHub JSON: {e}"))?;
+    let login = u["login"].as_str().ok_or_else(|| "GitHub user not found".to_string())?;
+    let html_url = u["html_url"].as_str().unwrap_or("https://github.com").to_string();
+    let name = u["name"].as_str().unwrap_or(login);
+    let bio = u["bio"].as_str().unwrap_or("No public bio listed.");
+    let repos_cnt = u["public_repos"].as_u64().unwrap_or(0);
+    let followers = u["followers"].as_u64().unwrap_or(0);
+
+    let mut hits = vec![WebSearchHit {
+        title: format!("GitHub Profile: {name} (@{login})"),
+        url: html_url,
+        snippet: format!("{bio} · Public repositories: {repos_cnt} · Followers: {followers}."),
+        source_provider: "github_api_v3".into(),
+        verified: true,
+    }];
+
+    let repos_url = format!("https://api.github.com/users/{username}/repos?sort=updated&per_page=6");
+    if let Ok(rout) = Command::new("curl")
+        .args([
+            "--silent", "--max-time", "8", "--proto", "=https",
+            "-H", "Accept: application/vnd.github+json",
+            "-H", "User-Agent: AI-Orchestra/2.0",
+            &repos_url,
+        ])
+        .output()
+    {
+        if rout.status.success() {
+            if let Ok(Value::Array(arr)) = serde_json::from_slice::<Value>(&rout.stdout) {
+                for r in arr.into_iter().take(6) {
+                    if let (Some(rname), Some(rurl)) = (r["name"].as_str(), r["html_url"].as_str()) {
+                        let desc = r["description"].as_str().unwrap_or("No description.");
+                        let lang = r["language"].as_str().unwrap_or("Mixed");
+                        let stars = r["stargazers_count"].as_u64().unwrap_or(0);
+                        hits.push(WebSearchHit {
+                            title: format!("{login}/{rname} ({lang}, ★{stars})"),
+                            url: rurl.to_string(),
+                            snippet: desc.to_string(),
+                            source_provider: "github_api_v3".into(),
+                            verified: true,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    Ok(hits)
+}
+
 /// Reads accurate Linux `/proc/meminfo` MemAvailable in MiB (falls back conservatively if unreadable).
 pub fn read_available_ram_mib() -> u64 {
     if let Ok(raw) = fs::read_to_string("/proc/meminfo") {
@@ -389,15 +484,23 @@ pub fn classify_chat_intent(prompt: &str, history: &[ChatHistoryTurn]) -> ChatIn
         return ChatIntent::MemoryRecall;
     }
 
-    // 5. Explicit web research, current products/prices/shopping, or web follow-up
+    // 5. Explicit web research, current products/prices/shopping, GitHub/platform lookups, or web follow-up
     let web_markers = [
         "on the web", "on web", "search the web", "web search", "find on web",
         "online", "https://", "http://", "current price", "verified price",
         "verified prices", "cheap ", "cheapest ", "buy ", "for sale", "latest release",
         "compare the verified", "rtx 5090", "rtx 5080", "rtx 5070", "rtx 5050",
         "price and spec", "prices and spec",
+        "on github", "github.com", "github user", "github profile", "github repo",
+        "search for ", "serch ", "seach ", "look up ", "lookup ",
     ];
-    if web_markers.iter().any(|m| lower.contains(m)) {
+    let has_search_verb = alpha_words.iter().any(|w| {
+        matches!(*w, "search" | "serch" | "seach" | "sarch" | "find" | "lookup")
+    });
+    let has_web_platform = alpha_words.iter().any(|w| {
+        matches!(*w, "github" | "wikipedia" | "reddit" | "arxiv" | "pypi" | "crates" | "npm" | "web" | "internet" | "google")
+    });
+    if web_markers.iter().any(|m| lower.contains(m)) || (has_search_verb && has_web_platform) {
         return ChatIntent::WebResearch;
     }
     // Short follow-up referencing a prior web/product turn (e.g., "Compare them", "Find links")
@@ -1055,6 +1158,17 @@ pub fn execute_chat_turn(state_dir: &Path, req: &ChatTurnRequest) -> Result<Chat
                         }])
                     }
                     Err(e) => Err(e),
+                }
+            } else if let Some(gh_user) = extract_github_lookup_username(&effective_query) {
+                tool_calls.push(ChatToolCallRecord {
+                    tool: "web_github_api".into(),
+                    status: "ok".into(),
+                    detail: format!("Querying public GitHub REST API for user '{gh_user}'"),
+                    duration_ms: 0,
+                });
+                match fetch_github_user_hits(&gh_user) {
+                    Ok(h) if !h.is_empty() => Ok(h),
+                    _ => search_public_web(&search_terms, exec_mode, &store, now_ms(), 6),
                 }
             } else {
                 // Hermes-inspired bounded 1-retry with strategy switch on transient network errors
