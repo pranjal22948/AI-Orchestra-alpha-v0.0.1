@@ -1236,6 +1236,10 @@ pub fn dispatch_omega_cli(args: &[String]) -> Result<Value, String> {
             let accels = crate::heterogeneous::discover_local_accelerators();
             Ok(crate::heterogeneous::schedule_heterogeneous_workload(workload, &accels))
         }
+        "hetero-affinity" => {
+            let accel = args.get(1).map(|s| s.as_str()).unwrap_or("cpu_p_cores");
+            crate::heterogeneous::execute_with_verified_cpu_affinity(accel)
+        }
         "adaptive-route" => {
             let prompt = args.get(1).ok_or("usage: omega adaptive-route <prompt> [strict_offline]")?;
             let offline = args.get(2).map(|s| s != "false").unwrap_or(true);

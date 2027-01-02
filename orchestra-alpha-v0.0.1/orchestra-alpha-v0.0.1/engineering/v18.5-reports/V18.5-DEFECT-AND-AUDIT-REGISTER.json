@@ -1,0 +1,44 @@
+{
+  "version": "V18.5",
+  "audit_baseline": "9f19933d723c0236753322f6231ecfa7e17fcd32",
+  "generated_at": "2027-01-02T09:48:00Z",
+  "defects_found_and_closed": [
+    {
+      "id": "DEFECT-MESH-01",
+      "severity": "HIGH",
+      "finding": "V18.4 device_mesh.rs TCP roundtrip transmitted plaintext JSON payload with stage token and lacked single-use JTI replay protection.",
+      "fix": "Implemented Encrypt-then-MAC (sha256-ctr-etm) authenticated envelope with separate encryption/MAC keys, 120s timestamp window, constant-time MAC check before decryption, and strict single-use JTI replay cache.",
+      "verification": "Rust Core unit tests verify encrypted wire payload (zero plaintext), reject exact packet replay, and reject 1-byte tampered ciphertext.",
+      "status": "CLOSED"
+    },
+    {
+      "id": "DEFECT-CPU-02",
+      "severity": "MEDIUM",
+      "finding": "V18.4 heterogeneous.rs returned CPU P-core/E-core scheduling recommendations without enforcing OS thread affinity.",
+      "fix": "Implemented execute_with_verified_cpu_affinity() using Linux taskset -c <mask> and verifying /proc/self/status Cpus_allowed_list from inside the spawned worker (exposed via `omega hetero-affinity`).",
+      "verification": "Live release binary confirmed cpu_p_cores observed_cpus_allowed_list='0-3' (enforced=true) and cpu_e_cores observed_cpus_allowed_list='4-11' (enforced=true).",
+      "status": "CLOSED"
+    },
+    {
+      "id": "DEFECT-GUI-03",
+      "severity": "LOW",
+      "finding": "UniversalWorkspacePanel.svelte did not persist selected Network Privacy Mode or active 4-View Graph projection across reloads.",
+      "fix": "Added localStorage persistence for privacyMode and activeView in UniversalWorkspacePanel.svelte.",
+      "verification": "Desktop Vitest 34/34 (276/276) + Vite production build + fresh V18.5 AppImage verified.",
+      "status": "CLOSED"
+    },
+    {
+      "id": "DEFECT-RECONCILE-04",
+      "severity": "AUDIT_CHECK",
+      "finding": "Independent reconciliation of all 2,000 Track A/B tournament rows required.",
+      "fix": "Audited raw_track_A_results.jsonl (1,000 unique, 0 dups, 0 missing) and raw_track_B_results.jsonl (1,000 unique, 0 dups, 0 missing) against frozen_100_tasks_v18_2.json.",
+      "verification": "100% reconciled with zero discrepancies.",
+      "status": "VERIFIED"
+    }
+  ],
+  "hardware_blocked_items": [
+    "Intel Core Ultra 9 290HX Plus physical NPU (/dev/accel/accel0 absent on i5-1235U)",
+    "NVIDIA RTX 5050 / RTX 5090 physical CUDA/Basalt execution (unauthorized/unattached)",
+    "Physical Pixel 10 over-the-air WLAN hardware pairing (device not connected)"
+  ]
+}

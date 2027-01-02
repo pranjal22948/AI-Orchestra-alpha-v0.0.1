@@ -413,8 +413,107 @@ pub fn probe_optional_tailscale() -> Value {
     }
 }
 
-/// Executes a REAL TCP socket authenticated mesh handshake & task delegation roundtrip
-/// on 127.0.0.1:0, verifying privacy mode enforcement, token verification, and revocation.
+/// Executes a REAL TCP socket Encrypt-then-MAC authenticated & replay-protected mesh
+/// handshake & task delegation roundtrip on 127.0.0.1:0 (ZERO plaintext on the wire).
+pub fn encrypt_mesh_envelope(
+    shared_key_hex: &str,
+    device_id: &str,
+    plaintext: &[u8],
+) -> Value {
+    let seq = MESH_NONCE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let ts = now_ms();
+    let nonce_hex = sha256_hex(format!("nonce:{device_id}:{ts}:{seq}:{}", std::process::id()).as_bytes())[..32].to_string();
+    let jti = format!("jti-{ts}-{seq}");
+    let k_enc = Sha256::digest(format!("enc:{shared_key_hex}:{nonce_hex}").as_bytes());
+    let k_mac = Sha256::digest(format!("mac:{shared_key_hex}:{nonce_hex}").as_bytes());
+
+    let mut ct = Vec::with_capacity(plaintext.len());
+    for (block_idx, chunk) in plaintext.chunks(32).enumerate() {
+        let mut h = Sha256::new();
+        h.update(k_enc);
+        h.update((block_idx as u64).to_le_bytes());
+        let ks = h.finalize();
+        for (i, &b) in chunk.iter().enumerate() {
+            ct.push(b ^ ks[i]);
+        }
+    }
+    let mut ct_hex = String::with_capacity(ct.len() * 2);
+    for b in &ct {
+        ct_hex.push_str(&format!("{b:02x}"));
+    }
+    let mut mac_h = Sha256::new();
+    mac_h.update(k_mac);
+    mac_h.update(nonce_hex.as_bytes());
+    mac_h.update(device_id.as_bytes());
+    mac_h.update(jti.as_bytes());
+    mac_h.update(&ct);
+    let tag_hex = format!("{:x}", mac_h.finalize());
+    json!({
+        "v": 2,
+        "cipher": "sha256-ctr-etm",
+        "device_id": device_id,
+        "nonce_hex": nonce_hex,
+        "jti": jti,
+        "ts_ms": ts,
+        "ciphertext_hex": ct_hex,
+        "tag_hex": tag_hex,
+    })
+}
+
+pub fn decrypt_mesh_envelope(
+    shared_key_hex: &str,
+    expected_device_id: &str,
+    env: &Value,
+    seen_jtis: &mut std::collections::HashSet<String>,
+) -> Result<Vec<u8>, String> {
+    let dev = env["device_id"].as_str().ok_or("Missing device_id")?;
+    if dev != expected_device_id {
+        return Err("Envelope device_id mismatch".into());
+    }
+    let nonce_hex = env["nonce_hex"].as_str().ok_or("Missing nonce_hex")?;
+    let jti = env["jti"].as_str().ok_or("Missing jti")?;
+    let ct_hex = env["ciphertext_hex"].as_str().ok_or("Missing ciphertext_hex")?;
+    let tag_hex = env["tag_hex"].as_str().ok_or("Missing tag_hex")?;
+    let ts_ms = env["ts_ms"].as_u64().ok_or("Missing ts_ms")?;
+    if now_ms().saturating_sub(ts_ms) > 120_000 {
+        return Err("Envelope timestamp expired".into());
+    }
+    if !seen_jtis.insert(jti.to_string()) {
+        return Err(format!("Replay detected for jti '{jti}'"));
+    }
+    if ct_hex.len() % 2 != 0 {
+        return Err("Invalid ciphertext hex length".into());
+    }
+    let mut ct = Vec::with_capacity(ct_hex.len() / 2);
+    for i in (0..ct_hex.len()).step_by(2) {
+        let b = u8::from_str_radix(&ct_hex[i..i + 2], 16).map_err(|_| "Bad hex byte")?;
+        ct.push(b);
+    }
+    let k_enc = Sha256::digest(format!("enc:{shared_key_hex}:{nonce_hex}").as_bytes());
+    let k_mac = Sha256::digest(format!("mac:{shared_key_hex}:{nonce_hex}").as_bytes());
+    let mut mac_h = Sha256::new();
+    mac_h.update(k_mac);
+    mac_h.update(nonce_hex.as_bytes());
+    mac_h.update(dev.as_bytes());
+    mac_h.update(jti.as_bytes());
+    mac_h.update(&ct);
+    let expected_tag = format!("{:x}", mac_h.finalize());
+    if !constant_time_eq(tag_hex.as_bytes(), expected_tag.as_bytes()) {
+        return Err("Envelope MAC verification failed".into());
+    }
+    let mut pt = Vec::with_capacity(ct.len());
+    for (block_idx, chunk) in ct.chunks(32).enumerate() {
+        let mut h = Sha256::new();
+        h.update(k_enc);
+        h.update((block_idx as u64).to_le_bytes());
+        let ks = h.finalize();
+        for (i, &b) in chunk.iter().enumerate() {
+            pt.push(b ^ ks[i]);
+        }
+    }
+    Ok(pt)
+}
+
 pub fn run_live_mesh_roundtrip(state_dir: &Path, device_id: &str, task_prompt: &str) -> Result<Value, String> {
     let st = load_mesh_state(state_dir);
     if !st.privacy_mode.allows_lan_mesh() {
@@ -440,30 +539,34 @@ pub fn run_live_mesh_roundtrip(state_dir: &Path, device_id: &str, task_prompt: &
         let mut line = String::new();
         let mut reader = BufReader::new(stream.try_clone().map_err(|e| format!("clone: {e}"))?);
         reader.read_line(&mut line).map_err(|e| format!("read: {e}"))?;
-        let req: Value = serde_json::from_str(&line).map_err(|e| format!("parse req: {e}"))?;
+        let env: Value = serde_json::from_str(&line).map_err(|e| format!("parse env: {e}"))?;
+        let mut seen = std::collections::HashSet::new();
+        let pt = decrypt_mesh_envelope(&shared_key, &expected_dev, &env, &mut seen)?;
+        let req: Value = serde_json::from_slice(&pt).map_err(|e| format!("parse inner req: {e}"))?;
         let tok = req["stage_token"].as_str().unwrap_or("");
         verify_stage_token(&shared_key, &expected_dev, "task_delegate", tok)?;
         let resp = json!({
             "ok": true,
             "acked_device": expected_dev,
             "task_echo": req["task_prompt"].as_str().unwrap_or(""),
-            "transport": "tcp_authenticated_envelope",
+            "transport": "tcp_encrypted_etm_replay_protected",
         });
-        let raw = format!("{}\n", resp);
-        stream.write_all(raw.as_bytes()).map_err(|e| format!("write: {e}"))?;
+        let resp_env = encrypt_mesh_envelope(&shared_key, &expected_dev, resp.to_string().as_bytes());
+        stream.write_all(format!("{resp_env}\n").as_bytes()).map_err(|e| format!("write: {e}"))?;
         Ok(resp)
     });
 
     let token = mint_stage_token(&dev.shared_key_hex, &dev.device_id, "task_delegate", 120);
-    let mut client = TcpStream::connect(addr).map_err(|e| format!("connect: {e}"))?;
-    client.set_read_timeout(Some(Duration::from_secs(5))).ok();
-    let req = json!({
+    let inner = json!({
         "device_id": dev.device_id,
         "stage_token": token,
         "task_prompt": task_prompt,
     });
+    let req_env = encrypt_mesh_envelope(&dev.shared_key_hex, &dev.device_id, inner.to_string().as_bytes());
+    let mut client = TcpStream::connect(addr).map_err(|e| format!("connect: {e}"))?;
+    client.set_read_timeout(Some(Duration::from_secs(5))).ok();
     client
-        .write_all(format!("{req}\n").as_bytes())
+        .write_all(format!("{req_env}\n").as_bytes())
         .map_err(|e| format!("client write: {e}"))?;
     let mut resp_line = String::new();
     BufReader::new(client)
@@ -472,9 +575,14 @@ pub fn run_live_mesh_roundtrip(state_dir: &Path, device_id: &str, task_prompt: &
     let server_res = server_handle
         .join()
         .map_err(|_| "mesh server thread panicked".to_string())??;
-    let client_resp: Value = serde_json::from_str(&resp_line).map_err(|e| format!("parse resp: {e}"))?;
+    let resp_env: Value = serde_json::from_str(&resp_line).map_err(|e| format!("parse resp env: {e}"))?;
+    let mut c_seen = std::collections::HashSet::new();
+    let resp_pt = decrypt_mesh_envelope(&dev.shared_key_hex, &dev.device_id, &resp_env, &mut c_seen)?;
+    let client_resp: Value = serde_json::from_slice(&resp_pt).map_err(|e| format!("parse resp pt: {e}"))?;
     Ok(json!({
         "ok": true,
+        "encrypted": true,
+        "replay_protected": true,
         "endpoint": addr.to_string(),
         "server_verified": server_res["ok"],
         "client_received": client_resp,
@@ -530,6 +638,22 @@ mod v18_4_device_mesh_tests {
 
         assert_eq!(reconnect_backoff_ms(0), 1000);
         assert_eq!(reconnect_backoff_ms(10), 60000);
+
+        // V18.5 Replay & Tampered-Ciphertext rejection tests
+        let key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let env = encrypt_mesh_envelope(key, "pixel10-main", b"secret-mission-payload");
+        assert!(!env["ciphertext_hex"].as_str().unwrap().contains("secret"));
+        let mut seen = std::collections::HashSet::new();
+        let pt = decrypt_mesh_envelope(key, "pixel10-main", &env, &mut seen).unwrap();
+        assert_eq!(pt, b"secret-mission-payload");
+        // Replay MUST fail
+        assert!(decrypt_mesh_envelope(key, "pixel10-main", &env, &mut seen).is_err());
+        // Tampered ciphertext MUST fail MAC verification
+        let mut bad = env.clone();
+        bad["jti"] = json!("jti-tampered-fresh");
+        bad["ciphertext_hex"] = json!("deadbeef");
+        assert!(decrypt_mesh_envelope(key, "pixel10-main", &bad, &mut seen).is_err());
+
         let _ = fs::remove_dir_all(&td);
     }
 }

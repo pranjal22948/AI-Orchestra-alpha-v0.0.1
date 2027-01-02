@@ -1,0 +1,281 @@
+{
+  "version": "V18.5",
+  "generated_at": "2027-01-02T09:42:32Z",
+  "host": "Intel Core i5-1235U (10C/12T, 15 GiB RAM, local Ollama CPU)",
+  "provenance": {
+    "orchestra": "v18.5-audit-hardening (Apache-2.0, Rust + Tauri 2 + Svelte 5 + Kotlin + SQLite WAL/FTS5/vec)",
+    "infinibot_os": "github.com/MrYungCEO/infinibot-os @ a54e00b5 (Apache-2.0 open-core, Node.js/TS + Electron, 75 prod deps)",
+    "hermes_agent": "github.com/NousResearch/hermes-agent @ 355036fd (MIT, Python)",
+    "binny": "github.com/openbin-ai/binny @ 7c9fd7c3 (AGPL-3.0 \u2014 STRICTLY BENCHMARK-ONLY, ZERO CODE COPIED; Go + Ghidra RE harness)"
+  },
+  "results": [
+    {
+      "system": "AI Orchestra V18.5 (Adaptive Router + Level-6 Verifier)",
+      "passed": 6,
+      "total": 8,
+      "accuracy_pct": 75.0,
+      "avg_wall_ms": 5930.2,
+      "avg_prompt_tokens": 86.5,
+      "avg_eval_tokens": 61.9,
+      "rows": [
+        {
+          "id": "cb01",
+          "passed": true,
+          "wall_ms": 3691.7,
+          "prompt_tokens": 45,
+          "eval_tokens": 5
+        },
+        {
+          "id": "cb02",
+          "passed": false,
+          "wall_ms": 1149.1,
+          "prompt_tokens": 52,
+          "eval_tokens": 4
+        },
+        {
+          "id": "cb03",
+          "passed": true,
+          "wall_ms": 2233.5,
+          "prompt_tokens": 46,
+          "eval_tokens": 19
+        },
+        {
+          "id": "cb04",
+          "passed": true,
+          "wall_ms": 2607.4,
+          "prompt_tokens": 52,
+          "eval_tokens": 24
+        },
+        {
+          "id": "cb05",
+          "passed": true,
+          "wall_ms": 6374.6,
+          "prompt_tokens": 144,
+          "eval_tokens": 50
+        },
+        {
+          "id": "cb06",
+          "passed": true,
+          "wall_ms": 18409.2,
+          "prompt_tokens": 246,
+          "eval_tokens": 241
+        },
+        {
+          "id": "cb07",
+          "passed": true,
+          "wall_ms": 2421.1,
+          "prompt_tokens": 51,
+          "eval_tokens": 24
+        },
+        {
+          "id": "cb08",
+          "passed": false,
+          "wall_ms": 10555.3,
+          "prompt_tokens": 56,
+          "eval_tokens": 128
+        }
+      ]
+    },
+    {
+      "system": "InfiniBot OS Pattern (Single-Gateway 1.5B)",
+      "passed": 6,
+      "total": 8,
+      "accuracy_pct": 75.0,
+      "avg_wall_ms": 2485.3,
+      "avg_prompt_tokens": 58.1,
+      "avg_eval_tokens": 56.2,
+      "rows": [
+        {
+          "id": "cb01",
+          "passed": true,
+          "wall_ms": 521.2,
+          "prompt_tokens": 52,
+          "eval_tokens": 5
+        },
+        {
+          "id": "cb02",
+          "passed": false,
+          "wall_ms": 469.1,
+          "prompt_tokens": 59,
+          "eval_tokens": 4
+        },
+        {
+          "id": "cb03",
+          "passed": true,
+          "wall_ms": 823.9,
+          "prompt_tokens": 53,
+          "eval_tokens": 15
+        },
+        {
+          "id": "cb04",
+          "passed": true,
+          "wall_ms": 1070.6,
+          "prompt_tokens": 59,
+          "eval_tokens": 20
+        },
+        {
+          "id": "cb05",
+          "passed": true,
+          "wall_ms": 2900.5,
+          "prompt_tokens": 61,
+          "eval_tokens": 66
+        },
+        {
+          "id": "cb06",
+          "passed": true,
+          "wall_ms": 6431.5,
+          "prompt_tokens": 60,
+          "eval_tokens": 160
+        },
+        {
+          "id": "cb07",
+          "passed": true,
+          "wall_ms": 1042.9,
+          "prompt_tokens": 58,
+          "eval_tokens": 20
+        },
+        {
+          "id": "cb08",
+          "passed": false,
+          "wall_ms": 6622.9,
+          "prompt_tokens": 63,
+          "eval_tokens": 160
+        }
+      ]
+    },
+    {
+      "system": "Hermes Agent Pattern (Cumulative-Skill 1.5B)",
+      "passed": 6,
+      "total": 8,
+      "accuracy_pct": 75.0,
+      "avg_wall_ms": 1394.9,
+      "avg_prompt_tokens": 60.1,
+      "avg_eval_tokens": 27.2,
+      "rows": [
+        {
+          "id": "cb01",
+          "passed": true,
+          "wall_ms": 561.7,
+          "prompt_tokens": 54,
+          "eval_tokens": 5
+        },
+        {
+          "id": "cb02",
+          "passed": false,
+          "wall_ms": 443.5,
+          "prompt_tokens": 61,
+          "eval_tokens": 3
+        },
+        {
+          "id": "cb03",
+          "passed": true,
+          "wall_ms": 858.2,
+          "prompt_tokens": 55,
+          "eval_tokens": 15
+        },
+        {
+          "id": "cb04",
+          "passed": true,
+          "wall_ms": 1085.2,
+          "prompt_tokens": 61,
+          "eval_tokens": 20
+        },
+        {
+          "id": "cb05",
+          "passed": true,
+          "wall_ms": 1360.4,
+          "prompt_tokens": 63,
+          "eval_tokens": 25
+        },
+        {
+          "id": "cb06",
+          "passed": true,
+          "wall_ms": 5209.7,
+          "prompt_tokens": 62,
+          "eval_tokens": 127
+        },
+        {
+          "id": "cb07",
+          "passed": true,
+          "wall_ms": 1164.3,
+          "prompt_tokens": 60,
+          "eval_tokens": 20
+        },
+        {
+          "id": "cb08",
+          "passed": false,
+          "wall_ms": 476.3,
+          "prompt_tokens": 65,
+          "eval_tokens": 3
+        }
+      ]
+    },
+    {
+      "system": "BINNY Pattern (RE Triage Harness 1.5B, AGPL-3.0)",
+      "passed": 6,
+      "total": 8,
+      "accuracy_pct": 75.0,
+      "avg_wall_ms": 1556.9,
+      "avg_prompt_tokens": 62.1,
+      "avg_eval_tokens": 31.4,
+      "rows": [
+        {
+          "id": "cb01",
+          "passed": true,
+          "wall_ms": 612.7,
+          "prompt_tokens": 56,
+          "eval_tokens": 5
+        },
+        {
+          "id": "cb02",
+          "passed": false,
+          "wall_ms": 439.6,
+          "prompt_tokens": 63,
+          "eval_tokens": 3
+        },
+        {
+          "id": "cb03",
+          "passed": true,
+          "wall_ms": 854.5,
+          "prompt_tokens": 57,
+          "eval_tokens": 15
+        },
+        {
+          "id": "cb04",
+          "passed": true,
+          "wall_ms": 1085.1,
+          "prompt_tokens": 63,
+          "eval_tokens": 20
+        },
+        {
+          "id": "cb05",
+          "passed": true,
+          "wall_ms": 1323.2,
+          "prompt_tokens": 65,
+          "eval_tokens": 25
+        },
+        {
+          "id": "cb06",
+          "passed": true,
+          "wall_ms": 6626.5,
+          "prompt_tokens": 64,
+          "eval_tokens": 160
+        },
+        {
+          "id": "cb07",
+          "passed": true,
+          "wall_ms": 1052.6,
+          "prompt_tokens": 62,
+          "eval_tokens": 20
+        },
+        {
+          "id": "cb08",
+          "passed": false,
+          "wall_ms": 461.0,
+          "prompt_tokens": 67,
+          "eval_tokens": 3
+        }
+      ]
+    }
+  ]
+}

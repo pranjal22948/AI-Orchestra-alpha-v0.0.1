@@ -391,4 +391,47 @@ mod v18_4_heterogeneous_tests {
             assert_eq!(b["allowed_now"], false, "STRICT_OFFLINE must block external cloud CLIs");
         }
     }
+
+    #[test]
+    fn v18_5_real_pcore_and_ecore_os_affinity_enforced_and_verified() {
+        let p_res = execute_with_verified_cpu_affinity("cpu_p_cores").unwrap();
+        assert_eq!(p_res["enforced"], true);
+        if let Some(mask) = read_trimmed("/sys/devices/cpu_core/cpus") {
+            assert_eq!(p_res["observed_cpus_allowed_list"].as_str().unwrap(), mask);
+        }
+        let e_res = execute_with_verified_cpu_affinity("cpu_e_cores").unwrap();
+        assert_eq!(e_res["enforced"], true);
+        if let Some(mask) = read_trimmed("/sys/devices/cpu_atom/cpus") {
+            assert_eq!(e_res["observed_cpus_allowed_list"].as_str().unwrap(), mask);
+        }
+    }
+}
+
+/// V18.5: Actually enforces Linux OS CPU affinity (`taskset -c <mask>`) on a spawned worker
+/// and reads back `/proc/self/status` `Cpus_allowed_list` from inside the worker to prove
+/// real P-core (`0-3`) / E-core (`4-11`) placement rather than recommendations alone.
+pub fn execute_with_verified_cpu_affinity(accelerator_id: &str) -> Result<Value, String> {
+    let mask = match accelerator_id {
+        "cpu_p_cores" => read_trimmed("/sys/devices/cpu_core/cpus").unwrap_or_else(|| "0".into()),
+        "cpu_e_cores" => read_trimmed("/sys/devices/cpu_atom/cpus").unwrap_or_else(|| "0".into()),
+        other => return Err(format!("CPU affinity only applies to cpu_p_cores/cpu_e_cores, got '{other}'")),
+    };
+    let out = Command::new("taskset")
+        .args(["-c", &mask, "grep", "^Cpus_allowed_list:", "/proc/self/status"])
+        .output()
+        .map_err(|e| format!("taskset failed: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("taskset exited with {}", out.status));
+    }
+    let line = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let observed = line
+        .split_once(':')
+        .map(|(_, v)| v.trim().to_string())
+        .unwrap_or_default();
+    Ok(json!({
+        "accelerator_id": accelerator_id,
+        "requested_mask": mask,
+        "observed_cpus_allowed_list": observed,
+        "enforced": observed == mask,
+    }))
 }

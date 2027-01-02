@@ -8,9 +8,27 @@
 
   type PrivacyMode = 'STRICT_OFFLINE' | 'LOCAL_MESH' | 'PERSONAL_CLOUD' | 'DISTRIBUTED_OMEGA' | 'STANDALONE';
 
+  const STORAGE_KEY_MODE = 'orchestra_v185_privacy_mode';
+  const STORAGE_KEY_VIEW = 'orchestra_v185_graph_view';
+  function loadStored<T extends string>(key: string, fallback: T): T {
+    try {
+      const v = typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+      return (v as T) || fallback;
+    } catch {
+      return fallback;
+    }
+  }
+  function saveStored(key: string, value: string) {
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem(key, value);
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
   let workspace = $state(addTab(emptyWorkspace(), 'session-main').state);
-  let activeView = $state<GraphViewId>('live_mission_topology');
-  let privacyMode = $state<PrivacyMode>('STRICT_OFFLINE');
+  let activeView = $state<GraphViewId>(loadStored<GraphViewId>(STORAGE_KEY_VIEW, 'live_mission_topology'));
+  let privacyMode = $state<PrivacyMode>(loadStored<PrivacyMode>(STORAGE_KEY_MODE, 'STRICT_OFFLINE'));
   let pairingCode = $state<string | null>(null);
   let statusMsg = $state('Ready — STRICT_OFFLINE active (zero LAN/remote traffic)');
 
@@ -75,12 +93,18 @@
 
   function switchMode(mode: PrivacyMode) {
     privacyMode = mode;
+    saveStored(STORAGE_KEY_MODE, mode);
     if (mode === 'STRICT_OFFLINE' || mode === 'STANDALONE') {
       pairingCode = null;
       statusMsg = `${mode} active — all wireless mesh traffic blocked`;
     } else {
       statusMsg = `${mode} authorized — wireless LAN pairing enabled`;
     }
+  }
+
+  function selectView(v: GraphViewId) {
+    activeView = v;
+    saveStored(STORAGE_KEY_VIEW, v);
   }
 
   function generatePairingCode() {
@@ -122,7 +146,7 @@
         <button
           type="button"
           class="px-2.5 py-1 text-xs rounded-lg border {activeView === v ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--text)]' : 'border-[var(--border)] text-[var(--muted)]'}"
-          onclick={() => (activeView = v)}
+          onclick={() => selectView(v)}
         >
           {v}
         </button>

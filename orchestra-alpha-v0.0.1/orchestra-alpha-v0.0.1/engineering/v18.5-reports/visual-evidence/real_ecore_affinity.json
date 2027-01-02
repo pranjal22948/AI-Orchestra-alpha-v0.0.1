@@ -1,0 +1,6 @@
+{
+  "accelerator_id": "cpu_e_cores",
+  "requested_mask": "4-11",
+  "observed_cpus_allowed_list": "4-11",
+  "enforced": true
+}
