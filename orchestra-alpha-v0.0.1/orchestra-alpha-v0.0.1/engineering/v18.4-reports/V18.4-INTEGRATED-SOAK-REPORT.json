@@ -1,0 +1,41 @@
+{
+  "version": "V18.4",
+  "started_at": "2027-01-02T08:11:48Z",
+  "finished_at": "2027-01-02T09:12:13Z",
+  "target_duration_s": 3600,
+  "actual_duration_s": 3624.8,
+  "cycles": 88,
+  "failed_cycles": 0,
+  "subsystems": {
+    "opic": {
+      "runs": 88,
+      "passed": 88
+    },
+    "ohic": {
+      "runs": 88,
+      "passed": 88
+    },
+    "mcp": {
+      "runs": 88,
+      "passed": 88
+    },
+    "mesh": {
+      "runs": 88,
+      "passed": 88
+    },
+    "hetero": {
+      "runs": 88,
+      "passed": 88
+    },
+    "voice": {
+      "runs": 9,
+      "passed": 9
+    }
+  },
+  "avail_ram_mib": {
+    "min": 7054,
+    "max": 9279,
+    "floor_4096_preserved": true
+  },
+  "passed": true
+}

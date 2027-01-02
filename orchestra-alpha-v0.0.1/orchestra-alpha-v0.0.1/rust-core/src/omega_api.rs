@@ -1226,6 +1226,107 @@ pub fn dispatch_omega_cli(args: &[String]) -> Result<Value, String> {
             let sink = args.get(3).map(|s| s.as_str());
             jarvis_voice_turn(&state_dir, input_wav, model, sink)
         }
+        // V18.4 Heterogeneous Intelligence Scheduler, NPU Discovery, Adaptive Routing & CLIs
+        "hetero-discover" => {
+            let accels = crate::heterogeneous::discover_local_accelerators();
+            Ok(json!({ "accelerators": accels }))
+        }
+        "hetero-schedule" => {
+            let workload = args.get(1).map(|s| s.as_str()).unwrap_or("opic_compile");
+            let accels = crate::heterogeneous::discover_local_accelerators();
+            Ok(crate::heterogeneous::schedule_heterogeneous_workload(workload, &accels))
+        }
+        "adaptive-route" => {
+            let prompt = args.get(1).ok_or("usage: omega adaptive-route <prompt> [strict_offline]")?;
+            let offline = args.get(2).map(|s| s != "false").unwrap_or(true);
+            Ok(crate::heterogeneous::select_adaptive_strategy(prompt, offline, None))
+        }
+        "coding-clis" => {
+            let offline = args.get(1).map(|s| s != "false").unwrap_or(true);
+            Ok(crate::heterogeneous::discover_external_coding_clis(offline))
+        }
+        // V18.4 Native Wireless Device Mesh & Network Privacy Modes
+        "mesh-status" => {
+            let st = crate::device_mesh::load_mesh_state(&state_dir);
+            let ts = crate::device_mesh::probe_optional_tailscale();
+            Ok(json!({
+                "host_device_id": st.host_device_id,
+                "privacy_mode": st.privacy_mode,
+                "allows_lan_mesh": st.privacy_mode.allows_lan_mesh(),
+                "allows_remote_cloud": st.privacy_mode.allows_remote_cloud(),
+                "trusted_devices": st.devices.iter().map(|d| json!({
+                    "device_id": d.device_id,
+                    "device_name": d.device_name,
+                    "platform": d.platform,
+                    "capabilities": d.capabilities,
+                    "scopes": d.scopes,
+                    "last_seen_ms": d.last_seen_ms,
+                    "revoked": d.revoked,
+                })).collect::<Vec<_>>(),
+                "optional_tailscale": ts,
+            }))
+        }
+        "mesh-privacy-mode" => {
+            let mode_s = args.get(1).ok_or("usage: omega mesh-privacy-mode <mode> <authorized>")?;
+            let authorized = args.get(2).map(|s| s == "true").unwrap_or(false);
+            let mode = crate::device_mesh::NetworkPrivacyMode::from_str_checked(mode_s)?;
+            crate::device_mesh::set_privacy_mode(&state_dir, mode, authorized)
+        }
+        "mesh-pair-create" => {
+            let label = args.get(1).map(|s| s.as_str()).unwrap_or("Pixel 10");
+            crate::device_mesh::create_pairing_invite(&state_dir, label, vec![], 600_000)
+        }
+        "mesh-pair-redeem" => {
+            let code = args.get(1).ok_or("usage: omega mesh-pair-redeem <code> <ip> <device_id> <device_name> <platform>")?;
+            let ip = args.get(2).map(|s| s.as_str()).unwrap_or("127.0.0.1");
+            let dev_id = args.get(3).map(|s| s.as_str()).unwrap_or("pixel10-main");
+            let dev_name = args.get(4).map(|s| s.as_str()).unwrap_or("Google Pixel 10");
+            let platform = args.get(5).map(|s| s.as_str()).unwrap_or("android");
+            crate::device_mesh::redeem_pairing_invite(
+                &state_dir,
+                code,
+                ip,
+                dev_id,
+                dev_name,
+                platform,
+                vec!["gemini_nano".into(), "llama_cpp_arm64".into(), "jarvis".into()],
+            )
+        }
+        "mesh-revoke" => {
+            let dev_id = args.get(1).ok_or("usage: omega mesh-revoke <device_id>")?;
+            crate::device_mesh::revoke_trusted_device(&state_dir, dev_id)
+        }
+        "mesh-roundtrip" => {
+            let dev_id = args.get(1).ok_or("usage: omega mesh-roundtrip <device_id> <task_prompt>")?;
+            let task = args.get(2).map(|s| s.as_str()).unwrap_or("health_ping");
+            crate::device_mesh::run_live_mesh_roundtrip(&state_dir, dev_id, task)
+        }
+        // V18.3/V18.4 Live Context Folding endpoint
+        "context-fold" => {
+            let budget: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(256);
+            let raw = args.get(2).ok_or("usage: omega context-fold <budget_tokens> <json_turns>")?;
+            let items: Vec<Value> = serde_json::from_str(raw).map_err(|e| format!("invalid json_turns: {e}"))?;
+            let turns: Vec<crate::context::ConversationTurn> = items
+                .iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    let tier = match v["tier"].as_str().unwrap_or("untrusted") {
+                        "trusted" | "trusted-instruction" => crate::context::TrustTier::TrustedInstruction,
+                        "verified" | "verified-fact" => crate::context::TrustTier::VerifiedFact,
+                        "retrieved" => crate::context::TrustTier::RetrievedEvidence,
+                        _ => crate::context::TrustTier::UntrustedOutput,
+                    };
+                    crate::context::ConversationTurn {
+                        turn_index: i,
+                        role: v["role"].as_str().unwrap_or("user").to_string(),
+                        tier,
+                        content: v["content"].as_str().unwrap_or("").to_string(),
+                        verified_evidence: v["verified_evidence"].as_bool().unwrap_or(false),
+                    }
+                })
+                .collect();
+            Ok(crate::context::build_context_aware_handoff("Folded session", &turns, budget))
+        }
         other => Err(format!("Unknown omega subcommand '{other}'")),
     }
 }

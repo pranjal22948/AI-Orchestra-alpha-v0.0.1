@@ -95,6 +95,163 @@ def capture_microphone_wav(out_path: Path, duration_sec: float) -> str:
     raise RuntimeError("Neither pw-record nor arecord is available for microphone capture")
 
 
+# ============================================================================
+# V18.4 Phase 3 — InfiniBot & RoboVoice Adapted Offline Voice Hygiene
+# Upstream attributions:
+# - Silence trimming, repeat-loop collapse, hallucination strip, vocabulary fix,
+#   and fast-path routing adapted from InfiniBot OS (Apache-2.0, commit a54e00b5,
+#   src/shared/stt/{silence-trim,transcript-guard,vocabulary}.ts & voice-fast-path.ts).
+# - TTS error classification & wake-word state machine adapted from RoboVoice OS
+#   (Apache-2.0, commit e008d238, src/robovoice/tts/failover.py & wake_word_gated.py).
+# ============================================================================
+import math
+import re as _re
+
+_V184_TOOL_SIGNAL_RE = _re.compile(
+    r"\b(open|launch|run|build|compile|deploy|create|edit|delete|fix|search|find|check|show|list|read|summarize|download|save|schedule|project|file|files|repo|code|dashboard|note|status|screenshot|vault|database|server|my|our)\b",
+    _re.IGNORECASE,
+)
+_V184_HALLUCINATIONS = (
+    "thank you for watching",
+    "thanks for watching",
+    "please like and subscribe",
+    "subtitles by",
+)
+_V184_VOCAB_FIXES = (
+    (_re.compile(r"\borchestras\b", _re.IGNORECASE), "Orchestra"),
+    (_re.compile(r"\bjar vis\b", _re.IGNORECASE), "JARVIS"),
+    (_re.compile(r"\bsql light\b", _re.IGNORECASE), "SQLite"),
+    (_re.compile(r"\bcoco row\b", _re.IGNORECASE), "Kokoro"),
+)
+
+
+def _v18_4_trim_silence(samples: list[float], rate: int, frame_ms: int = 20) -> tuple[list[float], dict]:
+    if not samples or rate <= 0:
+        return samples, {"changed": False, "near_silent": True}
+    flen = max(1, int(rate * frame_ms / 1000))
+    n_frames = (len(samples) + flen - 1) // flen
+    dbs: list[float] = []
+    for f in range(n_frames):
+        seg = samples[f * flen : min(len(samples), (f + 1) * flen)]
+        rms = math.sqrt(sum(x * x for x in seg) / max(1, len(seg)))
+        dbs.append(20.0 * math.log10(rms + 1e-9))
+    sorted_db = sorted(dbs)
+    floor_db = sorted_db[max(0, int(0.1 * (len(sorted_db) - 1)))]
+    peak_db = max(dbs)
+    if peak_db < -58.0:
+        return samples, {"changed": False, "near_silent": True, "peak_db": round(peak_db, 1)}
+    if peak_db - floor_db < 10.0:
+        return samples, {"changed": False, "near_silent": False, "peak_db": round(peak_db, 1)}
+    thresh = min(floor_db + max(8.0, 0.3 * (peak_db - floor_db)), peak_db - 8.0)
+    voiced = [i for i, v in enumerate(dbs) if v > thresh]
+    if not voiced:
+        return samples, {"changed": False, "near_silent": True, "peak_db": round(peak_db, 1)}
+    pad_frames = max(1, int(250 / frame_ms))
+    s_idx = max(0, (voiced[0] - pad_frames) * flen)
+    e_idx = min(len(samples), (voiced[-1] + 1 + pad_frames) * flen)
+    trimmed = samples[s_idx:e_idx]
+    if len(trimmed) < int(0.2 * rate):
+        return samples, {"changed": False, "near_silent": False, "peak_db": round(peak_db, 1)}
+    return trimmed, {
+        "changed": len(trimmed) < len(samples),
+        "near_silent": False,
+        "in_sec": round(len(samples) / rate, 2),
+        "out_sec": round(len(trimmed) / rate, 2),
+    }
+
+
+def _v18_4_guard_transcript(text: str, near_silent: bool = False) -> tuple[str, dict]:
+    orig = text.strip()
+    t = _re.sub(r"\[[^\]]{0,60}\]", " ", orig)
+    t = _re.sub(r"([^\s\d]{1,3}?)\1{7,}", " ", t)
+    # Collapse immediate n-gram repetition loops
+    words = t.split()
+    out_words: list[str] = []
+    loops = 0
+    i = 0
+    while i < len(words):
+        collapsed = False
+        for n in range(1, min(12, (len(words) - i) // 2 + 1)):
+            unit = [w.lower() for w in words[i : i + n]]
+            k = 1
+            while i + (k + 1) * n <= len(words) and [w.lower() for w in words[i + k * n : i + (k + 1) * n]] == unit:
+                k += 1
+            if (n >= 3 and k >= 3) or (n >= 8 and k >= 2):
+                out_words.extend(words[i : i + n])
+                i += k * n
+                loops += 1
+                collapsed = True
+                break
+        if not collapsed:
+            out_words.append(words[i])
+            i += 1
+    t = " ".join(out_words).strip()
+    low = t.lower()
+    dropped_hallucination = False
+    for h in _V184_HALLUCINATIONS:
+        if low.endswith(h) or low == h:
+            t = t[: max(0, len(t) - len(h))].strip()
+            dropped_hallucination = True
+    if near_silent and t.lower().strip(".!? ") in ("thank you", "you", "thanks"):
+        t = ""
+        dropped_hallucination = True
+    vocab_fixes = 0
+    for pat, repl in _V184_VOCAB_FIXES:
+        t2, cnt = pat.subn(repl, t)
+        if cnt:
+            t = t2
+            vocab_fixes += cnt
+    return t.strip(), {"loops_collapsed": loops, "dropped_hallucination": dropped_hallucination, "vocab_fixes": vocab_fixes}
+
+
+def _v18_4_voice_needs_tools(message: str) -> bool:
+    m = (message or "").strip()
+    if not m:
+        return True
+    if _V184_TOOL_SIGNAL_RE.search(m):
+        return True
+    return len(m.split()) > 18
+
+
+def classify_tts_error(exc: BaseException) -> str:
+    msg = f"{type(exc).__name__} {exc}".lower()
+    if "unsupported_language" in msg or "does not support language" in msg:
+        return "unsupported_language"
+    if "quota" in msg or "402" in msg or "credit" in msg:
+        return "quota"
+    if "401" in msg or "403" in msg or "unauthorized" in msg:
+        return "auth"
+    if "429" in msg or "rate limit" in msg:
+        return "rate_limit"
+    if "no audio" in msg:
+        return "no_audio"
+    return "transient"
+
+
+class WakeWordStateMachine:
+    """RoboVoice-adapted LISTENING <-> ACTIVE state machine with busy-timer pause."""
+
+    def __init__(self, silence_timeout_s: float = 4.0) -> None:
+        self.state = "listening"
+        self.silence_timeout_s = silence_timeout_s
+        self.agent_busy = False
+        self.last_activity = time.monotonic()
+
+    def on_wake_detected(self) -> None:
+        self.state = "active"
+        self.last_activity = time.monotonic()
+
+    def set_agent_busy(self, busy: bool) -> None:
+        self.agent_busy = busy
+        self.last_activity = time.monotonic()
+
+    def tick(self, now: float | None = None) -> str:
+        t = time.monotonic() if now is None else now
+        if self.state == "active" and not self.agent_busy and (t - self.last_activity) >= self.silence_timeout_s:
+            self.state = "listening"
+        return self.state
+
+
 def _g2p_fallback_ipa(word: str, valid_tokens: set[str]) -> str:
     w = "".join(c for c in word.lower() if c.isalpha())
     if not w:
@@ -243,6 +400,7 @@ class JarvisVoiceEngine:
         t_start = time.perf_counter()
 
         samples, sr = read_wav_f32_mono_16k(wav_in)
+        samples, trim_meta = _v18_4_trim_silence(samples, sr)
 
         # 1. VAD
         t_vad = time.perf_counter()
@@ -263,12 +421,14 @@ class JarvisVoiceEngine:
         vad_ms = (time.perf_counter() - t_vad) * 1000.0
         asr_input = speech_segments if speech_segments else samples
 
-        # 2. Warm Moonshine ASR
+        # 2. Warm Moonshine ASR + V18.4 InfiniBot-adapted transcript guard & fast-path classifier
         t_asr = time.perf_counter()
         stream = self.recognizer.create_stream()
         stream.accept_waveform(sr, asr_input)
         self.recognizer.decode_stream(stream)
-        transcript = stream.result.text.strip()
+        raw_transcript = stream.result.text.strip()
+        transcript, guard_meta = _v18_4_guard_transcript(raw_transcript, near_silent=trim_meta.get("near_silent", False))
+        needs_tools = _v18_4_voice_needs_tools(transcript)
         asr_ms = (time.perf_counter() - t_asr) * 1000.0
 
         # 3. Incremental Ollama streaming + clause-level first-audio trigger (V11 <2s target)
@@ -341,6 +501,10 @@ class JarvisVoiceEngine:
             "capture_backend": capture_backend,
             "vad_segments": seg_count,
             "transcript": transcript,
+            "raw_transcript": raw_transcript,
+            "voice_fast_path": not needs_tools,
+            "stt_trim": trim_meta,
+            "stt_guard": guard_meta,
             "first_clause": first_clause,
             "reply_text": reply_text,
             "output_wav": str(output_wav),

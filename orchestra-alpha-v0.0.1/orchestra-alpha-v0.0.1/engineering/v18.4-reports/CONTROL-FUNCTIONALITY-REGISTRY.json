@@ -1,0 +1,15 @@
+{
+  "version": "V18.4",
+  "generated_at": "2027-01-02T09:13:00Z",
+  "controls": [
+    { "id": "CTRL-WS-SPLIT-V", "component": "UniversalWorkspacePanel.svelte", "action": "splitPane(vertical)", "verified": true },
+    { "id": "CTRL-WS-SPLIT-H", "component": "UniversalWorkspacePanel.svelte", "action": "splitPane(horizontal)", "verified": true },
+    { "id": "CTRL-WS-ADD-TAB", "component": "UniversalWorkspacePanel.svelte", "action": "addTab()", "verified": true },
+    { "id": "CTRL-WS-CLOSE-PANE", "component": "UniversalWorkspacePanel.svelte", "action": "closePane()", "verified": true },
+    { "id": "CTRL-GRAPH-4VIEWS", "component": "UniversalWorkspacePanel.svelte", "action": "projectAuthoritativeGraph(knowledge|skills|system_blueprint|live_mission_topology)", "verified": true },
+    { "id": "CTRL-BURN-TELEMETRY", "component": "UniversalWorkspacePanel.svelte", "action": "aggregateModelCallTraces(traces)", "verified": true },
+    { "id": "CTRL-CANVAS-CONTRACT", "component": "UniversalWorkspacePanel.svelte", "action": "validateSpatialCanvas(state)", "verified": true },
+    { "id": "CTRL-PRIVACY-MODES", "component": "UniversalWorkspacePanel.svelte", "action": "switchMode(STRICT_OFFLINE|LOCAL_MESH|PERSONAL_CLOUD|DISTRIBUTED_OMEGA|STANDALONE)", "verified": true },
+    { "id": "CTRL-PAIR-PIXEL10", "component": "UniversalWorkspacePanel.svelte", "action": "generatePairingCode() gated by privacy mode", "verified": true }
+  ]
+}

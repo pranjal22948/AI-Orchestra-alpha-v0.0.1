@@ -1,0 +1,25 @@
+{
+  "version": "V18.4",
+  "branch": "v18.4-universal-intelligence",
+  "release_gate_status": "PASSED_ALL_FEASIBLE_GATES_HARDWARE_TARGETS_SEPARATELY_CLASSIFIED",
+  "generated_at": "2027-01-02T09:13:00Z",
+  "automated_tests": {
+    "rust_core": "308 passed, 0 failed, 3 ignored",
+    "desktop_vitest": "276 passed (34/34 files)",
+    "tauri_native": "26 passed",
+    "android_jvm": "74 passed (14/14 suites)",
+    "total_passed": 684
+  },
+  "gates": [
+    { "id": "V18.4-SOAK-60M-INTEGRATED", "status": "PASSED", "evidence": "V18.4-INTEGRATED-SOAK-REPORT.json (3,624.8s, 88/88 cycles, 0 failures, OPIC 88/88, OHIC 88/88, MCP 9-tool 88/88, TCP Mesh 88/88, Hetero 88/88, Voice+Asset 9/9, min RAM 7,054 MiB)" },
+    { "id": "V18.4-MEMORY-SCALING", "status": "PASSED", "evidence": "V18.4-PERSISTENT-MEMORY-BENCHMARK.json (1k/10k/100k SQLite WAL+FTS5: 444k rows/s, 0.061ms p50 at 100k)" },
+    { "id": "V18.4-HETERO-SCHEDULER", "status": "PASSED", "evidence": "V18.4-LIVE-PRODUCTION-E2E-TRACE.json (real P-core 0-3, E-core 4-11, iGPU renderD128 scheduling)" },
+    { "id": "V18.4-WIRELESS-MESH", "status": "PASSED", "evidence": "V18.4-LIVE-PRODUCTION-E2E-TRACE.json (STRICT_OFFLINE block, LOCAL_MESH 2.75ms live TCP roundtrip, revocation block)" },
+    { "id": "V18.4-OFFLINE-JARVIS", "status": "PASSED", "evidence": "InfiniBot silence-trim/transcript-guard/fast-path + RoboVoice failover/wake-word; 9/9 passed in 60m soak" },
+    { "id": "V18.4-WORKSPACE-OS-MOUNTED", "status": "PASSED", "evidence": "UniversalWorkspacePanel.svelte mounted in Compute.svelte, built into fresh V18.4 AppImage" },
+    { "id": "V18.4-FRESH-BINARIES", "status": "PASSED", "evidence": "V18.4 AppImage (sha256=baaf2be8...) + V18.4 Android APK versionCode=23 (sha256=588cc032...)" },
+    { "id": "V18.4-NPU-290HX-PHYSICAL", "status": "HARDWARE_BLOCKED", "evidence": "Intel Core Ultra 9 290HX Plus NPU (/dev/accel/accel0) not present on i5-1235U host; optional OpenVINO adapter verified with CPU/iGPU fallback" },
+    { "id": "V18.4-RTX-5050-5090-PHYSICAL", "status": "HARDWARE_BLOCKED", "evidence": "RTX 5050/5090 not authorized/attached on development laptop" },
+    { "id": "V18.4-PIXEL10-PHYSICAL-WLAN", "status": "HARDWARE_BLOCKED", "evidence": "Pixel 10 physical device not authorized/connected during this run; software parity & APK versionCode=23 ready" }
+  ]
+}

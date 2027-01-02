@@ -6,6 +6,7 @@
   import { CanvasRenderer } from 'echarts/renderers';
   import { appStore } from '../lib/stores/app.svelte';
   import QuadBackendPanel from '../lib/components/compute/QuadBackendPanel.svelte';
+  import UniversalWorkspacePanel from '../lib/components/UniversalWorkspacePanel.svelte';
   import {
     inspectOllamaGguf,
     listModels,
@@ -872,5 +873,6 @@
     </div>
 
     <QuadBackendPanel />
+    <UniversalWorkspacePanel />
   </div>
 </div>

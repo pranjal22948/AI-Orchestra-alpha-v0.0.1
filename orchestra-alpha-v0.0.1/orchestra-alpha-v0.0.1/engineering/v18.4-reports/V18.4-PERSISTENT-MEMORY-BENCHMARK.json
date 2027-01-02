@@ -1,0 +1,36 @@
+{
+  "version": "V18.4",
+  "generated_at": "2027-01-02T08:09:17Z",
+  "scales": [
+    {
+      "records": 1000,
+      "insert_and_index_s": 0.002,
+      "insert_rows_per_sec": 485848.9,
+      "queries_run": 50,
+      "queries_with_hits": 50,
+      "fts_p50_ms": 0.019,
+      "fts_p95_ms": 0.025,
+      "db_size_mib": 0.22
+    },
+    {
+      "records": 10000,
+      "insert_and_index_s": 0.02,
+      "insert_rows_per_sec": 509376.4,
+      "queries_run": 50,
+      "queries_with_hits": 50,
+      "fts_p50_ms": 0.042,
+      "fts_p95_ms": 0.055,
+      "db_size_mib": 1.93
+    },
+    {
+      "records": 100000,
+      "insert_and_index_s": 0.225,
+      "insert_rows_per_sec": 444034.5,
+      "queries_run": 50,
+      "queries_with_hits": 50,
+      "fts_p50_ms": 0.061,
+      "fts_p95_ms": 0.079,
+      "db_size_mib": 20.07
+    }
+  ]
+}

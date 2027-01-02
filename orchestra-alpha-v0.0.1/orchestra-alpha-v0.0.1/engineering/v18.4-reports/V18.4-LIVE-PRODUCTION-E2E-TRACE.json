@@ -1,0 +1,303 @@
+{
+  "generated_at": "2027-01-02T08:11:48Z",
+  "hetero_discover_ms": 14.87,
+  "accelerators": [
+    {
+      "accelerator_id": "cpu_p_cores",
+      "kind": "cpu_performance",
+      "available": true,
+      "status": "OPERATIONAL",
+      "device_identity": "12th Gen Intel(R) Core(TM) i5-1235U (P-cores)",
+      "driver_version": "linux-kernel-scheduler",
+      "runtime_version": "ollama+llama.cpp+onnxruntime-cpu",
+      "supported_formats": [
+        "GGUF",
+        "ONNX",
+        "OpenVINO-IR"
+      ],
+      "supported_precisions": [
+        "FP32",
+        "FP16",
+        "INT8",
+        "Q4_K_M"
+      ],
+      "available_memory_mib": 9267,
+      "max_context_tokens": 32768,
+      "measured_tok_per_sec": 18.5,
+      "measured_ttft_ms": 641.0,
+      "thermal_c": 27.8,
+      "cpu_mask": "0-3",
+      "known_limitations": [
+        "Must preserve >= 4096 MiB host RAM floor"
+      ]
+    },
+    {
+      "accelerator_id": "cpu_e_cores",
+      "kind": "cpu_efficiency",
+      "available": true,
+      "status": "OPERATIONAL",
+      "device_identity": "12th Gen Intel(R) Core(TM) i5-1235U (E-cores)",
+      "driver_version": "linux-kernel-scheduler",
+      "runtime_version": "rust-core-worker-pool",
+      "supported_formats": [
+        "SQLite-FTS5",
+        "sqlite-vec",
+        "ONNX"
+      ],
+      "supported_precisions": [
+        "FP32",
+        "INT8"
+      ],
+      "available_memory_mib": 9267,
+      "max_context_tokens": 16384,
+      "measured_tok_per_sec": null,
+      "measured_ttft_ms": null,
+      "thermal_c": 27.8,
+      "cpu_mask": "4-11",
+      "known_limitations": [
+        "Lower single-thread peak IPC than P-cores; best for background jobs"
+      ]
+    },
+    {
+      "accelerator_id": "intel_igpu",
+      "kind": "integrated_gpu",
+      "available": true,
+      "status": "OPERATIONAL_GUI_AND_OPENCL",
+      "device_identity": "Intel Integrated GPU (DRI renderD128)",
+      "driver_version": "mesa-i915/xe",
+      "runtime_version": "WebGL2+Vulkan",
+      "supported_formats": [
+        "WebGL2",
+        "OpenVINO-IR"
+      ],
+      "supported_precisions": [
+        "FP16",
+        "INT8"
+      ],
+      "available_memory_mib": 4633,
+      "max_context_tokens": 8192,
+      "measured_tok_per_sec": null,
+      "measured_ttft_ms": null,
+      "thermal_c": 27.8,
+      "cpu_mask": null,
+      "known_limitations": [
+        "Shares host RAM bandwidth with CPU; prioritized for 60 FPS GUI"
+      ]
+    },
+    {
+      "accelerator_id": "intel_ai_boost_npu",
+      "kind": "npu",
+      "available": false,
+      "status": "HARDWARE_BLOCKED_NO_PHYSICAL_NPU",
+      "device_identity": "Intel AI Boost NPU (Target: Core Ultra 9 290HX Plus ~13 TOPS \u2014 absent on i5-1235U)",
+      "driver_version": "not-present",
+      "runtime_version": "openvino-optional-adapter",
+      "supported_formats": [
+        "OpenVINO-IR",
+        "ONNX"
+      ],
+      "supported_precisions": [
+        "INT8",
+        "INT4",
+        "FP16"
+      ],
+      "available_memory_mib": 0,
+      "max_context_tokens": 4096,
+      "measured_tok_per_sec": null,
+      "measured_ttft_ms": null,
+      "thermal_c": null,
+      "cpu_mask": null,
+      "known_limitations": [
+        "Physical Core Ultra 9 290HX Plus NPU not present on i5-1235U; falls back to CPU P-cores/E-cores",
+        "Best suited for lightweight OPIC, embeddings, VAD, wake-word, and reranking (INT8/INT4)"
+      ]
+    },
+    {
+      "accelerator_id": "nvidia_cuda_gpu",
+      "kind": "dedicated_gpu",
+      "available": false,
+      "status": "HARDWARE_BLOCKED_NO_LOCAL_NVIDIA_GPU",
+      "device_identity": "NVIDIA RTX 5050 / RTX 5090 (Not attached to development laptop)",
+      "driver_version": "not-present",
+      "runtime_version": "cuda+basalt-prepared",
+      "supported_formats": [
+        "GGUF",
+        "SafeTensors",
+        "NVFP4"
+      ],
+      "supported_precisions": [
+        "FP16",
+        "BF16",
+        "INT8",
+        "INT4",
+        "NVFP4"
+      ],
+      "available_memory_mib": 0,
+      "max_context_tokens": 32768,
+      "measured_tok_per_sec": null,
+      "measured_ttft_ms": null,
+      "thermal_c": null,
+      "cpu_mask": null,
+      "known_limitations": [
+        "Requires physical RTX 5050/5090 authorization for CUDA/Basalt acceptance"
+      ]
+    }
+  ],
+  "schedules": {
+    "opic": {
+      "workload": "opic_compile",
+      "selected_accelerator": "cpu_p_cores",
+      "reason": "Physical NPU unavailable; scheduled on CPU P-cores",
+      "governor_authoritative": true
+    },
+    "indexing": {
+      "workload": "indexing",
+      "selected_accelerator": "cpu_e_cores",
+      "reason": "Hybrid E-cores reserved for background work",
+      "governor_authoritative": true
+    },
+    "gui": {
+      "workload": "gui_render",
+      "selected_accelerator": "intel_igpu",
+      "reason": "Intel Iris Xe iGPU dedicated to 60 FPS WebGL2 GUI",
+      "governor_authoritative": true
+    }
+  },
+  "adaptive_routing": {
+    "fast": {
+      "admitted": true,
+      "strategy": "direct_fast",
+      "model_plan": [
+        "direct:1.5b"
+      ],
+      "expected_budget_tokens": 128,
+      "strict_offline": true,
+      "avail_ram_mib": 9266
+    },
+    "complex": {
+      "admitted": true,
+      "strategy": "strategic_sequential",
+      "model_plan": [
+        "strategic:3b",
+        "worker1:1.5b",
+        "worker2:1.5b",
+        "synth:3b"
+      ],
+      "expected_budget_tokens": 512,
+      "strict_offline": true,
+      "avail_ram_mib": 9266
+    }
+  },
+  "coding_clis_offline": {
+    "strict_offline": true,
+    "sandbox_safe_env_vars_count": 4,
+    "backends": [
+      {
+        "id": "claude_code",
+        "binary": "claude",
+        "installed": false,
+        "allowed_now": false,
+        "blocked_reason": "STRICT_OFFLINE active",
+        "clear_env_keys": [
+          "ANTHROPIC_API_KEY",
+          "ANTHROPIC_AUTH_TOKEN"
+        ],
+        "read_only_review_profile_supported": true
+      },
+      {
+        "id": "codex_cli",
+        "binary": "codex",
+        "installed": false,
+        "allowed_now": false,
+        "blocked_reason": "STRICT_OFFLINE active",
+        "clear_env_keys": [
+          "OPENAI_API_KEY",
+          "CODEX_API_KEY"
+        ],
+        "read_only_review_profile_supported": true
+      },
+      {
+        "id": "gemini_cli",
+        "binary": "gemini",
+        "installed": true,
+        "allowed_now": false,
+        "blocked_reason": "STRICT_OFFLINE active",
+        "clear_env_keys": [
+          "GEMINI_API_KEY",
+          "GOOGLE_API_KEY"
+        ],
+        "read_only_review_profile_supported": true
+      },
+      {
+        "id": "opencode",
+        "binary": "opencode",
+        "installed": false,
+        "allowed_now": false,
+        "blocked_reason": "STRICT_OFFLINE active",
+        "clear_env_keys": [
+          "OPENAI_API_KEY",
+          "ANTHROPIC_API_KEY"
+        ],
+        "read_only_review_profile_supported": true
+      }
+    ]
+  },
+  "wireless_mesh": {
+    "strict_offline_blocked_pairing": {
+      "blocked_as_expected": true,
+      "stderr": "Error: Custom { kind: Other, error: \"Pairing blocked in StrictOffline mode; switch to LOCAL_MESH, PERSONAL_CLOUD, or DISTRIBUTED_OMEGA first\" }"
+    },
+    "local_mesh_enabled": {
+      "ok": true,
+      "privacy_mode": "LOCAL_MESH",
+      "allows_lan_mesh": true,
+      "allows_remote_cloud": false
+    },
+    "pairing_redeemed": true,
+    "live_tcp_roundtrip_ms": 2.75,
+    "live_tcp_roundtrip": {
+      "ok": true,
+      "endpoint": "127.0.0.1:37333",
+      "server_verified": true,
+      "client_received": {
+        "ok": true,
+        "acked_device": "pixel10-live",
+        "task_echo": "Sync verified memory",
+        "transport": "tcp_authenticated_envelope"
+      }
+    },
+    "revoked": {
+      "ok": true,
+      "device_id": "pixel10-live",
+      "revoked": true
+    },
+    "post_revoke_blocked": {
+      "blocked_as_expected": true,
+      "stderr": "Error: Custom { kind: Other, error: \"Device 'pixel10-live' is revoked; transport refused\" }"
+    }
+  },
+  "context_folding_live": {
+    "objective": "Folded session",
+    "preserved_constraints": [
+      "STRICT_OFFLINE=true; enforce Cedar."
+    ],
+    "folded_summary": "FOLDED_HISTORY(1 turns): [t1:assistant] Verbose reasoning Verbose reasoning Verbose reasoning Verbose reasoning ",
+    "recent_turns": [
+      {
+        "turn": 3,
+        "role": "assistant",
+        "content": "Another verbose step Another verbose step Another verbose step Another verbose step Another verbose step Another verbose step Another verbose step Another verbose step Another verbose step Another verbose step Another verbose step Another verbose step Another verbose step Another verbose step Another verbose step"
+      },
+      {
+        "turn": 4,
+        "role": "assistant",
+        "content": "Final active step."
+      }
+    ],
+    "original_tokens_est": 148,
+    "final_tokens_est": 82,
+    "token_savings_pct": 44.6,
+    "folded_turn_count": 1,
+    "duplicate_turns_dropped": 1
+  }
+}
