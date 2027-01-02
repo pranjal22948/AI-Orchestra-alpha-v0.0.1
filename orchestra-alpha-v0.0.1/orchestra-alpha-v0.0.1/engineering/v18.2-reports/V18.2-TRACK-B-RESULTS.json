@@ -1,106 +1,106 @@
 {
   "track": "B",
-  "generated_at": "2027-01-01T18:29:55Z",
+  "generated_at": "2027-01-02T02:05:48Z",
   "arms": [
     {
       "arm": "A",
-      "completed": 7,
+      "completed": 100,
       "target": 100,
-      "complete": false,
-      "passed": 6,
-      "accuracy_pct": 85.7,
-      "avg_wall_ms": 1607.5,
-      "avg_eval_tokens": 32.6
+      "complete": true,
+      "passed": 79,
+      "accuracy_pct": 79.0,
+      "avg_wall_ms": 2853.0,
+      "avg_eval_tokens": 53.0
     },
     {
       "arm": "B",
-      "completed": 7,
+      "completed": 100,
       "target": 100,
-      "complete": false,
-      "passed": 4,
-      "accuracy_pct": 57.1,
-      "avg_wall_ms": 4712.9,
-      "avg_eval_tokens": 43.0
+      "complete": true,
+      "passed": 84,
+      "accuracy_pct": 84.0,
+      "avg_wall_ms": 5801.2,
+      "avg_eval_tokens": 50.8
     },
     {
       "arm": "C",
-      "completed": 7,
+      "completed": 100,
       "target": 100,
-      "complete": false,
-      "passed": 6,
-      "accuracy_pct": 85.7,
-      "avg_wall_ms": 2107.6,
-      "avg_eval_tokens": 33.4
+      "complete": true,
+      "passed": 81,
+      "accuracy_pct": 81.0,
+      "avg_wall_ms": 2572.9,
+      "avg_eval_tokens": 32.3
     },
     {
       "arm": "D",
-      "completed": 7,
+      "completed": 100,
       "target": 100,
-      "complete": false,
-      "passed": 6,
-      "accuracy_pct": 85.7,
-      "avg_wall_ms": 19281.9,
-      "avg_eval_tokens": 257.3
+      "complete": true,
+      "passed": 78,
+      "accuracy_pct": 78.0,
+      "avg_wall_ms": 15266.4,
+      "avg_eval_tokens": 276.8
     },
     {
       "arm": "E",
-      "completed": 7,
+      "completed": 100,
       "target": 100,
-      "complete": false,
-      "passed": 6,
-      "accuracy_pct": 85.7,
-      "avg_wall_ms": 12742.8,
-      "avg_eval_tokens": 105.1
+      "complete": true,
+      "passed": 78,
+      "accuracy_pct": 78.0,
+      "avg_wall_ms": 14121.2,
+      "avg_eval_tokens": 135.9
     },
     {
       "arm": "F",
-      "completed": 7,
+      "completed": 100,
       "target": 100,
-      "complete": false,
-      "passed": 5,
-      "accuracy_pct": 71.4,
-      "avg_wall_ms": 24726.0,
-      "avg_eval_tokens": 220.6
+      "complete": true,
+      "passed": 78,
+      "accuracy_pct": 78.0,
+      "avg_wall_ms": 24671.5,
+      "avg_eval_tokens": 234.7
     },
     {
       "arm": "G",
-      "completed": 7,
+      "completed": 100,
       "target": 100,
-      "complete": false,
-      "passed": 6,
-      "accuracy_pct": 85.7,
-      "avg_wall_ms": 23596.3,
-      "avg_eval_tokens": 232.7
+      "complete": true,
+      "passed": 89,
+      "accuracy_pct": 89.0,
+      "avg_wall_ms": 23665.5,
+      "avg_eval_tokens": 227.1
     },
     {
       "arm": "H",
-      "completed": 7,
+      "completed": 100,
       "target": 100,
-      "complete": false,
-      "passed": 5,
-      "accuracy_pct": 71.4,
-      "avg_wall_ms": 31056.3,
-      "avg_eval_tokens": 328.7
+      "complete": true,
+      "passed": 69,
+      "accuracy_pct": 69.0,
+      "avg_wall_ms": 29019.4,
+      "avg_eval_tokens": 284.5
     },
     {
       "arm": "I",
-      "completed": 7,
+      "completed": 100,
       "target": 100,
-      "complete": false,
-      "passed": 4,
-      "accuracy_pct": 57.1,
-      "avg_wall_ms": 43757.8,
-      "avg_eval_tokens": 536.6
+      "complete": true,
+      "passed": 34,
+      "accuracy_pct": 34.0,
+      "avg_wall_ms": 25612.8,
+      "avg_eval_tokens": 374.1
     },
     {
       "arm": "J",
-      "completed": 7,
+      "completed": 100,
       "target": 100,
-      "complete": false,
-      "passed": 5,
-      "accuracy_pct": 71.4,
-      "avg_wall_ms": 6060.4,
-      "avg_eval_tokens": 59.0
+      "complete": true,
+      "passed": 86,
+      "accuracy_pct": 86.0,
+      "avg_wall_ms": 7932.2,
+      "avg_eval_tokens": 80.8
     }
   ]
 }

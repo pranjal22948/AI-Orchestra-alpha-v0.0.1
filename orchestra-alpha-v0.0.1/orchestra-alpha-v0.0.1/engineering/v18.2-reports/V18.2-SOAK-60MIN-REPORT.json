@@ -1,0 +1,37 @@
+{
+  "version": "V18.2",
+  "started_at": "2027-01-02T02:06:26Z",
+  "finished_at": "2027-01-02T03:07:08Z",
+  "target_duration_s": 3600,
+  "actual_duration_s": 3642.5,
+  "completed_full_duration": true,
+  "cycles": 72,
+  "opic": {
+    "runs": 72,
+    "passed": 72
+  },
+  "ohic": {
+    "runs": 72,
+    "passed": 72
+  },
+  "mcp": {
+    "runs": 72,
+    "passed": 0
+  },
+  "voice_and_asset": {
+    "runs": 8,
+    "passed": 8
+  },
+  "total_failures": 72,
+  "cycle_latency_ms": {
+    "p50": 42735.3,
+    "p95": 86799.4,
+    "max": 88169.4
+  },
+  "avail_ram_mib": {
+    "min": 6981,
+    "max": 7183,
+    "floor_4096_preserved": true
+  },
+  "passed": false
+}
