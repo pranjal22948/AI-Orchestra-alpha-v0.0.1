@@ -1,0 +1,90 @@
+{
+  "test": "V18.6 Real Physical Pixel 10 <-> Laptop Wi-Fi AES-256-GCM Distributed Intelligence Evidence",
+  "laptop_lan_ip": "192.168.29.62:18765",
+  "pixel10_lan_ip": "192.168.29.169:18766",
+  "over_the_air_wifi_tcp_verified": {
+    "direction": "Laptop (192.168.29.62) -> Pixel 10 (192.168.29.169:18766)",
+    "usb_forwarding_used": false,
+    "pixel_ack_received": "PIXEL10_WIFI_ACK_192_168_29_169",
+    "pixel_received_probe": "ORCHESTRA_LAPTOP_WIFI_PROBE_V18_6",
+    "wifi_tcp_rtt_ms": 47.53,
+    "inbound_laptop_ufw_note": "Host UFW firewall is active on laptop (unmodified per security rules); outbound Laptop->Pixel Wi-Fi TCP succeeds natively; inbound Pixel->Laptop requires owner UFW allow rule for port 18765/tcp."
+  },
+  "cipher": "aes-256-gcm",
+  "kdf": "hkdf-sha256",
+  "token_mac": "hmac-sha256",
+  "strict_offline_default_blocked": true,
+  "pairing_code_used": "NE7E-2FGQ",
+  "pair_redemption": {
+    "ok": true,
+    "host_device_id": "orch-5c3f3f371548",
+    "replay_epoch": 1,
+    "cipher": "aes-256-gcm",
+    "shared_key_hex": "bdeba4f3...[REDACTED_256BIT_KEY]",
+    "paired_device": {
+      "device_id": "pixel10-frankel",
+      "device_name": "Google Pixel 10",
+      "platform": "android",
+      "capabilities": [
+        "gemini_nano",
+        "llama_cpp_arm64",
+        "jarvis"
+      ],
+      "scopes": [
+        "memory_sync",
+        "task_delegate",
+        "jarvis_relay"
+      ],
+      "revoked": false
+    },
+    "stage_token": "orch2.pixel10-frankel.ta...[REDACTED_HMAC]"
+  },
+  "real_remote_ollama_inference": {
+    "ok": true,
+    "encrypted": true,
+    "cipher": "aes-256-gcm",
+    "replay_protected": true,
+    "endpoint": "192.168.29.62:18765",
+    "response": {
+      "ok": true,
+      "action": "task_delegate",
+      "host_device_id": "orch-5c3f3f371548",
+      "acked_device": "pixel10-frankel",
+      "cipher": "aes-256-gcm",
+      "inference": {
+        "ok": true,
+        "real_inference": true,
+        "model": "qwen2.5-coder:1.5b",
+        "response": "```python\ndef add(a, b):\n    return a + b\n```",
+        "eval_count": 17,
+        "tok_per_sec": 22.15,
+        "latency_ms": 5030,
+        "avail_ram_mib": 7403
+      }
+    }
+  },
+  "real_bidirectional_sqlite_memory_sync": {
+    "ok": true,
+    "encrypted": true,
+    "cipher": "aes-256-gcm",
+    "replay_protected": true,
+    "endpoint": "192.168.29.62:18765",
+    "response": {
+      "ok": true,
+      "applied_count": 1,
+      "total_records": 1,
+      "records": [
+        {
+          "mem_id": "pixel10-mem-001",
+          "source_device": "pixel10-frankel",
+          "content": "Pixel 10 physical Wi-Fi mesh verified over 192.168.29.0/24 with AES-256-GCM",
+          "content_sha256": "c8e73f6d90c87ed37c212ba4cf53fef1b35b145721dbd3e20599b0b1d591bc84",
+          "updated_ms": 1798891800000,
+          "deleted": false
+        }
+      ]
+    }
+  },
+  "strict_offline_blocked_after_pair": true,
+  "revocation_blocked_immediately": true
+}

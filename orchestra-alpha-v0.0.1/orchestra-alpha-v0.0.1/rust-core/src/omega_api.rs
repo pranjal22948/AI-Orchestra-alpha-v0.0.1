@@ -1305,6 +1305,23 @@ pub fn dispatch_omega_cli(args: &[String]) -> Result<Value, String> {
             let task = args.get(2).map(|s| s.as_str()).unwrap_or("health_ping");
             crate::device_mesh::run_live_mesh_roundtrip(&state_dir, dev_id, task)
         }
+        "mesh-serve" => {
+            let bind_addr = args.get(1).map(|s| s.as_str()).unwrap_or("0.0.0.0:18765");
+            let max_req: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
+            crate::device_mesh::run_mesh_server(&state_dir, bind_addr, max_req)
+        }
+        "mesh-call" => {
+            let endpoint = args.get(1).ok_or("usage: omega mesh-call <endpoint> <device_id> <action> [json_payload]")?;
+            let dev_id = args.get(2).ok_or("missing device_id")?;
+            let action = args.get(3).map(|s| s.as_str()).unwrap_or("ping");
+            let payload: Value = args
+                .get(4)
+                .map(|s| serde_json::from_str(s))
+                .transpose()
+                .map_err(|e| format!("invalid json payload: {e}"))?
+                .unwrap_or_else(|| json!({}));
+            crate::device_mesh::send_mesh_request(&state_dir, endpoint, dev_id, action, payload)
+        }
         // V18.3/V18.4 Live Context Folding endpoint
         "context-fold" => {
             let budget: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(256);

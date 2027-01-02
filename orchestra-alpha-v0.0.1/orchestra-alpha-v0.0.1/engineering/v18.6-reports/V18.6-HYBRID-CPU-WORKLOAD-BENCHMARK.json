@@ -1,0 +1,129 @@
+{
+  "benchmark": "V18.6 Real Hybrid CPU P-Core vs E-Core SQLite FTS5 + SHA256 Indexing Workload",
+  "host_cpu": "Intel Core i5-1235U (Alder Lake 10C/12T)",
+  "sysfs_p_cores": "0-3",
+  "sysfs_e_cores": "4-11",
+  "workload": "25,000 SHA-256 + SQLite FTS5 document indexing + 100 FTS5 queries (3 trials each)",
+  "results": [
+    {
+      "profile": "cpu_default",
+      "requested_mask": "os_default",
+      "all_runs_affinity_verified": true,
+      "avg_index_25k_ms": 68.77,
+      "avg_total_ms": 70.71,
+      "rows_per_sec": 363530.6,
+      "runs": [
+        {
+          "observed_cpus_allowed_list": "0-11",
+          "affinity_verified": true,
+          "index_25k_ms": 73.77,
+          "query_100_ms": 1.95,
+          "workload_total_ms": 75.72,
+          "wall_ms": 99.8,
+          "hits": 2000,
+          "thermal_c": 27.8
+        },
+        {
+          "observed_cpus_allowed_list": "0-11",
+          "affinity_verified": true,
+          "index_25k_ms": 66.76,
+          "query_100_ms": 1.95,
+          "workload_total_ms": 68.71,
+          "wall_ms": 90.43,
+          "hits": 2000,
+          "thermal_c": 27.8
+        },
+        {
+          "observed_cpus_allowed_list": "0-11",
+          "affinity_verified": true,
+          "index_25k_ms": 65.79,
+          "query_100_ms": 1.9,
+          "workload_total_ms": 67.69,
+          "wall_ms": 86.69,
+          "hits": 2000,
+          "thermal_c": 27.8
+        }
+      ]
+    },
+    {
+      "profile": "cpu_p_cores",
+      "requested_mask": "0-3",
+      "all_runs_affinity_verified": true,
+      "avg_index_25k_ms": 66.63,
+      "avg_total_ms": 68.63,
+      "rows_per_sec": 375206.4,
+      "runs": [
+        {
+          "observed_cpus_allowed_list": "0-3",
+          "affinity_verified": true,
+          "index_25k_ms": 66.03,
+          "query_100_ms": 1.89,
+          "workload_total_ms": 67.91,
+          "wall_ms": 92.99,
+          "hits": 2000,
+          "thermal_c": 27.8
+        },
+        {
+          "observed_cpus_allowed_list": "0-3",
+          "affinity_verified": true,
+          "index_25k_ms": 67.19,
+          "query_100_ms": 2.04,
+          "workload_total_ms": 69.22,
+          "wall_ms": 87.54,
+          "hits": 2000,
+          "thermal_c": 27.8
+        },
+        {
+          "observed_cpus_allowed_list": "0-3",
+          "affinity_verified": true,
+          "index_25k_ms": 66.68,
+          "query_100_ms": 2.07,
+          "workload_total_ms": 68.75,
+          "wall_ms": 86.91,
+          "hits": 2000,
+          "thermal_c": 27.8
+        }
+      ]
+    },
+    {
+      "profile": "cpu_e_cores",
+      "requested_mask": "4-11",
+      "all_runs_affinity_verified": true,
+      "avg_index_25k_ms": 122.85,
+      "avg_total_ms": 126.9,
+      "rows_per_sec": 203500.2,
+      "runs": [
+        {
+          "observed_cpus_allowed_list": "4-11",
+          "affinity_verified": true,
+          "index_25k_ms": 122.14,
+          "query_100_ms": 4.14,
+          "workload_total_ms": 126.28,
+          "wall_ms": 153.89,
+          "hits": 2000,
+          "thermal_c": 27.8
+        },
+        {
+          "observed_cpus_allowed_list": "4-11",
+          "affinity_verified": true,
+          "index_25k_ms": 122.79,
+          "query_100_ms": 3.95,
+          "workload_total_ms": 126.74,
+          "wall_ms": 155.56,
+          "hits": 2000,
+          "thermal_c": 27.8
+        },
+        {
+          "observed_cpus_allowed_list": "4-11",
+          "affinity_verified": true,
+          "index_25k_ms": 123.62,
+          "query_100_ms": 4.07,
+          "workload_total_ms": 127.69,
+          "wall_ms": 155.55,
+          "hits": 2000,
+          "thermal_c": 27.8
+        }
+      ]
+    }
+  ]
+}

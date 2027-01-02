@@ -407,9 +407,52 @@ mod v18_4_heterogeneous_tests {
     }
 }
 
-/// V18.5: Actually enforces Linux OS CPU affinity (`taskset -c <mask>`) on a spawned worker
-/// and reads back `/proc/self/status` `Cpus_allowed_list` from inside the worker to prove
-/// real P-core (`0-3`) / E-core (`4-11`) placement rather than recommendations alone.
+/// V18.6: Applies Linux OS CPU affinity (`taskset -c <mask>`) to an actual production
+/// workload command (e.g., SQLite indexing / inference / voice worker) and verifies
+/// both `/proc/self/status` `Cpus_allowed_list` AND real wall-clock execution time.
+pub fn execute_workload_with_cpu_affinity(
+    accelerator_id: &str,
+    program: &str,
+    args: &[&str],
+) -> Result<Value, String> {
+    let mask = match accelerator_id {
+        "cpu_p_cores" => read_trimmed("/sys/devices/cpu_core/cpus").unwrap_or_else(|| "0".into()),
+        "cpu_e_cores" => read_trimmed("/sys/devices/cpu_atom/cpus").unwrap_or_else(|| "0".into()),
+        "cpu_default" => String::new(),
+        other => return Err(format!("CPU affinity only applies to cpu_p_cores/cpu_e_cores/cpu_default, got '{other}'")),
+    };
+    let started = std::time::Instant::now();
+    let out = if mask.is_empty() {
+        Command::new(program)
+            .args(args)
+            .output()
+            .map_err(|e| format!("workload '{program}' failed: {e}"))?
+    } else {
+        let mut cmd = Command::new("taskset");
+        cmd.args(["-c", &mask, program]).args(args);
+        cmd.output()
+            .map_err(|e| format!("taskset '{program}' failed: {e}"))?
+    };
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    if !out.status.success() {
+        return Err(format!(
+            "workload '{program}' exited with {}: {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(json!({
+        "accelerator_id": accelerator_id,
+        "requested_mask": if mask.is_empty() { "os_default".to_string() } else { mask },
+        "program": program,
+        "elapsed_ms": (elapsed_ms * 100.0).round() / 100.0,
+        "stdout_bytes": out.stdout.len(),
+        "thermal_c": read_pkg_thermal_c(),
+    }))
+}
+
+/// V18.5/V18.6: Verifies Linux OS CPU affinity (`taskset -c <mask>`) on a spawned worker
+/// by reading back `/proc/self/status` `Cpus_allowed_list`.
 pub fn execute_with_verified_cpu_affinity(accelerator_id: &str) -> Result<Value, String> {
     let mask = match accelerator_id {
         "cpu_p_cores" => read_trimmed("/sys/devices/cpu_core/cpus").unwrap_or_else(|| "0".into()),

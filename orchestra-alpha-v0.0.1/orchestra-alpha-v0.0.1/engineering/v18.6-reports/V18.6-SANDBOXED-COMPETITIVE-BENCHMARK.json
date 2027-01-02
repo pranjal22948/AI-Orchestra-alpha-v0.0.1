@@ -1,0 +1,232 @@
+{
+  "benchmark": "V18.6 Sandboxed Competitive Agent Benchmark (Bubblewrap bwrap --unshare-all)",
+  "sandbox_engine": "bubblewrap 0.13.1 (--unshare-all --die-with-parent --ro-bind /usr --tmpfs /tmp)",
+  "unrestricted_host_python_exec": false,
+  "prompt_prefix_simulation_used": false,
+  "orchestra_arms": [
+    {
+      "framework": "AI Orchestra V18.6 (Direct 1.5B)",
+      "status": "EXECUTED_REAL_BWRAP_SANDBOXED",
+      "model": "qwen2.5-coder:1.5b",
+      "passed": 6,
+      "total": 6,
+      "accuracy_pct": 100.0,
+      "avg_latency_ms": 3130.88,
+      "total_tokens": 348,
+      "details": [
+        {
+          "task": "code_fib",
+          "passed": true,
+          "sandbox": "bwrap --unshare-all",
+          "refined": false,
+          "latency_ms": 4113.21,
+          "tokens": 75,
+          "error": ""
+        },
+        {
+          "task": "code_is_prime",
+          "passed": true,
+          "sandbox": "bwrap --unshare-all",
+          "refined": false,
+          "latency_ms": 2888.37,
+          "tokens": 57,
+          "error": ""
+        },
+        {
+          "task": "code_rle",
+          "passed": true,
+          "sandbox": "bwrap --unshare-all",
+          "refined": false,
+          "latency_ms": 4797.65,
+          "tokens": 92,
+          "error": ""
+        },
+        {
+          "task": "code_flatten",
+          "passed": true,
+          "sandbox": "bwrap --unshare-all",
+          "refined": false,
+          "latency_ms": 2000.7,
+          "tokens": 37,
+          "error": ""
+        },
+        {
+          "task": "code_two_sum",
+          "passed": true,
+          "sandbox": "bwrap --unshare-all",
+          "refined": false,
+          "latency_ms": 3100.95,
+          "tokens": 55,
+          "error": ""
+        },
+        {
+          "task": "code_gcd",
+          "passed": true,
+          "sandbox": "bwrap --unshare-all",
+          "refined": false,
+          "latency_ms": 1884.38,
+          "tokens": 32,
+          "error": ""
+        }
+      ]
+    },
+    {
+      "framework": "AI Orchestra V18.6 (Direct 3B)",
+      "status": "EXECUTED_REAL_BWRAP_SANDBOXED",
+      "model": "qwen2.5-coder:3b",
+      "passed": 6,
+      "total": 6,
+      "accuracy_pct": 100.0,
+      "avg_latency_ms": 9175.16,
+      "total_tokens": 408,
+      "details": [
+        {
+          "task": "code_fib",
+          "passed": true,
+          "sandbox": "bwrap --unshare-all",
+          "refined": false,
+          "latency_ms": 17430.72,
+          "tokens": 75,
+          "error": ""
+        },
+        {
+          "task": "code_is_prime",
+          "passed": true,
+          "sandbox": "bwrap --unshare-all",
+          "refined": false,
+          "latency_ms": 11136.4,
+          "tokens": 103,
+          "error": ""
+        },
+        {
+          "task": "code_rle",
+          "passed": true,
+          "sandbox": "bwrap --unshare-all",
+          "refined": false,
+          "latency_ms": 9401.3,
+          "tokens": 92,
+          "error": ""
+        },
+        {
+          "task": "code_flatten",
+          "passed": true,
+          "sandbox": "bwrap --unshare-all",
+          "refined": false,
+          "latency_ms": 4501.02,
+          "tokens": 39,
+          "error": ""
+        },
+        {
+          "task": "code_two_sum",
+          "passed": true,
+          "sandbox": "bwrap --unshare-all",
+          "refined": false,
+          "latency_ms": 8461.21,
+          "tokens": 67,
+          "error": ""
+        },
+        {
+          "task": "code_gcd",
+          "passed": true,
+          "sandbox": "bwrap --unshare-all",
+          "refined": false,
+          "latency_ms": 4120.3,
+          "tokens": 32,
+          "error": ""
+        }
+      ]
+    },
+    {
+      "framework": "AI Orchestra V18.6 (Adaptive 1.5B + bwrap Verify + 3B Refine)",
+      "status": "EXECUTED_REAL_BWRAP_SANDBOXED",
+      "model": "qwen2.5-coder:1.5b",
+      "passed": 6,
+      "total": 6,
+      "accuracy_pct": 100.0,
+      "avg_latency_ms": 2760.74,
+      "total_tokens": 348,
+      "details": [
+        {
+          "task": "code_fib",
+          "passed": true,
+          "sandbox": "bwrap --unshare-all",
+          "refined": false,
+          "latency_ms": 3780.19,
+          "tokens": 75,
+          "error": ""
+        },
+        {
+          "task": "code_is_prime",
+          "passed": true,
+          "sandbox": "bwrap --unshare-all",
+          "refined": false,
+          "latency_ms": 2712.46,
+          "tokens": 57,
+          "error": ""
+        },
+        {
+          "task": "code_rle",
+          "passed": true,
+          "sandbox": "bwrap --unshare-all",
+          "refined": false,
+          "latency_ms": 4437.25,
+          "tokens": 92,
+          "error": ""
+        },
+        {
+          "task": "code_flatten",
+          "passed": true,
+          "sandbox": "bwrap --unshare-all",
+          "refined": false,
+          "latency_ms": 1698.57,
+          "tokens": 37,
+          "error": ""
+        },
+        {
+          "task": "code_two_sum",
+          "passed": true,
+          "sandbox": "bwrap --unshare-all",
+          "refined": false,
+          "latency_ms": 2471.12,
+          "tokens": 55,
+          "error": ""
+        },
+        {
+          "task": "code_gcd",
+          "passed": true,
+          "sandbox": "bwrap --unshare-all",
+          "refined": false,
+          "latency_ms": 1464.86,
+          "tokens": 32,
+          "error": ""
+        }
+      ]
+    }
+  ],
+  "competitor_frameworks_honest_audit": [
+    {
+      "framework": "InfiniBot OS (a54e00b5)",
+      "license": "Apache-2.0 (excluding proprietary src/fleet/**)",
+      "status": "UNAVAILABLE_MISSING_PNPM_AND_NODE_MODULES",
+      "reason": "Upstream Node/TypeScript monorepo requires pnpm and npm registry dependency installation (node_modules absent); not simulated with prompt prefixes."
+    },
+    {
+      "framework": "Hermes Agent (2585a7f6)",
+      "license": "MIT",
+      "status": "UNAVAILABLE_MISSING_PYTHON_DEPS",
+      "reason": "Upstream Python CLI requires openai/httpx/pyyaml packages not installed in host Python or offline venv; not simulated with prompt prefixes."
+    },
+    {
+      "framework": "BINNY (7c9fd7c3)",
+      "license": "AGPL-3.0 (benchmark-only, zero code copied)",
+      "status": "UNAVAILABLE_MISSING_GO_TOOLCHAIN",
+      "reason": "Upstream Go 1.18 TUI binary requires Go compiler toolchain (go not installed on host); not simulated with prompt prefixes."
+    },
+    {
+      "framework": "Prime Agent (24b8fd1b)",
+      "license": "Apache-2.0",
+      "status": "UNAVAILABLE_UNCACHED_CRATES_OFFLINE",
+      "reason": "Separate Rust workspace requires external crate dependencies not cached in Orchestra offline Cargo registry; not simulated."
+    }
+  ]
+}
