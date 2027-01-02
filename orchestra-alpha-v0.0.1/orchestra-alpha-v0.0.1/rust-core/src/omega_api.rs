@@ -1316,6 +1316,31 @@ pub fn dispatch_omega_cli(args: &[String]) -> Result<Value, String> {
             let local_id = args.get(3).map(|s| s.as_str()).unwrap_or("orch-laptop");
             crate::device_mesh::pair_with_remote_peer_ecdh(&state_dir, endpoint, code, local_id)
         }
+        "mesh-confirm" => {
+            let dev_id = args.get(1).ok_or("usage: omega mesh-confirm <device_id> <sas_code> [comma_scopes]")?;
+            let sas = args.get(2).ok_or("missing sas_code")?;
+            let scopes: Vec<String> = args
+                .get(3)
+                .map(|s| s.split(',').filter(|x| !x.trim().is_empty()).map(|x| x.trim().to_string()).collect())
+                .unwrap_or_default();
+            crate::device_mesh::confirm_paired_device(&state_dir, dev_id, sas, scopes)
+        }
+        "mesh-scopes" => {
+            let dev_id = args.get(1).ok_or("usage: omega mesh-scopes <device_id> <comma_scopes>")?;
+            let scopes: Vec<String> = args
+                .get(2)
+                .ok_or("missing comma_scopes")?
+                .split(',')
+                .filter(|x| !x.trim().is_empty())
+                .map(|x| x.trim().to_string())
+                .collect();
+            crate::device_mesh::update_device_scopes(&state_dir, dev_id, scopes)
+        }
+        "mesh-promote-memory" => {
+            let mem_id = args.get(1).ok_or("usage: omega mesh-promote-memory <mem_id> <evidence>")?;
+            let evidence = args.get(2).ok_or("missing verification evidence")?;
+            crate::device_mesh::promote_verified_memory(&state_dir, mem_id, evidence)
+        }
         "mesh-call" => {
             let endpoint = args.get(1).ok_or("usage: omega mesh-call <endpoint> <device_id> <action> [json_payload]")?;
             let dev_id = args.get(2).ok_or("missing device_id")?;

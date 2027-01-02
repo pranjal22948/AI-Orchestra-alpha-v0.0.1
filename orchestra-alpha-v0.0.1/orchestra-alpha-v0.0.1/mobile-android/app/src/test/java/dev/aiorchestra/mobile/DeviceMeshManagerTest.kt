@@ -18,16 +18,34 @@ class DeviceMeshManagerTest {
         val host = PairedHostRecord(
             hostDeviceId = "orch-desktop",
             label = "Laptop",
-            scopes = listOf("memory_sync"),
+            scopes = DeviceMeshManager.DEFAULT_LEAST_PRIVILEGE_SCOPES,
             pairedAtMs = 1000L,
             lastSeenMs = 1000L,
             revoked = false,
-            sharedKeyHex = testKeyHex
+            sharedKeyHex = testKeyHex,
+            humanConfirmed = false
         )
-        assertFalse(DeviceMeshManager.canTransmitOverMesh(OrchestraPrivacyMode.STRICT_OFFLINE, host))
-        assertFalse(DeviceMeshManager.canTransmitOverMesh(OrchestraPrivacyMode.STANDALONE, host))
-        assertTrue(DeviceMeshManager.canTransmitOverMesh(OrchestraPrivacyMode.LOCAL_MESH, host))
-        assertFalse(DeviceMeshManager.canTransmitOverMesh(OrchestraPrivacyMode.LOCAL_MESH, host.copy(revoked = true)))
+        // SEC-02: Unconfirmed host MUST be blocked even in LOCAL_MESH!
+        assertFalse(DeviceMeshManager.canTransmitOverMesh(OrchestraPrivacyMode.LOCAL_MESH, host))
+        val confirmed = host.copy(humanConfirmed = true)
+        assertFalse(DeviceMeshManager.canTransmitOverMesh(OrchestraPrivacyMode.STRICT_OFFLINE, confirmed))
+        assertFalse(DeviceMeshManager.canTransmitOverMesh(OrchestraPrivacyMode.STANDALONE, confirmed))
+        assertTrue(DeviceMeshManager.canTransmitOverMesh(OrchestraPrivacyMode.LOCAL_MESH, confirmed))
+        assertFalse(DeviceMeshManager.canTransmitOverMesh(OrchestraPrivacyMode.LOCAL_MESH, confirmed.copy(revoked = true)))
+
+        // SEC-01: CSPRNG Crockford codes are 8-char formatted XXXX-XXXX and non-predictable
+        val (raw1, fmt1) = DeviceMeshManager.generateCrockfordCode()
+        val (raw2, _) = DeviceMeshManager.generateCrockfordCode()
+        assertEquals(8, raw1.length)
+        assertEquals(9, fmt1.length)
+        assertNotEquals(raw1, raw2)
+
+        // SEC-04: Least-privilege granular scopes
+        assertEquals(listOf("device_telemetry"), DeviceMeshManager.DEFAULT_LEAST_PRIVILEGE_SCOPES)
+        assertEquals("device_telemetry", DeviceMeshManager.requiredScopeForAction("ping"))
+        assertEquals("local_worker", DeviceMeshManager.requiredScopeForAction("gemini_nano_opic"))
+        assertEquals("memory_write", DeviceMeshManager.requiredScopeForAction("memory_sync", isWrite = true))
+        assertEquals("memory_delete", DeviceMeshManager.requiredScopeForAction("memory_sync", isDelete = true))
     }
 
     @Test

@@ -1,0 +1,376 @@
+{
+  "benchmark": "V18.8 Controlled 10-Trial Randomized Warm LLM Hybrid CPU Affinity Benchmark",
+  "model": "qwen2.5-coder:1.5b",
+  "seed": 42,
+  "num_ctx": 2048,
+  "max_tokens": 48,
+  "randomized_order_count": 30,
+  "summary": {
+    "cpu_default_all": {
+      "requested_mask": "0-11",
+      "trials": 10,
+      "median_tok_per_sec": 12.39,
+      "mean_tok_per_sec": 12.39,
+      "stddev_tok_per_sec": 4.06,
+      "ci95_half_width_tok_per_sec": 2.52,
+      "p95_total_ms": 18918.84,
+      "median_ttft_ms": 4669.6,
+      "raw_trials": [
+        {
+          "eval_count": 48,
+          "tok_per_sec": 8.07,
+          "ttft_ms": 9183.44,
+          "total_ms": 15132.11,
+          "thermal_c": 27.8,
+          "trial_order": 1,
+          "observed_cpus_allowed_list": [
+            "0-11"
+          ]
+        },
+        {
+          "eval_count": 48,
+          "tok_per_sec": 10.78,
+          "ttft_ms": 124.25,
+          "total_ms": 4576.9,
+          "thermal_c": 27.8,
+          "trial_order": 7,
+          "observed_cpus_allowed_list": [
+            "0-11"
+          ]
+        },
+        {
+          "eval_count": 48,
+          "tok_per_sec": 11.42,
+          "ttft_ms": 80.39,
+          "total_ms": 4286.54,
+          "thermal_c": 27.8,
+          "trial_order": 10,
+          "observed_cpus_allowed_list": [
+            "0-11"
+          ]
+        },
+        {
+          "eval_count": 48,
+          "tok_per_sec": 12.47,
+          "ttft_ms": 155.76,
+          "total_ms": 4006.73,
+          "thermal_c": 27.8,
+          "trial_order": 11,
+          "observed_cpus_allowed_list": [
+            "0-11"
+          ]
+        },
+        {
+          "eval_count": 48,
+          "tok_per_sec": 12.3,
+          "ttft_ms": 100.75,
+          "total_ms": 4004.6,
+          "thermal_c": 27.8,
+          "trial_order": 14,
+          "observed_cpus_allowed_list": [
+            "0-11"
+          ]
+        },
+        {
+          "eval_count": 48,
+          "tok_per_sec": 15.25,
+          "ttft_ms": 15771.28,
+          "total_ms": 18918.84,
+          "thermal_c": 27.8,
+          "trial_order": 18,
+          "observed_cpus_allowed_list": [
+            "0-11"
+          ]
+        },
+        {
+          "eval_count": 48,
+          "tok_per_sec": 6.38,
+          "ttft_ms": 29995.85,
+          "total_ms": 37519.32,
+          "thermal_c": 27.8,
+          "trial_order": 20,
+          "observed_cpus_allowed_list": [
+            "0-11"
+          ]
+        },
+        {
+          "eval_count": 48,
+          "tok_per_sec": 12.49,
+          "ttft_ms": 13249.48,
+          "total_ms": 17092.36,
+          "thermal_c": 27.8,
+          "trial_order": 23,
+          "observed_cpus_allowed_list": [
+            "0-11"
+          ]
+        },
+        {
+          "eval_count": 48,
+          "tok_per_sec": 21.4,
+          "ttft_ms": 13152.5,
+          "total_ms": 15397.03,
+          "thermal_c": 27.8,
+          "trial_order": 24,
+          "observed_cpus_allowed_list": [
+            "0-11"
+          ]
+        },
+        {
+          "eval_count": 48,
+          "tok_per_sec": 13.39,
+          "ttft_ms": 61.65,
+          "total_ms": 3647.18,
+          "thermal_c": 27.8,
+          "trial_order": 26,
+          "observed_cpus_allowed_list": [
+            "0-11"
+          ]
+        }
+      ]
+    },
+    "cpu_p_cores_only": {
+      "requested_mask": "0-3",
+      "trials": 10,
+      "median_tok_per_sec": 11.16,
+      "mean_tok_per_sec": 11.77,
+      "stddev_tok_per_sec": 3.58,
+      "ci95_half_width_tok_per_sec": 2.22,
+      "p95_total_ms": 13264.22,
+      "median_ttft_ms": 149.82,
+      "raw_trials": [
+        {
+          "eval_count": 48,
+          "tok_per_sec": 12.0,
+          "ttft_ms": 1004.75,
+          "total_ms": 5003.54,
+          "thermal_c": 27.8,
+          "trial_order": 0,
+          "observed_cpus_allowed_list": [
+            "0-3"
+          ]
+        },
+        {
+          "eval_count": 48,
+          "tok_per_sec": 10.32,
+          "ttft_ms": 8613.71,
+          "total_ms": 13264.22,
+          "thermal_c": 27.8,
+          "trial_order": 2,
+          "observed_cpus_allowed_list": [
+            "0-3"
+          ]
+        },
+        {
+          "eval_count": 48,
+          "tok_per_sec": 8.42,
+          "ttft_ms": 138.23,
+          "total_ms": 5842.95,
+          "thermal_c": 27.8,
+          "trial_order": 3,
+          "observed_cpus_allowed_list": [
+            "0-3"
+          ]
+        },
+        {
+          "eval_count": 48,
+          "tok_per_sec": 8.13,
+          "ttft_ms": 161.42,
+          "total_ms": 6063.08,
+          "thermal_c": 27.8,
+          "trial_order": 4,
+          "observed_cpus_allowed_list": [
+            "0-3"
+          ]
+        },
+        {
+          "eval_count": 48,
+          "tok_per_sec": 7.86,
+          "ttft_ms": 109.0,
+          "total_ms": 6214.49,
+          "thermal_c": 27.8,
+          "trial_order": 6,
+          "observed_cpus_allowed_list": [
+            "0-3"
+          ]
+        },
+        {
+          "eval_count": 48,
+          "tok_per_sec": 16.8,
+          "ttft_ms": 48.59,
+          "total_ms": 2906.87,
+          "thermal_c": 27.8,
+          "trial_order": 13,
+          "observed_cpus_allowed_list": [
+            "0-3"
+          ]
+        },
+        {
+          "eval_count": 48,
+          "tok_per_sec": 13.02,
+          "ttft_ms": 107.26,
+          "total_ms": 3795.07,
+          "thermal_c": 27.8,
+          "trial_order": 15,
+          "observed_cpus_allowed_list": [
+            "0-3"
+          ]
+        },
+        {
+          "eval_count": 48,
+          "tok_per_sec": 16.98,
+          "ttft_ms": 9698.91,
+          "total_ms": 12527.31,
+          "thermal_c": 27.8,
+          "trial_order": 17,
+          "observed_cpus_allowed_list": [
+            "0-3"
+          ]
+        },
+        {
+          "eval_count": 48,
+          "tok_per_sec": 8.97,
+          "ttft_ms": 41382.71,
+          "total_ms": 46732.01,
+          "thermal_c": 27.8,
+          "trial_order": 21,
+          "observed_cpus_allowed_list": [
+            "0-3"
+          ]
+        },
+        {
+          "eval_count": 48,
+          "tok_per_sec": 15.17,
+          "ttft_ms": 62.75,
+          "total_ms": 3226.12,
+          "thermal_c": 27.8,
+          "trial_order": 25,
+          "observed_cpus_allowed_list": [
+            "0-3"
+          ]
+        }
+      ]
+    },
+    "cpu_e_cores_only": {
+      "requested_mask": "4-11",
+      "trials": 10,
+      "median_tok_per_sec": 11.33,
+      "mean_tok_per_sec": 13.13,
+      "stddev_tok_per_sec": 4.7,
+      "ci95_half_width_tok_per_sec": 2.91,
+      "p95_total_ms": 18991.23,
+      "median_ttft_ms": 173.59,
+      "raw_trials": [
+        {
+          "eval_count": 48,
+          "tok_per_sec": 9.16,
+          "ttft_ms": 153.55,
+          "total_ms": 5396.44,
+          "thermal_c": 27.8,
+          "trial_order": 5,
+          "observed_cpus_allowed_list": [
+            "4-11"
+          ]
+        },
+        {
+          "eval_count": 48,
+          "tok_per_sec": 9.65,
+          "ttft_ms": 109.73,
+          "total_ms": 5084.67,
+          "thermal_c": 27.8,
+          "trial_order": 8,
+          "observed_cpus_allowed_list": [
+            "4-11"
+          ]
+        },
+        {
+          "eval_count": 48,
+          "tok_per_sec": 9.05,
+          "ttft_ms": 193.64,
+          "total_ms": 5499.61,
+          "thermal_c": 27.8,
+          "trial_order": 9,
+          "observed_cpus_allowed_list": [
+            "4-11"
+          ]
+        },
+        {
+          "eval_count": 48,
+          "tok_per_sec": 20.67,
+          "ttft_ms": 50.84,
+          "total_ms": 2374.44,
+          "thermal_c": 27.8,
+          "trial_order": 12,
+          "observed_cpus_allowed_list": [
+            "4-11"
+          ]
+        },
+        {
+          "eval_count": 48,
+          "tok_per_sec": 13.06,
+          "ttft_ms": 15314.25,
+          "total_ms": 18991.23,
+          "thermal_c": 27.8,
+          "trial_order": 16,
+          "observed_cpus_allowed_list": [
+            "4-11"
+          ]
+        },
+        {
+          "eval_count": 48,
+          "tok_per_sec": 14.73,
+          "ttft_ms": 17958.21,
+          "total_ms": 21217.56,
+          "thermal_c": 27.8,
+          "trial_order": 19,
+          "observed_cpus_allowed_list": [
+            "4-11"
+          ]
+        },
+        {
+          "eval_count": 48,
+          "tok_per_sec": 22.0,
+          "ttft_ms": 8305.92,
+          "total_ms": 10488.4,
+          "thermal_c": 27.8,
+          "trial_order": 22,
+          "observed_cpus_allowed_list": [
+            "4-11"
+          ]
+        },
+        {
+          "eval_count": 48,
+          "tok_per_sec": 12.3,
+          "ttft_ms": 61.54,
+          "total_ms": 3970.46,
+          "thermal_c": 27.8,
+          "trial_order": 27,
+          "observed_cpus_allowed_list": [
+            "4-11"
+          ]
+        },
+        {
+          "eval_count": 48,
+          "tok_per_sec": 10.36,
+          "ttft_ms": 202.69,
+          "total_ms": 4834.39,
+          "thermal_c": 27.8,
+          "trial_order": 28,
+          "observed_cpus_allowed_list": [
+            "4-11"
+          ]
+        },
+        {
+          "eval_count": 48,
+          "tok_per_sec": 10.36,
+          "ttft_ms": 60.1,
+          "total_ms": 4692.64,
+          "thermal_c": 27.8,
+          "trial_order": 29,
+          "observed_cpus_allowed_list": [
+            "4-11"
+          ]
+        }
+      ]
+    }
+  }
+}

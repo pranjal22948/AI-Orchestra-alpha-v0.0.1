@@ -486,12 +486,30 @@ class JarvisVoiceEngine:
             if not first_clause:
                 first_clause = reply_text
 
-        # 4. Warm Kokoro INT8 TTS on first clause (zero disk reload if lexicon hits)
+        # 4. Warm Kokoro INT8 TTS on first clause (verbalize integers so digits never OOV-crash Kokoro)
+        def _int_to_words(n: int) -> str:
+            ones = ["zero","one","two","three","four","five","six","seven","eight","nine",
+                    "ten","eleven","twelve","thirteen","fourteen","fifteen","sixteen","seventeen","eighteen","nineteen"]
+            tens = ["","","twenty","thirty","forty","fifty","sixty","seventy","eighty","ninety"]
+            if n < 0:
+                return "minus " + _int_to_words(-n)
+            if n < 20:
+                return ones[n]
+            if n < 100:
+                return tens[n // 10] + ("" if n % 10 == 0 else " " + ones[n % 10])
+            if n < 1000:
+                return ones[n // 100] + " hundred" + ("" if n % 100 == 0 else " " + _int_to_words(n % 100))
+            if n < 1_000_000:
+                return _int_to_words(n // 1000) + " thousand" + ("" if n % 1000 == 0 else " " + _int_to_words(n % 1000))
+            return " ".join(ones[int(d)] for d in str(n))
+
+        spoken_clause = _re.sub(r"\b\d+\b", lambda m: _int_to_words(int(m.group(0))), first_clause)
         t_tts = time.perf_counter()
-        self._ensure_words_in_lexicon(first_clause)
-        audio = self._tts.generate(first_clause, sid=0, speed=1.12)
+        self._ensure_words_in_lexicon(spoken_clause)
+        audio = self._tts.generate(spoken_clause, sid=0, speed=1.12)
         tts_ms = (time.perf_counter() - t_tts) * 1000.0
-        write_wav_f32(output_wav, list(audio.samples), int(audio.sample_rate))
+        sr = int(audio.sample_rate) if int(audio.sample_rate) > 0 else 24000
+        write_wav_f32(output_wav, list(audio.samples), sr)
         voice_to_first_audio_ms = (time.perf_counter() - t_start) * 1000.0
 
         return {

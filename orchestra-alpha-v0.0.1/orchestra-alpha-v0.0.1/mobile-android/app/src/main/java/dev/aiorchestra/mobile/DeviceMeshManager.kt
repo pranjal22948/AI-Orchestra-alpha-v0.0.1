@@ -59,7 +59,7 @@ enum class OrchestraPrivacyMode {
 data class PairedHostRecord(
     val hostDeviceId: String,
     val label: String,
-    val scopes: List<String>,
+    val scopes: List<String> = listOf("device_telemetry"),
     val pairedAtMs: Long,
     val lastSeenMs: Long,
     val revoked: Boolean = false,
@@ -67,6 +67,7 @@ data class PairedHostRecord(
     val deviceId: String = "pixel10-frankel",
     val sharedKeyHex: String = "",
     val sasCode: String = "",
+    val humanConfirmed: Boolean = false,
     val replayEpoch: Long = 1L
 )
 
@@ -161,6 +162,46 @@ object DeviceMeshManager {
     const val KEX_NAME = "ecdh-p256-hkdf-sha256"
     const val MAX_FRAME_BYTES = 65_536
     const val MAX_CONCURRENT_CONNS = 16
+    private const val CROCKFORD_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+    val ALLOWED_SCOPES: Set<String> = setOf(
+        "device_telemetry",
+        "remote_inference",
+        "local_worker",
+        "memory_read",
+        "memory_write",
+        "memory_delete",
+        "mission_monitor",
+        "mission_cancel",
+        "artifact_transfer"
+    )
+    val DEFAULT_LEAST_PRIVILEGE_SCOPES: List<String> = listOf("device_telemetry")
+
+    /** SEC-01: Generates a high-entropy 40-bit Crockford Base32 pairing code using SecureRandom. */
+    fun generateCrockfordCode(): Pair<String, String> {
+        val rnd = ByteArray(8).also { rng.nextBytes(it) }
+        val raw = buildString(8) {
+            for (b in rnd) {
+                append(CROCKFORD_ALPHABET[(b.toInt() and 0xff) % 32])
+            }
+        }
+        return raw to "${raw.substring(0, 4)}-${raw.substring(4, 8)}"
+    }
+
+    fun requiredScopeForAction(action: String, isWrite: Boolean = false, isDelete: Boolean = false): String =
+        when (action) {
+            "ping" -> "device_telemetry"
+            "task_delegate", "jarvis_relay" -> "remote_inference"
+            "gemini_nano_opic", "gemini_nano_worker", "llama_local" -> "local_worker"
+            "memory_sync" -> when {
+                isDelete -> "memory_delete"
+                isWrite -> "memory_write"
+                else -> "memory_read"
+            }
+            "mission_monitor" -> "mission_monitor"
+            "mission_cancel" -> "mission_cancel"
+            "artifact_transfer" -> "artifact_transfer"
+            else -> "remote_inference"
+        }
     private const val MAX_BACKOFF_MS = 60_000L
     private const val MAX_PAST_SKEW_MS = 120_000L
     private const val MAX_FUTURE_SKEW_MS = 30_000L
@@ -221,7 +262,7 @@ object DeviceMeshManager {
 
     fun canTransmitOverMesh(mode: OrchestraPrivacyMode, host: PairedHostRecord?): Boolean {
         if (!mode.allowsLanMesh()) return false
-        if (host == null || host.revoked || host.sharedKeyHex.isBlank()) return false
+        if (host == null || host.revoked || !host.humanConfirmed || host.sharedKeyHex.isBlank()) return false
         return true
     }
 

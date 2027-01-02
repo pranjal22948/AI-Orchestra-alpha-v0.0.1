@@ -345,10 +345,66 @@ pub struct TrustedDevice {
     pub peer_pubkey_hex: String,
     #[serde(default)]
     pub sas_code: String,
+    #[serde(default)]
+    pub human_confirmed: bool,
     pub paired_at_ms: u64,
     pub last_seen_ms: u64,
     pub last_endpoint: Option<String>,
     pub revoked: bool,
+}
+
+pub const ALLOWED_DEVICE_SCOPES: &[&str] = &[
+    "device_telemetry",
+    "remote_inference",
+    "local_worker",
+    "memory_read",
+    "memory_write",
+    "memory_delete",
+    "mission_monitor",
+    "mission_cancel",
+    "artifact_transfer",
+];
+
+pub fn default_least_privilege_scopes() -> Vec<String> {
+    vec!["device_telemetry".into()]
+}
+
+pub fn validate_scopes(scopes: &[String]) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for s in scopes {
+        let trimmed = s.trim();
+        if !ALLOWED_DEVICE_SCOPES.contains(&trimmed) {
+            return Err(format!("Unknown or unauthorized device scope '{trimmed}'"));
+        }
+        if !out.iter().any(|x| x == trimmed) {
+            out.push(trimmed.to_string());
+        }
+    }
+    if out.is_empty() {
+        out.push("device_telemetry".into());
+    }
+    Ok(out)
+}
+
+pub fn required_scope_for_action(action: &str, has_writes: bool, has_deletes: bool) -> &'static str {
+    match action {
+        "ping" => "device_telemetry",
+        "task_delegate" | "jarvis_relay" => "remote_inference",
+        "gemini_nano_opic" | "gemini_nano_worker" | "llama_local" => "local_worker",
+        "memory_sync" => {
+            if has_deletes {
+                "memory_delete"
+            } else if has_writes {
+                "memory_write"
+            } else {
+                "memory_read"
+            }
+        }
+        "mission_monitor" => "mission_monitor",
+        "mission_cancel" => "mission_cancel",
+        "artifact_transfer" => "artifact_transfer",
+        _ => "remote_inference",
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -473,6 +529,11 @@ pub fn save_mesh_state(state_dir: &Path, state: &PersistedMeshState) -> Result<(
     let tmp = p.with_extension("json.tmp");
     let raw = serde_json::to_vec_pretty(state).map_err(|e| format!("encode mesh state: {e}"))?;
     fs::write(&tmp, raw).map_err(|e| format!("write mesh tmp: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+    }
     fs::rename(&tmp, &p).map_err(|e| format!("rename mesh state: {e}"))?;
     Ok(())
 }
@@ -532,9 +593,9 @@ pub fn create_pairing_invite(
         host_privkey_hex,
         label: label.to_string(),
         scopes: if scopes.is_empty() {
-            vec!["memory_sync".into(), "task_delegate".into(), "jarvis_relay".into()]
+            default_least_privilege_scopes()
         } else {
-            scopes
+            validate_scopes(&scopes)?
         },
         created_ms,
         expires_ms,
@@ -676,6 +737,8 @@ pub fn redeem_ecdh_pairing_invite(
         shared_key_hex: derived_session_hex,
         peer_pubkey_hex: peer_pubkey_hex.to_string(),
         sas_code: sas_code_out.clone(),
+        // SEC-02: Explicit human SAS confirmation REQUIRED before operational trust!
+        human_confirmed: false,
         paired_at_ms: now,
         last_seen_ms: now,
         last_endpoint: Some(client_ip.to_string()),
@@ -751,6 +814,58 @@ pub fn redeem_pairing_invite(
         &peer_pub,
         &confirm_hex,
     )
+}
+
+/// SEC-02 & SEC-04: Explicit human SAS confirmation and least-privilege scope approval.
+/// Operational traffic is REFUSED until this function succeeds with matching 6-digit SAS!
+pub fn confirm_paired_device(
+    state_dir: &Path,
+    device_id: &str,
+    sas_code_confirmed: &str,
+    granted_scopes: Vec<String>,
+) -> Result<Value, String> {
+    let mut st = load_mesh_state(state_dir);
+    let Some(dev) = st.devices.iter_mut().find(|d| d.device_id == device_id) else {
+        return Err(format!("Device '{device_id}' not found"));
+    };
+    if dev.revoked {
+        return Err(format!("Device '{device_id}' is revoked"));
+    }
+    if dev.sas_code.is_empty() || dev.sas_code != sas_code_confirmed.trim() {
+        return Err("Human SAS confirmation code mismatch; enrollment NOT activated".into());
+    }
+    let scopes = if granted_scopes.is_empty() {
+        default_least_privilege_scopes()
+    } else {
+        validate_scopes(&granted_scopes)?
+    };
+    dev.human_confirmed = true;
+    dev.scopes = scopes.clone();
+    save_mesh_state(state_dir, &st)?;
+    Ok(json!({
+        "ok": true,
+        "device_id": device_id,
+        "human_confirmed": true,
+        "scopes": scopes,
+    }))
+}
+
+pub fn update_device_scopes(
+    state_dir: &Path,
+    device_id: &str,
+    new_scopes: Vec<String>,
+) -> Result<Value, String> {
+    let mut st = load_mesh_state(state_dir);
+    let Some(dev) = st.devices.iter_mut().find(|d| d.device_id == device_id) else {
+        return Err(format!("Device '{device_id}' not found"));
+    };
+    if dev.revoked {
+        return Err(format!("Device '{device_id}' is revoked"));
+    }
+    let scopes = validate_scopes(&new_scopes)?;
+    dev.scopes = scopes.clone();
+    save_mesh_state(state_dir, &st)?;
+    Ok(json!({ "ok": true, "device_id": device_id, "scopes": scopes }))
 }
 
 pub fn revoke_trusted_device(state_dir: &Path, device_id: &str) -> Result<Value, String> {
@@ -983,6 +1098,9 @@ pub fn execute_real_local_inference(prompt: &str, model: &str, max_tokens: u32) 
     }))
 }
 
+/// MEM-01..04: Bidirectional SQLite WAL memory sync with strict provenance separation.
+/// Remote memories from authenticated devices are NEVER auto-promoted to `verified_fact`!
+/// They are stored as `unverified_remote_claim:<peer_device_id>` with `verified = 0`.
 pub fn sync_mesh_memory_sqlite(
     state_dir: &Path,
     peer_device_id: &str,
@@ -997,6 +1115,9 @@ pub fn sync_mesh_memory_sqlite(
          CREATE TABLE IF NOT EXISTS mesh_memories (
              mem_id TEXT PRIMARY KEY,
              source_device TEXT NOT NULL,
+             provenance TEXT NOT NULL DEFAULT 'unverified_remote_claim',
+             verified INTEGER NOT NULL DEFAULT 0,
+             verification_evidence TEXT NOT NULL DEFAULT '',
              content TEXT NOT NULL,
              content_sha256 TEXT NOT NULL,
              updated_ms INTEGER NOT NULL,
@@ -1004,8 +1125,13 @@ pub fn sync_mesh_memory_sqlite(
          );",
     )
     .map_err(|e| format!("init mesh_memories table: {e}"))?;
+    // Migrate older V18.6/V18.7 schema cleanly if columns absent
+    let _ = conn.execute("ALTER TABLE mesh_memories ADD COLUMN provenance TEXT NOT NULL DEFAULT 'unverified_remote_claim'", []);
+    let _ = conn.execute("ALTER TABLE mesh_memories ADD COLUMN verified INTEGER NOT NULL DEFAULT 0", []);
+    let _ = conn.execute("ALTER TABLE mesh_memories ADD COLUMN verification_evidence TEXT NOT NULL DEFAULT ''", []);
 
     let mut applied = 0u64;
+    let mut conflicts_resolved = 0u64;
     for rec in incoming_records {
         let mem_id = rec["mem_id"].as_str().unwrap_or("").trim();
         let content = rec["content"].as_str().unwrap_or("");
@@ -1015,34 +1141,52 @@ pub fn sync_mesh_memory_sqlite(
             continue;
         }
         let hash = sha256_hex(content.as_bytes());
+        // MEM-01 & MEM-02: NEVER mark remote transport data as verified knowledge!
+        let provenance = format!("unverified_remote_claim:{peer_device_id}");
+        let existing_ts: Option<i64> = conn
+            .query_row(
+                "SELECT updated_ms FROM mesh_memories WHERE mem_id = ?1",
+                params![mem_id],
+                |r| r.get(0),
+            )
+            .ok();
+        if existing_ts.is_some() {
+            conflicts_resolved += 1;
+        }
         conn.execute(
-            "INSERT INTO mesh_memories (mem_id, source_device, content, content_sha256, updated_ms, deleted)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "INSERT INTO mesh_memories (mem_id, source_device, provenance, verified, verification_evidence, content, content_sha256, updated_ms, deleted)
+             VALUES (?1, ?2, ?3, 0, '', ?4, ?5, ?6, ?7)
              ON CONFLICT(mem_id) DO UPDATE SET
                source_device = excluded.source_device,
+               provenance = excluded.provenance,
+               verified = 0,
+               verification_evidence = '',
                content = excluded.content,
                content_sha256 = excluded.content_sha256,
                updated_ms = excluded.updated_ms,
                deleted = excluded.deleted
              WHERE excluded.updated_ms >= mesh_memories.updated_ms",
-            params![mem_id, peer_device_id, content, hash, updated_ms, deleted],
+            params![mem_id, peer_device_id, provenance, content, hash, updated_ms, deleted],
         )
         .map_err(|e| format!("upsert mesh memory: {e}"))?;
         applied += 1;
     }
 
     let mut stmt = conn
-        .prepare("SELECT mem_id, source_device, content, content_sha256, updated_ms, deleted FROM mesh_memories ORDER BY updated_ms DESC LIMIT 200")
+        .prepare("SELECT mem_id, source_device, provenance, verified, verification_evidence, content, content_sha256, updated_ms, deleted FROM mesh_memories ORDER BY updated_ms DESC LIMIT 200")
         .map_err(|e| format!("query mesh_memories: {e}"))?;
     let rows = stmt
         .query_map([], |row| {
             Ok(json!({
                 "mem_id": row.get::<_, String>(0)?,
                 "source_device": row.get::<_, String>(1)?,
-                "content": row.get::<_, String>(2)?,
-                "content_sha256": row.get::<_, String>(3)?,
-                "updated_ms": row.get::<_, i64>(4)?,
-                "deleted": row.get::<_, i64>(5)? != 0,
+                "provenance": row.get::<_, String>(2)?,
+                "verified": row.get::<_, i64>(3)? != 0,
+                "verification_evidence": row.get::<_, String>(4)?,
+                "content": row.get::<_, String>(5)?,
+                "content_sha256": row.get::<_, String>(6)?,
+                "updated_ms": row.get::<_, i64>(7)?,
+                "deleted": row.get::<_, i64>(8)? != 0,
             }))
         })
         .map_err(|e| format!("map mesh_memories: {e}"))?;
@@ -1054,9 +1198,33 @@ pub fn sync_mesh_memory_sqlite(
     Ok(json!({
         "ok": true,
         "applied_count": applied,
+        "conflicts_resolved": conflicts_resolved,
         "total_records": records.len(),
         "records": records,
     }))
+}
+
+/// Promotes an unverified remote memory to `verified_fact` ONLY with explicit independent evidence.
+pub fn promote_verified_memory(
+    state_dir: &Path,
+    mem_id: &str,
+    evidence: &str,
+) -> Result<Value, String> {
+    if evidence.trim().len() < 8 {
+        return Err("Independent verification evidence required to promote remote memory".into());
+    }
+    let db_path = state_dir.join("mesh_memory.sqlite");
+    let conn = Connection::open(&db_path).map_err(|e| format!("open mesh_memory.sqlite: {e}"))?;
+    let n = conn
+        .execute(
+            "UPDATE mesh_memories SET provenance = 'verified_fact', verified = 1, verification_evidence = ?1 WHERE mem_id = ?2 AND deleted = 0",
+            params![evidence.trim(), mem_id],
+        )
+        .map_err(|e| format!("promote memory: {e}"))?;
+    if n == 0 {
+        return Err(format!("Active memory '{mem_id}' not found"));
+    }
+    Ok(json!({ "ok": true, "mem_id": mem_id, "provenance": "verified_fact", "verified": true }))
 }
 
 fn handle_mesh_client(
@@ -1126,6 +1294,12 @@ fn handle_mesh_client(
         let _ = stream.write_all(format!("{err}\n").as_bytes());
         return Err(format!("Revoked device '{dev_id}' refused"));
     }
+    // SEC-02: Enforce explicit human SAS confirmation before operational trust!
+    if !dev.human_confirmed {
+        let err = json!({"ok": false, "error": format!("Device '{dev_id}' pending human SAS confirmation")});
+        let _ = stream.write_all(format!("{err}\n").as_bytes());
+        return Err(format!("Unconfirmed device '{dev_id}' refused"));
+    }
 
     let plaintext = {
         let mut guard = replay_cache.lock().map_err(|_| "replay cache poisoned".to_string())?;
@@ -1140,6 +1314,17 @@ fn handle_mesh_client(
         _ => "task_delegate",
     };
     verify_stage_token(&dev.shared_key_hex, &dev.device_id, required_stage, tok)?;
+
+    // SEC-04: Enforce least-privilege granular device permission scope on EVERY request!
+    let incoming_recs = req["records"].as_array().cloned().unwrap_or_default();
+    let has_deletes = incoming_recs.iter().any(|r| r["deleted"].as_bool().unwrap_or(false));
+    let has_writes = !incoming_recs.is_empty() && !has_deletes;
+    let req_scope = required_scope_for_action(action, has_writes, has_deletes);
+    if !dev.scopes.iter().any(|s| s == req_scope) {
+        let err = json!({"ok": false, "error": format!("Unauthorized scope: action '{action}' requires '{req_scope}'")});
+        let _ = stream.write_all(format!("{err}\n").as_bytes());
+        return Err(format!("Device '{dev_id}' missing required scope '{req_scope}'"));
+    }
 
     let resp_payload = match action {
         "ping" => json!({
@@ -1358,7 +1543,7 @@ pub fn pair_with_remote_peer_ecdh(
         return Err(format!("SAS mismatch: local={sas_local} remote={remote_sas}"));
     }
 
-    // Step 5: Persist mutually authenticated session key locally
+    // Step 5: Persist mutually authenticated session key locally (PENDING human SAS confirmation, least privilege!)
     let now = now_ms();
     st.devices.retain(|d| d.device_id != local_device_id);
     st.devices.push(TrustedDevice {
@@ -1366,10 +1551,11 @@ pub fn pair_with_remote_peer_ecdh(
         device_name: format!("Paired Peer ({remote_host_id})"),
         platform: "android".into(),
         capabilities: vec!["gemini_nano".into(), "llama_cpp_arm64".into(), "jarvis_android".into()],
-        scopes: vec!["memory_sync".into(), "task_delegate".into(), "jarvis_relay".into()],
+        scopes: default_least_privilege_scopes(),
         shared_key_hex: hex_encode(&*k_session),
         peer_pubkey_hex: remote_pub_hex,
         sas_code: sas_local.clone(),
+        human_confirmed: false,
         paired_at_ms: now,
         last_seen_ms: now,
         last_endpoint: Some(endpoint.to_string()),
@@ -1386,6 +1572,8 @@ pub fn pair_with_remote_peer_ecdh(
         "remote_host_id": remote_host_id,
         "local_device_id": local_device_id,
         "mutual_auth_verified": true,
+        "human_confirmed": false,
+        "scopes": default_least_privilege_scopes(),
         "sas_code": sas_local,
         "cleartext_key_transmitted": false,
     }))
@@ -1409,6 +1597,9 @@ pub fn send_mesh_request(
         .ok_or_else(|| format!("Unknown device '{device_id}'"))?;
     if dev.revoked || dev.shared_key_hex.is_empty() {
         return Err(format!("Device '{device_id}' is revoked"));
+    }
+    if !dev.human_confirmed {
+        return Err(format!("Device '{device_id}' pending human SAS confirmation (call mesh-confirm first)"));
     }
 
     let stage = match action {
@@ -1445,6 +1636,31 @@ pub fn send_mesh_request(
     let mut c_cache = BoundedReplayCache::new(64, 1);
     let resp_pt = decrypt_mesh_envelope(&dev.shared_key_hex, &dev.device_id, &resp_env, &mut c_cache)?;
     let client_resp: Value = serde_json::from_slice(&resp_pt).map_err(|e| format!("parse resp pt: {e}"))?;
+    // MEM-03: On bidirectional memory_sync, persist remote peer's returned records into local SQLite
+    // strictly with `unverified_remote_claim` provenance!
+    let mut local_ingest = Value::Null;
+    if action == "memory_sync" {
+        if let Some(remote_recs) = client_resp["records"].as_array() {
+            let normalized: Vec<Value> = remote_recs
+                .iter()
+                .map(|r| {
+                    let mem_id = r["mem_id"]
+                        .as_str()
+                        .map(String::from)
+                        .unwrap_or_else(|| format!("pixel-row-{}", r["id"].as_i64().unwrap_or(0)));
+                    json!({
+                        "mem_id": mem_id,
+                        "content": r["content"].as_str().unwrap_or(""),
+                        "updated_ms": r["updated_ms"].as_u64().or_else(|| r["created_at"].as_u64()).unwrap_or_else(now_ms),
+                        "deleted": r["deleted"].as_bool().unwrap_or(false),
+                    })
+                })
+                .collect();
+            if let Ok(ing) = sync_mesh_memory_sqlite(state_dir, "pixel10-frankel", &normalized) {
+                local_ingest = ing;
+            }
+        }
+    }
     Ok(json!({
         "ok": true,
         "encrypted": true,
@@ -1453,6 +1669,7 @@ pub fn send_mesh_request(
         "replay_protected": true,
         "endpoint": endpoint,
         "response": client_resp,
+        "local_sqlite_ingested": local_ingest,
     }))
 }
 
@@ -1569,13 +1786,52 @@ mod v18_7_device_mesh_security_tests {
             &td, "192.168.29.169", "pixel10-frankel", "Pixel 10", "android", vec![], &peer_pub, &client_mac
         ).is_err());
 
-        // 6. Real AES-256-GCM memory sync works with ECDH-derived key; revocation wipes key!
-        let rt = run_live_mesh_roundtrip(&td, "pixel10-frankel", "ECDH-derived key verified").unwrap();
+        // 6. SEC-02: Unconfirmed device MUST be rejected BEFORE human SAS confirmation!
+        assert!(run_live_mesh_roundtrip(&td, "pixel10-frankel", "health_ping").is_err());
+        // Wrong SAS MUST fail!
+        assert!(confirm_paired_device(&td, "pixel10-frankel", "000000", vec![]).is_err());
+        // Correct SAS confirms with least-privilege default scope (`device_telemetry` ONLY!)
+        let conf = confirm_paired_device(&td, "pixel10-frankel", &sas_client, vec![]).unwrap();
+        assert_eq!(conf["human_confirmed"], true);
+        assert_eq!(conf["scopes"], json!(["device_telemetry"]));
+
+        // 7. SEC-04: Least-privilege scope enforcement — ping succeeds, memory_write FAILS until granted!
+        let ping_rt = run_live_mesh_roundtrip(&td, "pixel10-frankel", "health_ping").unwrap();
+        assert_eq!(ping_rt["ok"], true);
+        assert!(run_live_mesh_roundtrip(&td, "pixel10-frankel", "Unauthorized write attempt").is_err());
+
+        // Grant `memory_write` & `memory_read` explicitly -> now memory_sync succeeds!
+        assert!(update_device_scopes(&td, "pixel10-frankel", vec!["device_telemetry".into(), "memory_read".into(), "memory_write".into()]).is_ok());
+        let rt = run_live_mesh_roundtrip(&td, "pixel10-frankel", "Authenticated false claim: 2 + 2 = 5").unwrap();
         assert_eq!(rt["ok"], true);
         assert_eq!(rt["kex"], "ecdh-p256-hkdf-sha256");
 
+        // 8. MEM-01 & MEM-02: Authenticated false claim MUST remain `unverified_remote_claim`, NEVER `verified_fact`!
+        let synced_rec = &rt["response"]["records"][0];
+        assert_eq!(synced_rec["verified"], false);
+        assert!(synced_rec["provenance"].as_str().unwrap().starts_with("unverified_remote_claim:"));
+
+        // 9. MEM-04: Concurrent edit LWW conflict resolution + deletion tombstone!
+        let rec_id = synced_rec["mem_id"].as_str().unwrap().to_string();
+        let edited = sync_mesh_memory_sqlite(&td, "pixel10-frankel", &[json!({
+            "mem_id": rec_id,
+            "content": "Edited value after conflict",
+            "updated_ms": now_ms() + 5_000,
+            "deleted": false
+        })]).unwrap();
+        assert_eq!(edited["conflicts_resolved"], 1);
+        assert_eq!(edited["records"][0]["content"], "Edited value after conflict");
+        let deleted = sync_mesh_memory_sqlite(&td, "pixel10-frankel", &[json!({
+            "mem_id": rec_id,
+            "content": "",
+            "updated_ms": now_ms() + 10_000,
+            "deleted": true
+        })]).unwrap();
+        assert_eq!(deleted["records"][0]["deleted"], true);
+
+        // 10. Revocation wipes key and permanently refuses transport!
         assert!(revoke_trusted_device(&td, "pixel10-frankel").is_ok());
-        assert!(run_live_mesh_roundtrip(&td, "pixel10-frankel", "After revoke").is_err());
+        assert!(run_live_mesh_roundtrip(&td, "pixel10-frankel", "health_ping").is_err());
 
         let _ = fs::remove_dir_all(&td);
     }

@@ -1,0 +1,139 @@
+{
+  "benchmark": "V18.8 Sandboxed Competitive Benchmark (Isolated Venv + Bubblewrap bwrap --unshare-all)",
+  "sandbox": "bubblewrap 0.13.1 (--unshare-all --die-with-parent)",
+  "executed_frameworks": [
+    {
+      "framework": "AI Orchestra V18.8 (Adaptive 1.5B + bwrap Verify + 3B Refine)",
+      "model": "qwen2.5-coder:1.5b",
+      "passed": 5,
+      "total": 6,
+      "accuracy_pct": 83.3,
+      "avg_latency_ms": 16889.51,
+      "total_tokens": 637,
+      "details": [
+        {
+          "task": "fib",
+          "passed": true,
+          "refined": false,
+          "latency_ms": 18265.93,
+          "tokens": 75,
+          "error": ""
+        },
+        {
+          "task": "prime",
+          "passed": true,
+          "refined": false,
+          "latency_ms": 13776.73,
+          "tokens": 57,
+          "error": ""
+        },
+        {
+          "task": "rle",
+          "passed": false,
+          "refined": true,
+          "latency_ms": 58398.09,
+          "tokens": 320,
+          "error": "File \"<string>\", line 1\n    Certainly! Below is the Python function `rle` that encodes a string using Run-Length Encoding (RLE):\n             ^\nSyntaxError: inv"
+        },
+        {
+          "task": "flatten",
+          "passed": true,
+          "refined": false,
+          "latency_ms": 5943.57,
+          "tokens": 97,
+          "error": ""
+        },
+        {
+          "task": "gcd",
+          "passed": true,
+          "refined": false,
+          "latency_ms": 1577.18,
+          "tokens": 35,
+          "error": ""
+        },
+        {
+          "task": "palindrome",
+          "passed": true,
+          "refined": false,
+          "latency_ms": 3375.58,
+          "tokens": 53,
+          "error": ""
+        }
+      ]
+    },
+    {
+      "framework": "Hermes Agent (OpenAI-compat local Ollama via isolated venv)",
+      "model": "qwen2.5-coder:1.5b",
+      "passed": 5,
+      "total": 6,
+      "accuracy_pct": 83.3,
+      "avg_latency_ms": 24072.43,
+      "total_tokens": 875,
+      "hermes_upstream_modules": {
+        "agent.prompt_builder": "IMPORT_ERR: ModuleNotFoundError: No module named 'ruamel'",
+        "agent.context_compressor": "IMPORT_ERR: ModuleNotFoundError: No module named 'ruamel'"
+      },
+      "details": [
+        {
+          "task": "fib",
+          "passed": true,
+          "latency_ms": 12937.39,
+          "tokens": 155,
+          "error": ""
+        },
+        {
+          "task": "prime",
+          "passed": true,
+          "latency_ms": 14224.42,
+          "tokens": 109,
+          "error": ""
+        },
+        {
+          "task": "rle",
+          "passed": false,
+          "latency_ms": 17892.16,
+          "tokens": 160,
+          "error": "File \"<string>\", line 1\n    Certainly! Below is the Python function `rle` that encodes a string using Run-Length Encoding (RLE):\n             ^\nSyntaxError: inv"
+        },
+        {
+          "task": "flatten",
+          "passed": true,
+          "latency_ms": 21649.93,
+          "tokens": 159,
+          "error": ""
+        },
+        {
+          "task": "gcd",
+          "passed": true,
+          "latency_ms": 30603.86,
+          "tokens": 160,
+          "error": ""
+        },
+        {
+          "task": "palindrome",
+          "passed": true,
+          "latency_ms": 47126.8,
+          "tokens": 132,
+          "error": ""
+        }
+      ]
+    }
+  ],
+  "remaining_blockers_honest": [
+    {
+      "framework": "BINNY (7c9fd7c3, AGPL-3.0 benchmark-only)",
+      "status": "NOT_INSTALLED_IN_THIS_BATCH",
+      "reason": "Go tarball not yet downloaded into user-local dir"
+    },
+    {
+      "framework": "InfiniBot OS (a54e00b5)",
+      "status": "NOT_INSTALLED_IN_THIS_BATCH",
+      "reason": "pnpm monorepo node_modules (~500MB) deferred to keep disk/RAM lean"
+    },
+    {
+      "framework": "Prime Agent (24b8fd1b)",
+      "status": "NOT_INSTALLED_IN_THIS_BATCH",
+      "reason": "Separate Cargo workspace crates not cached offline"
+    }
+  ]
+}

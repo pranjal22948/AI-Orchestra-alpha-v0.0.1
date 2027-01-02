@@ -84,9 +84,14 @@ class MainActivity : ComponentActivity() {
                 applicationContext,
                 dev.aiorchestra.mobile.OrchestraPrivacyMode.LOCAL_MESH
             )
-            val pairCode = intent?.getStringExtra("orchestra_pair_code")
-            if (!pairCode.isNullOrBlank()) {
-                dev.aiorchestra.mobile.data.MobileDistributedNode.createEcdhPairingWindow(applicationContext, pairCode)
+            if (intent?.getBooleanExtra("orchestra_open_pair_window", false) == true) {
+                dev.aiorchestra.mobile.data.MobileDistributedNode.createEcdhPairingWindow(applicationContext)
+            }
+            val confirmSas = intent?.getStringExtra("orchestra_confirm_sas")
+            if (!confirmSas.isNullOrBlank()) {
+                val scopesCsv = intent?.getStringExtra("orchestra_grant_scopes") ?: ""
+                val scopes = scopesCsv.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                dev.aiorchestra.mobile.data.MobileDistributedNode.confirmPendingPairing(applicationContext, confirmSas, scopes)
             }
         } else {
             dev.aiorchestra.mobile.data.MobileDistributedNode.start(applicationContext)

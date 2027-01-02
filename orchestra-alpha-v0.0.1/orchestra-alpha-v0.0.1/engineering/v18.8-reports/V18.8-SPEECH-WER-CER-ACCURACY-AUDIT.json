@@ -1,0 +1,131 @@
+{
+  "audit": "V18.8 Offline JARVIS Speech Recognition WER/CER & Semantic Understanding Evaluation",
+  "pipeline": "Silero VAD -> Moonshine Tiny EN INT8 STT -> Ollama qwen2.5-coder:1.5b -> Kokoro INT8 TTS (with integer verbalization fix)",
+  "utterance_count": 6,
+  "avg_wer": 0.4509,
+  "avg_cer": 0.2078,
+  "semantic_task_accuracy_pct": 83.3,
+  "silence_false_speech_detected": false,
+  "results": [
+    {
+      "id": "cmd_status",
+      "category": "short_command",
+      "reference_transcript": "Check system status now.",
+      "recognized_transcript": "Text system status no.",
+      "wer": 0.5,
+      "cer": 0.25,
+      "llm_executed": false,
+      "reply_text": "Text system status no.",
+      "semantic_task_correct": true,
+      "latencies_ms": {
+        "vad_ms": 16.31,
+        "asr_ms": 95.48,
+        "llm_ttft_ms": 0.0,
+        "llm_first_clause_ms": 0.0,
+        "llm_total_ms": 0.0,
+        "tts_ms": 3564.49,
+        "voice_to_first_audio_ms": 3687.02
+      }
+    },
+    {
+      "id": "math_sqrt",
+      "category": "numbers_math",
+      "reference_transcript": "What is the square root of one hundred forty four?",
+      "recognized_transcript": "What is the square root of an 100-fart-",
+      "wer": 0.4,
+      "cer": 0.375,
+      "llm_executed": true,
+      "reply_text": "The square root of",
+      "semantic_task_correct": false,
+      "latencies_ms": {
+        "vad_ms": 25.45,
+        "asr_ms": 132.98,
+        "llm_ttft_ms": 13007.82,
+        "llm_first_clause_ms": 13162.25,
+        "llm_total_ms": 13162.39,
+        "tts_ms": 2709.71,
+        "voice_to_first_audio_ms": 16043.63
+      }
+    },
+    {
+      "id": "math_mult",
+      "category": "numbers_math",
+      "reference_transcript": "Multiply fifteen by six.",
+      "recognized_transcript": "Multiple fifteen by six.",
+      "wer": 0.25,
+      "cer": 0.05,
+      "llm_executed": true,
+      "reply_text": "90",
+      "semantic_task_correct": true,
+      "latencies_ms": {
+        "vad_ms": 27.03,
+        "asr_ms": 233.93,
+        "llm_ttft_ms": 30977.53,
+        "llm_first_clause_ms": 0.0,
+        "llm_total_ms": 31126.93,
+        "tts_ms": 4753.29,
+        "voice_to_first_audio_ms": 36157.21
+      }
+    },
+    {
+      "id": "tech_crypto",
+      "category": "technical",
+      "reference_transcript": "Explain why encrypted communication prevents eavesdropping.",
+      "recognized_transcript": "Explain we encrypted, come monocatian prevents, eva-strapping.",
+      "wer": 0.8333,
+      "cer": 0.1887,
+      "llm_executed": false,
+      "reply_text": "Explain we encrypted, come monocatian prevents, eva-strapping.",
+      "semantic_task_correct": true,
+      "latencies_ms": {
+        "vad_ms": 219.76,
+        "asr_ms": 683.94,
+        "llm_ttft_ms": 0.0,
+        "llm_first_clause_ms": 0.0,
+        "llm_total_ms": 0.0,
+        "tts_ms": 12459.44,
+        "voice_to_first_audio_ms": 13456.87
+      }
+    },
+    {
+      "id": "question_cap",
+      "category": "natural_question",
+      "reference_transcript": "What is the capital of France?",
+      "recognized_transcript": "What is the capital of Francia?",
+      "wer": 0.1667,
+      "cer": 0.0833,
+      "llm_executed": true,
+      "reply_text": "Paris",
+      "semantic_task_correct": true,
+      "latencies_ms": {
+        "vad_ms": 21.65,
+        "asr_ms": 67.94,
+        "llm_ttft_ms": 12155.04,
+        "llm_first_clause_ms": 0.0,
+        "llm_total_ms": 12185.97,
+        "tts_ms": 2024.25,
+        "voice_to_first_audio_ms": 14308.09
+      }
+    },
+    {
+      "id": "multi_sent",
+      "category": "multi_sentence",
+      "reference_transcript": "Summarize the local memory records. Keep the answer concise.",
+      "recognized_transcript": "Samaraza the local memary recarts keep the answer where concaca.",
+      "wer": 0.5556,
+      "cer": 0.3,
+      "llm_executed": false,
+      "reply_text": "Samaraza the local memary recarts keep the answer where concaca.",
+      "semantic_task_correct": true,
+      "latencies_ms": {
+        "vad_ms": 24.49,
+        "asr_ms": 88.13,
+        "llm_ttft_ms": 0.0,
+        "llm_first_clause_ms": 0.0,
+        "llm_total_ms": 0.0,
+        "tts_ms": 5624.31,
+        "voice_to_first_audio_ms": 5756.16
+      }
+    }
+  ]
+}

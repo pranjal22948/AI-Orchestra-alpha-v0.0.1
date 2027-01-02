@@ -74,6 +74,34 @@ class KeystoreStore(context: Context) {
         }
     }
 
+    /** SEC-03: Hardware-backed AndroidKeyStore AES-256-GCM storage for wireless mesh credentials. */
+    fun saveEncryptedMeshTrust(json: String) {
+        if (json.isBlank()) {
+            prefs.edit().remove("mesh_trust_ct").remove("mesh_trust_iv").apply()
+            return
+        }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        val ct = cipher.doFinal(json.toByteArray(Charsets.UTF_8))
+        prefs.edit()
+            .putString("mesh_trust_ct", Base64.encodeToString(ct, Base64.NO_WRAP))
+            .putString("mesh_trust_iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+            .apply()
+    }
+
+    fun loadEncryptedMeshTrust(): String {
+        val ctB64 = prefs.getString("mesh_trust_ct", null) ?: return ""
+        val ivB64 = prefs.getString("mesh_trust_iv", null) ?: return ""
+        return try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            val iv = Base64.decode(ivB64, Base64.NO_WRAP)
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(Base64.decode(ctB64, Base64.NO_WRAP)), Charsets.UTF_8)
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
     fun saveDynamicColor(enabled: Boolean) {
         prefs.edit().putBoolean("dynamic_color", enabled).apply()
     }
