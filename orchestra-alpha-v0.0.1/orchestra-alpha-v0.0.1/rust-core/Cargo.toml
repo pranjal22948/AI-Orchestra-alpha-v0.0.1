@@ -22,6 +22,7 @@ rmcp = { version = "=3.17.1", default-features = false, features = ["client", "t
 tokio = { version = "1", features = ["rt", "process", "time"] }
 sha2 = "0.10"
 aes-gcm = "=0.10.3"
+p256 = { version = "=0.13.2", features = ["ecdh", "arithmetic", "std"] }
 hkdf = "=0.12.4"
 hmac = "=0.12.1"
 subtle = "=2.6.1"

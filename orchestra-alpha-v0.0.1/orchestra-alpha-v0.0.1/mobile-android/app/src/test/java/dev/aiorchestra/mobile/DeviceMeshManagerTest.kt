@@ -3,6 +3,7 @@ package dev.aiorchestra.mobile
 
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.ByteArrayInputStream
 
 class DeviceMeshManagerTest {
     private val testKeyHex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -14,7 +15,15 @@ class DeviceMeshManagerTest {
         assertEquals(1_000L, DeviceMeshManager.reconnectBackoffMs(0))
         assertEquals(60_000L, DeviceMeshManager.reconnectBackoffMs(10))
 
-        val host = PairedHostRecord("orch-desktop", "Laptop", listOf("memory_sync"), 1000L, 1000L, false)
+        val host = PairedHostRecord(
+            hostDeviceId = "orch-desktop",
+            label = "Laptop",
+            scopes = listOf("memory_sync"),
+            pairedAtMs = 1000L,
+            lastSeenMs = 1000L,
+            revoked = false,
+            sharedKeyHex = testKeyHex
+        )
         assertFalse(DeviceMeshManager.canTransmitOverMesh(OrchestraPrivacyMode.STRICT_OFFLINE, host))
         assertFalse(DeviceMeshManager.canTransmitOverMesh(OrchestraPrivacyMode.STANDALONE, host))
         assertTrue(DeviceMeshManager.canTransmitOverMesh(OrchestraPrivacyMode.LOCAL_MESH, host))
@@ -22,51 +31,114 @@ class DeviceMeshManagerTest {
     }
 
     @Test
+    fun v18_7_ecdhP256MutualKeyDerivationAndMitmDetection() {
+        val (hostKp, hostPub) = DeviceMeshManager.generateP256KeyPair()
+        val (peerKp, peerPub) = DeviceMeshManager.generateP256KeyPair()
+        val (_, mitmPub) = DeviceMeshManager.generateP256KeyPair()
+
+        val hostDerived = DeviceMeshManager.deriveEcdhPairingKeys(
+            myKeyPair = hostKp,
+            peerPubSec1Hex = peerPub,
+            hostPubSec1Hex = hostPub,
+            clientPubSec1Hex = peerPub,
+            normalizedCode = "AB12CD34",
+            hostDeviceId = "orch-laptop",
+            peerDeviceId = "pixel10-frankel"
+        )
+        val peerDerived = DeviceMeshManager.deriveEcdhPairingKeys(
+            myKeyPair = peerKp,
+            peerPubSec1Hex = hostPub,
+            hostPubSec1Hex = hostPub,
+            clientPubSec1Hex = peerPub,
+            normalizedCode = "AB12CD34",
+            hostDeviceId = "orch-laptop",
+            peerDeviceId = "pixel10-frankel"
+        )
+
+        // Both sides independently derive identical 256-bit session key & 6-digit SAS (zero key on wire!)
+        assertEquals(hostDerived.sessionKeyHex, peerDerived.sessionKeyHex)
+        assertEquals(hostDerived.sasCode, peerDerived.sasCode)
+        assertEquals(6, hostDerived.sasCode.length)
+
+        // MITM public key substitution produces completely different confirmation MAC
+        val mitmDerived = DeviceMeshManager.deriveEcdhPairingKeys(
+            myKeyPair = hostKp,
+            peerPubSec1Hex = mitmPub,
+            hostPubSec1Hex = hostPub,
+            clientPubSec1Hex = mitmPub,
+            normalizedCode = "AB12CD34",
+            hostDeviceId = "orch-laptop",
+            peerDeviceId = "pixel10-frankel"
+        )
+        assertNotEquals(hostDerived.sessionKeyHex, mitmDerived.sessionKeyHex)
+    }
+
+    @Test
+    fun v18_7_boundedFrameReaderRejectsOversizedTruncatedAndMalformed() {
+        // 1. Valid bounded frame succeeds
+        val ok = DeviceMeshManager.readBoundedLine(ByteArrayInputStream("{\"ok\":true}\n".toByteArray()), 1024)
+        assertEquals("{\"ok\":true}", ok)
+
+        // 2. Oversized 70 KiB frame rejected IMMEDIATELY before full allocation!
+        val oversized = ByteArray(DeviceMeshManager.MAX_FRAME_BYTES + 4096) { 'A'.code.toByte() }
+        assertThrows(MeshFrameTooLargeException::class.java) {
+            DeviceMeshManager.readBoundedLine(ByteArrayInputStream(oversized))
+        }
+
+        // 3. Truncated EOF without newline rejected
+        assertThrows(IllegalStateException::class.java) {
+            DeviceMeshManager.readBoundedLine(ByteArrayInputStream("{\"partial\":1".toByteArray()))
+        }
+
+        // 4. Malformed non-JSON envelope rejected
+        assertThrows(IllegalArgumentException::class.java) {
+            MeshEnvelope.fromJson("not-json-at-all")
+        }
+    }
+
+    @Test
     fun aes256GcmHkdfAadAndAdversarialReplayProtection() {
         val cache = BoundedMeshReplayCache(maxEntries = 16, minEpoch = 3L)
         val env = DeviceMeshManager.encryptEnvelope(testKeyHex, "pixel10-main", 3L, "hello-pixel-mesh".toByteArray())
-        assertEquals(3L, env.v)
+        assertEquals(4L, env.v)
         assertEquals("aes-256-gcm", env.cipher)
         assertFalse(env.ciphertextHex.contains("hello"))
 
-        // JSON roundtrip matches wire format
         val parsed = MeshEnvelope.fromJson(env.toJson())
         assertEquals(env, parsed)
 
-        // 1. Valid decrypt succeeds
         val pt = DeviceMeshManager.decryptEnvelope(testKeyHex, "pixel10-main", parsed, cache)
         assertEquals("hello-pixel-mesh", String(pt))
         assertEquals(1, cache.size())
 
-        // 2. Exact replay fails
+        // Exact replay fails
         assertThrows(IllegalArgumentException::class.java) {
             DeviceMeshManager.decryptEnvelope(testKeyHex, "pixel10-main", parsed, cache)
         }
 
-        // 3. Tampered timestamp (AAD) fails WITHOUT mutating replay cache
+        // Tampered timestamp (AAD) fails WITHOUT mutating replay cache
         val env2 = DeviceMeshManager.encryptEnvelope(testKeyHex, "pixel10-main", 3L, "second".toByteArray())
         val tampered = env2.copy(tsMs = env2.tsMs + 1L)
         assertThrows(Exception::class.java) {
             DeviceMeshManager.decryptEnvelope(testKeyHex, "pixel10-main", tampered, cache)
         }
         assertEquals(1, cache.size())
-        // Original env2 still succeeds!
         assertEquals("second", String(DeviceMeshManager.decryptEnvelope(testKeyHex, "pixel10-main", env2, cache)))
 
-        // 4. Future timestamp (> +30s) rejected
+        // Future timestamp (> +30s) rejected
         val future = env2.copy(tsMs = System.currentTimeMillis() + 60_000L)
         assertThrows(IllegalArgumentException::class.java) {
             DeviceMeshManager.decryptEnvelope(testKeyHex, "pixel10-main", future, cache)
         }
 
-        // 5. Wrong key rejected without cache mutation
+        // Wrong key rejected without cache mutation
         val forged = DeviceMeshManager.encryptEnvelope(wrongKeyHex, "pixel10-main", 3L, "forged".toByteArray())
         assertThrows(Exception::class.java) {
             DeviceMeshManager.decryptEnvelope(testKeyHex, "pixel10-main", forged, cache)
         }
         assertEquals(2, cache.size())
 
-        // 6. HMAC-SHA256 stage token verification
+        // HMAC-SHA256 stage token verification
         val tok = DeviceMeshManager.mintStageToken(testKeyHex, "pixel10-main", "task_delegate", 120L)
         assertTrue(DeviceMeshManager.verifyStageToken(testKeyHex, "pixel10-main", "task_delegate", tok))
         assertFalse(DeviceMeshManager.verifyStageToken(testKeyHex, "pixel10-main", "memory_sync", tok))

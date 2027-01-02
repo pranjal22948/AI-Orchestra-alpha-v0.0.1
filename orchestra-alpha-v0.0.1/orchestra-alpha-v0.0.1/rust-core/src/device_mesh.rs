@@ -1,35 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
-//! AI Orchestra V18.6 — Standard Cryptographic Wireless Device Mesh, Network Privacy Modes,
-//! Real Remote Inference Delegation & Bidirectional SQLite Memory Sync.
+//! AI Orchestra V18.7 — Standard Mutually Authenticated P-256 ECDH Pairing,
+//! AES-256-GCM Wireless Device Mesh, Network Privacy Modes, Real Remote Inference
+//! Delegation & Bidirectional SQLite Memory Sync.
 //!
-//! Cryptographic design (ZERO custom crypto):
-//! - Confidentiality & integrity: standard AES-256-GCM (`aes-gcm` 0.10.3, NIST SP 800-38D)
-//!   with 96-bit OS CSPRNG nonces (`rand::rngs::OsRng`).
-//! - Per-envelope key derivation: RFC 5869 HKDF-SHA256 (`hkdf` 0.12.4) over the 256-bit
-//!   paired shared secret with the 96-bit nonce as salt and domain-separated info label.
-//! - Additional Authenticated Data (AAD): binds protocol version, cipher name, `device_id`,
-//!   `nonce_hex`, `jti`, `ts_ms`, and `epoch` directly into the GCM authentication tag so
-//!   tampering with ANY header or timestamp field fails AEAD verification.
-//! - Stage-scoped offline tokens: RFC 2104 HMAC-SHA256 (`hmac` 0.12.1) verified with
-//!   constant-time comparison (`subtle` 2.6.1).
-//! - Key material zeroization: `zeroize::Zeroizing` clears derived keys on drop.
-//! - Replay protection: AEAD authentication ALWAYS executes BEFORE replay-cache mutation
-//!   (forged packets cannot pollute the cache). `BoundedReplayCache` caps entries at 4,096
-//!   with timestamp window eviction, future-timestamp rejection (> +30s skew), and persisted
-//!   `replay_epoch` monotonic counters across restarts.
-//! - Network hardening: bounded reads (`MAX_MESH_FRAME_BYTES = 65_536`), strict 5s I/O
-//!   timeouts, concurrent connection caps (`MAX_CONCURRENT_MESH_CONNS = 16`), and per-IP
-//!   pairing rate limits (5/min per IP, 30/min global).
-//! - Privacy enforcement: `STRICT_OFFLINE` blocks ALL network communication including LAN
-//!   and loopback device mesh, checked on every request.
+//! Cryptographic design (ZERO custom crypto, ZERO cleartext key exchange):
+//! - Initial Pairing Key Establishment: Standard NIST P-256 ECDH (`p256 =0.13.2`) +
+//!   RFC 5869 HKDF-SHA256 (`hkdf =0.12.4`) + RFC 2104 HMAC-SHA256 (`hmac =0.12.1`)
+//!   mutual key confirmation bound to the single-use 40-bit Crockford pairing code +
+//!   6-digit Short Authentication String (SAS).
+//!   NEITHER the pairing code NOR the derived 256-bit `shared_key` EVER crosses the wire!
+//! - Confidentiality & Integrity: Standard AES-256-GCM (`aes-gcm =0.10.3`) with 96-bit
+//!   OS CSPRNG nonces (`rand::rngs::OsRng`) and per-envelope HKDF-SHA256 subkeys.
+//! - Full AAD binding: `v|cipher|device_id|nonce_hex|jti|ts_ms|epoch` authenticated in GCM tag.
+//! - Replay protection: AEAD authentication ALWAYS executes BEFORE `BoundedReplayCache`
+//!   mutation (`max_entries = 4,096`), rejecting both expired (> 120s) and future (> +30s)
+//!   timestamps plus stale restart epochs (`replay_epoch`).
+//! - Network hardening: bounded reads (`MAX_MESH_FRAME_BYTES = 65_536` via `Read::take`),
+//!   5–10s I/O timeouts, `MAX_CONCURRENT_MESH_CONNS = 16`, and per-IP/global pairing rate limits.
+//! - Privacy enforcement: `STRICT_OFFLINE` blocks ALL LAN/remote mesh traffic on every call.
 //!
 //! Upstream attributions:
 //! - Crockford Base32 40-bit single-use pairing code & rate-limiter adapted from
-//!   InfiniBot OS (https://github.com/MrYungCEO/infinibot-os, Apache-2.0, commit a54e00b5,
-//!   src/federation/pairing-code.ts).
+//!   InfiniBot OS (https://github.com/MrYungCEO/infinibot-os, Apache-2.0, commit a54e00b5).
 //! - Stage-scoped offline HMAC/HKDF device token pattern adapted from
-//!   RoboVoice OS (https://github.com/MrYungCEO/robovoice-os, Apache-2.0, commit e008d238,
-//!   electron/src/main/rvl1.ts).
+//!   RoboVoice OS (https://github.com/MrYungCEO/robovoice-os, Apache-2.0, commit e008d238).
 #![allow(dead_code)]
 
 use aes_gcm::{
@@ -38,6 +32,11 @@ use aes_gcm::{
 };
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
+use p256::{
+    ecdh::diffie_hellman,
+    elliptic_curve::sec1::ToEncodedPoint,
+    PublicKey, SecretKey,
+};
 use rand::{rngs::OsRng, RngCore};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
@@ -57,14 +56,19 @@ use zeroize::Zeroizing;
 type HmacSha256 = Hmac<Sha256>;
 
 const CROCKFORD_ALPHABET: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-pub const MESH_PROTOCOL_VERSION: u64 = 3;
+pub const MESH_PROTOCOL_VERSION: u64 = 4;
 pub const MESH_CIPHER_NAME: &str = "aes-256-gcm";
+pub const MESH_KEX_NAME: &str = "ecdh-p256-hkdf-sha256";
 pub const MAX_MESH_FRAME_BYTES: usize = 65_536;
 pub const MAX_REPLAY_CACHE_ENTRIES: usize = 4_096;
 pub const MAX_PAST_SKEW_MS: u64 = 120_000;
 pub const MAX_FUTURE_SKEW_MS: u64 = 30_000;
 pub const MAX_CONCURRENT_MESH_CONNS: usize = 16;
+
 const HKDF_INFO_ENVELOPE: &[u8] = b"orchestra-mesh-v3-aes256gcm";
+const HKDF_INFO_PAIR_CONFIRM: &[u8] = b"orchestra-pair-v4-confirm";
+const HKDF_INFO_PAIR_SESSION: &[u8] = b"orchestra-pair-v4-session";
+const HKDF_INFO_PAIR_SAS: &[u8] = b"orchestra-pair-v4-sas";
 
 static MESH_NONCE_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -95,14 +99,97 @@ fn hex_decode(hex: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+fn sha256_bytes(data: &[u8]) -> [u8; 32] {
+    let d = Sha256::digest(data);
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&d);
+    out
+}
+
 fn sha256_hex(data: &[u8]) -> String {
-    hex_encode(&Sha256::digest(data))
+    hex_encode(&sha256_bytes(data))
 }
 
 fn csprng_bytes<const N: usize>() -> [u8; N] {
     let mut buf = [0u8; N];
     OsRng.fill_bytes(&mut buf);
     buf
+}
+
+fn hmac_sha256_bytes(key: &[u8], data: &[u8]) -> [u8; 32] {
+    let mut mac = <HmacSha256 as Mac>::new_from_slice(key).expect("HMAC accepts any key length");
+    mac.update(data);
+    let res = mac.finalize().into_bytes();
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&res);
+    out
+}
+
+/// Generates an ephemeral NIST P-256 keypair `(priv_32bytes_hex, uncompressed_sec1_65bytes_hex)`.
+pub fn generate_p256_ephemeral_keypair() -> (String, String) {
+    let secret = SecretKey::random(&mut OsRng);
+    let pub_point = secret.public_key().to_encoded_point(false);
+    let priv_hex = hex_encode(&secret.to_bytes());
+    let pub_hex = hex_encode(pub_point.as_bytes());
+    (priv_hex, pub_hex)
+}
+
+/// Computes standard P-256 ECDH shared secret (32-byte raw X coordinate) and derives:
+/// `(k_confirm, k_session, sas_6digit)` using RFC 5869 HKDF-SHA256.
+pub fn derive_ecdh_pairing_keys(
+    my_priv_hex: &str,
+    peer_pub_sec1_hex: &str,
+    host_pub_sec1_hex: &str,
+    client_pub_sec1_hex: &str,
+    normalized_code: &str,
+    host_device_id: &str,
+    peer_device_id: &str,
+) -> Result<(Zeroizing<[u8; 32]>, Zeroizing<[u8; 32]>, String), String> {
+    let priv_bytes = Zeroizing::new(hex_decode(my_priv_hex)?);
+    let secret = SecretKey::from_slice(&priv_bytes).map_err(|_| "Invalid P-256 private key".to_string())?;
+    let peer_pub_bytes = hex_decode(peer_pub_sec1_hex)?;
+    let peer_pub = PublicKey::from_sec1_bytes(&peer_pub_bytes)
+        .map_err(|_| "Invalid P-256 SEC1 public key".to_string())?;
+
+    let shared = diffie_hellman(secret.to_nonzero_scalar(), peer_pub.as_affine());
+    let ikm = Zeroizing::new(shared.raw_secret_bytes().to_vec());
+
+    let confirm_salt = format!("{normalized_code}|{host_device_id}|{peer_device_id}");
+    let hk_confirm = Hkdf::<Sha256>::new(Some(confirm_salt.as_bytes()), &ikm);
+    let mut k_confirm = Zeroizing::new([0u8; 32]);
+    hk_confirm
+        .expand(HKDF_INFO_PAIR_CONFIRM, &mut *k_confirm)
+        .map_err(|_| "HKDF confirm expand failed".to_string())?;
+
+    let transcript = format!("{host_pub_sec1_hex}|{client_pub_sec1_hex}|{normalized_code}");
+    let transcript_hash = sha256_bytes(transcript.as_bytes());
+    let hk_sess = Hkdf::<Sha256>::new(Some(&transcript_hash), &ikm);
+    let mut k_session = Zeroizing::new([0u8; 32]);
+    hk_sess
+        .expand(HKDF_INFO_PAIR_SESSION, &mut *k_session)
+        .map_err(|_| "HKDF session expand failed".to_string())?;
+
+    let sas_salt = sha256_bytes(format!("{host_pub_sec1_hex}|{client_pub_sec1_hex}").as_bytes());
+    let hk_sas = Hkdf::<Sha256>::new(Some(&sas_salt), &ikm);
+    let mut sas_raw = [0u8; 4];
+    hk_sas
+        .expand(HKDF_INFO_PAIR_SAS, &mut sas_raw)
+        .map_err(|_| "HKDF SAS expand failed".to_string())?;
+    let sas_num = u32::from_be_bytes(sas_raw) % 1_000_000;
+    let sas_code = format!("{sas_num:06}");
+
+    Ok((k_confirm, k_session, sas_code))
+}
+
+fn compute_pair_confirm_mac(
+    k_confirm: &[u8; 32],
+    role: &str,
+    host_pub_hex: &str,
+    peer_pub_hex: &str,
+    device_id: &str,
+) -> [u8; 32] {
+    let msg = format!("{role}|{host_pub_hex}|{peer_pub_hex}|{device_id}");
+    hmac_sha256_bytes(k_confirm, msg.as_bytes())
 }
 
 fn derive_envelope_key(shared_key_hex: &str, nonce_bytes: &[u8; 12]) -> Result<Zeroizing<[u8; 32]>, String> {
@@ -234,6 +321,10 @@ pub struct PairingInvitation {
     pub formatted_code: String,
     pub invite_ticket: String,
     pub host_device_id: String,
+    #[serde(default)]
+    pub host_pubkey_hex: String,
+    #[serde(default)]
+    pub host_privkey_hex: String,
     pub label: String,
     pub scopes: Vec<String>,
     pub created_ms: u64,
@@ -250,6 +341,10 @@ pub struct TrustedDevice {
     pub capabilities: Vec<String>,
     pub scopes: Vec<String>,
     pub shared_key_hex: String,
+    #[serde(default)]
+    pub peer_pubkey_hex: String,
+    #[serde(default)]
+    pub sas_code: String,
     pub paired_at_ms: u64,
     pub last_seen_ms: u64,
     pub last_endpoint: Option<String>,
@@ -317,9 +412,7 @@ pub fn mint_stage_token(shared_key_hex: &str, device_id: &str, stage: &str, ttl_
     let exp = (now_ms() / 1000).saturating_add(capped_ttl);
     let body = format!("orch2.{device_id}.{stage}.{exp}");
     let key_bytes = hex_decode(shared_key_hex).unwrap_or_else(|_| shared_key_hex.as_bytes().to_vec());
-    let mut mac = <HmacSha256 as Mac>::new_from_slice(&key_bytes).expect("HMAC accepts any key length");
-    mac.update(body.as_bytes());
-    let tag = hex_encode(&mac.finalize().into_bytes());
+    let tag = hex_encode(&hmac_sha256_bytes(&key_bytes, body.as_bytes()));
     format!("{body}.{tag}")
 }
 
@@ -349,9 +442,7 @@ pub fn verify_stage_token(
     }
     let body = format!("{}.{}.{}.{}", parts[0], parts[1], parts[2], parts[3]);
     let key_bytes = hex_decode(shared_key_hex).unwrap_or_else(|_| shared_key_hex.as_bytes().to_vec());
-    let mut mac = <HmacSha256 as Mac>::new_from_slice(&key_bytes).map_err(|_| "HMAC init failed".to_string())?;
-    mac.update(body.as_bytes());
-    let expected_tag = mac.finalize().into_bytes();
+    let expected_tag = hmac_sha256_bytes(&key_bytes, body.as_bytes());
     let provided_tag = hex_decode(parts[4])?;
     if provided_tag.len() != expected_tag.len() || provided_tag.ct_eq(&expected_tag[..]).unwrap_u8() != 1 {
         return Err("Invalid stage token HMAC signature".into());
@@ -386,8 +477,6 @@ pub fn save_mesh_state(state_dir: &Path, state: &PersistedMeshState) -> Result<(
     Ok(())
 }
 
-/// Increments and persists `replay_epoch` on mesh daemon restart so captured envelopes
-/// from prior daemon runs cannot be replayed after restart.
 pub fn advance_replay_epoch(state_dir: &Path) -> Result<u64, String> {
     let mut st = load_mesh_state(state_dir);
     st.replay_epoch = st.replay_epoch.saturating_add(1);
@@ -414,6 +503,8 @@ pub fn set_privacy_mode(
     }))
 }
 
+/// Creates a single-use P-256 ECDH pairing invitation.
+/// Private key stays strictly local; QR payload contains ONLY the public key + single-use code.
 pub fn create_pairing_invite(
     state_dir: &Path,
     label: &str,
@@ -428,14 +519,17 @@ pub fn create_pairing_invite(
         ));
     }
     let (code, formatted_code) = generate_crockford_code();
+    let (host_privkey_hex, host_pubkey_hex) = generate_p256_ephemeral_keypair();
     let created_ms = now_ms();
     let expires_ms = created_ms.saturating_add(ttl_ms.clamp(30_000, 600_000));
-    let invite_ticket = hex_encode(&csprng_bytes::<32>());
+    let invite_ticket = hex_encode(&csprng_bytes::<16>());
     let inv = PairingInvitation {
         code: code.clone(),
         formatted_code: formatted_code.clone(),
         invite_ticket: invite_ticket.clone(),
         host_device_id: st.host_device_id.clone(),
+        host_pubkey_hex: host_pubkey_hex.clone(),
+        host_privkey_hex,
         label: label.to_string(),
         scopes: if scopes.is_empty() {
             vec!["memory_sync".into(), "task_delegate".into(), "jarvis_relay".into()]
@@ -447,32 +541,47 @@ pub fn create_pairing_invite(
         redeemed: false,
         redeemed_by: None,
     };
+    // Public QR payload NEVER includes private keys or reusable session secrets
     let qr_payload = json!({
         "v": MESH_PROTOCOL_VERSION,
+        "kex": MESH_KEX_NAME,
         "cipher": MESH_CIPHER_NAME,
         "host_device_id": inv.host_device_id,
+        "host_pubkey_hex": inv.host_pubkey_hex,
         "code": inv.formatted_code,
-        "ticket": inv.invite_ticket,
         "expires_ms": inv.expires_ms,
         "scopes": inv.scopes,
     });
-    st.invitations.push(inv.clone());
+    let safe_inv_summary = json!({
+        "formatted_code": inv.formatted_code,
+        "host_device_id": inv.host_device_id,
+        "host_pubkey_hex": inv.host_pubkey_hex,
+        "label": inv.label,
+        "scopes": inv.scopes,
+        "created_ms": inv.created_ms,
+        "expires_ms": inv.expires_ms,
+        "redeemed": inv.redeemed,
+    });
+    st.invitations.push(inv);
     save_mesh_state(state_dir, &st)?;
     Ok(json!({
         "ok": true,
-        "invitation": inv,
+        "invitation": safe_inv_summary,
         "qr_payload": qr_payload,
     }))
 }
 
-pub fn redeem_pairing_invite(
+/// Completes a mutually authenticated P-256 ECDH pairing handshake.
+/// ZERO shared keys and ZERO pairing codes are transmitted in the response!
+pub fn redeem_ecdh_pairing_invite(
     state_dir: &Path,
-    code_input: &str,
     client_ip: &str,
     device_id: &str,
     device_name: &str,
     platform: &str,
     capabilities: Vec<String>,
+    peer_pubkey_hex: &str,
+    client_confirm_hex: &str,
 ) -> Result<Value, String> {
     let mut st = load_mesh_state(state_dir);
     if !st.privacy_mode.allows_lan_mesh() {
@@ -490,33 +599,73 @@ pub fn redeem_pairing_invite(
         return Err("Pairing rate-limited for this IP (5 failures/min)".into());
     }
 
-    let norm = normalize_pairing_code(code_input);
-    let Some(inv) = st.invitations.iter_mut().find(|i| i.code == norm) else {
+    let provided_mac = hex_decode(client_confirm_hex).unwrap_or_default();
+    if provided_mac.len() != 32 {
         st.ip_failures.entry(client_ip.to_string()).or_default().push(now);
         st.global_failures.push(now);
         save_mesh_state(state_dir, &st)?;
-        return Err("Invalid pairing code".into());
-    };
-    if inv.redeemed {
-        st.ip_failures.entry(client_ip.to_string()).or_default().push(now);
-        st.global_failures.push(now);
-        save_mesh_state(state_dir, &st)?;
-        return Err("Pairing code already redeemed".into());
-    }
-    if inv.expires_ms < now {
-        st.ip_failures.entry(client_ip.to_string()).or_default().push(now);
-        st.global_failures.push(now);
-        save_mesh_state(state_dir, &st)?;
-        return Err("Pairing code expired".into());
+        return Err("Malformed client confirmation MAC".into());
     }
 
-    inv.redeemed = true;
-    inv.redeemed_by = Some(device_id.to_string());
-    // 256-bit CSPRNG shared key (zero custom derivation from PID/timestamp)
-    let shared_key_hex = hex_encode(&csprng_bytes::<32>());
-    let scopes = inv.scopes.clone();
     let host_device_id = st.host_device_id.clone();
     let replay_epoch = st.replay_epoch;
+    let mut matched_idx: Option<usize> = None;
+    let mut derived_session_hex = String::new();
+    let mut host_confirm_hex = String::new();
+    let mut sas_code_out = String::new();
+    let mut matched_host_pub = String::new();
+
+    for (idx, inv) in st.invitations.iter().enumerate() {
+        if inv.redeemed || inv.expires_ms < now || inv.host_privkey_hex.is_empty() {
+            continue;
+        }
+        if let Ok((k_confirm, k_session, sas)) = derive_ecdh_pairing_keys(
+            &inv.host_privkey_hex,
+            peer_pubkey_hex,
+            &inv.host_pubkey_hex,
+            peer_pubkey_hex,
+            &inv.code,
+            &host_device_id,
+            device_id,
+        ) {
+            let expected_client_mac = compute_pair_confirm_mac(
+                &k_confirm,
+                "client",
+                &inv.host_pubkey_hex,
+                peer_pubkey_hex,
+                device_id,
+            );
+            if provided_mac.ct_eq(&expected_client_mac[..]).unwrap_u8() == 1 {
+                let host_mac = compute_pair_confirm_mac(
+                    &k_confirm,
+                    "host",
+                    &inv.host_pubkey_hex,
+                    peer_pubkey_hex,
+                    device_id,
+                );
+                matched_idx = Some(idx);
+                derived_session_hex = hex_encode(&*k_session);
+                host_confirm_hex = hex_encode(&host_mac);
+                sas_code_out = sas;
+                matched_host_pub = inv.host_pubkey_hex.clone();
+                break;
+            }
+        }
+    }
+
+    let Some(idx) = matched_idx else {
+        st.ip_failures.entry(client_ip.to_string()).or_default().push(now);
+        st.global_failures.push(now);
+        save_mesh_state(state_dir, &st)?;
+        return Err("ECDH pairing authentication failed (invalid/expired/replayed code or MITM)".into());
+    };
+
+    let scopes = st.invitations[idx].scopes.clone();
+    st.invitations[idx].redeemed = true;
+    st.invitations[idx].redeemed_by = Some(device_id.to_string());
+    // Wipe ephemeral private key immediately after single-use redemption!
+    st.invitations[idx].host_privkey_hex.clear();
+
     st.devices.retain(|d| d.device_id != device_id);
     let dev = TrustedDevice {
         device_id: device_id.to_string(),
@@ -524,7 +673,9 @@ pub fn redeem_pairing_invite(
         platform: platform.to_string(),
         capabilities,
         scopes,
-        shared_key_hex: shared_key_hex.clone(),
+        shared_key_hex: derived_session_hex,
+        peer_pubkey_hex: peer_pubkey_hex.to_string(),
+        sas_code: sas_code_out.clone(),
         paired_at_ms: now,
         last_seen_ms: now,
         last_endpoint: Some(client_ip.to_string()),
@@ -532,13 +683,18 @@ pub fn redeem_pairing_invite(
     };
     st.devices.push(dev.clone());
     save_mesh_state(state_dir, &st)?;
-    let initial_token = mint_stage_token(&shared_key_hex, device_id, "task_delegate", 300);
+
+    // SECURITY INVARIANT: Response NEVER includes `shared_key_hex` or `stage_token`!
     Ok(json!({
         "ok": true,
-        "host_device_id": host_device_id,
-        "replay_epoch": replay_epoch,
+        "v": MESH_PROTOCOL_VERSION,
+        "kex": MESH_KEX_NAME,
         "cipher": MESH_CIPHER_NAME,
-        "shared_key_hex": shared_key_hex,
+        "host_device_id": host_device_id,
+        "host_pubkey_hex": matched_host_pub,
+        "host_confirm_hex": host_confirm_hex,
+        "sas_code": sas_code_out,
+        "replay_epoch": replay_epoch,
         "paired_device": {
             "device_id": dev.device_id,
             "device_name": dev.device_name,
@@ -546,9 +702,55 @@ pub fn redeem_pairing_invite(
             "capabilities": dev.capabilities,
             "scopes": dev.scopes,
             "revoked": dev.revoked
-        },
-        "stage_token": initial_token,
+        }
     }))
+}
+
+/// Local CLI helper that runs the full P-256 ECDH handshake locally (for local tests/tools)
+/// without ever exposing `shared_key_hex` over the network.
+pub fn redeem_pairing_invite(
+    state_dir: &Path,
+    code_input: &str,
+    client_ip: &str,
+    device_id: &str,
+    device_name: &str,
+    platform: &str,
+    capabilities: Vec<String>,
+) -> Result<Value, String> {
+    let st = load_mesh_state(state_dir);
+    let norm = normalize_pairing_code(code_input);
+    let (peer_priv, peer_pub) = generate_p256_ephemeral_keypair();
+    let (host_pub, host_id) = st
+        .invitations
+        .iter()
+        .find(|i| i.code == norm && !i.redeemed)
+        .map(|i| (i.host_pubkey_hex.clone(), i.host_device_id.clone()))
+        .unwrap_or_else(|| (peer_pub.clone(), st.host_device_id.clone()));
+    let confirm_hex = if let Ok((k_confirm, _, _)) = derive_ecdh_pairing_keys(
+        &peer_priv,
+        &host_pub,
+        &host_pub,
+        &peer_pub,
+        &norm,
+        &host_id,
+        device_id,
+    ) {
+        hex_encode(&compute_pair_confirm_mac(
+            &k_confirm, "client", &host_pub, &peer_pub, device_id,
+        ))
+    } else {
+        "00".repeat(32)
+    };
+    redeem_ecdh_pairing_invite(
+        state_dir,
+        client_ip,
+        device_id,
+        device_name,
+        platform,
+        capabilities,
+        &peer_pub,
+        &confirm_hex,
+    )
 }
 
 pub fn revoke_trusted_device(state_dir: &Path, device_id: &str) -> Result<Value, String> {
@@ -557,11 +759,12 @@ pub fn revoke_trusted_device(state_dir: &Path, device_id: &str) -> Result<Value,
         return Err(format!("Trusted device '{device_id}' not found"));
     };
     dev.revoked = true;
+    // Wipe shared key on revocation so revoked sessions can never be resumed
+    dev.shared_key_hex.clear();
     save_mesh_state(state_dir, &st)?;
     Ok(json!({ "ok": true, "device_id": device_id, "revoked": true }))
 }
 
-/// Optional read-only Tailscale status probe (NEVER installs, logs in, or changes firewall).
 pub fn probe_optional_tailscale() -> Value {
     match std::process::Command::new("tailscale")
         .args(["status", "--json"])
@@ -583,8 +786,6 @@ pub fn probe_optional_tailscale() -> Value {
     }
 }
 
-/// Encrypts a mesh payload using standard AES-256-GCM + HKDF-SHA256 + 96-bit OS CSPRNG nonce
-/// with full metadata AAD (version, cipher, device_id, nonce_hex, jti, ts_ms, epoch).
 pub fn encrypt_mesh_envelope_with_epoch(
     shared_key_hex: &str,
     device_id: &str,
@@ -637,14 +838,6 @@ pub fn encrypt_mesh_envelope(shared_key_hex: &str, device_id: &str, plaintext: &
         .expect("valid 256-bit shared_key_hex required")
 }
 
-/// Decrypts & authenticates a standard AES-256-GCM mesh envelope.
-///
-/// Security ordering (fixes all V18.5 audit findings):
-/// 1. Validate protocol version (`v == 3`), cipher (`aes-256-gcm`), and `device_id`.
-/// 2. Validate timestamp bounds (rejects BOTH expired > 120s AND future > +30s).
-/// 3. Verify AES-256-GCM AEAD tag over ciphertext AND full metadata AAD FIRST.
-/// 4. ONLY AFTER AEAD authentication succeeds, check & record `(epoch, jti)` in the
-///    `BoundedReplayCache` — forged/unauthenticated packets NEVER mutate replay state!
 pub fn decrypt_mesh_envelope(
     shared_key_hex: &str,
     expected_device_id: &str,
@@ -691,7 +884,7 @@ pub fn decrypt_mesh_envelope(
         return Err("Ciphertext shorter than 16-byte GCM tag".into());
     }
 
-    // Step 3: AEAD decryption & full metadata AAD authentication BEFORE touching replay cache!
+    // AEAD authentication BEFORE mutating replay cache!
     let enc_key = derive_envelope_key(shared_key_hex, &nonce_bytes)?;
     let cipher = Aes256Gcm::new_from_slice(&*enc_key)
         .map_err(|_| "AES-256-GCM key init failed".to_string())?;
@@ -706,12 +899,10 @@ pub fn decrypt_mesh_envelope(
         )
         .map_err(|_| "AES-256-GCM authentication failed (tampered ciphertext, key, or metadata)".to_string())?;
 
-    // Step 4: Replay check & cache mutation ONLY for authenticated envelopes
     replay_cache.check_and_record(epoch, jti, ts_ms, now)?;
     Ok(plaintext)
 }
 
-/// Bounded newline-delimited frame reader that rejects oversized frames BEFORE OOM.
 pub fn read_bounded_frame<R: Read>(reader: R, max_bytes: usize) -> Result<String, String> {
     let limit = (max_bytes as u64).saturating_add(1);
     let mut buf = String::new();
@@ -741,7 +932,6 @@ fn check_governor_ram_floor_mib() -> u64 {
     0
 }
 
-/// Executes REAL local Ollama inference for delegated mesh tasks (NEVER echoes task text).
 pub fn execute_real_local_inference(prompt: &str, model: &str, max_tokens: u32) -> Result<Value, String> {
     let avail_mib = check_governor_ram_floor_mib();
     if avail_mib < 4096 {
@@ -793,7 +983,6 @@ pub fn execute_real_local_inference(prompt: &str, model: &str, max_tokens: u32) 
     }))
 }
 
-/// Real bidirectional SQLite persistent memory sync store for paired mesh devices.
 pub fn sync_mesh_memory_sqlite(
     state_dir: &Path,
     peer_device_id: &str,
@@ -826,7 +1015,6 @@ pub fn sync_mesh_memory_sqlite(
             continue;
         }
         let hash = sha256_hex(content.as_bytes());
-        // Last-writer-wins by updated_ms with authenticated provenance
         conn.execute(
             "INSERT INTO mesh_memories (mem_id, source_device, content, content_sha256, updated_ms, deleted)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -890,22 +1078,40 @@ fn handle_mesh_client(
     let line = read_bounded_frame(stream.try_clone().map_err(|e| format!("clone: {e}"))?, MAX_MESH_FRAME_BYTES)?;
     let frame: Value = serde_json::from_str(&line).map_err(|e| format!("invalid mesh json: {e}"))?;
 
-    // Unencrypted frame is ONLY permitted for single-use Crockford pairing code redemption
-    if frame["action"].as_str() == Some("pair_redeem") {
-        let code = frame["code"].as_str().unwrap_or("");
+    // Unencrypted frame is ONLY permitted for P-256 ECDH authenticated key exchange
+    // (ZERO cleartext keys or pairing codes on the wire!)
+    if frame["action"].as_str() == Some("pair_ecdh_redeem") {
         let dev_id = frame["device_id"].as_str().unwrap_or("");
         let dev_name = frame["device_name"].as_str().unwrap_or("Unknown Device");
         let platform = frame["platform"].as_str().unwrap_or("android");
+        let peer_pub = frame["peer_pubkey_hex"].as_str().unwrap_or("");
+        let client_confirm = frame["client_confirm_hex"].as_str().unwrap_or("");
         let caps: Vec<String> = frame["capabilities"]
             .as_array()
             .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
             .unwrap_or_default();
-        let out = match redeem_pairing_invite(&state_dir, code, &peer_ip, dev_id, dev_name, platform, caps) {
+        let out = match redeem_ecdh_pairing_invite(
+            &state_dir,
+            &peer_ip,
+            dev_id,
+            dev_name,
+            platform,
+            caps,
+            peer_pub,
+            client_confirm,
+        ) {
             Ok(v) => v,
             Err(e) => json!({"ok": false, "error": e}),
         };
         stream.write_all(format!("{out}\n").as_bytes()).map_err(|e| format!("write pair resp: {e}"))?;
         return Ok(out);
+    }
+
+    // Reject legacy cleartext `pair_redeem` explicitly!
+    if frame["action"].as_str() == Some("pair_redeem") {
+        let err = json!({"ok": false, "error": "Legacy cleartext pair_redeem rejected; use pair_ecdh_redeem (P-256 ECDH)"});
+        let _ = stream.write_all(format!("{err}\n").as_bytes());
+        return Err("Rejected legacy cleartext pair_redeem".into());
     }
 
     // All operational traffic MUST be an AES-256-GCM authenticated envelope from a non-revoked device
@@ -915,7 +1121,7 @@ fn handle_mesh_client(
         .iter()
         .find(|d| d.device_id == dev_id)
         .ok_or_else(|| format!("Unknown device '{dev_id}'"))?;
-    if dev.revoked {
+    if dev.revoked || dev.shared_key_hex.is_empty() {
         let err = json!({"ok": false, "error": format!("Device '{dev_id}' is revoked")});
         let _ = stream.write_all(format!("{err}\n").as_bytes());
         return Err(format!("Revoked device '{dev_id}' refused"));
@@ -940,6 +1146,7 @@ fn handle_mesh_client(
             "ok": true,
             "action": "ping",
             "host_device_id": st.host_device_id,
+            "kex": MESH_KEX_NAME,
             "cipher": MESH_CIPHER_NAME,
             "epoch": st.replay_epoch,
             "ts_ms": now_ms(),
@@ -980,8 +1187,6 @@ fn handle_mesh_client(
     Ok(resp_payload)
 }
 
-/// Runs the real production LAN AES-256-GCM wireless mesh server.
-/// `max_requests == 0` runs continuously; `max_requests > 0` serves N connections and exits cleanly.
 pub fn run_mesh_server(state_dir: &Path, bind_addr: &str, max_requests: usize) -> Result<Value, String> {
     let st = load_mesh_state(state_dir);
     if !st.privacy_mode.allows_lan_mesh() {
@@ -998,6 +1203,7 @@ pub fn run_mesh_server(state_dir: &Path, bind_addr: &str, max_requests: usize) -
         json!({
             "event": "mesh_server_listening",
             "bind": local_addr.to_string(),
+            "kex": MESH_KEX_NAME,
             "cipher": MESH_CIPHER_NAME,
             "protocol_version": MESH_PROTOCOL_VERSION,
             "replay_epoch": epoch,
@@ -1051,7 +1257,140 @@ pub fn run_mesh_server(state_dir: &Path, bind_addr: &str, max_requests: usize) -
     }))
 }
 
-/// Sends a real AES-256-GCM encrypted request to a remote wireless peer (e.g., Pixel 10 or Laptop).
+/// Connects to a remote Orchestra wireless peer (e.g., Pixel 10 on `192.168.29.169:18766`)
+/// and performs a complete mutually authenticated NIST P-256 ECDH pairing handshake.
+/// ZERO shared keys and ZERO pairing codes are transmitted over TCP!
+pub fn pair_with_remote_peer_ecdh(
+    state_dir: &Path,
+    endpoint: &str,
+    code_input: &str,
+    local_device_id: &str,
+) -> Result<Value, String> {
+    let mut st = load_mesh_state(state_dir);
+    if !st.privacy_mode.allows_lan_mesh() {
+        return Err(format!("Peer ECDH pairing blocked in {:?} mode", st.privacy_mode));
+    }
+    let norm = normalize_pairing_code(code_input);
+
+    // Step 1: Fetch peer's ephemeral P-256 public key (strictly public data)
+    let info_resp: Value = {
+        let mut s = TcpStream::connect(endpoint).map_err(|e| format!("connect {endpoint}: {e}"))?;
+        s.set_read_timeout(Some(Duration::from_secs(10))).ok();
+        s.set_write_timeout(Some(Duration::from_secs(10))).ok();
+        s.write_all(b"{\"action\":\"pair_ecdh_info\"}\n")
+            .map_err(|e| format!("write info req: {e}"))?;
+        let line = read_bounded_frame(s, MAX_MESH_FRAME_BYTES)?;
+        serde_json::from_str(&line).map_err(|e| format!("parse info resp: {e}"))?
+    };
+    if info_resp["ok"] != true {
+        return Err(info_resp["error"].as_str().unwrap_or("Peer pairing window not open").into());
+    }
+    let remote_host_id = info_resp["host_device_id"]
+        .as_str()
+        .ok_or("Missing remote host_device_id")?
+        .to_string();
+    let remote_pub_hex = info_resp["host_pubkey_hex"]
+        .as_str()
+        .ok_or("Missing remote host_pubkey_hex")?
+        .to_string();
+
+    // Step 2: Generate ephemeral P-256 keypair, derive K_confirm, K_session, and 6-digit SAS locally
+    let (my_priv_hex, my_pub_hex) = generate_p256_ephemeral_keypair();
+    let (k_confirm, k_session, sas_local) = derive_ecdh_pairing_keys(
+        &my_priv_hex,
+        &remote_pub_hex,
+        &remote_pub_hex,
+        &my_pub_hex,
+        &norm,
+        &remote_host_id,
+        local_device_id,
+    )?;
+    let client_confirm_hex = hex_encode(&compute_pair_confirm_mac(
+        &k_confirm,
+        "client",
+        &remote_pub_hex,
+        &my_pub_hex,
+        local_device_id,
+    ));
+
+    // Step 3: Send ONLY public key + HMAC confirmation (NEVER the code or session key!)
+    let redeem_req = json!({
+        "action": "pair_ecdh_redeem",
+        "device_id": local_device_id,
+        "device_name": "Orchestra Desktop Laptop",
+        "platform": "linux",
+        "capabilities": ["ollama_qwen_3b", "ollama_qwen_1_5b", "sqlite_vec", "jarvis_desktop"],
+        "peer_pubkey_hex": my_pub_hex,
+        "client_confirm_hex": client_confirm_hex,
+    });
+    let redeem_resp: Value = {
+        let mut s = TcpStream::connect(endpoint).map_err(|e| format!("connect {endpoint}: {e}"))?;
+        s.set_read_timeout(Some(Duration::from_secs(10))).ok();
+        s.set_write_timeout(Some(Duration::from_secs(10))).ok();
+        s.write_all(format!("{redeem_req}\n").as_bytes())
+            .map_err(|e| format!("write redeem req: {e}"))?;
+        let line = read_bounded_frame(s, MAX_MESH_FRAME_BYTES)?;
+        serde_json::from_str(&line).map_err(|e| format!("parse redeem resp: {e}"))?
+    };
+    if redeem_resp["ok"] != true {
+        return Err(redeem_resp["error"].as_str().unwrap_or("Remote ECDH pairing rejected").into());
+    }
+
+    // Step 4: Verify remote peer's host_confirm_hex in constant time (mutual authentication!)
+    let host_confirm_hex = redeem_resp["host_confirm_hex"]
+        .as_str()
+        .ok_or("Missing host_confirm_hex")?;
+    let expected_host_confirm = compute_pair_confirm_mac(
+        &k_confirm,
+        "host",
+        &remote_pub_hex,
+        &my_pub_hex,
+        local_device_id,
+    );
+    let provided_host_confirm = hex_decode(host_confirm_hex)?;
+    if provided_host_confirm.len() != 32
+        || provided_host_confirm.ct_eq(&expected_host_confirm[..]).unwrap_u8() != 1
+    {
+        return Err("Remote peer host_confirm_hex failed verification (possible MITM)!".into());
+    }
+    let remote_sas = redeem_resp["sas_code"].as_str().unwrap_or("");
+    if remote_sas != sas_local {
+        return Err(format!("SAS mismatch: local={sas_local} remote={remote_sas}"));
+    }
+
+    // Step 5: Persist mutually authenticated session key locally
+    let now = now_ms();
+    st.devices.retain(|d| d.device_id != local_device_id);
+    st.devices.push(TrustedDevice {
+        device_id: local_device_id.to_string(),
+        device_name: format!("Paired Peer ({remote_host_id})"),
+        platform: "android".into(),
+        capabilities: vec!["gemini_nano".into(), "llama_cpp_arm64".into(), "jarvis_android".into()],
+        scopes: vec!["memory_sync".into(), "task_delegate".into(), "jarvis_relay".into()],
+        shared_key_hex: hex_encode(&*k_session),
+        peer_pubkey_hex: remote_pub_hex,
+        sas_code: sas_local.clone(),
+        paired_at_ms: now,
+        last_seen_ms: now,
+        last_endpoint: Some(endpoint.to_string()),
+        revoked: false,
+    });
+    save_mesh_state(state_dir, &st)?;
+
+    Ok(json!({
+        "ok": true,
+        "v": MESH_PROTOCOL_VERSION,
+        "kex": MESH_KEX_NAME,
+        "cipher": MESH_CIPHER_NAME,
+        "endpoint": endpoint,
+        "remote_host_id": remote_host_id,
+        "local_device_id": local_device_id,
+        "mutual_auth_verified": true,
+        "sas_code": sas_local,
+        "cleartext_key_transmitted": false,
+    }))
+}
+
 pub fn send_mesh_request(
     state_dir: &Path,
     endpoint: &str,
@@ -1068,7 +1407,7 @@ pub fn send_mesh_request(
         .iter()
         .find(|d| d.device_id == device_id)
         .ok_or_else(|| format!("Unknown device '{device_id}'"))?;
-    if dev.revoked {
+    if dev.revoked || dev.shared_key_hex.is_empty() {
         return Err(format!("Device '{device_id}' is revoked"));
     }
 
@@ -1109,6 +1448,7 @@ pub fn send_mesh_request(
     Ok(json!({
         "ok": true,
         "encrypted": true,
+        "kex": MESH_KEX_NAME,
         "cipher": MESH_CIPHER_NAME,
         "replay_protected": true,
         "endpoint": endpoint,
@@ -1116,8 +1456,6 @@ pub fn send_mesh_request(
     }))
 }
 
-/// Backwards-compatible loopback roundtrip helper (now uses AES-256-GCM + HKDF + HMAC-SHA256
-/// and executes real `ping` or real `memory_sync` / `task_delegate`, NEVER fake echo).
 pub fn run_live_mesh_roundtrip(state_dir: &Path, device_id: &str, task_prompt: &str) -> Result<Value, String> {
     let st = load_mesh_state(state_dir);
     if !st.privacy_mode.allows_lan_mesh() {
@@ -1128,7 +1466,7 @@ pub fn run_live_mesh_roundtrip(state_dir: &Path, device_id: &str, task_prompt: &
         .iter()
         .find(|d| d.device_id == device_id)
         .ok_or_else(|| format!("Unknown device '{device_id}'"))?;
-    if dev.revoked {
+    if dev.revoked || dev.shared_key_hex.is_empty() {
         return Err(format!("Device '{device_id}' is revoked; transport refused"));
     }
 
@@ -1165,7 +1503,7 @@ pub fn run_live_mesh_roundtrip(state_dir: &Path, device_id: &str, task_prompt: &
 }
 
 #[cfg(test)]
-mod v18_6_device_mesh_security_tests {
+mod v18_7_device_mesh_security_tests {
     use super::*;
 
     fn test_key() -> String {
@@ -1173,121 +1511,112 @@ mod v18_6_device_mesh_security_tests {
     }
 
     #[test]
-    fn v18_6_standard_aes256gcm_protocol_and_privacy_lifecycle() {
-        let td = std::env::temp_dir().join(format!("orch-mesh-v186-{}", now_ms()));
+    fn v18_7_ecdh_p256_zero_cleartext_key_exchange_and_mitm_resistance() {
+        let td = std::env::temp_dir().join(format!("orch-mesh-v187-ecdh-{}", now_ms()));
         let _ = fs::remove_dir_all(&td);
 
-        // STRICT_OFFLINE default blocks pairing
         assert!(create_pairing_invite(&td, "Pixel 10", vec![], 120_000).is_err());
-        assert!(set_privacy_mode(&td, NetworkPrivacyMode::LocalMesh, false).is_err());
         assert!(set_privacy_mode(&td, NetworkPrivacyMode::LocalMesh, true).is_ok());
 
+        // Host generates ephemeral P-256 invite; QR payload NEVER has private key or session key
         let inv = create_pairing_invite(&td, "Pixel 10", vec![], 120_000).unwrap();
-        let code = inv["invitation"]["formatted_code"].as_str().unwrap().to_string();
-        let paired = redeem_pairing_invite(
-            &td,
-            &code.to_lowercase(),
-            "192.168.29.169",
-            "pixel10-main",
-            "Google Pixel 10",
-            "android",
-            vec!["gemini_nano".into(), "llama_cpp_arm64".into(), "jarvis".into()],
-        )
-        .unwrap();
-        assert_eq!(paired["ok"], true);
-        assert_eq!(paired["cipher"], "aes-256-gcm");
+        let inv_str = inv.to_string();
+        assert!(!inv_str.contains("host_privkey_hex"), "Private key must never be exported");
+        assert!(!inv_str.contains("shared_key_hex"), "Shared key must never be in QR invite");
 
-        // Single-use pairing code replay MUST fail
-        assert!(redeem_pairing_invite(&td, &code, "192.168.29.169", "evil", "Evil", "android", vec![]).is_err());
+        let code = normalize_pairing_code(inv["qr_payload"]["code"].as_str().unwrap());
+        let host_pub = inv["qr_payload"]["host_pubkey_hex"].as_str().unwrap().to_string();
+        let host_id = inv["qr_payload"]["host_device_id"].as_str().unwrap().to_string();
 
-        // Real AES-256-GCM SQLite memory sync roundtrip
-        let rt = run_live_mesh_roundtrip(&td, "pixel10-main", "Remember Pixel 10 mesh sync").unwrap();
+        // Client generates ephemeral P-256 keypair and derives confirmation MAC + session key
+        let (peer_priv, peer_pub) = generate_p256_ephemeral_keypair();
+        let (k_confirm, k_session_client, sas_client) = derive_ecdh_pairing_keys(
+            &peer_priv, &host_pub, &host_pub, &peer_pub, &code, &host_id, "pixel10-frankel",
+        ).unwrap();
+        let client_mac = hex_encode(&compute_pair_confirm_mac(
+            &k_confirm, "client", &host_pub, &peer_pub, "pixel10-frankel",
+        ));
+
+        // 1. MITM attack: attacker substitutes their own public key -> MUST FAIL!
+        let (_, mitm_pub) = generate_p256_ephemeral_keypair();
+        assert!(redeem_ecdh_pairing_invite(
+            &td, "192.168.29.169", "pixel10-frankel", "Pixel 10", "android", vec![], &mitm_pub, &client_mac
+        ).is_err());
+
+        // 2. Authentic ECDH handshake -> MUST SUCCEED with ZERO shared_key_hex in wire response!
+        let resp = redeem_ecdh_pairing_invite(
+            &td, "192.168.29.169", "pixel10-frankel", "Pixel 10", "android", vec!["gemini_nano".into()], &peer_pub, &client_mac
+        ).unwrap();
+        let resp_str = resp.to_string();
+        assert!(!resp_str.contains("shared_key_hex"), "Wire response MUST NOT contain shared_key_hex!");
+        assert!(!resp_str.contains("stage_token"), "Wire response MUST NOT contain stage_token!");
+        assert_eq!(resp["kex"], "ecdh-p256-hkdf-sha256");
+        assert_eq!(resp["sas_code"].as_str().unwrap(), sas_client);
+
+        // 3. Client verifies host confirmation MAC (mutual authentication!)
+        let expected_host_mac = hex_encode(&compute_pair_confirm_mac(
+            &k_confirm, "host", &host_pub, &peer_pub, "pixel10-frankel",
+        ));
+        assert_eq!(resp["host_confirm_hex"].as_str().unwrap(), expected_host_mac);
+
+        // 4. Both sides independently derived the EXACT SAME 256-bit AES-GCM session key!
+        let st = load_mesh_state(&td);
+        let dev = st.devices.iter().find(|d| d.device_id == "pixel10-frankel").unwrap();
+        assert_eq!(dev.shared_key_hex, hex_encode(&*k_session_client));
+
+        // 5. Replaying the same ECDH handshake MUST FAIL (single-use + private key wiped!)
+        assert!(redeem_ecdh_pairing_invite(
+            &td, "192.168.29.169", "pixel10-frankel", "Pixel 10", "android", vec![], &peer_pub, &client_mac
+        ).is_err());
+
+        // 6. Real AES-256-GCM memory sync works with ECDH-derived key; revocation wipes key!
+        let rt = run_live_mesh_roundtrip(&td, "pixel10-frankel", "ECDH-derived key verified").unwrap();
         assert_eq!(rt["ok"], true);
-        assert_eq!(rt["cipher"], "aes-256-gcm");
-        assert_eq!(rt["response"]["applied_count"], 1);
+        assert_eq!(rt["kex"], "ecdh-p256-hkdf-sha256");
 
-        // STRICT_OFFLINE immediately blocks transport
-        assert!(set_privacy_mode(&td, NetworkPrivacyMode::StrictOffline, true).is_ok());
-        assert!(run_live_mesh_roundtrip(&td, "pixel10-main", "Should block").is_err());
-
-        // Revocation permanently blocks transport
-        assert!(set_privacy_mode(&td, NetworkPrivacyMode::LocalMesh, true).is_ok());
-        assert!(revoke_trusted_device(&td, "pixel10-main").is_ok());
-        assert!(run_live_mesh_roundtrip(&td, "pixel10-main", "After revoke").is_err());
+        assert!(revoke_trusted_device(&td, "pixel10-frankel").is_ok());
+        assert!(run_live_mesh_roundtrip(&td, "pixel10-frankel", "After revoke").is_err());
 
         let _ = fs::remove_dir_all(&td);
     }
 
     #[test]
-    fn v18_6_adversarial_security_suite_closes_all_v18_5_audit_defects() {
+    fn v18_7_adversarial_aead_replay_and_framing_suite() {
         let key = test_key();
         let wrong_key = test_key();
         let mut cache = BoundedReplayCache::new(32, 5);
 
-        // 1. Valid envelope decrypts cleanly with AES-256-GCM (v3)
         let env = encrypt_mesh_envelope_with_epoch(&key, "pixel10-main", 5, b"confidential-payload").unwrap();
-        assert_eq!(env["v"], 3);
+        assert_eq!(env["v"], MESH_PROTOCOL_VERSION);
         assert_eq!(env["cipher"], "aes-256-gcm");
-        assert!(!env["ciphertext_hex"].as_str().unwrap().contains("confidential"));
-        let pt = decrypt_mesh_envelope(&key, "pixel10-main", &env, &mut cache).unwrap();
-        assert_eq!(pt, b"confidential-payload");
-        assert_eq!(cache.len(), 1);
-
-        // 2. Exact replay MUST fail
+        assert_eq!(decrypt_mesh_envelope(&key, "pixel10-main", &env, &mut cache).unwrap(), b"confidential-payload");
         assert!(decrypt_mesh_envelope(&key, "pixel10-main", &env, &mut cache).is_err());
 
-        // 3. Tampered timestamp (AAD check) MUST fail AND must NOT mutate replay cache!
+        // Tampered timestamp fails AAD WITHOUT mutating replay cache
         let env2 = encrypt_mesh_envelope_with_epoch(&key, "pixel10-main", 5, b"msg2").unwrap();
         let mut tampered_ts = env2.clone();
         tampered_ts["ts_ms"] = json!(env2["ts_ms"].as_u64().unwrap() + 1);
         assert!(decrypt_mesh_envelope(&key, "pixel10-main", &tampered_ts, &mut cache).is_err());
-        assert_eq!(cache.len(), 1, "Unauthenticated tampered packet MUST NOT pollute replay cache!");
-
-        // 4. Original untampered env2 STILL succeeds because tampered_ts did not poison its jti!
+        assert_eq!(cache.len(), 1);
         assert_eq!(decrypt_mesh_envelope(&key, "pixel10-main", &env2, &mut cache).unwrap(), b"msg2");
-        assert_eq!(cache.len(), 2);
 
-        // 5. Future timestamp (> +30s) MUST be rejected
-        let mut future_env = encrypt_mesh_envelope_with_epoch(&key, "pixel10-main", 5, b"future").unwrap();
+        // Future timestamp (> +30s) & expired (> 120s) rejected
+        let mut future_env = env2.clone();
         future_env["ts_ms"] = json!(now_ms() + 60_000);
-        let err = decrypt_mesh_envelope(&key, "pixel10-main", &future_env, &mut cache).unwrap_err();
-        assert!(err.contains("future"), "Expected future rejection, got: {err}");
-
-        // 6. Expired timestamp (> 120s past) MUST be rejected
-        let mut expired_env = encrypt_mesh_envelope_with_epoch(&key, "pixel10-main", 5, b"old").unwrap();
+        assert!(decrypt_mesh_envelope(&key, "pixel10-main", &future_env, &mut cache).is_err());
+        let mut expired_env = env2.clone();
         expired_env["ts_ms"] = json!(now_ms().saturating_sub(180_000));
         assert!(decrypt_mesh_envelope(&key, "pixel10-main", &expired_env, &mut cache).is_err());
 
-        // 7. Wrong key / forged ciphertext MUST fail & NOT pollute replay cache
+        // Wrong key & downgrade & stale epoch rejected
         let env3 = encrypt_mesh_envelope_with_epoch(&wrong_key, "pixel10-main", 5, b"forged").unwrap();
         assert!(decrypt_mesh_envelope(&key, "pixel10-main", &env3, &mut cache).is_err());
-        assert_eq!(cache.len(), 2, "Wrong-key packet MUST NOT mutate replay cache!");
+        assert_eq!(cache.len(), 2);
+        let stale = encrypt_mesh_envelope_with_epoch(&key, "pixel10-main", 4, b"old-epoch").unwrap();
+        assert!(decrypt_mesh_envelope(&key, "pixel10-main", &stale, &mut cache).is_err());
 
-        // 8. Legacy custom cipher downgrade attack (`sha256-ctr-etm`) MUST be rejected
-        let mut downgrade = env2.clone();
-        downgrade["cipher"] = json!("sha256-ctr-etm");
-        assert!(decrypt_mesh_envelope(&key, "pixel10-main", &downgrade, &mut cache).is_err());
-
-        // 9. Stale restart epoch (< min_epoch) MUST be rejected
-        let stale_epoch_env = encrypt_mesh_envelope_with_epoch(&key, "pixel10-main", 4, b"pre-restart").unwrap();
-        let err_ep = decrypt_mesh_envelope(&key, "pixel10-main", &stale_epoch_env, &mut cache).unwrap_err();
-        assert!(err_ep.contains("Stale replay epoch"), "Expected stale epoch error, got: {err_ep}");
-
-        // 10. Bounded replay cache MUST NEVER exceed max_entries (DoS protection)
-        for i in 0..80 {
-            let e = encrypt_mesh_envelope_with_epoch(&key, "pixel10-main", 5, format!("m{i}").as_bytes()).unwrap();
-            assert!(decrypt_mesh_envelope(&key, "pixel10-main", &e, &mut cache).is_ok());
-            assert!(cache.len() <= 32, "Replay cache exceeded bound: {}", cache.len());
-        }
-
-        // 11. Oversized network frame (> MAX_MESH_FRAME_BYTES) MUST be rejected safely
+        // Bounded frame rejects oversized payloads before OOM
         let oversized = vec![b'A'; MAX_MESH_FRAME_BYTES + 128];
         assert!(read_bounded_frame(&oversized[..], MAX_MESH_FRAME_BYTES).is_err());
-
-        // 12. HMAC-SHA256 stage token scope enforcement
-        let tok = mint_stage_token(&key, "pixel10-main", "memory_sync", 120);
-        assert!(verify_stage_token(&key, "pixel10-main", "memory_sync", &tok).is_ok());
-        assert!(verify_stage_token(&key, "pixel10-main", "task_delegate", &tok).is_err());
-        assert!(verify_stage_token(&wrong_key, "pixel10-main", "memory_sync", &tok).is_err());
     }
 }

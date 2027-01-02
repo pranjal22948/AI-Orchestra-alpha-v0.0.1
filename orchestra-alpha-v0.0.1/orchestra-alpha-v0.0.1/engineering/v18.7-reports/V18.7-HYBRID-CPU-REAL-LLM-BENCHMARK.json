@@ -1,0 +1,101 @@
+{
+  "benchmark": "V18.7 Real Hybrid CPU P-Core vs E-Core Actual LLM Inference (qwen2.5-coder:1.5b)",
+  "host_cpu": "Intel Core i5-1235U (10C/12T)",
+  "sysfs_p_cores": "0-3",
+  "sysfs_e_cores": "4-11",
+  "ollama_runner_pids": [
+    515463
+  ],
+  "results": [
+    {
+      "profile": "cpu_default_all",
+      "requested_mask": "0-11",
+      "runner_affinity": [
+        {
+          "pid": 515463,
+          "taskset_rc": 0,
+          "observed_cpus_allowed_list": "0-11"
+        }
+      ],
+      "avg_tok_per_sec": 15.89,
+      "avg_ttft_ms": 535.66,
+      "avg_total_ms": 4577.15,
+      "trials": [
+        {
+          "eval_count": 64,
+          "tok_per_sec": 15.01,
+          "ttft_ms": 985.7,
+          "total_ms": 5250.22,
+          "thermal_c": 27.8
+        },
+        {
+          "eval_count": 64,
+          "tok_per_sec": 16.76,
+          "ttft_ms": 85.62,
+          "total_ms": 3904.07,
+          "thermal_c": 27.8
+        }
+      ]
+    },
+    {
+      "profile": "cpu_p_cores_only",
+      "requested_mask": "0-3",
+      "runner_affinity": [
+        {
+          "pid": 515463,
+          "taskset_rc": 0,
+          "observed_cpus_allowed_list": "0-3"
+        }
+      ],
+      "avg_tok_per_sec": 20.91,
+      "avg_ttft_ms": 53.18,
+      "avg_total_ms": 3176.83,
+      "trials": [
+        {
+          "eval_count": 64,
+          "tok_per_sec": 17.97,
+          "ttft_ms": 60.92,
+          "total_ms": 3622.57,
+          "thermal_c": 27.8
+        },
+        {
+          "eval_count": 64,
+          "tok_per_sec": 23.84,
+          "ttft_ms": 45.44,
+          "total_ms": 2731.09,
+          "thermal_c": 27.8
+        }
+      ]
+    },
+    {
+      "profile": "cpu_e_cores_only",
+      "requested_mask": "4-11",
+      "runner_affinity": [
+        {
+          "pid": 515463,
+          "taskset_rc": 0,
+          "observed_cpus_allowed_list": "4-11"
+        }
+      ],
+      "avg_tok_per_sec": 22.22,
+      "avg_ttft_ms": 56.56,
+      "avg_total_ms": 2938.72,
+      "trials": [
+        {
+          "eval_count": 64,
+          "tok_per_sec": 22.26,
+          "ttft_ms": 55.16,
+          "total_ms": 2931.79,
+          "thermal_c": 27.8
+        },
+        {
+          "eval_count": 64,
+          "tok_per_sec": 22.17,
+          "ttft_ms": 57.97,
+          "total_ms": 2945.64,
+          "thermal_c": 27.8
+        }
+      ]
+    }
+  ]
+}

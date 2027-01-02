@@ -1310,6 +1310,12 @@ pub fn dispatch_omega_cli(args: &[String]) -> Result<Value, String> {
             let max_req: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
             crate::device_mesh::run_mesh_server(&state_dir, bind_addr, max_req)
         }
+        "mesh-pair-peer" => {
+            let endpoint = args.get(1).ok_or("usage: omega mesh-pair-peer <endpoint> <code> [local_device_id]")?;
+            let code = args.get(2).ok_or("missing pairing code")?;
+            let local_id = args.get(3).map(|s| s.as_str()).unwrap_or("orch-laptop");
+            crate::device_mesh::pair_with_remote_peer_ecdh(&state_dir, endpoint, code, local_id)
+        }
         "mesh-call" => {
             let endpoint = args.get(1).ok_or("usage: omega mesh-call <endpoint> <device_id> <action> [json_payload]")?;
             let dev_id = args.get(2).ok_or("missing device_id")?;

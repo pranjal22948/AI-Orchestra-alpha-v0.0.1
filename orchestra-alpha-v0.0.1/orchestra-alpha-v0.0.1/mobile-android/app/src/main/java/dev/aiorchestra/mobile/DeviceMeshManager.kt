@@ -1,37 +1,49 @@
 // SPDX-License-Identifier: Apache-2.0
 package dev.aiorchestra.mobile
 
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.io.OutputStreamWriter
+import java.math.BigInteger
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.charset.StandardCharsets
+import java.security.AlgorithmParameters
+import java.security.KeyFactory
+import java.security.KeyPair
+import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
+import java.security.spec.ECPoint
+import java.security.spec.ECPublicKeySpec
 import java.util.ArrayDeque
+import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Cipher
+import javax.crypto.KeyAgreement
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * AI Orchestra V18.6 — Standard Cryptographic Wireless Device Mesh Manager (Android).
+ * AI Orchestra V18.7 — Mutually Authenticated P-256 ECDH + AES-256-GCM Wireless Device Mesh
+ * with Bounded Framing & Hardened Network Resource Limits (Android).
  *
- * Wire-compatible byte-for-byte with Rust Core `device_mesh.rs` (Protocol v3):
- * - Confidentiality & integrity: standard JCA AES-256-GCM (`AES/GCM/NoPadding`, 128-bit tag,
- *   96-bit SecureRandom nonce).
- * - Per-envelope key derivation: RFC 5869 HKDF-SHA256 (`HmacSHA256`) with 96-bit nonce as salt
- *   and info = `"orchestra-mesh-v3-aes256gcm"`.
- * - Full AAD binding: `v={v}|c={cipher}|d={device_id}|n={nonce_hex}|j={jti}|t={ts_ms}|e={epoch}`.
- * - Stage tokens: RFC 2104 HMAC-SHA256 (`orch2.{device_id}.{stage}.{exp}.{hmac_hex}`) verified
- *   in constant time (`MessageDigest.isEqual`).
- * - Replay protection: AEAD authentication executes BEFORE replay-cache mutation; bounded cache
- *   (4,096 entries), future timestamp rejection (> +30s skew), and past expiry (> 120s).
- * - Privacy enforcement: `STRICT_OFFLINE` blocks all LAN/remote communication.
+ * Wire-compatible byte-for-byte with Rust Core `device_mesh.rs` (Protocol v4):
+ * - Initial Pairing: Standard NIST P-256 ECDH (`secp256r1`) + RFC 5869 HKDF-SHA256 +
+ *   RFC 2104 HMAC-SHA256 mutual key confirmation bound to single-use Crockford code + 6-digit SAS.
+ *   ZERO shared keys and ZERO pairing codes are ever transmitted on the wire.
+ * - Transport Confidentiality & Integrity: AES-256-GCM (`AES/GCM/NoPadding`, 128-bit tag,
+ *   96-bit SecureRandom nonce) with full metadata AAD.
+ * - Network Hardening: `readBoundedLine` reads raw bytes from `InputStream` and rejects
+ *   oversized frames (> 65,536 bytes) IMMEDIATELY BEFORE allocating unbounded memory
+ *   (ZERO `BufferedReader.readLine()` usage!). Enforces `Semaphore(16)` concurrency cap,
+ *   connect/read timeouts, authenticate-before-replay-mutation, and `STRICT_OFFLINE`.
  */
 enum class OrchestraPrivacyMode {
     STRICT_OFFLINE,
@@ -52,9 +64,16 @@ data class PairedHostRecord(
     val lastSeenMs: Long,
     val revoked: Boolean = false,
     val endpoint: String = "",
-    val deviceId: String = "pixel10-main",
+    val deviceId: String = "pixel10-frankel",
     val sharedKeyHex: String = "",
+    val sasCode: String = "",
     val replayEpoch: Long = 1L
+)
+
+data class EcdhDerivedKeys(
+    val confirmKey: ByteArray,
+    val sessionKeyHex: String,
+    val sasCode: String
 )
 
 data class MeshEnvelope(
@@ -84,18 +103,24 @@ data class MeshEnvelope(
             return re.find(json)?.groupValues?.get(1)?.toLongOrNull()
         }
 
-        fun fromJson(json: String): MeshEnvelope = MeshEnvelope(
-            v = extractLong(json, "v") ?: -1L,
-            cipher = extractString(json, "cipher") ?: "",
-            deviceId = extractString(json, "device_id") ?: "",
-            epoch = extractLong(json, "epoch") ?: 0L,
-            nonceHex = extractString(json, "nonce_hex") ?: "",
-            jti = extractString(json, "jti") ?: "",
-            tsMs = extractLong(json, "ts_ms") ?: 0L,
-            ciphertextHex = extractString(json, "ciphertext_hex") ?: ""
-        )
+        fun fromJson(json: String): MeshEnvelope {
+            val trimmed = json.trim()
+            require(trimmed.startsWith("{") && trimmed.endsWith("}")) { "Malformed mesh JSON envelope" }
+            return MeshEnvelope(
+                v = extractLong(trimmed, "v") ?: -1L,
+                cipher = extractString(trimmed, "cipher") ?: "",
+                deviceId = extractString(trimmed, "device_id") ?: "",
+                epoch = extractLong(trimmed, "epoch") ?: 0L,
+                nonceHex = extractString(trimmed, "nonce_hex") ?: "",
+                jti = extractString(trimmed, "jti") ?: "",
+                tsMs = extractLong(trimmed, "ts_ms") ?: 0L,
+                ciphertextHex = extractString(trimmed, "ciphertext_hex") ?: ""
+            )
+        }
     }
 }
+
+class MeshFrameTooLargeException(message: String) : IllegalArgumentException(message)
 
 class BoundedMeshReplayCache(
     private val maxEntries: Int = 4096,
@@ -131,15 +156,51 @@ class BoundedMeshReplayCache(
 }
 
 object DeviceMeshManager {
-    const val PROTOCOL_VERSION = 3L
+    const val PROTOCOL_VERSION = 4L
     const val CIPHER_NAME = "aes-256-gcm"
+    const val KEX_NAME = "ecdh-p256-hkdf-sha256"
     const val MAX_FRAME_BYTES = 65_536
+    const val MAX_CONCURRENT_CONNS = 16
     private const val MAX_BACKOFF_MS = 60_000L
     private const val MAX_PAST_SKEW_MS = 120_000L
     private const val MAX_FUTURE_SKEW_MS = 30_000L
-    private val HKDF_INFO = "orchestra-mesh-v3-aes256gcm".toByteArray(StandardCharsets.UTF_8)
+
+    private val HKDF_INFO_ENVELOPE = "orchestra-mesh-v3-aes256gcm".toByteArray(StandardCharsets.UTF_8)
+    private val HKDF_INFO_PAIR_CONFIRM = "orchestra-pair-v4-confirm".toByteArray(StandardCharsets.UTF_8)
+    private val HKDF_INFO_PAIR_SESSION = "orchestra-pair-v4-session".toByteArray(StandardCharsets.UTF_8)
+    private val HKDF_INFO_PAIR_SAS = "orchestra-pair-v4-sas".toByteArray(StandardCharsets.UTF_8)
+
     private val rng = SecureRandom()
     private val seq = AtomicLong(1L)
+
+    /**
+     * Bounded newline-delimited frame reader.
+     * Reads directly from `InputStream` and aborts IMMEDIATELY if bytes exceed `maxBytes`
+     * BEFORE allocating unbounded memory (completely replaces `BufferedReader.readLine()`).
+     */
+    fun readBoundedLine(input: InputStream, maxBytes: Int = MAX_FRAME_BYTES): String {
+        val cap = maxBytes.coerceIn(64, MAX_FRAME_BYTES)
+        val out = ByteArrayOutputStream(minOf(cap, 4096))
+        var count = 0
+        while (true) {
+            val b = input.read()
+            if (b == -1) {
+                if (count == 0) throw IllegalStateException("Connection closed before frame")
+                throw IllegalStateException("Truncated mesh frame (EOF before newline)")
+            }
+            if (b == '\n'.code) {
+                break
+            }
+            count++
+            if (count > cap) {
+                throw MeshFrameTooLargeException("Mesh frame exceeds maximum size ($cap bytes)")
+            }
+            if (b != '\r'.code) {
+                out.write(b)
+            }
+        }
+        return String(out.toByteArray(), StandardCharsets.UTF_8)
+    }
 
     fun normalizePairingCode(raw: String): String =
         raw.uppercase()
@@ -160,7 +221,7 @@ object DeviceMeshManager {
 
     fun canTransmitOverMesh(mode: OrchestraPrivacyMode, host: PairedHostRecord?): Boolean {
         if (!mode.allowsLanMesh()) return false
-        if (host == null || host.revoked) return false
+        if (host == null || host.revoked || host.sharedKeyHex.isBlank()) return false
         return true
     }
 
@@ -174,21 +235,114 @@ object DeviceMeshManager {
         }
     }
 
+    private fun sha256(data: ByteArray): ByteArray =
+        MessageDigest.getInstance("SHA-256").digest(data)
+
     private fun hmacSha256(key: ByteArray, data: ByteArray): ByteArray {
         val mac = Mac.getInstance("HmacSHA256")
         mac.init(SecretKeySpec(key, "HmacSHA256"))
         return mac.doFinal(data)
     }
 
-    /** RFC 5869 HKDF-SHA256 matching Rust `hkdf::Hkdf::<Sha256>::new(Some(salt), ikm).expand(info, 32)`. */
+    private fun hkdfSha256(salt: ByteArray, ikm: ByteArray, info: ByteArray, len: Int = 32): ByteArray {
+        require(len in 1..32) { "HKDF single-block output 1..32 bytes" }
+        val prk = hmacSha256(salt, ikm)
+        val t1Input = ByteArray(info.size + 1)
+        System.arraycopy(info, 0, t1Input, 0, info.size)
+        t1Input[info.size] = 0x01
+        val full = hmacSha256(prk, t1Input)
+        return if (len == 32) full else full.copyOf(len)
+    }
+
+    private fun toFixed32(bi: BigInteger): ByteArray {
+        val raw = bi.toByteArray()
+        val out = ByteArray(32)
+        if (raw.size == 32) {
+            System.arraycopy(raw, 0, out, 0, 32)
+        } else if (raw.size > 32) {
+            System.arraycopy(raw, raw.size - 32, out, 0, 32)
+        } else {
+            System.arraycopy(raw, 0, out, 32 - raw.size, raw.size)
+        }
+        return out
+    }
+
+    /** Generates an ephemeral NIST P-256 keypair with 65-byte uncompressed SEC1 public key hex. */
+    fun generateP256KeyPair(): Pair<KeyPair, String> {
+        val kpg = KeyPairGenerator.getInstance("EC")
+        kpg.initialize(ECGenParameterSpec("secp256r1"), rng)
+        val kp = kpg.generateKeyPair()
+        val pub = kp.public as ECPublicKey
+        val sec1 = ByteArray(65)
+        sec1[0] = 0x04
+        System.arraycopy(toFixed32(pub.w.affineX), 0, sec1, 1, 32)
+        System.arraycopy(toFixed32(pub.w.affineY), 0, sec1, 33, 32)
+        return kp to hexEncode(sec1)
+    }
+
+    private fun decodeSec1P256PublicKey(sec1Hex: String): ECPublicKey {
+        val bytes = hexDecode(sec1Hex)
+        require(bytes.size == 65 && bytes[0] == 0x04.toByte()) { "Invalid uncompressed P-256 SEC1 public key" }
+        val x = BigInteger(1, bytes.copyOfRange(1, 33))
+        val y = BigInteger(1, bytes.copyOfRange(33, 65))
+        val params = AlgorithmParameters.getInstance("EC")
+        params.init(ECGenParameterSpec("secp256r1"))
+        val ecSpec = params.getParameterSpec(ECParameterSpec::class.java)
+        val kf = KeyFactory.getInstance("EC")
+        return kf.generatePublic(ECPublicKeySpec(ECPoint(x, y), ecSpec)) as ECPublicKey
+    }
+
+    /**
+     * Derives `(confirmKey, sessionKeyHex, sasCode)` via standard P-256 ECDH + HKDF-SHA256,
+     * matching Rust Core `derive_ecdh_pairing_keys` byte-for-byte.
+     */
+    fun deriveEcdhPairingKeys(
+        myKeyPair: KeyPair,
+        peerPubSec1Hex: String,
+        hostPubSec1Hex: String,
+        clientPubSec1Hex: String,
+        normalizedCode: String,
+        hostDeviceId: String,
+        peerDeviceId: String
+    ): EcdhDerivedKeys {
+        val peerPub = decodeSec1P256PublicKey(peerPubSec1Hex)
+        val ka = KeyAgreement.getInstance("ECDH")
+        ka.init(myKeyPair.private)
+        ka.doPhase(peerPub, true)
+        val sharedSecret = ka.generateSecret()
+
+        val confirmSalt = "$normalizedCode|$hostDeviceId|$peerDeviceId".toByteArray(StandardCharsets.UTF_8)
+        val kConfirm = hkdfSha256(confirmSalt, sharedSecret, HKDF_INFO_PAIR_CONFIRM, 32)
+
+        val transcriptHash = sha256("$hostPubSec1Hex|$clientPubSec1Hex|$normalizedCode".toByteArray(StandardCharsets.UTF_8))
+        val kSession = hkdfSha256(transcriptHash, sharedSecret, HKDF_INFO_PAIR_SESSION, 32)
+
+        val sasSalt = sha256("$hostPubSec1Hex|$clientPubSec1Hex".toByteArray(StandardCharsets.UTF_8))
+        val sasRaw = hkdfSha256(sasSalt, sharedSecret, HKDF_INFO_PAIR_SAS, 4)
+        val sasNum = (((sasRaw[0].toLong() and 0xff) shl 24) or
+            ((sasRaw[1].toLong() and 0xff) shl 16) or
+            ((sasRaw[2].toLong() and 0xff) shl 8) or
+            (sasRaw[3].toLong() and 0xff)) % 1_000_000L
+        val sasCode = "%06d".format(sasNum)
+
+        return EcdhDerivedKeys(kConfirm, hexEncode(kSession), sasCode)
+    }
+
+    fun computePairConfirmMacHex(
+        confirmKey: ByteArray,
+        role: String,
+        hostPubHex: String,
+        peerPubHex: String,
+        deviceId: String
+    ): String {
+        val msg = "$role|$hostPubHex|$peerPubHex|$deviceId".toByteArray(StandardCharsets.UTF_8)
+        return hexEncode(hmacSha256(confirmKey, msg))
+    }
+
     fun deriveEnvelopeKey(sharedKeyHex: String, nonceBytes: ByteArray): ByteArray {
         val ikm = hexDecode(sharedKeyHex)
         require(ikm.size >= 16) { "Shared key too short" }
-        val prk = hmacSha256(nonceBytes, ikm)
-        val t1Input = ByteArray(HKDF_INFO.size + 1)
-        System.arraycopy(HKDF_INFO, 0, t1Input, 0, HKDF_INFO.size)
-        t1Input[HKDF_INFO.size] = 0x01
-        return hmacSha256(prk, t1Input)
+        return hkdfSha256(nonceBytes, ikm, HKDF_INFO_ENVELOPE, 32)
     }
 
     private fun buildAad(
@@ -262,10 +416,6 @@ object DeviceMeshManager {
         )
     }
 
-    /**
-     * Authenticates AES-256-GCM + full AAD BEFORE mutating `replayCache`,
-     * and rejects both expired (> 120s) and future (> +30s) timestamps.
-     */
     fun decryptEnvelope(
         sharedKeyHex: String,
         expectedDeviceId: String,
@@ -297,35 +447,62 @@ object DeviceMeshManager {
         return plaintext
     }
 
-    /** Pairs directly with a Desktop Orchestra LAN mesh daemon over Wi-Fi (no USB/ADB required). */
-    fun pairWithDesktopOverWifi(
+    /**
+     * Mutually authenticated P-256 ECDH pairing over Wi-Fi.
+     * NEVER transmits the pairing code or derived session key over TCP!
+     */
+    fun pairWithDesktopEcdh(
         mode: OrchestraPrivacyMode,
         hostIp: String,
         port: Int,
+        hostDeviceId: String,
+        hostPubKeySec1Hex: String,
         code: String,
-        deviceId: String = "pixel10-main",
+        deviceId: String = "pixel10-frankel",
         deviceName: String = "Google Pixel 10"
     ): PairedHostRecord {
         require(mode.allowsLanMesh()) { "Pairing blocked in $mode mode" }
         val norm = normalizePairingCode(code)
-        val req = """{"action":"pair_redeem","code":"$norm","device_id":"$deviceId","device_name":"$deviceName","platform":"android","capabilities":["gemini_nano","llama_cpp_arm64","jarvis_android"]}"""
+        val (peerKp, peerPubHex) = generateP256KeyPair()
+        val derived = deriveEcdhPairingKeys(
+            myKeyPair = peerKp,
+            peerPubSec1Hex = hostPubKeySec1Hex,
+            hostPubSec1Hex = hostPubKeySec1Hex,
+            clientPubSec1Hex = peerPubHex,
+            normalizedCode = norm,
+            hostDeviceId = hostDeviceId,
+            peerDeviceId = deviceId
+        )
+        val clientConfirmHex = computePairConfirmMacHex(
+            derived.confirmKey, "client", hostPubKeySec1Hex, peerPubHex, deviceId
+        )
+        val req = """{"action":"pair_ecdh_redeem","device_id":"$deviceId","device_name":"$deviceName","platform":"android","capabilities":["gemini_nano","llama_cpp_arm64","jarvis_android"],"peer_pubkey_hex":"$peerPubHex","client_confirm_hex":"$clientConfirmHex"}"""
+
         Socket().use { sock ->
             sock.connect(InetSocketAddress(hostIp, port), 5_000)
             sock.soTimeout = 10_000
             val out = OutputStreamWriter(sock.getOutputStream(), StandardCharsets.UTF_8)
             out.write("$req\n")
             out.flush()
-            val line = BufferedReader(InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8)).readLine()
-                ?: error("Empty pairing response")
-            require(line.length <= MAX_FRAME_BYTES) { "Pairing response exceeds max frame size" }
-            require(line.contains(""""ok":true""")) { "Pairing failed: $line" }
-            val hostId = Regex(""""host_device_id"\s*:\s*"([^"]+)"""").find(line)?.groupValues?.get(1) ?: "orch-desktop"
-            val sharedKey = Regex(""""shared_key_hex"\s*:\s*"([^"]+)"""").find(line)?.groupValues?.get(1)
-                ?: error("Missing shared_key_hex")
+            val line = readBoundedLine(sock.getInputStream(), MAX_FRAME_BYTES)
+            require(line.contains(""""ok":true""")) { "ECDH pairing rejected: $line" }
+
+            val hostConfirmHex = Regex(""""host_confirm_hex"\s*:\s*"([^"]+)"""").find(line)?.groupValues?.get(1)
+                ?: error("Missing host_confirm_hex")
+            val expectedHostConfirm = computePairConfirmMacHex(
+                derived.confirmKey, "host", hostPubKeySec1Hex, peerPubHex, deviceId
+            )
+            require(
+                MessageDigest.isEqual(hexDecode(hostConfirmHex), hexDecode(expectedHostConfirm))
+            ) { "Host ECDH confirmation MAC failed (possible MITM)!" }
+
+            val serverSas = Regex(""""sas_code"\s*:\s*"([^"]+)"""").find(line)?.groupValues?.get(1) ?: ""
+            require(serverSas == derived.sasCode) { "SAS verification code mismatch!" }
+
             val epoch = Regex(""""replay_epoch"\s*:\s*(\d+)""").find(line)?.groupValues?.get(1)?.toLongOrNull() ?: 1L
             val now = System.currentTimeMillis()
             return PairedHostRecord(
-                hostDeviceId = hostId,
+                hostDeviceId = hostDeviceId,
                 label = "Orchestra Desktop ($hostIp)",
                 scopes = listOf("memory_sync", "task_delegate", "jarvis_relay"),
                 pairedAtMs = now,
@@ -333,13 +510,14 @@ object DeviceMeshManager {
                 revoked = false,
                 endpoint = "$hostIp:$port",
                 deviceId = deviceId,
-                sharedKeyHex = sharedKey,
+                sharedKeyHex = derived.sessionKeyHex,
+                sasCode = derived.sasCode,
                 replayEpoch = epoch
             )
         }
     }
 
-    /** Sends a real AES-256-GCM encrypted JSON payload to a paired Desktop host over Wi-Fi. */
+    /** Sends an AES-256-GCM encrypted request over Wi-Fi using bounded frame reading. */
     fun sendEncryptedRequestJson(
         mode: OrchestraPrivacyMode,
         host: PairedHostRecord,
@@ -372,9 +550,7 @@ object DeviceMeshManager {
             val out = OutputStreamWriter(sock.getOutputStream(), StandardCharsets.UTF_8)
             out.write("${env.toJson()}\n")
             out.flush()
-            val line = BufferedReader(InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8)).readLine()
-                ?: error("Empty mesh response")
-            require(line.length <= MAX_FRAME_BYTES) { "Mesh response exceeds max frame size" }
+            val line = readBoundedLine(sock.getInputStream(), MAX_FRAME_BYTES)
             if (line.contains(""""ok":false""")) {
                 error("Remote peer rejected request: $line")
             }
@@ -386,8 +562,8 @@ object DeviceMeshManager {
     }
 
     /**
-     * Lightweight AES-256-GCM LAN peer server on Android so Desktop can delegate
-     * on-device Gemini Nano / ARM64 llama.cpp inference & memory sync to Pixel 10 over Wi-Fi.
+     * Hardened AES-256-GCM LAN peer server on Android with bounded framing (`readBoundedLine`),
+     * `Semaphore(16)` concurrency limiting, and authenticate-before-replay-mutation.
      */
     fun startPeerServer(
         port: Int,
@@ -399,6 +575,7 @@ object DeviceMeshManager {
         val server = ServerSocket(port)
         server.soTimeout = 1_000
         val replayCache = BoundedMeshReplayCache(4096, 1L)
+        val connSlots = Semaphore(MAX_CONCURRENT_CONNS)
         val thread = Thread {
             while (running.get()) {
                 val client = try {
@@ -406,34 +583,42 @@ object DeviceMeshManager {
                 } catch (_: Exception) {
                     continue
                 }
-                try {
-                    client.use { sock ->
-                        sock.soTimeout = 10_000
-                        val mode = modeProvider()
-                        val host = hostProvider()
-                        if (!canTransmitOverMesh(mode, host) || host == null) {
-                            val err = """{"ok":false,"error":"Blocked by $mode or revoked"}"""
-                            sock.getOutputStream().write("$err\n".toByteArray(StandardCharsets.UTF_8))
-                            return@use
-                        }
-                        val line = BufferedReader(InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8)).readLine()
-                            ?: return@use
-                        if (line.length > MAX_FRAME_BYTES) return@use
-                        val env = MeshEnvelope.fromJson(line)
-                        val pt = decryptEnvelope(host.sharedKeyHex, host.deviceId, env, replayCache)
-                        val respPayload = onRequestJson(String(pt, StandardCharsets.UTF_8))
-                        val respEnv = encryptEnvelope(
-                            host.sharedKeyHex,
-                            host.deviceId,
-                            host.replayEpoch,
-                            respPayload.toByteArray(StandardCharsets.UTF_8)
-                        )
-                        sock.getOutputStream().write("${respEnv.toJson()}\n".toByteArray(StandardCharsets.UTF_8))
-                        sock.getOutputStream().flush()
-                    }
-                } catch (_: Exception) {
-                    // Closed or malformed client frame ignored safely
+                if (!connSlots.tryAcquire()) {
+                    runCatching { client.close() }
+                    continue
                 }
+                val worker = Thread {
+                    try {
+                        client.use { sock ->
+                            sock.soTimeout = 10_000
+                            val mode = modeProvider()
+                            val host = hostProvider()
+                            if (!canTransmitOverMesh(mode, host) || host == null) {
+                                val err = """{"ok":false,"error":"Blocked by $mode or revoked"}"""
+                                sock.getOutputStream().write("$err\n".toByteArray(StandardCharsets.UTF_8))
+                                return@use
+                            }
+                            val line = readBoundedLine(sock.getInputStream(), MAX_FRAME_BYTES)
+                            val env = MeshEnvelope.fromJson(line)
+                            val pt = decryptEnvelope(host.sharedKeyHex, host.deviceId, env, replayCache)
+                            val respPayload = onRequestJson(String(pt, StandardCharsets.UTF_8))
+                            val respEnv = encryptEnvelope(
+                                host.sharedKeyHex,
+                                host.deviceId,
+                                host.replayEpoch,
+                                respPayload.toByteArray(StandardCharsets.UTF_8)
+                            )
+                            sock.getOutputStream().write("${respEnv.toJson()}\n".toByteArray(StandardCharsets.UTF_8))
+                            sock.getOutputStream().flush()
+                        }
+                    } catch (_: Exception) {
+                        // Oversized, truncated, malformed, or unauthenticated frame dropped safely
+                    } finally {
+                        connSlots.release()
+                    }
+                }
+                worker.isDaemon = true
+                worker.start()
             }
         }
         thread.isDaemon = true

@@ -1,0 +1,142 @@
+{
+  "test": "V18.7 Real Physical Over-the-Air Wi-Fi Distributed Intelligence Acceptance (Laptop 192.168.29.62 <-> Pixel 10 192.168.29.169:18766)",
+  "usb_forwarding_used": false,
+  "adb_tunnel_used": false,
+  "cleartext_key_exchange_eliminated": true,
+  "kex": "ecdh-p256-hkdf-sha256",
+  "cipher": "aes-256-gcm",
+  "ecdh_pairing": {
+    "ok": true,
+    "v": 4,
+    "kex": "ecdh-p256-hkdf-sha256",
+    "cipher": "aes-256-gcm",
+    "endpoint": "192.168.29.169:18766",
+    "remote_host_id": "pixel10-frankel",
+    "local_device_id": "orch-laptop",
+    "mutual_auth_verified": true,
+    "sas_code": "648307",
+    "cleartext_key_transmitted": false
+  },
+  "capability_ping": {
+    "ok": true,
+    "encrypted": true,
+    "kex": "ecdh-p256-hkdf-sha256",
+    "cipher": "aes-256-gcm",
+    "replay_protected": true,
+    "endpoint": "192.168.29.169:18766",
+    "response": {
+      "ok": true,
+      "device": "Google Pixel 10 (frankel)",
+      "android_sdk": 37,
+      "gemini_nano": "AVAILABLE",
+      "gemini_model": "nano-v4-full",
+      "llama_jni_ready": true,
+      "sqlite_memory_count": 0,
+      "sas_code": "648307"
+    }
+  },
+  "pixel10_gemini_nano_opic": {
+    "ok": true,
+    "encrypted": true,
+    "kex": "ecdh-p256-hkdf-sha256",
+    "cipher": "aes-256-gcm",
+    "replay_protected": true,
+    "endpoint": "192.168.29.169:18766",
+    "response": {
+      "ok": true,
+      "role": "pixel10_gemini_nano_opic",
+      "device": "Google Pixel 10 (frankel)",
+      "original_prompt": "Write a Python function to check if a string is a palindrome ignoring case and spaces.",
+      "compiled_prompt": "**INTENT:** Generate a Python function to check if a given string is a palindrome, ignoring case and spaces.\n\n**CONSTRAINTS:**\n*   Must be a Python function.\n*   Must ignore case (case-insensitive comparison).\n*   Must ignore spaces.\n\n**EXPECTED_OUTPUT:** A complete, functional Python function that accepts one string argument and returns a boolean indicating whether the string is a palindrome.\n\n**VERIFICATION_CRITERIA:**\n1.  The function correctly handles case insensitivity (e.g., \"Racecar\" is True).\n2.  The function correctly ignores spaces (e.g., \"A man a plan a canal Panama\" is True).\n3.  The function returns `True` for valid palindromes and `False` for non-palindromes.\n\n**PRIVACY_CLASS:** PUBLIC",
+      "ttft_ms": 406,
+      "duration_ms": 4069,
+      "chunks": 23,
+      "error": ""
+    }
+  },
+  "distributed_opic_to_laptop_3b_bwrap_verified": {
+    "laptop_strategic_model": "qwen2.5-coder:3b",
+    "laptop_latency_ms": 24206.09,
+    "bwrap_verified_pass": true,
+    "generated_code": "def is_palindrome(s):\n    # Remove spaces and convert to lowercase\n    cleaned_string = s.replace(\" \", \"\").lower()\n    \n    # Check if the cleaned string is equal to its reverse\n    return cleaned_string == cleaned_string[::-1]",
+    "bwrap_stderr": ""
+  },
+  "laptop_to_pixel10_gemini_nano_worker": {
+    "ok": true,
+    "encrypted": true,
+    "kex": "ecdh-p256-hkdf-sha256",
+    "cipher": "aes-256-gcm",
+    "replay_protected": true,
+    "endpoint": "192.168.29.169:18766",
+    "response": {
+      "ok": true,
+      "role": "pixel10_gemini_nano_specialist_worker",
+      "device": "Google Pixel 10 (frankel)",
+      "response": "Here are two concise bullet points explaining why P-256 ECDH with AES-256-GCM prevents passive eavesdropping and tampering:\n\n* **P-256 ECDH provides strong, forward-secure key exchange:** It establishes a shared secret key over an insecure channel, ensuring that even if an attacker passively intercepts the communication, they cannot derive the session key needed to decrypt the data.\n* **AES-256-GCM provides authenticated encryption:** It ensures data confidentiality (encryption) *and* integrity/authenticity (via the GCM mode). This prevents passive eavesdropping (by keeping data secret) and active tampering (by detecting and rejecting any unauthorized modification).",
+      "ttft_ms": 433,
+      "duration_ms": 3717,
+      "chunks": 18,
+      "error": ""
+    }
+  },
+  "bidirectional_sqlite_memory_sync": {
+    "ok": true,
+    "encrypted": true,
+    "kex": "ecdh-p256-hkdf-sha256",
+    "cipher": "aes-256-gcm",
+    "replay_protected": true,
+    "endpoint": "192.168.29.169:18766",
+    "response": {
+      "ok": true,
+      "device": "Google Pixel 10 (frankel)",
+      "inserted_id": 1,
+      "total_pixel_memories": 1,
+      "records": [
+        {
+          "id": 1,
+          "kind": "fact",
+          "content": "V18.7 physical Pixel 10 bidirectional SQLite memory sync verified via P-256 ECDH + AES-256-GCM",
+          "provenance": "verified_mesh_sync:orch-laptop",
+          "created_at": 1798893016117
+        }
+      ]
+    }
+  },
+  "pixel10_in_app_llama_cpp_arm64": {
+    "ok": true,
+    "encrypted": true,
+    "kex": "ecdh-p256-hkdf-sha256",
+    "cipher": "aes-256-gcm",
+    "replay_protected": true,
+    "endpoint": "192.168.29.169:18766",
+    "response": {
+      "ok": true,
+      "role": "pixel10_llama_cpp_arm64",
+      "device": "Google Pixel 10 (frankel)",
+      "load_ms": 642,
+      "response": "391",
+      "ttft_ms": 408,
+      "duration_ms": 622,
+      "chunks": 3
+    }
+  },
+  "post_app_restart_auto_reconnect_without_repairing": {
+    "ok": true,
+    "encrypted": true,
+    "kex": "ecdh-p256-hkdf-sha256",
+    "cipher": "aes-256-gcm",
+    "replay_protected": true,
+    "endpoint": "192.168.29.169:18766",
+    "response": {
+      "ok": true,
+      "device": "Google Pixel 10 (frankel)",
+      "android_sdk": 37,
+      "gemini_nano": "AVAILABLE",
+      "gemini_model": "nano-v4-full",
+      "llama_jni_ready": true,
+      "sqlite_memory_count": 1,
+      "sas_code": "648307"
+    }
+  },
+  "oversized_70kib_frame_attack_result": "REJECTED_BY_PIXEL:ConnectionResetError"
+}

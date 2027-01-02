@@ -79,6 +79,18 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         OrchestraNotifications.ensureChannels(this)
         OrchestraRustCore.initCore(ExecutionMode.STRICT_OFFLINE)
+        if (intent?.getBooleanExtra("orchestra_enable_local_mesh", false) == true) {
+            dev.aiorchestra.mobile.data.MobileDistributedNode.setPrivacyMode(
+                applicationContext,
+                dev.aiorchestra.mobile.OrchestraPrivacyMode.LOCAL_MESH
+            )
+            val pairCode = intent?.getStringExtra("orchestra_pair_code")
+            if (!pairCode.isNullOrBlank()) {
+                dev.aiorchestra.mobile.data.MobileDistributedNode.createEcdhPairingWindow(applicationContext, pairCode)
+            }
+        } else {
+            dev.aiorchestra.mobile.data.MobileDistributedNode.start(applicationContext)
+        }
         if (intent?.getBooleanExtra("orchestra_jni_selftest", false) == true) {
             val res = OrchestraRustCore.runPhysicalJniSelfTest()
             android.util.Log.i("OrchestraRustSelfTest", "JNI_9_FUNC_SELFTEST=$res")
@@ -155,6 +167,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         if (isFinishing) {
             LlamaNativeEngine.cancel()
+            dev.aiorchestra.mobile.data.MobileDistributedNode.stop()
         }
         super.onDestroy()
     }

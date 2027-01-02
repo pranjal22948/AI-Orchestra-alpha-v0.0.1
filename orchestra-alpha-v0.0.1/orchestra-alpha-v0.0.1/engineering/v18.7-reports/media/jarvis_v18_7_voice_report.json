@@ -1,0 +1,35 @@
+{
+  "ok": true,
+  "request_id": "jarvis-084ab9114ffc",
+  "offline": true,
+  "capture_backend": "wav-fixture",
+  "vad_segments": 1,
+  "transcript": "Minas equals.",
+  "raw_transcript": "Minas equals.",
+  "voice_fast_path": true,
+  "stt_trim": {
+    "changed": false,
+    "near_silent": false,
+    "in_sec": 1.21,
+    "out_sec": 1.21
+  },
+  "stt_guard": {
+    "loops_collapsed": 0,
+    "dropped_hallucination": false,
+    "vocab_fixes": 0
+  },
+  "first_clause": "Minas equals 1.",
+  "reply_text": "Minas equals 1.",
+  "output_wav": "/home/rd/.gemini/antigravity/scratch/orchestra-work/orchestra-alpha-v0.0.1/orchestra-alpha-v0.0.1/engineering/v18.7-reports/media/jarvis_v18_7_spoken_reply.wav",
+  "output_audio_seconds": 1.127,
+  "latencies_ms": {
+    "vad_ms": 11.7,
+    "asr_ms": 26.74,
+    "llm_ttft_ms": 2737.23,
+    "llm_first_clause_ms": 2905.7,
+    "llm_total_ms": 2905.78,
+    "tts_ms": 2391.3,
+    "voice_to_first_audio_ms": 5346.02
+  },
+  "engine_preload_ms": 1402.61
+}
