@@ -470,4 +470,62 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&ws);
     }
+
+    #[test]
+    fn v18_3_paradev_terminal_env_allowlist_strips_secrets() {
+        let host = vec![
+            ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+            ("TERM".to_string(), "xterm-256color".to_string()),
+            ("OPENAI_API_KEY".to_string(), "sk-secret-123".to_string()),
+            ("ANTHROPIC_API_KEY".to_string(), "sk-ant-456".to_string()),
+            ("AWS_SECRET_ACCESS_KEY".to_string(), "aws-secret".to_string()),
+            ("GITHUB_TOKEN".to_string(), "ghp_secret".to_string()),
+            ("LANG".to_string(), "en_US.UTF-8".to_string()),
+        ];
+        let safe = filter_terminal_env(&host, &[]);
+        assert!(safe.iter().any(|(k, _)| k == "PATH"));
+        assert!(safe.iter().any(|(k, _)| k == "TERM"));
+        assert!(safe.iter().any(|(k, _)| k == "LANG"));
+        assert!(!safe.iter().any(|(k, _)| k.contains("KEY") || k.contains("SECRET") || k.contains("TOKEN")));
+        assert!(is_authorized_local_port(11434));
+        assert!(!is_authorized_local_port(22));
+    }
+}
+
+// ============================================================================
+// V18.3 Phase 8 — Paradev/FounderOS Terminal Environment Protection
+// Upstream reference: https://github.com/Bennettxai/FounderOS (MIT/Apache-2.0,
+//   commit f44c33bc, desktop/src/main/terminals/env.ts)
+// Strengthened with strict allowlisting + secret-keyword denylist + local port scope.
+// ============================================================================
+
+const SAFE_TERMINAL_ENV_ALLOWLIST: &[&str] = &[
+    "PATH", "TERM", "COLORTERM", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "SHELL", "EDITOR",
+];
+
+const SECRET_ENV_DENY_PATTERNS: &[&str] = &[
+    "KEY", "SECRET", "TOKEN", "PASS", "AUTH", "CREDENTIAL", "COOKIE", "PRIVATE", "AWS_", "STRIPE_",
+];
+
+pub fn filter_terminal_env(
+    host_env: &[(String, String)],
+    explicit_allow: &[&str],
+) -> Vec<(String, String)> {
+    host_env
+        .iter()
+        .filter(|(k, _)| {
+            let upper = k.to_ascii_uppercase();
+            if SECRET_ENV_DENY_PATTERNS.iter().any(|pat| upper.contains(pat)) {
+                return false;
+            }
+            SAFE_TERMINAL_ENV_ALLOWLIST.iter().any(|a| *a == k.as_str())
+                || explicit_allow.iter().any(|a| *a == k.as_str())
+        })
+        .cloned()
+        .collect()
+}
+
+/// Restricts local port discovery to unprivileged loopback development ports (1024..=65535).
+pub fn is_authorized_local_port(port: u16) -> bool {
+    port >= 1024
 }

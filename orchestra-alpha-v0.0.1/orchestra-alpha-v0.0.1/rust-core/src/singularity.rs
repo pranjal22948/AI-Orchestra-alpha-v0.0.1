@@ -836,4 +836,60 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn v18_3_nanolize_frozen_acceptance_contract_detects_tampering() {
+        let base = temp_dir("nanolize-freeze");
+        let f = base.join("acceptance.rs");
+        std::fs::write(&f, "assert_eq!(2 + 2, 4);").unwrap();
+        let contract = FrozenAcceptanceContract::freeze(&[f.clone()]).unwrap();
+        assert!(contract.verify_unchanged().is_ok());
+        std::fs::write(&f, "assert_eq!(2 + 2, 5);").unwrap();
+        assert!(contract.verify_unchanged().is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+// ============================================================================
+// V18.3 Phase 7 — Nanolize-Adapted Frozen Acceptance Contract
+// Upstream reference: https://github.com/NVlabs/nanolize (Apache-2.0,
+//   commit 7971439b, nanolize/verification.py, nanolize/job_tools/freeze.py)
+// Freezes acceptance tests & security policies by SHA-256 before optimization.
+// ============================================================================
+
+#[derive(Clone, Debug)]
+pub struct FrozenAcceptanceContract {
+    pub hashes: Vec<(PathBuf, String)>,
+}
+
+impl FrozenAcceptanceContract {
+    pub fn freeze(paths: &[PathBuf]) -> Result<Self, String> {
+        use sha2::{Digest, Sha256};
+        let mut hashes = Vec::with_capacity(paths.len());
+        for p in paths {
+            let bytes = std::fs::read(p)
+                .map_err(|e| format!("Failed to freeze {}: {e}", p.display()))?;
+            let digest = format!("{:x}", Sha256::digest(&bytes));
+            hashes.push((p.clone(), digest));
+        }
+        Ok(Self { hashes })
+    }
+
+    pub fn verify_unchanged(&self) -> Result<(), String> {
+        use sha2::{Digest, Sha256};
+        for (p, expected) in &self.hashes {
+            let bytes = std::fs::read(p)
+                .map_err(|e| format!("Frozen acceptance file missing {}: {e}", p.display()))?;
+            let actual = format!("{:x}", Sha256::digest(&bytes));
+            if &actual != expected {
+                return Err(format!(
+                    "Frozen acceptance file modified: {} (expected {}, got {})",
+                    p.display(),
+                    expected,
+                    actual
+                ));
+            }
+        }
+        Ok(())
+    }
 }

@@ -1,0 +1,23 @@
+{
+  "version": "V18.3",
+  "generated_at": "2027-01-02T03:13:00Z",
+  "accepted": [
+    { "phase": 3, "name": "GBrain Multi-Turn Context Folding & Turn Budgeting", "license": "MIT", "target": "rust-core/src/context.rs", "status": "ACCEPTED" },
+    { "phase": 4, "name": "GStack Mission Context Billing & Typed Skill Contracts", "license": "MIT", "target": "rust-core/src/tool_compiler.rs", "status": "ACCEPTED" },
+    { "phase": 5, "name": "Prime Agent Bounded RLM Context Store & Delegation Guard", "license": "MIT", "target": "rust-core/src/ohic.rs", "status": "ACCEPTED" },
+    { "phase": 6, "name": "ECC Level-6-Verified Procedure Ledger", "license": "MIT", "target": "rust-core/src/vex.rs", "status": "ACCEPTED" },
+    { "phase": 7, "name": "Nanolize Frozen Acceptance Contract", "license": "Apache-2.0", "target": "rust-core/src/singularity.rs", "status": "ACCEPTED" },
+    { "phase": 8, "name": "FounderOS/Paradev Split-Pane Engine + Terminal Env Allowlist", "license": "MIT / Apache-2.0", "target": "desktop-next/src/lib/workspace-os/panes/ + rust-core/src/sandbox.rs", "status": "ACCEPTED" },
+    { "phase": 9, "name": "One Graph, Four Views Authoritative Projections", "license": "Apache-2.0", "target": "desktop-next/src/lib/workspace-os/graphViews.ts", "status": "ACCEPTED" },
+    { "phase": 10, "name": "Pure Token Burn Telemetry Model (Zero Glass)", "license": "Apache-2.0", "target": "desktop-next/src/lib/workspace-os/burnModel.ts", "status": "ACCEPTED" },
+    { "phase": 11, "name": "Spatial Canvas Safety Contracts", "license": "Apache-2.0", "target": "desktop-next/src/lib/workspace-os/canvasContract.ts", "status": "ACCEPTED" },
+    { "phase": 12, "name": "Soup v0.78.0 Experimental Offline Training Interface", "license": "Apache-2.0", "target": "scripts/soup_training_interface.py", "status": "EXPERIMENTAL_ACCEPTED" }
+  ],
+  "rejected": [
+    { "name": "FounderOS Glass Kit & Brand Artwork", "license": "PROPRIETARY / UNLICENSED", "reason": "Proprietary and confidential; zero bytes copied" },
+    { "name": "CompanyOS (kortix-ai/CompanyOS)", "license": "Elastic License 2.0 (ELv2)", "reason": "Non-OSI source-available license incompatible with Apache-2.0" },
+    { "name": "RoboVoice livekit-plugins-turn-detector & LiveKit Server Stack", "license": "LiveKit Model License / LGPL-3.0", "reason": "Non-Apache model license + heavy daemon/Electron footprint" },
+    { "name": "InfiniBot Full Node.js/Electron Gateway & Proprietary Fleet", "license": "Apache-2.0 / Proprietary", "reason": "75 prod npm deps + Electron violates Rust/Tauri/Svelte architecture" },
+    { "name": "FlyPic Next.js/Electron/Prisma App", "license": "Apache-2.0 / LGPL-3.0", "reason": "Competes with Tauri/Svelte/SQLite stack" }
+  ]
+}

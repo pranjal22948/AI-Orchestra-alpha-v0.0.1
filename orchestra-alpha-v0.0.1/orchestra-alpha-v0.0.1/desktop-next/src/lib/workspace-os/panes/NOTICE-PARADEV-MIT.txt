@@ -1,0 +1,5 @@
+Upstream Component: Paradev Split-Pane Layout Engine (types.ts, layout.ts, utils.ts)
+Source Repository: https://github.com/Bennettxai/FounderOS
+Upstream Commit: f44c33bcec0ced76df3ebbfec32be7d7115a166b
+License: MIT License — Copyright (c) 2025-2026 Superset Inc. / ParadevAI
+Zero proprietary FounderOS Glass code or artwork is included.

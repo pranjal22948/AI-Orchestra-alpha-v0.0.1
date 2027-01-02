@@ -1,0 +1,144 @@
+{
+  "generated_at": "2027-01-02T03:11:35Z",
+  "tasks": 10,
+  "arms": {
+    "v18_2_raw_1_5b": {
+      "passed": 6,
+      "total": 10,
+      "accuracy_pct": 60.0,
+      "avg_wall_ms": 2594.1,
+      "avg_eval_tokens": 35.4,
+      "rows": [
+        {
+          "id": "ho01",
+          "passed": true,
+          "wall_ms": 900.9,
+          "eval_tokens": 5
+        },
+        {
+          "id": "ho02",
+          "passed": false,
+          "wall_ms": 8089.0,
+          "eval_tokens": 128
+        },
+        {
+          "id": "ho03",
+          "passed": true,
+          "wall_ms": 1791.9,
+          "eval_tokens": 18
+        },
+        {
+          "id": "ho04",
+          "passed": true,
+          "wall_ms": 1159.9,
+          "eval_tokens": 14
+        },
+        {
+          "id": "ho05",
+          "passed": false,
+          "wall_ms": 695.0,
+          "eval_tokens": 4
+        },
+        {
+          "id": "ho06",
+          "passed": true,
+          "wall_ms": 1211.7,
+          "eval_tokens": 16
+        },
+        {
+          "id": "ho07",
+          "passed": false,
+          "wall_ms": 451.4,
+          "eval_tokens": 3
+        },
+        {
+          "id": "ho08",
+          "passed": true,
+          "wall_ms": 1570.5,
+          "eval_tokens": 20
+        },
+        {
+          "id": "ho09",
+          "passed": false,
+          "wall_ms": 8421.9,
+          "eval_tokens": 128
+        },
+        {
+          "id": "ho10",
+          "passed": true,
+          "wall_ms": 1649.0,
+          "eval_tokens": 18
+        }
+      ]
+    },
+    "v18_3_adaptive_router": {
+      "passed": 7,
+      "total": 10,
+      "accuracy_pct": 70.0,
+      "avg_wall_ms": 3913.1,
+      "avg_eval_tokens": 25.0,
+      "rows": [
+        {
+          "id": "ho01",
+          "passed": true,
+          "wall_ms": 10659.7,
+          "eval_tokens": 5
+        },
+        {
+          "id": "ho02",
+          "passed": false,
+          "wall_ms": 3217.3,
+          "eval_tokens": 6
+        },
+        {
+          "id": "ho03",
+          "passed": true,
+          "wall_ms": 3011.1,
+          "eval_tokens": 22
+        },
+        {
+          "id": "ho04",
+          "passed": true,
+          "wall_ms": 1770.9,
+          "eval_tokens": 14
+        },
+        {
+          "id": "ho05",
+          "passed": false,
+          "wall_ms": 1126.1,
+          "eval_tokens": 4
+        },
+        {
+          "id": "ho06",
+          "passed": true,
+          "wall_ms": 2463.7,
+          "eval_tokens": 20
+        },
+        {
+          "id": "ho07",
+          "passed": true,
+          "wall_ms": 1012.1,
+          "eval_tokens": 5
+        },
+        {
+          "id": "ho08",
+          "passed": true,
+          "wall_ms": 2710.8,
+          "eval_tokens": 24
+        },
+        {
+          "id": "ho09",
+          "passed": false,
+          "wall_ms": 10821.8,
+          "eval_tokens": 128
+        },
+        {
+          "id": "ho10",
+          "passed": true,
+          "wall_ms": 2337.0,
+          "eval_tokens": 22
+        }
+      ]
+    }
+  }
+}

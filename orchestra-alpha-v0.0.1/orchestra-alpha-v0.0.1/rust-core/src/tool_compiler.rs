@@ -2309,4 +2309,144 @@ permit(
             assert!(!res.errors.is_empty());
         }
     }
+
+    #[test]
+    fn v18_3_gstack_context_bill_and_skill_contract_enforce_budgets() {
+        let mut bill = MissionContextBill::new("m-v183", 500);
+        assert!(bill.record_usage("planner", 120, 40).is_ok());
+        assert!(bill.record_usage("worker_1", 180, 60).is_ok());
+        assert_eq!(bill.total_tokens(), 400);
+        // Exceeding mission budget must fail closed
+        assert!(bill.record_usage("worker_2", 120, 50).is_err());
+
+        let contract = SkillContract {
+            skill_id: "rust_verify_patch".into(),
+            required_capabilities: vec!["fs_read".into(), "cargo_test".into()],
+            required_inputs: vec!["rel_path".into()],
+            required_outputs: vec!["passed".into(), "evidence".into()],
+            deadline_ms: 15_000,
+            max_context_tokens: 400,
+            require_independent_acceptance: true,
+        };
+        assert!(contract.validate_invocation(&["fs_read".into(), "cargo_test".into()], &serde_json::json!({"rel_path": "src/lib.rs"}), 250).is_ok());
+        assert!(contract.validate_invocation(&["fs_read".into()], &serde_json::json!({"rel_path": "src/lib.rs"}), 250).is_err());
+        assert!(contract.validate_output(&serde_json::json!({"passed": true, "evidence": "300/300"})).is_ok());
+        assert!(contract.validate_output(&serde_json::json!({"passed": true})).is_err());
+    }
+}
+
+// ============================================================================
+// V18.3 Phase 4 — GStack-Adapted Context Billing & Typed Skill Contracts
+// Upstream reference: https://github.com/garrytan/gstack (MIT, commit 9d992431)
+//   lib/context-bill.ts, lib/skill-contract.ts
+// ============================================================================
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct AgentTokenUsage {
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    pub call_count: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MissionContextBill {
+    pub mission_id: String,
+    pub aggregate_token_budget: u64,
+    pub per_agent: HashMap<String, AgentTokenUsage>,
+}
+
+impl MissionContextBill {
+    pub fn new(mission_id: &str, aggregate_token_budget: u64) -> Self {
+        Self {
+            mission_id: mission_id.to_string(),
+            aggregate_token_budget,
+            per_agent: HashMap::new(),
+        }
+    }
+
+    pub fn total_tokens(&self) -> u64 {
+        self.per_agent.values().fold(0u64, |acc, u| {
+            acc.saturating_add(u.prompt_tokens)
+                .saturating_add(u.completion_tokens)
+        })
+    }
+
+    pub fn record_usage(
+        &mut self,
+        agent_id: &str,
+        prompt_tokens: u64,
+        completion_tokens: u64,
+    ) -> Result<u64, String> {
+        let next_total = self
+            .total_tokens()
+            .saturating_add(prompt_tokens)
+            .saturating_add(completion_tokens);
+        if next_total > self.aggregate_token_budget {
+            return Err(format!(
+                "Mission '{}' token budget exceeded ({next_total} > {})",
+                self.mission_id, self.aggregate_token_budget
+            ));
+        }
+        let entry = self.per_agent.entry(agent_id.to_string()).or_default();
+        entry.prompt_tokens = entry.prompt_tokens.saturating_add(prompt_tokens);
+        entry.completion_tokens = entry.completion_tokens.saturating_add(completion_tokens);
+        entry.call_count = entry.call_count.saturating_add(1);
+        Ok(self.aggregate_token_budget.saturating_sub(next_total))
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SkillContract {
+    pub skill_id: String,
+    pub required_capabilities: Vec<String>,
+    pub required_inputs: Vec<String>,
+    pub required_outputs: Vec<String>,
+    pub deadline_ms: u64,
+    pub max_context_tokens: u64,
+    pub require_independent_acceptance: bool,
+}
+
+impl SkillContract {
+    pub fn validate_invocation(
+        &self,
+        granted_capabilities: &[String],
+        input: &Value,
+        estimated_context_tokens: u64,
+    ) -> Result<(), String> {
+        if estimated_context_tokens > self.max_context_tokens {
+            return Err(format!(
+                "Skill '{}' context cost {} exceeds cap {}",
+                self.skill_id, estimated_context_tokens, self.max_context_tokens
+            ));
+        }
+        for cap in &self.required_capabilities {
+            if !granted_capabilities.iter().any(|g| g == cap) {
+                return Err(format!(
+                    "Skill '{}' missing required capability '{}'",
+                    self.skill_id, cap
+                ));
+            }
+        }
+        let Some(obj) = input.as_object() else {
+            return Err(format!("Skill '{}' input must be a JSON object", self.skill_id));
+        };
+        for key in &self.required_inputs {
+            if !obj.contains_key(key) {
+                return Err(format!("Skill '{}' missing required input '{}'", self.skill_id, key));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn validate_output(&self, output: &Value) -> Result<(), String> {
+        let Some(obj) = output.as_object() else {
+            return Err(format!("Skill '{}' output must be a JSON object", self.skill_id));
+        };
+        for key in &self.required_outputs {
+            if !obj.contains_key(key) {
+                return Err(format!("Skill '{}' missing required output '{}'", self.skill_id, key));
+            }
+        }
+        Ok(())
+    }
 }

@@ -1,0 +1,15 @@
+{
+  "version": "V18.3",
+  "generated_at": "2027-01-02T03:12:00Z",
+  "attributions": [
+    { "component": "Paradev Split-Pane Engine", "repo": "https://github.com/Bennettxai/FounderOS", "commit": "f44c33bcec0ced76df3ebbfec32be7d7115a166b", "files": ["web/src/modules/terminals/panes/core/types.ts", "layout.ts", "utils.ts"], "license": "MIT", "notice_file": "desktop-next/src/lib/workspace-os/panes/NOTICE-PARADEV-MIT.txt" },
+    { "component": "Terminal Env Allowlist & Secret Filter", "repo": "https://github.com/Bennettxai/FounderOS", "commit": "f44c33bcec0ced76df3ebbfec32be7d7115a166b", "files": ["desktop/src/main/terminals/env.ts"], "license": "MIT / Apache-2.0", "target": "rust-core/src/sandbox.rs" },
+    { "component": "Spatial Canvas Contracts & Pure Burn Math", "repo": "https://github.com/Bennettxai/FounderOS", "commit": "f44c33bcec0ced76df3ebbfec32be7d7115a166b", "files": ["contracts/canvas/*.json", "web/src/modules/burn/model.ts (math only, zero Glass)"], "license": "Apache-2.0", "target": "desktop-next/src/lib/workspace-os/{canvasContract,burnModel}.ts" },
+    { "component": "Multi-Turn Context Folding & Turn Budgets", "repo": "https://github.com/garrytan/gbrain", "commit": "2585a7f6c450a43a78661b2863c1d0eef370d14e", "files": ["src/core/context/folding.ts", "src/core/context/turn-context.ts"], "license": "MIT", "target": "rust-core/src/context.rs" },
+    { "component": "Context Billing & Typed Skill Contracts", "repo": "https://github.com/garrytan/gstack", "commit": "9d992431514cb481dcc87e9b262c752214694cf9", "files": ["lib/context-bill.ts", "lib/skill-contract.ts"], "license": "MIT", "target": "rust-core/src/tool_compiler.rs" },
+    { "component": "Bounded RLM Context Handles & Delegation Guard", "repo": "https://github.com/PrimeIntellect-ai/prime-agent", "commit": "24b8fd1bb8b8b32fd2d4ccfa87b5ea1d9106d027", "files": ["crates/pa-core/src/session_engine/rlm_host.rs"], "license": "MIT", "target": "rust-core/src/ohic.rs" },
+    { "component": "Level-6-Verified Procedure Ledger", "repo": "https://github.com/affaan-m/ECC", "commit": "e9d7b7fea1f123b175ae11730b3ddb9af27930d9", "files": ["skills/continuous-learning-v2/scripts/instinct-cli.py"], "license": "MIT", "target": "rust-core/src/vex.rs" },
+    { "component": "Frozen Acceptance Contract", "repo": "https://github.com/NVlabs/nanolize", "commit": "7971439b6313599fa9c301d46d97ddc61fea6276", "files": ["nanolize/verification.py", "nanolize/job_tools/freeze.py"], "license": "Apache-2.0", "target": "rust-core/src/singularity.rs" },
+    { "component": "Soup v0.78.0 Experimental Training Interface", "repo": "https://github.com/MakazhanAlpamys/Soup", "commit": "6f3a9ead18ecfea58e8436acfefe0df604c6c415", "files": ["src/soup_cli/trainer/stream_setup.py"], "license": "Apache-2.0", "target": "scripts/soup_training_interface.py" }
+  ]
+}

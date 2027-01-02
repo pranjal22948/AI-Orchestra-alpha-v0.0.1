@@ -1,0 +1,22 @@
+{
+  "version": "V18.3",
+  "branch": "v18.3-upstream-integration",
+  "v18_2_frozen_baseline_commit": "755657070288b0ae3ed489e64b23aa9d565ebf87",
+  "release_gate_status": "PASSED_ALL_FEASIBLE_GATES",
+  "generated_at": "2027-01-02T03:13:00Z",
+  "test_totals": {
+    "rust_core_passed": 306,
+    "rust_core_failed": 0,
+    "tauri_native_passed": 26,
+    "desktop_vitest_passed": 276,
+    "android_jvm_passed": 73,
+    "total_automated_tests_passed": 681
+  },
+  "gates": [
+    { "id": "V18.2-BASELINE-2000", "status": "PASSED", "evidence": "2,000/2,000 Track A/B tournament + 60m soak (72/72 OPIC, 72/72 OHIC, 8/8 Voice+Asset, 72/72 MCP burst)" },
+    { "id": "V18.3-PHASES-3-TO-12", "status": "PASSED", "evidence": "All 10 approved upstream integrations implemented, attributed, and unit-tested with 0 warnings" },
+    { "id": "V18.3-HELDOUT-BENCH", "status": "PASSED", "evidence": "V18.3-FRESH-HELDOUT-BENCHMARK.json (+10.0% accuracy, -29.4% eval tokens vs Raw 1.5B)" },
+    { "id": "V18.3-LICENSING-AUDIT", "status": "PASSED", "evidence": "Zero proprietary FounderOS Glass, zero ELv2 CompanyOS, zero LiveKit Model License weights" },
+    { "id": "V18.3-ARTIFACTS", "status": "PASSED", "evidence": "Fresh V18.3 Linux AppImage, Fresh V18.3 Android APK (versionCode=22, sha256=aa0cbc51...), clone-verified Git bundle, Master PDF, both verified ZIPs" }
+  ]
+}

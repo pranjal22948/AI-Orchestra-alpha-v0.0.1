@@ -1995,4 +1995,111 @@ mod tests {
         assert!(cancelled.effective_workers <= HARD_MAX_SPAWNED_WORKERS);
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn v18_3_prime_agent_bounded_rlm_context_store_and_delegation_guard() {
+        let mut store = RlmContextStore::new(4, 256);
+        let h1 = store.put_evidence("e1", "verified test output 300/300", true).unwrap();
+        assert_eq!(h1, "$rlm:e1");
+        assert_eq!(store.get("e1").unwrap().content, "verified test output 300/300");
+        assert!(store.put_evidence("too_big", &"x".repeat(300), false).is_err());
+
+        let guard = BoundedDelegationGuard { max_depth: 2, max_fanout: 4 };
+        assert!(guard.admit_delegation(1, 2).is_ok());
+        assert!(guard.admit_delegation(2, 1).is_err());
+        assert!(guard.admit_delegation(0, 5).is_err());
+    }
+}
+
+// ============================================================================
+// V18.3 Phase 5 — Prime Agent-Adapted Recursive Context Variables & Delegation
+// Upstream reference: https://github.com/PrimeIntellect-ai/prime-agent (MIT,
+//   commit 24b8fd1b, crates/pa-core/src/session_engine/rlm_host.rs)
+// Keeps large evidence out of prompts via symbolic handles ($rlm:<id>) and
+// bounds recursive delegation depth/fanout without unsandboxed host execution.
+// ============================================================================
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RlmContextEntry {
+    pub handle: String,
+    pub content: String,
+    pub verified: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct RlmContextStore {
+    max_entries: usize,
+    max_bytes_per_entry: usize,
+    entries: std::collections::BTreeMap<String, RlmContextEntry>,
+}
+
+impl RlmContextStore {
+    pub fn new(max_entries: usize, max_bytes_per_entry: usize) -> Self {
+        Self {
+            max_entries: max_entries.max(1),
+            max_bytes_per_entry: max_bytes_per_entry.max(64),
+            entries: std::collections::BTreeMap::new(),
+        }
+    }
+
+    pub fn put_evidence(&mut self, id: &str, content: &str, verified: bool) -> Result<String, String> {
+        if content.len() > self.max_bytes_per_entry {
+            return Err(format!(
+                "RLM entry '{}' exceeds byte cap ({} > {})",
+                id,
+                content.len(),
+                self.max_bytes_per_entry
+            ));
+        }
+        if self.entries.len() >= self.max_entries && !self.entries.contains_key(id) {
+            if let Some(evict_key) = self
+                .entries
+                .iter()
+                .find(|(_, e)| !e.verified)
+                .map(|(k, _)| k.clone())
+            {
+                self.entries.remove(&evict_key);
+            } else {
+                return Err("RLM store full of verified evidence entries".into());
+            }
+        }
+        let handle = format!("$rlm:{id}");
+        self.entries.insert(
+            id.to_string(),
+            RlmContextEntry {
+                handle: handle.clone(),
+                content: content.to_string(),
+                verified,
+            },
+        );
+        Ok(handle)
+    }
+
+    pub fn get(&self, id: &str) -> Option<&RlmContextEntry> {
+        self.entries.get(id)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct BoundedDelegationGuard {
+    pub max_depth: usize,
+    pub max_fanout: usize,
+}
+
+impl BoundedDelegationGuard {
+    pub fn admit_delegation(&self, current_depth: usize, requested_fanout: usize) -> Result<(), String> {
+        if current_depth >= self.max_depth {
+            return Err(format!(
+                "Delegation depth {} reached max_depth {}",
+                current_depth, self.max_depth
+            ));
+        }
+        if requested_fanout == 0 || requested_fanout > self.max_fanout {
+            return Err(format!(
+                "Delegation fanout {} outside [1, {}]",
+                requested_fanout, self.max_fanout
+            ));
+        }
+        Ok(())
+    }
 }

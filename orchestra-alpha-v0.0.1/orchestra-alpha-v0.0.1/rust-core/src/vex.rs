@@ -2076,3 +2076,185 @@ pub fn vector_search(
     scored.truncate(limit.clamp(1, 100));
     Ok(scored)
 }
+
+// ============================================================================
+// V18.3 Phase 6 — ECC-Adapted Level-6-Verified Procedure Ledger
+// Upstream reference: https://github.com/affaan-m/ECC (MIT, commit e9d7b7fe)
+//   skills/continuous-learning-v2/scripts/instinct-cli.py
+// Every learned procedure MUST pass Level 6 independent verification before
+// promotion; supports explicit provenance, versioning, contradiction checks,
+// and user-controlled rollback/removal without a competing database.
+// ============================================================================
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct VerifiedProcedure {
+    pub id: String,
+    pub version: u32,
+    pub domain: String,
+    pub trigger: String,
+    pub action: String,
+    pub provenance: String,
+    pub level6_verified: bool,
+    pub evidence_passes: u32,
+    pub evidence_failures: u32,
+    pub active: bool,
+}
+
+impl VerifiedProcedure {
+    pub fn empirical_confidence(&self) -> f64 {
+        let total = self.evidence_passes.saturating_add(self.evidence_failures);
+        if total == 0 {
+            return 0.0;
+        }
+        (self.evidence_passes as f64) / (total as f64)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct VerifiedProcedureLedger {
+    procedures: Vec<VerifiedProcedure>,
+}
+
+impl VerifiedProcedureLedger {
+    pub fn promote(&mut self, mut proc_entry: VerifiedProcedure) -> std::result::Result<(), String> {
+        if !proc_entry.level6_verified || proc_entry.evidence_passes == 0 {
+            return Err(format!(
+                "Procedure '{}' rejected: Level 6 independent verification with >=1 evidence pass required",
+                proc_entry.id
+            ));
+        }
+        if proc_entry.provenance.trim().is_empty() {
+            return Err("Explicit provenance is required".into());
+        }
+        // Contradiction check: same domain+trigger with conflicting active action
+        if let Some(prev) = self.procedures.iter().find(|p| {
+            p.active
+                && p.domain == proc_entry.domain
+                && p.trigger == proc_entry.trigger
+                && p.action != proc_entry.action
+                && p.id != proc_entry.id
+        }) {
+            return Err(format!(
+                "Contradiction detected against active procedure '{}' (v{})",
+                prev.id, prev.version
+            ));
+        }
+        let next_ver = self
+            .procedures
+            .iter()
+            .filter(|p| p.id == proc_entry.id)
+            .map(|p| p.version)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
+        for p in &mut self.procedures {
+            if p.id == proc_entry.id {
+                p.active = false;
+            }
+        }
+        proc_entry.version = next_ver;
+        proc_entry.active = true;
+        self.procedures.push(proc_entry);
+        Ok(())
+    }
+
+    pub fn rollback(&mut self, id: &str) -> std::result::Result<u32, String> {
+        let mut versions: Vec<usize> = self
+            .procedures
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.id == id)
+            .map(|(i, _)| i)
+            .collect();
+        if versions.len() < 2 {
+            return Err(format!("No prior version to roll back for '{id}'"));
+        }
+        versions.sort_by_key(|&i| self.procedures[i].version);
+        let cur_idx = *versions.last().unwrap();
+        let prev_idx = versions[versions.len() - 2];
+        self.procedures[cur_idx].active = false;
+        self.procedures[prev_idx].active = true;
+        Ok(self.procedures[prev_idx].version)
+    }
+
+    pub fn remove(&mut self, id: &str) -> usize {
+        let before = self.procedures.len();
+        self.procedures.retain(|p| p.id != id);
+        before.saturating_sub(self.procedures.len())
+    }
+
+    pub fn active(&self) -> Vec<&VerifiedProcedure> {
+        self.procedures.iter().filter(|p| p.active).collect()
+    }
+}
+
+#[cfg(test)]
+mod v18_3_ecc_ledger_tests {
+    use super::*;
+
+    #[test]
+    fn ecc_procedure_ledger_requires_level6_detects_contradictions_and_rolls_back() {
+        let mut ledger = VerifiedProcedureLedger::default();
+        let unverified = VerifiedProcedure {
+            id: "p1".into(),
+            version: 0,
+            domain: "rust".into(),
+            trigger: "overflow".into(),
+            action: "use saturating_add".into(),
+            provenance: "cargo_test".into(),
+            level6_verified: false,
+            evidence_passes: 0,
+            evidence_failures: 0,
+            active: false,
+        };
+        assert!(ledger.promote(unverified).is_err());
+
+        let v1 = VerifiedProcedure {
+            id: "p1".into(),
+            version: 0,
+            domain: "rust".into(),
+            trigger: "overflow".into(),
+            action: "use saturating_add".into(),
+            provenance: "v18.3-test-run-1".into(),
+            level6_verified: true,
+            evidence_passes: 5,
+            evidence_failures: 0,
+            active: false,
+        };
+        assert!(ledger.promote(v1).is_ok());
+
+        // Contradictory procedure under a different ID must be rejected
+        let conflict = VerifiedProcedure {
+            id: "p2".into(),
+            version: 0,
+            domain: "rust".into(),
+            trigger: "overflow".into(),
+            action: "disable overflow-checks".into(),
+            provenance: "bad-run".into(),
+            level6_verified: true,
+            evidence_passes: 1,
+            evidence_failures: 0,
+            active: false,
+        };
+        assert!(ledger.promote(conflict).is_err());
+
+        // Version 2 upgrade + rollback to version 1
+        let v2 = VerifiedProcedure {
+            id: "p1".into(),
+            version: 0,
+            domain: "rust".into(),
+            trigger: "overflow".into(),
+            action: "use checked_add with error".into(),
+            provenance: "v18.3-test-run-2".into(),
+            level6_verified: true,
+            evidence_passes: 8,
+            evidence_failures: 1,
+            active: false,
+        };
+        assert!(ledger.promote(v2).is_ok());
+        assert_eq!(ledger.active()[0].version, 2);
+        assert_eq!(ledger.rollback("p1").unwrap(), 1);
+        assert_eq!(ledger.active()[0].version, 1);
+        assert_eq!(ledger.remove("p1"), 2);
+    }
+}
